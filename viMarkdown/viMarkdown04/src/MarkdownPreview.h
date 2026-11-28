@@ -5,6 +5,9 @@
 #include <QVector>
 #include <functional>
 
+class QContextMenuEvent;
+class QDropEvent;
+class QMimeData;
 class QTimer;
 class TextDocument;
 
@@ -41,6 +44,9 @@ protected:
 	void paintEvent(QPaintEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void inputMethodEvent(QInputMethodEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
+	void insertFromMimeData(const QMimeData *source) override;
+	void dropEvent(QDropEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
