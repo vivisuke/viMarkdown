@@ -23,86 +23,86 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <QtRcc Include="MainWindow.qrc">
+    <QtRcc Include="src\MainWindow.qrc">
       <Filter>Resource Files</Filter>
     </QtRcc>
-    <QtUic Include="MainWindow.ui">
+    <QtUic Include="src\MainWindow.ui">
       <Filter>Form Files</Filter>
     </QtUic>
-    <QtMoc Include="MainWindow.h">
+    <QtMoc Include="src\MainWindow.h">
       <Filter>Header Files</Filter>
     </QtMoc>
-    <ClCompile Include="MainWindow.cpp">
+    <ClCompile Include="src\MainWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="main.cpp">
+    <ClCompile Include="src\main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="GapBufferTest.cpp">
+    <ClCompile Include="src\GapBufferTest.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="LineMgrTest.cpp">
+    <ClCompile Include="src\LineMgrTest.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="MarkdownPreview.cpp">
+    <ClCompile Include="src\MarkdownPreview.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="TextDocument.cpp">
+    <ClCompile Include="src\TextDocument.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="TextDocumentTest.cpp">
+    <ClCompile Include="src\TextDocumentTest.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="TextEdit.cpp">
+    <ClCompile Include="src\TextEdit.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="UndoMgr.cpp">
+    <ClCompile Include="src\UndoMgr.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="ViewLineMgrTest.cpp">
+    <ClCompile Include="src\ViewLineMgrTest.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="gap_buffer.h">
+    <ClInclude Include="src\gap_buffer.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="GapBufferTest.h">
+    <ClInclude Include="src\GapBufferTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="LineBlock.h">
+    <ClInclude Include="src\LineBlock.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="LineMgr.h">
+    <ClInclude Include="src\LineMgr.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="LineMgrTest.h">
+    <ClInclude Include="src\LineMgrTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="MarkdownPreview.h">
+    <ClInclude Include="src\MarkdownPreview.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="TextDocument.h">
+    <ClInclude Include="src\TextDocument.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="TextDocumentTest.h">
+    <ClInclude Include="src\TextDocumentTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="TextEdit.h">
+    <ClInclude Include="src\TextEdit.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="UndoMgr.h">
+    <ClInclude Include="src\UndoMgr.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="ViewLineBlock.h">
+    <ClInclude Include="src\ViewLineBlock.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="ViewLineMgr.h">
+    <ClInclude Include="src\ViewLineMgr.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="ViewLineMgrTest.h">
+    <ClInclude Include="src\ViewLineMgrTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

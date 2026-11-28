@@ -613,7 +613,7 @@ void MarkdownEditor::paste() {
 QVariant MarkdownEditor::inputMethodQuery(Qt::InputMethodQuery query) const {
 	//qDebug() << "IME query:" << query;
 	//if (query == Qt::ImCursorRectangle || query == Qt::ImMicroFocus)
-	if (query & (Qt::ImCursorRectangle | Qt::ImAnchorRectangle))
+	if (query == Qt::ImCursorRectangle || query == Qt::ImAnchorRectangle)
 	{
 		QRect r = cursorRect();
         int charWidth = fontMetrics().horizontalAdvance(QLatin1Char(' '));
@@ -709,7 +709,7 @@ void MarkdownEditor::expandAll() {
 	}
 }
 void MarkdownEditor::onKeisenMode(bool b) {
-	int charWidth = 2;
+	int charWidth = 0;
 	if( b ) {
 		charWidth = fontMetrics().horizontalAdvance(u'　'); // 全角スペースの幅
 	}
@@ -738,7 +738,10 @@ void MarkdownEditor::inputMethodEvent(QInputMethodEvent *event) {
 		(!preedit.isEmpty() && textCursor().hasSelection())
 	);
 	if( willModifyDoc ) {
-		if( m_diffMode && isDummyLine(this, textCursor().block()) ) return;
+		if( m_diffMode && isDummyLine(this, textCursor().block()) ) {
+			m_isComposing = false;
+			return;
+		}
 		if( m_diffMode ) {
 			m_docWidget->m_editor->removeAllDummyLines();
 			m_docWidget->m_diffview->removeAllDummyLines();
@@ -846,19 +849,32 @@ void MarkdownEditor::insertFromMimeData(const QMimeData *source) {
 	//##qDebug() << "MarkdownEditor::insertFromMimeData()";
 	if (source->hasImage()) {
 		if( m_docWidget->m_fullPath.isEmpty() ) {
-			//##qDebug() << "has not fullpath, please save first.";
+			if( source->hasText() && !source->text().isEmpty() ) {
+				QTextCursor cursor = this->textCursor();
+				do_insertText(cursor, source->text());
+				return;
+			}
 			QApplication::beep();
 			m_mainWindow->statusBar()->showMessage(tr("To paste images, please save your document first."), 5000);
 			return;
 		}
 		QImage image = qvariant_cast<QImage>(source->imageData());
-		QString fileName = "image_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss") + ".png";
+		const QString baseName = "image_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
 		QFileInfo fi(m_docWidget->m_fullPath);
-        QString savePath = fi.absoluteDir().absolutePath() + "/" + fileName;
-        if (image.save(savePath, "PNG")) {
-            QTextCursor cursor = this->textCursor();
-            do_insertText(cursor, QString("![画像](%1)").arg(fileName));
-        }
+		const QString dirPath = fi.absoluteDir().absolutePath();
+		QString fileName = baseName + ".png";
+		QString savePath = dirPath + "/" + fileName;
+		for( int seq = 1; QFileInfo::exists(savePath); ++seq ) {
+			fileName = QString("%1_%2.png").arg(baseName).arg(seq);
+			savePath = dirPath + "/" + fileName;
+		}
+		if (image.save(savePath, "PNG")) {
+			QTextCursor cursor = this->textCursor();
+			do_insertText(cursor, QString("![画像](%1)").arg(fileName));
+		} else {
+			QApplication::beep();
+			m_mainWindow->statusBar()->showMessage(tr("Failed to save pasted image: %1").arg(savePath), 5000);
+		}
 		return;
 	}
 	if (source->hasText()) {
@@ -866,7 +882,7 @@ void MarkdownEditor::insertFromMimeData(const QMimeData *source) {
 		do_insertText(cursor, source->text());
 		return;
 	}
-	QPlainTextEdit::insertFromMimeData(source);
+	MarkdownBaseEdit::insertFromMimeData(source);
 }
 void MarkdownEditor::moveToNextWord(QTextCursor& cursor, bool shift) {
 	int pos = cursor.position();
@@ -1229,8 +1245,41 @@ static int listMarkerBSLength(const QTextCursor &cursor) {
 		return (int)text.size();	//	マーカーのみの行：行全体のマーカーを削除
 	return 0;
 }
+static void copyWithoutDummyLines(MarkdownEditor *ed) {
+	QTextCursor cursor = ed->textCursor();
+	if( !cursor.hasSelection() ) return;
+	QTextCursor cur = cursor;
+	cur.setPosition(cursor.selectionStart());
+	QTextCursor curEnd = cursor;
+	curEnd.setPosition(cursor.selectionEnd());
+	QTextBlock block = cur.block();
+	QTextBlock blockEnd = curEnd.block();
+	QString text;
+	if( block == blockEnd ) {
+		if( !isDummyLine(ed, block) )
+			text = block.text().mid(cur.position() - block.position(), curEnd.position() - cur.position());
+	} else {
+		if( !isDummyLine(ed, block) )
+			text = block.text().mid(cur.position() - block.position()) + "\n";
+		while( (block = block.next()).isValid() && block != blockEnd ) {
+			if( !isDummyLine(ed, block) )
+				text += block.text() + "\n";
+		}
+		if( blockEnd.isValid() && !isDummyLine(ed, blockEnd) && curEnd.position() != blockEnd.position() )
+			text += blockEnd.text().left(curEnd.position() - blockEnd.position());
+	}
+	if( !text.isEmpty() )
+		QGuiApplication::clipboard()->setText(text);
+}
 void MarkdownEditor::keyPressEvent(QKeyEvent *e) {
 	QTextCursor cursor = this->textCursor();
+	if (e->matches(QKeySequence::Copy)) {
+		if( m_diffMode && cursor.hasSelection() ) {
+			copyWithoutDummyLines(this);
+			e->accept();
+			return;
+		}
+	}
 	if (e->matches(QKeySequence::Cut)) {
 		if( !isReadOnly() && cursor.hasSelection() ) {
 			if( m_diffMode ) {
@@ -1325,11 +1374,13 @@ void MarkdownEditor::keyPressEvent(QKeyEvent *e) {
 			}
 		}
 #ifdef Q_OS_WIN
-		HWND hwnd = (HWND)this->winId();
-		HIMC himc = ImmGetContext(hwnd);
-		if( himc ) {
-			ImmSetOpenStatus(himc, FALSE);
-			ImmReleaseContext(hwnd, himc);
+		HWND hwnd = (HWND)this->effectiveWinId();
+		if( hwnd ) {
+			HIMC himc = ImmGetContext(hwnd);
+			if( himc ) {
+				ImmSetOpenStatus(himc, FALSE);
+				ImmReleaseContext(hwnd, himc);
+			}
 		}
 #endif
 		//this->setAttribute(Qt::WA_InputMethodEnabled, false);		# 効かない
@@ -1564,8 +1615,15 @@ static bool isSelectionOnlyDummy(MarkdownEditor *ed, const QTextCursor &cursor) 
 	}
 	return true;
 }
-void MarkdownEditor::do_insertText(QTextCursor& cursor, const QString &txt) {
+void MarkdownEditor::do_insertText(QTextCursor& cursor, const QString &txtRaw) {
 	if( isReadOnly() ) return;
+	QString txt = txtRaw;
+	if( txt.contains(u'\r') || txt.contains(QChar::ParagraphSeparator) || txt.contains(QChar::LineSeparator) ) {
+		txt.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+		txt.replace(QChar('\r'), QChar('\n'));
+		txt.replace(QChar::ParagraphSeparator, QChar('\n'));
+		txt.replace(QChar::LineSeparator, QChar('\n'));
+	}
 	if( m_diffMode ) {
 		if( cursor.hasSelection() ) {
 			if( isSelectionOnlyDummy(this, cursor) ) return;
@@ -1661,21 +1719,17 @@ void MarkdownEditor::do_deleteText(QTextCursor &cursor) {
 		m_docWidget->m_editor->removeAllDummyLines();
 		m_docWidget->m_diffview->removeAllDummyLines();
 	}
-	//QTextCursor cursor = textCursor();
-	int pos = cursor.position();
-	int sz = 1;
-	if( cursor.hasSelection() ) {
-		//auto t = cursor.selectedText();
-		sz = cursor.selectedText().size();
-		pos = cursor.selectionStart();
-		if( sz <= 0 ) return;
-	} else if( cursor.atEnd() ) {
-		return;		//	文書末尾では削除対象が無いので Undo 記録しない
+	if( !cursor.hasSelection() ) {
+		if( cursor.atEnd() )
+			return;		//	文書末尾では削除対象が無いので Undo 記録しない
+		//	サロゲートペア・書記素単位の実際の削除長を取得してから Undo 記録する
+		cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
 	}
-	//auto t1 = cursor.block().text();
+	const int sz = (int)cursor.selectedText().size();
+	const int pos = cursor.selectionStart();
+	if( sz <= 0 ) return;
 	m_undoMgr->push_back_delText(pos, sz, false);
-	//auto t2 = cursor.block().text();
-	cursor.deleteChar();
+	cursor.removeSelectedText();
 	setTextCursor(cursor);
 	//auto t3 = cursor.block().text();
 	//if( m_diffMode ) {
@@ -1780,6 +1834,11 @@ void MarkdownEditor::tagJump() {
 }
 void MarkdownEditor::make_link() {
 	QTextCursor cursor = textCursor();
+	if( cursor.hasSelection() ) {
+		QTextDocument *doc = document();
+		if( doc->findBlock(cursor.selectionStart()).blockNumber() != doc->findBlock(cursor.selectionEnd()).blockNumber() )
+			return;		//	複数行選択時は無視
+	}
 	QTextBlock block = cursor.block();
 	if( !cursor.hasSelection() && cursor.position() != block.position() + block.text().size() ) {
 		selectWordAt(cursor);
@@ -1901,7 +1960,7 @@ void MarkdownEditor::mouseMoveEvent(QMouseEvent *e) {
 		setTextCursor(cur);
 		return;
 	}
-	QPlainTextEdit::mouseMoveEvent(e);
+	MarkdownBaseEdit::mouseMoveEvent(e);
 }
 void MarkdownEditor::wheelEvent(QWheelEvent *event) {
 	//##qDebug() << "MarkdownEditor::wheelEvent()";
@@ -1918,19 +1977,47 @@ void MarkdownEditor::contextMenuEvent(QContextMenuEvent *event) {
     // 1. 標準メニューを生成
     QMenu *menu = createStandardContextMenu(clickPos);
     if (!menu) return;
-    // 2. Cut アクションの独自差し替え
-    QAction *cutAction = menu->findChild<QAction *>("edit-cut");
-    if (!cutAction) {
-        for (QAction *action : menu->actions()) {
-            if (action->shortcut() == QKeySequence::Cut) {
-                cutAction = action;
-                break;
-            }
+    // 2. Undo/Redo/Cut/Copy/Paste/Delete アクションを自前 UndoMgr・diff 保護版へ差し替え
+    auto findMenuAction = [menu](const char *objName, QKeySequence::StandardKey stdKey) -> QAction* {
+        if (QAction *a = menu->findChild<QAction*>(QLatin1String(objName)))
+            return a;
+        for (QAction *a : menu->actions()) {
+            if (a->shortcut() == QKeySequence(stdKey) || a->shortcuts().contains(QKeySequence(stdKey)))
+                return a;
+        }
+        return nullptr;
+    };
+    if (QAction *undoAct = findMenuAction("edit-undo", QKeySequence::Undo)) {
+        undoAct->disconnect();
+        undoAct->setEnabled(!isReadOnly() && canUndo());
+        connect(undoAct, &QAction::triggered, this, &MarkdownEditor::do_undo);
+    }
+    if (QAction *redoAct = findMenuAction("edit-redo", QKeySequence::Redo)) {
+        redoAct->disconnect();
+        redoAct->setEnabled(!isReadOnly() && canRedo());
+        connect(redoAct, &QAction::triggered, this, &MarkdownEditor::do_redo);
+    }
+    if (QAction *cutAct = findMenuAction("edit-cut", QKeySequence::Cut)) {
+        cutAct->disconnect();
+        connect(cutAct, &QAction::triggered, this, &MarkdownEditor::cut);
+    }
+    if (m_diffMode) {
+        if (QAction *copyAct = findMenuAction("edit-copy", QKeySequence::Copy)) {
+            copyAct->disconnect();
+            connect(copyAct, &QAction::triggered, this, [this]() { copyWithoutDummyLines(this); });
         }
     }
-    if (cutAction) {
-        cutAction->disconnect();
-        connect(cutAction, &QAction::triggered, this, &MarkdownEditor::cut);
+    if (QAction *pasteAct = findMenuAction("edit-paste", QKeySequence::Paste)) {
+        pasteAct->disconnect();
+        connect(pasteAct, &QAction::triggered, this, &MarkdownEditor::paste);
+    }
+    if (QAction *delAct = findMenuAction("edit-delete", QKeySequence::Delete)) {
+        delAct->disconnect();
+        connect(delAct, &QAction::triggered, this, [this]() {
+            QTextCursor c = textCursor();
+            if (c.hasSelection())
+                do_deleteText(c);
+        });
     }
     // 3. diff モード時の専用メニュー追加処理
     if (m_diffMode) {
@@ -2018,12 +2105,14 @@ void MarkdownEditor::contextMenuEvent(QContextMenuEvent *event) {
         }
         if (isOnInsertedWord && !clickedWordText.isEmpty()) {
             // メニューの先頭に区切り線とカスタムアクションを挿入
-            if (!menu->actions().isEmpty()) {
-                menu->insertSeparator(menu->actions().first());
-            }
-
             QAction *reflectAct = new QAction(QString(tr("Reflect Word '%1' to Peer View")).arg(clickedWordText), menu);
-            menu->insertAction(menu->actions().first(), reflectAct);
+            if (!menu->actions().isEmpty()) {
+                QAction *firstAct = menu->actions().first();
+                menu->insertAction(firstAct, reflectAct);
+                menu->insertSeparator(firstAct);
+            } else {
+                menu->addAction(reflectAct);
+            }
 
             connect(reflectAct, &QAction::triggered, this, [this, block, wordStart, wordLength, clickedWordText]() {
                 reflectWordToPeer(block, wordStart, wordLength, clickedWordText);
@@ -2623,13 +2712,13 @@ void MarkdownEditor::setCursorAtNthPat(int srcHeadingBlockNum, QString pat, int 
 }
 int MarkdownEditor::nColumn(const QString &text) const {
 	QFontMetrics fm(font());
-	int halfWidth = fm.horizontalAdvance(u'9'); 
+	int halfWidth = qMax(1, fm.horizontalAdvance(u'9'));
 	int fullWidth = fm.horizontalAdvance(text);
 	return fullWidth / halfWidth;
 }
 int getVisualColumn(const QString&text, QFont font) {
 	QFontMetrics fm(font);
-	int halfWidth = fm.horizontalAdvance("A"); 
+	int halfWidth = qMax(1, fm.horizontalAdvance("A"));
 	int fullWidth = fm.horizontalAdvance(text);
 	return fullWidth / halfWidth;
 }
@@ -2647,7 +2736,7 @@ int getVisualColumn(QTextCursor cursor, MarkdownBaseEdit *editor) {
 	// 2. フォントの計測準備
 	QFontMetrics fm(editor->font());
 	// 3. 半角文字（例: 'A'）1文字分の幅を取得
-	int halfWidth = fm.horizontalAdvance("A"); 
+	int halfWidth = qMax(1, fm.horizontalAdvance("A"));
 	// 4. 行頭からカーソルまでの全テキストの幅を取得
 	int fullWidth = fm.horizontalAdvance(text);
 	// 5. 割り算で「半角何文字分か」を出す
@@ -2808,7 +2897,7 @@ void MarkdownEditor::do_keisen_up(bool erase, bool thickKeisen) {
 		cursor.movePosition(QTextCursor::Left);
 
 	// 2. 上の行へ移動し、表示列(vc0)に正確に合わせる
-	cursor.movePosition(QTextCursor::Up);
+	cursor.movePosition(QTextCursor::PreviousBlock);
 	cursor.movePosition(QTextCursor::StartOfBlock); // 行頭から辿るのが全角混じりでも最も確実
 	while( !cursor.atBlockEnd() && getVisualColumn(cursor, this) < vc0 )
 		cursor.movePosition(QTextCursor::Right);
@@ -2864,7 +2953,7 @@ void MarkdownEditor::do_keisen_down(bool erase, bool thickKeisen) {
 		cursor.movePosition(QTextCursor::EndOfBlock);
 		do_insertText(cursor, "\n"); // これでカーソル自体が新行へ移動する
 	} else {
-		cursor.movePosition(QTextCursor::Down);
+		cursor.movePosition(QTextCursor::NextBlock);
 	}
 
 	// 3. 表示列(vc0)に正確に合わせる
@@ -3614,21 +3703,22 @@ void MarkdownEditor::onCursorPosChanged() {
 int MarkdownEditor::getVisualLineNumber(const QTextCursor &cursor) const {
 	int visualLineNum = 0;
 	QTextBlock targetBlock = cursor.block();
+	if (!targetBlock.isValid()) return 0;
 
 	// 1. カーソルがあるブロックより前の全ブロックの表示行数を合計する
-	for (QTextBlock block = document()->begin(); block != targetBlock; block = block.next()) {
-		if (block.isValid()) {
-			// block.layout() から、そのブロックが何行に折り返されているかを取得
-			visualLineNum += block.layout()->lineCount();
-		}
+	for (QTextBlock block = document()->begin(); block.isValid() && block != targetBlock; block = block.next()) {
+		QTextLayout *lay = block.layout();
+		visualLineNum += (lay && lay->lineCount() > 0) ? lay->lineCount() : 1;
 	}
 
 	// 2. カーソルがある現在のブロック内で、カーソルが「何行目の折り返し」にいるかを取得
-	// cursor.positionInBlock() はブロック先頭からの文字数
 	int relativePos = cursor.position() - targetBlock.position();
-	
-	// layout()->lineForTextPosition(n) で、文字位置 n が含まれる QTextLine を取得できる
-	int lineInBlock = targetBlock.layout()->lineForTextPosition(relativePos).lineNumber();
+	int lineInBlock = 0;
+	if (QTextLayout *tlay = targetBlock.layout()) {
+		QTextLine tl = tlay->lineForTextPosition(relativePos);
+		if (tl.isValid())
+			lineInBlock = tl.lineNumber();
+	}
 
 	return visualLineNum + lineInBlock;
 }
@@ -3874,6 +3964,11 @@ void MarkdownEditor::paintEvent(QPaintEvent *e) {
 }
 void MarkdownEditor::highlightVText(QTextCursor cursor) {
 	QList<QTextEdit::ExtraSelection> extraSelections;
+	//	既存の検索ハイライト（黄背景・黒文字）は消さずに保持する
+	for (const auto &sel : this->extraSelections()) {
+		if (sel.format.background().color() == QColor(Qt::yellow) && sel.format.foreground().color() == QColor(Qt::black))
+			extraSelections.append(sel);
+	}
     QTextEdit::ExtraSelection selection;
 
     selection.format.setBackground(QColor(0, 0, 139)); // 濃い青 (Dark Blue)
@@ -4510,13 +4605,13 @@ void MarkdownEditor::dropEvent(QDropEvent *e) {
 void MarkdownEditor::focusInEvent(QFocusEvent *event) {
 	qDebug() << "MarkdownEditor::focusInEvent(QFocusEvent *event)";
 	m_docWidget->m_focusView = this;
-	QPlainTextEdit::focusInEvent(event);
+	MarkdownBaseEdit::focusInEvent(event);
 }
 void MarkdownEditor::focusOutEvent(QFocusEvent *event) {
 	qDebug() << "MarkdownEditor::focusOutEvent(QFocusEvent *event)";
 	if( m_docWidget->m_focusView == this )
 		m_docWidget->m_focusView = nullptr;
-	QPlainTextEdit::focusOutEvent(event);
+	MarkdownBaseEdit::focusOutEvent(event);
 }
 bool MarkdownEditor::isInComment(int pos) const {		//	指定位置がコメント内か？
 	auto* doc = document();

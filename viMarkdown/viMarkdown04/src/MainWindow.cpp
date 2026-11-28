@@ -70,7 +70,7 @@
 #pragma comment(lib, "imm32.lib")
 #endif
 #include "ver.h"
-#include "../src/dtl/dtl.hpp"
+#include "../../src/dtl/dtl.hpp"
 #include "GapBufferTest.h"
 #include "LineMgrTest.h"
 #include "ViewLineMgrTest.h"

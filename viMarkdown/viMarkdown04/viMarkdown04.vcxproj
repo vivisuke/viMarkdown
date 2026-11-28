@@ -60,10 +60,10 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
-    <IncludePath>$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir)src;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
-    <IncludePath>$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir)src;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
     <ClCompile>
@@ -119,38 +119,38 @@
     <ClCompile Include="..\3rdparty\lunasvg\source\svgproperty.cpp" />
     <ClCompile Include="..\3rdparty\lunasvg\source\svgrenderstate.cpp" />
     <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp" />
-    <ClCompile Include="TextDocument.cpp" />
-    <ClCompile Include="TextDocumentTest.cpp" />
-    <ClCompile Include="TextEdit.cpp" />
-    <ClCompile Include="UndoMgr.cpp" />
-    <ClCompile Include="ViEngine.cpp" />
-    <ClCompile Include="ViTest.cpp" />
-    <ClCompile Include="ViewLineMgrTest.cpp" />
-    <QtRcc Include="MainWindow.qrc" />
-    <QtUic Include="MainWindow.ui" />
-    <QtMoc Include="MainWindow.h" />
-    <ClCompile Include="GapBufferTest.cpp" />
-    <ClCompile Include="LineMgrTest.cpp" />
-    <ClCompile Include="MainWindow.cpp" />
-    <ClCompile Include="MarkdownPreview.cpp" />
-    <ClCompile Include="main.cpp" />
+    <ClCompile Include="src\TextDocument.cpp" />
+    <ClCompile Include="src\TextDocumentTest.cpp" />
+    <ClCompile Include="src\TextEdit.cpp" />
+    <ClCompile Include="src\UndoMgr.cpp" />
+    <ClCompile Include="src\ViEngine.cpp" />
+    <ClCompile Include="src\ViTest.cpp" />
+    <ClCompile Include="src\ViewLineMgrTest.cpp" />
+    <QtRcc Include="src\MainWindow.qrc" />
+    <QtUic Include="src\MainWindow.ui" />
+    <QtMoc Include="src\MainWindow.h" />
+    <ClCompile Include="src\GapBufferTest.cpp" />
+    <ClCompile Include="src\LineMgrTest.cpp" />
+    <ClCompile Include="src\MainWindow.cpp" />
+    <ClCompile Include="src\MarkdownPreview.cpp" />
+    <ClCompile Include="src\main.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="GapBufferTest.h" />
-    <ClInclude Include="gap_buffer.h" />
-    <ClInclude Include="LineBlock.h" />
-    <ClInclude Include="LineMgr.h" />
-    <ClInclude Include="LineMgrTest.h" />
-    <ClInclude Include="MarkdownPreview.h" />
-    <ClInclude Include="TextDocument.h" />
-    <ClInclude Include="TextDocumentTest.h" />
-    <ClInclude Include="TextEdit.h" />
-    <ClInclude Include="UndoMgr.h" />
-    <ClInclude Include="ViEngine.h" />
-    <ClInclude Include="ViTest.h" />
-    <ClInclude Include="ViewLineBlock.h" />
-    <ClInclude Include="ViewLineMgr.h" />
-    <ClInclude Include="ViewLineMgrTest.h" />
+    <ClInclude Include="src\GapBufferTest.h" />
+    <ClInclude Include="src\gap_buffer.h" />
+    <ClInclude Include="src\LineBlock.h" />
+    <ClInclude Include="src\LineMgr.h" />
+    <ClInclude Include="src\LineMgrTest.h" />
+    <ClInclude Include="src\MarkdownPreview.h" />
+    <ClInclude Include="src\TextDocument.h" />
+    <ClInclude Include="src\TextDocumentTest.h" />
+    <ClInclude Include="src\TextEdit.h" />
+    <ClInclude Include="src\UndoMgr.h" />
+    <ClInclude Include="src\ViEngine.h" />
+    <ClInclude Include="src\ViTest.h" />
+    <ClInclude Include="src\ViewLineBlock.h" />
+    <ClInclude Include="src\ViewLineMgr.h" />
+    <ClInclude Include="src\ViewLineMgrTest.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">
