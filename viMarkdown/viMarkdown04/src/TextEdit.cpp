@@ -1523,6 +1523,17 @@ void TextEdit::applyPreviewEdit(int srcStart, int srcEnd, const QString &text)
 	const int maxPos = m_doc.characterCount();
 	srcStart = qBound(0, srcStart, maxPos);
 	srcEnd = qBound(srcStart, srcEnd, maxPos);
+	if( text == QStringLiteral("\n") ) {
+		if( srcEnd > srcStart ) {
+			m_cursor.setPosition(srcStart);
+			m_cursor.setPosition(srcEnd, TextCursor::KeepAnchor);
+		} else {
+			m_cursor.setPosition(srcStart);
+		}
+		handleReturnKey();
+		afterChange(true);
+		return;
+	}
 	const bool hasErase = (srcEnd > srcStart);
 	const bool hasInsert = !text.isEmpty();
 	if( !hasErase && !hasInsert )
@@ -2900,6 +2911,7 @@ void TextEdit::handleReturnKey()
 					if( validBox ) {
 						if( rest.mid(closePos + 1).trimmed().isEmpty() ) {
 							m_doc.erase(lineStart, lineEnd);
+							m_cursor.setPosition(lineStart);
 							return;
 						}
 						const QString prefix = lineText.left(i) + QStringLiteral("[] ");
@@ -2926,6 +2938,7 @@ void TextEdit::handleReturnKey()
 					if( d + 2 == lineText.size() ) {
 						//	マーカーだけの空行で Enter → リスト終了
 						m_doc.erase(lineStart, lineEnd);
+						m_cursor.setPosition(lineStart);
 						return;
 					}
 					const QString prefix = lineText.left(i) + QStringLiteral("1. ");
@@ -2938,6 +2951,7 @@ void TextEdit::handleReturnKey()
 					if( i + markerLen == lineText.size() ) {
 						//	マーカーだけの空行で Enter → リスト終了
 						m_doc.erase(lineStart, lineEnd);
+						m_cursor.setPosition(lineStart);
 						return;
 					}
 					const QString prefix = (lt == LineMgr::LT_CHECKBOX)
