@@ -35,6 +35,9 @@
     <ClCompile Include="src\MainWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\diff.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp">
@@ -66,6 +69,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\diff.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\gap_buffer.h">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -133,10 +133,12 @@
     <ClCompile Include="src\LineMgrTest.cpp" />
     <ClCompile Include="src\MainWindow.cpp" />
     <ClCompile Include="src\MarkdownPreview.cpp" />
+    <ClCompile Include="src\diff.cpp" />
     <ClCompile Include="src\main.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\GapBufferTest.h" />
+    <ClInclude Include="src\diff.h" />
     <ClInclude Include="src\gap_buffer.h" />
     <ClInclude Include="src\LineBlock.h" />
     <ClInclude Include="src\LineMgr.h" />

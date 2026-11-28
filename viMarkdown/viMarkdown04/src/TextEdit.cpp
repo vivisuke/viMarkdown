@@ -159,7 +159,7 @@ WordCharClass wordCharClass(QChar ch)
 		if( ch.isLetterOrNumber() || u == '_' ) return WCC_ALNUM;
 		return WCC_SYMBOL;
 	}
-	if( (u >= 0x3040 && u <= 0x309F) || u == 0x30FC ) return WCC_HIRAGANA;
+	if( u >= 0x3040 && u <= 0x309F ) return WCC_HIRAGANA;
 	if( (u >= 0x30A0 && u <= 0x30FF) || (u >= 0xFF65 && u <= 0xFF9F) ) return WCC_KATAKANA;
 	if( (u >= 0x4E00 && u <= 0x9FFF) || (u >= 0x3400 && u <= 0x4DBF) ) return WCC_KANJI;
 	if( ch.isLetterOrNumber() ) return WCC_ALNUM;
@@ -395,20 +395,35 @@ ushort getKeisenBits(QChar ch)
 	return keisenTable[uc - KEISEN_CODE_BEGIN];
 }
 
-int visualColOfText(const QString &text, const QFontMetrics &fm)
+int visualColOfText(const QString &text, const QFontMetrics &fm, int tabWidth = 4)
 {
 	const int hw = qMax(1, fm.horizontalAdvance(QChar('A')));
-	return fm.horizontalAdvance(text) / hw;
+	const int tw = qMax(1, tabWidth);
+	int vc = 0;
+	for( int i = 0; i < text.size(); ++i ) {
+		const QChar ch = text[i];
+		if( ch == QChar('\t') )
+			vc += tw - (vc % tw);
+		else
+			vc += qMax(1, (fm.horizontalAdvance(ch) + hw / 2) / hw);
+	}
+	return vc;
 }
 
-QChar charAtVisualCol(const QString &line, int targetVc, const QFontMetrics &fm)
+QChar charAtVisualCol(const QString &line, int targetVc, const QFontMetrics &fm, int tabWidth = 4)
 {
 	if( line.isEmpty() || targetVc < 0 ) return QChar(u' ');
 	const int hw = qMax(1, fm.horizontalAdvance(QChar('A')));
+	const int tw = qMax(1, tabWidth);
+	int vc = 0;
 	for( int i = 0; i < line.size(); ++i ) {
-		const int vc = fm.horizontalAdvance(line.left(i)) / hw;
 		if( vc == targetVc ) return line[i];
 		if( vc > targetVc ) break;
+		const QChar ch = line[i];
+		if( ch == QChar('\t') )
+			vc += tw - (vc % tw);
+		else
+			vc += qMax(1, (fm.horizontalAdvance(ch) + hw / 2) / hw);
 	}
 	return QChar(u' ');
 }
@@ -558,8 +573,21 @@ TextEdit::TextEdit(QWidget *parent)
 	m_blinkTimer->setInterval(500);
 	connect(m_blinkTimer, &QTimer::timeout, this, [this]() {
 		m_caretVisible = !m_caretVisible;
+		if( !m_cursor.hasSelection() ) {
+			const int lh = lineHeight();
+			const int top = verticalScrollBar()->value();
+			const int cv = displayRowForViewLine(m_doc.lineMgr().viewLineAtPos(m_cursor.position()));
+			if( cv >= top && cv < top + pageLines() + 2 ) {
+				viewport()->update(QRect(0, (cv - top) * lh, viewport()->width(), lh));
+				return;
+			}
+		}
 		viewport()->update();
 	});
+	m_searchMarkerTimer = new QTimer(this);
+	m_searchMarkerTimer->setSingleShot(true);
+	m_searchMarkerTimer->setInterval(120);
+	connect(m_searchMarkerTimer, &QTimer::timeout, this, &TextEdit::updateSearchMarkers);
 }
 
 void TextEdit::setPlainText(const QString &text)
@@ -732,6 +760,8 @@ void TextEdit::setTabWidth(int width)
 void TextEdit::undo()
 {
 	if( !m_doc.canUndo() ) return;
+	m_preedit.clear();
+	m_preeditCursor = 0;
 	int pos = m_doc.undo();
 	m_cursor.setPosition(pos);
 	afterChange(true);
@@ -740,6 +770,8 @@ void TextEdit::undo()
 void TextEdit::redo()
 {
 	if( !m_doc.canRedo() ) return;
+	m_preedit.clear();
+	m_preeditCursor = 0;
 	int pos = m_doc.redo();
 	m_cursor.setPosition(pos);
 	afterChange(true);
@@ -763,6 +795,8 @@ void TextEdit::paste()
 {
 	QString t = QApplication::clipboard()->text();
 	if( t.isEmpty() ) return;
+	t.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	t.replace(QChar('\r'), QChar('\n'));
 	m_cursor.insertText(t);
 	afterChange(true);
 }
@@ -1024,7 +1058,7 @@ bool TextEdit::convertCsvToGfmTable()
 		if( parseCsvRow(s, inQuotes, curFields, curField) )
 			rows.append(curFields);
 	}
-	if( inQuotes && !curFields.isEmpty() ) {
+	if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
 		curFields.append(curField.trimmed());
 		rows.append(curFields);
 	}
@@ -1235,8 +1269,20 @@ void TextEdit::setLineAlignment(Qt::Alignment align)
 		}
 	}
 	m_doc.undoMgr().closeBlock();
-	if( changed )
+	if( changed ) {
+		const TextDocument::pos_t maxPos = m_doc.characterCount();
+		if( m_cursor.hasSelection() ) {
+			const TextDocument::pos_t newStart = mgr.lineStartPos(startLine);
+			const TextDocument::pos_t newEnd = (endLine + 1 < mgr.lineCount())
+				? mgr.lineStartPos(endLine + 1)
+				: mgr.lineEndPos(endLine);
+			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), newStart, maxPos));
+			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), newEnd, maxPos), TextCursor::KeepAnchor);
+		} else {
+			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), m_cursor.position(), maxPos));
+		}
 		afterChange(true);
+	}
 }
 
 void TextEdit::indent()
@@ -1337,23 +1383,28 @@ void TextEdit::toggleList()
 		if( s.endsWith(QChar('\r')) ) s.chop(1);
 		return s;
 	};
-	const bool removeList = (listPrefixLen(lineTextAt(startLine)) != 0);
+	const bool removeList = (checkboxPrefixLen(lineTextAt(startLine)) == 0 && listPrefixLen(lineTextAt(startLine)) != 0);
 	bool changed = false;
 	m_doc.undoMgr().openBlock();
 	for( int ln = startLine; ln <= endLine; ++ln ) {
 		const QString txt = lineTextAt(ln);
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+		const int cbLen = checkboxPrefixLen(txt);
+		const int lstLen = (cbLen == 0) ? listPrefixLen(txt) : 0;
 		if( removeList ) {
-			const int n = listPrefixLen(txt);
-			if( n != 0 ) {
-				m_doc.erase(lineStart + n - 2, lineStart + n);
+			if( lstLen != 0 ) {
+				m_doc.erase(lineStart + lstLen - 2, lineStart + lstLen);
 				changed = true;
 			}
-		} else if( listPrefixLen(txt) == 0 ) {
+		} else if( lstLen == 0 ) {
 			const int sp = leadingSpacesOf(txt);
-			const int n = numListPrefixLen(txt);
-			if( n > 0 )
-				m_doc.erase(lineStart + sp, lineStart + n);
+			if( cbLen > 0 ) {
+				m_doc.erase(lineStart + sp, lineStart + cbLen);
+			} else {
+				const int n = numListPrefixLen(txt);
+				if( n > 0 )
+					m_doc.erase(lineStart + sp, lineStart + n);
+			}
 			m_doc.insert(lineStart + sp, QStringLiteral("- "));
 			changed = true;
 		}
@@ -1409,11 +1460,14 @@ void TextEdit::toggleCheckbox()
 				changed = true;
 			}
 		} else if( checkboxPrefixLen(txt) == 0 ) {
+			const int sp = leadingSpacesOf(txt);
 			const int listLen = listPrefixLen(txt);
 			if( listLen > 0 ) {
 				m_doc.insert(lineStart + listLen, QStringLiteral("[ ] "));
 			} else {
-				const int sp = leadingSpacesOf(txt);
+				const int numLen = numListPrefixLen(txt);
+				if( numLen > 0 )
+					m_doc.erase(lineStart + sp, lineStart + numLen);
 				m_doc.insert(lineStart + sp, QStringLiteral("- [ ] "));
 			}
 			changed = true;
@@ -1471,13 +1525,19 @@ void TextEdit::toggleSeqNum()
 				changed = true;
 			}
 		} else if( numListPrefixLen(txt) == 0 ) {
-			const int listLen = listPrefixLen(txt);
-			if( listLen > 0 ) {
-				m_doc.erase(lineStart + listLen - 2, lineStart + listLen);
-				m_doc.insert(lineStart + listLen - 2, QStringLiteral("1. "));
-			} else {
-				const int sp = leadingSpacesOf(txt);
+			const int sp = leadingSpacesOf(txt);
+			const int cbLen = checkboxPrefixLen(txt);
+			if( cbLen > 0 ) {
+				m_doc.erase(lineStart + sp, lineStart + cbLen);
 				m_doc.insert(lineStart + sp, QStringLiteral("1. "));
+			} else {
+				const int listLen = listPrefixLen(txt);
+				if( listLen > 0 ) {
+					m_doc.erase(lineStart + listLen - 2, lineStart + listLen);
+					m_doc.insert(lineStart + listLen - 2, QStringLiteral("1. "));
+				} else {
+					m_doc.insert(lineStart + sp, QStringLiteral("1. "));
+				}
 			}
 			changed = true;
 		}
@@ -1900,8 +1960,12 @@ void TextEdit::afterChange(bool textChanged)
 {
 	if( textChanged && m_onTextChanged )
 		m_onTextChanged();
-	if( textChanged )
-		updateSearchMarkers();
+	if( textChanged ) {
+		if( m_searchMarkerTimer )
+			m_searchMarkerTimer->start();
+		else
+			updateSearchMarkers();
+	}
 	if( hasFocus() && m_blinkTimer ) {
 		m_caretVisible = true;
 		m_blinkTimer->start();
@@ -2076,17 +2140,20 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 	if( event->button() == Qt::LeftButton ) {
 		setFocus();
 		const int ln = logicalLineFromY(event->pos().y());
-		const int foldColX = m_lineNumberArea->width() - fontMetrics().horizontalAdvance(QChar(' ')) * 2;
+		const int foldColX = m_lineNumberArea->width() - fontMetrics().horizontalAdvance(QChar('9')) * 2;
 		ViewLineMgr &mgr = m_doc.lineMgr();
-		if( m_markdownHighlight && event->pos().x() >= foldColX && (mgr.isFoldable(ln) || mgr.isFolded(ln)) ) {
+		if( !m_diffMode && m_markdownHighlight && event->pos().x() >= foldColX && (mgr.isFoldable(ln) || mgr.isFolded(ln)) ) {
 			mgr.toggleFold(ln);
 			const int curLn = mgr.lineAtPos(m_cursor.position());
 			if( mgr.isLineHidden(curLn) )
 				m_cursor.setPosition(mgr.lineStartPos(ln));
 			updateScrollBars();
+			updateSearchMarkers();
 			ensureCursorVisible();
 			viewport()->update();
 			m_lineNumberArea->update();
+			if( m_onCursorChanged )
+				m_onCursorChanged();
 			return;
 		}
 		if( (event->modifiers() & Qt::ShiftModifier) != 0 && m_lineAnchor >= 0 ) {
@@ -2097,6 +2164,8 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 		}
 		m_lineDragging = true;
 		viewport()->update();
+		if( m_onCursorChanged )
+			m_onCursorChanged();
 	}
 }
 
@@ -2105,7 +2174,7 @@ void TextEdit::lineNumberAreaMouseMoveEvent(QMouseEvent *event)
 	if( !m_lineDragging || m_lineAnchor < 0 ) {
 		int hoverLn = -1;
 		const int foldColX = m_lineNumberArea->width() - fontMetrics().horizontalAdvance(QChar('9')) * 2;
-		if( m_markdownHighlight && event->pos().x() >= foldColX ) {
+		if( !m_diffMode && m_markdownHighlight && event->pos().x() >= foldColX ) {
 			const int ln = logicalLineFromY(event->pos().y());
 			const ViewLineMgr &mgr = m_doc.lineMgr();
 			if( mgr.isFoldable(ln) && !mgr.isFolded(ln) )
@@ -2132,6 +2201,8 @@ void TextEdit::lineNumberAreaMouseMoveEvent(QMouseEvent *event)
 	ensureCursorVisible();
 	viewport()->update();
 	m_lineNumberArea->update();
+	if( m_onCursorChanged )
+		m_onCursorChanged();
 }
 
 void TextEdit::lineNumberAreaMouseReleaseEvent(QMouseEvent *event)
@@ -2209,7 +2280,8 @@ void TextEdit::paintEvent(QPaintEvent *event)
 		return x;
 	};
 
-	painter.fillRect(viewport()->rect(), palette().base());
+	const QRect clipRect = event ? event->rect() : viewport()->rect();
+	painter.fillRect(clipRect, palette().base());
 	if( !m_diffMode && m_doc.characterCount() == 0 && m_preedit.isEmpty() ) {
 		painter.setPen(QColor(0x99, 0x99, 0x99));
 		painter.drawText(LEFT_MARGIN, fm.ascent() + 4, tr("Enter Markdown here..."));
@@ -2222,7 +2294,9 @@ void TextEdit::paintEvent(QPaintEvent *event)
 	const bool useDiffRows = m_diffMode && !m_diffRows.isEmpty();
 	const int totalRows = totalDisplayRows();
 	const bool mdHL = m_markdownHighlight && !m_diffMode;
-	for( int i = 0; i < rows; ++i ) {
+	const int firstRow = qMax(0, clipRect.top() / lh);
+	const int lastRow = qMin(rows - 1, clipRect.bottom() / lh);
+	for( int i = firstRow; i <= lastRow; ++i ) {
 		const int dispRow = top + i;
 		if( dispRow >= totalRows ) break;
 		const int y = i * lh;
@@ -2527,31 +2601,37 @@ void TextEdit::doKeisenUp(bool erase, bool thick)
 	if( ln <= 0 ) return;
 
 	auto lineStr = [&](int row) {
+		if( row < 0 || row >= mgr.lineCount() ) return QString();
 		QString s = m_doc.findBlockByNumber(row).text();
 		if( s.endsWith(QChar('\n')) ) s.chop(1);
 		if( s.endsWith(QChar('\r')) ) s.chop(1);
 		return s;
 	};
+	const int tw = mgr.tabWidth();
 	const QString curLine = lineStr(ln);
+	const QString prevOfCur = lineStr(ln - 1);
+	const QString nextOfCur = lineStr(ln + 1);
 	const TextDocument::pos_t curStart = mgr.lineStartPos(ln);
 	const int ix0 = qBound(0, static_cast<int>(m_cursor.position() - curStart), (int)curLine.size());
-	const int vc0 = visualColOfText(curLine.left(ix0), fm);
+	const int vc0 = visualColOfText(curLine.left(ix0), fm, tw);
 
 	int ix1 = ix0;
-	while( ix1 < curLine.size() && visualColOfText(curLine.left(ix1), fm) < vc0 + 2 )
+	while( ix1 < curLine.size() && visualColOfText(curLine.left(ix1), fm, tw) < vc0 + 2 )
 		++ix1;
-	const QString srcStr = calcKeisenChar(erase, thick, KDir_Up, false, curLine, ix0, fm);
+	const QString srcStr = calcKeisenChar(erase, thick, KDir_Up, false, curLine, ix0, fm, prevOfCur, nextOfCur);
 
 	m_doc.undoMgr().openBlock();
 	m_doc.replace(curStart + ix0, curStart + ix1, srcStr);
 
 	//	上行（ln - 1）の vc0 位置を準備して置換
 	QString upLine = lineStr(ln - 1);
+	const QString prevOfUp = lineStr(ln - 2);
+	const QString updatedCurLine = lineStr(ln);
 	const TextDocument::pos_t upStart = mgr.lineStartPos(ln - 1);
 	int uix = 0;
-	while( uix < upLine.size() && visualColOfText(upLine.left(uix), fm) < vc0 )
+	while( uix < upLine.size() && visualColOfText(upLine.left(uix), fm, tw) < vc0 )
 		++uix;
-	const int uvc = visualColOfText(upLine.left(uix), fm);
+	const int uvc = visualColOfText(upLine.left(uix), fm, tw);
 	if( uvc < vc0 ) {
 		const QString pad(vc0 - uvc, u' ');
 		m_doc.insert(upStart + uix, pad);
@@ -2559,16 +2639,18 @@ void TextEdit::doKeisenUp(bool erase, bool thick)
 		uix += static_cast<int>(pad.size());
 	}
 	QString pdLeft, pdRight;
-	while( uix > 0 && visualColOfText(upLine.left(uix), fm) > vc0 ) {
+	while( uix > 0 && visualColOfText(upLine.left(uix), fm, tw) > vc0 ) {
 		pdLeft += u' ';
 		--uix;
 	}
 	int uix2 = uix;
-	while( uix2 < upLine.size() && visualColOfText(upLine.left(uix2), fm) < vc0 + 2 )
+	while( uix2 < upLine.size() && visualColOfText(upLine.left(uix2), fm, tw) < vc0 + 2 )
 		++uix2;
-	if( visualColOfText(upLine.left(uix2), fm) > vc0 + 2 )
+	if( visualColOfText(upLine.left(uix2), fm, tw) > vc0 + 2 )
 		pdRight = QStringLiteral(" ");
-	const QString dstStr = calcKeisenChar(erase, thick, KDir_Down, true, upLine, uix, fm);
+	const QString dstStr = pdLeft.isEmpty()
+		? calcKeisenChar(erase, thick, KDir_Down, true, upLine, uix, fm, prevOfUp, updatedCurLine)
+		: calcKeisenChar(erase, thick, KDir_Down, true, QString(), 0, fm, prevOfUp, updatedCurLine);
 	m_doc.replace(upStart + uix, upStart + uix2, pdLeft + dstStr + pdRight);
 
 	m_doc.undoMgr().closeBlock();
@@ -2584,20 +2666,24 @@ void TextEdit::doKeisenDown(bool erase, bool thick)
 	const int ln = mgr.lineAtPos(m_cursor.position());
 
 	auto lineStr = [&](int row) {
+		if( row < 0 || row >= mgr.lineCount() ) return QString();
 		QString s = m_doc.findBlockByNumber(row).text();
 		if( s.endsWith(QChar('\n')) ) s.chop(1);
 		if( s.endsWith(QChar('\r')) ) s.chop(1);
 		return s;
 	};
+	const int tw = mgr.tabWidth();
 	const QString curLine = lineStr(ln);
+	const QString prevOfCur = lineStr(ln - 1);
+	const QString nextOfCur = lineStr(ln + 1);
 	const TextDocument::pos_t curStart = mgr.lineStartPos(ln);
 	const int ix0 = qBound(0, static_cast<int>(m_cursor.position() - curStart), (int)curLine.size());
-	const int vc0 = visualColOfText(curLine.left(ix0), fm);
+	const int vc0 = visualColOfText(curLine.left(ix0), fm, tw);
 
 	int ix1 = ix0;
-	while( ix1 < curLine.size() && visualColOfText(curLine.left(ix1), fm) < vc0 + 2 )
+	while( ix1 < curLine.size() && visualColOfText(curLine.left(ix1), fm, tw) < vc0 + 2 )
 		++ix1;
-	const QString srcStr = calcKeisenChar(erase, thick, KDir_Down, false, curLine, ix0, fm);
+	const QString srcStr = calcKeisenChar(erase, thick, KDir_Down, false, curLine, ix0, fm, prevOfCur, nextOfCur);
 
 	m_doc.undoMgr().openBlock();
 	m_doc.replace(curStart + ix0, curStart + ix1, srcStr);
@@ -2608,11 +2694,13 @@ void TextEdit::doKeisenDown(bool erase, bool thick)
 
 	//	下行（ln + 1）の vc0 位置を準備して置換
 	QString dnLine = lineStr(ln + 1);
+	const QString updatedCurLine = lineStr(ln);
+	const QString nextOfDn = lineStr(ln + 2);
 	const TextDocument::pos_t dnStart = mgr.lineStartPos(ln + 1);
 	int dix = 0;
-	while( dix < dnLine.size() && visualColOfText(dnLine.left(dix), fm) < vc0 )
+	while( dix < dnLine.size() && visualColOfText(dnLine.left(dix), fm, tw) < vc0 )
 		++dix;
-	const int dvc = visualColOfText(dnLine.left(dix), fm);
+	const int dvc = visualColOfText(dnLine.left(dix), fm, tw);
 	if( dvc < vc0 ) {
 		const QString pad(vc0 - dvc, u' ');
 		m_doc.insert(dnStart + dix, pad);
@@ -2620,16 +2708,18 @@ void TextEdit::doKeisenDown(bool erase, bool thick)
 		dix += static_cast<int>(pad.size());
 	}
 	QString pdLeft, pdRight;
-	while( dix > 0 && visualColOfText(dnLine.left(dix), fm) > vc0 ) {
+	while( dix > 0 && visualColOfText(dnLine.left(dix), fm, tw) > vc0 ) {
 		pdLeft += u' ';
 		--dix;
 	}
 	int dix2 = dix;
-	while( dix2 < dnLine.size() && visualColOfText(dnLine.left(dix2), fm) < vc0 + 2 )
+	while( dix2 < dnLine.size() && visualColOfText(dnLine.left(dix2), fm, tw) < vc0 + 2 )
 		++dix2;
-	if( visualColOfText(dnLine.left(dix2), fm) > vc0 + 2 )
+	if( visualColOfText(dnLine.left(dix2), fm, tw) > vc0 + 2 )
 		pdRight = QStringLiteral(" ");
-	const QString dstStr = calcKeisenChar(erase, thick, KDir_Up, true, dnLine, dix, fm);
+	const QString dstStr = pdLeft.isEmpty()
+		? calcKeisenChar(erase, thick, KDir_Up, true, dnLine, dix, fm, updatedCurLine, nextOfDn)
+		: calcKeisenChar(erase, thick, KDir_Up, true, QString(), 0, fm, updatedCurLine, nextOfDn);
 	m_doc.replace(dnStart + dix, dnStart + dix2, pdLeft + dstStr + pdRight);
 
 	m_doc.undoMgr().closeBlock();
@@ -2668,6 +2758,7 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	}
 	const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
 	const bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
+	const bool alt = (event->modifiers() & Qt::AltModifier) != 0;
 	const TextCursor::MoveMode mode = shift ? TextCursor::KeepAnchor : TextCursor::MoveAnchor;
 	bool handled = true;
 	bool textChanged = false;
@@ -2711,8 +2802,8 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	case Qt::Key_Enter:	handleReturnKey(); textChanged = true; break;
 	case Qt::Key_Tab:		textChanged = indentSelection(shift); break;
 	case Qt::Key_Backtab:	textChanged = indentSelection(true); break;
-	case Qt::Key_Z:	if( ctrl ) { if( shift ) redo(); else undo(); } else handled = false; break;
-	case Qt::Key_Y:	if( ctrl ) redo(); else handled = false; break;
+	case Qt::Key_Z:	if( ctrl ) { if( shift ) redo(); else undo(); event->accept(); return; } else handled = false; break;
+	case Qt::Key_Y:	if( ctrl ) { redo(); event->accept(); return; } else handled = false; break;
 	case Qt::Key_A:
 		if( ctrl ) {
 			m_cursor.setPosition(0);
@@ -2733,18 +2824,16 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		break;
 	case Qt::Key_V:
 		if( ctrl ) {
-			QString t = QApplication::clipboard()->text();
-			if( !t.isEmpty() ) {
-				m_cursor.insertText(t);
-				textChanged = true;
-			}
+			paste();
+			event->accept();
+			return;
 		} else handled = false;
 		break;
 	case Qt::Key_Escape:
 		m_cursor.clearSelection();
 		break;
 	default:
-		if( !ctrl && !event->text().isEmpty() && event->text()[0] >= QChar(0x20) && event->text()[0] != QChar(0x7f) ) {
+		if( !ctrl && !alt && !event->text().isEmpty() && event->text()[0] >= QChar(0x20) && event->text()[0] != QChar(0x7f) ) {
 			m_cursor.insertText(event->text());
 			textChanged = true;
 		} else
@@ -2753,7 +2842,7 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	}
 	if( handled )
 		afterChange(textChanged);
-	else if( !ctrl && !event->text().isEmpty() && event->text()[0] >= QChar(0x20) && event->text()[0] != QChar(0x7f) ) {
+	else if( !ctrl && !alt && !event->text().isEmpty() && event->text()[0] >= QChar(0x20) && event->text()[0] != QChar(0x7f) ) {
 		//	専用 case が Ctrl なしで拾った文字キー（A/C/V/X/Y/Z 等）はテキストとして挿入する
 		m_cursor.insertText(event->text());
 		afterChange(true);
@@ -2778,12 +2867,22 @@ void TextEdit::wordBoundsAt(TextDocument::pos_t pos, TextDocument::pos_t &outSta
 			return;
 		}
 	}
-	const WordCharClass cls = wordCharClass(m_doc.characterAt(pos));
+	WordCharClass cls = wordCharClass(m_doc.characterAt(pos));
+	if( m_doc.characterAt(pos).unicode() == 0x30FC && pos > 0 ) {
+		const WordCharClass prevCls = wordCharClass(m_doc.characterAt(pos - 1));
+		if( prevCls == WCC_HIRAGANA || prevCls == WCC_KATAKANA )
+			cls = prevCls;
+	}
+	auto matchesClass = [cls](QChar ch) -> bool {
+		if( ch.unicode() == 0x30FC && (cls == WCC_HIRAGANA || cls == WCC_KATAKANA) )
+			return true;
+		return wordCharClass(ch) == cls;
+	};
 	TextDocument::pos_t s = pos;
-	while( s > 0 && wordCharClass(m_doc.characterAt(s - 1)) == cls )
+	while( s > 0 && matchesClass(m_doc.characterAt(s - 1)) )
 		--s;
 	TextDocument::pos_t e = pos + 1;
-	while( e < total && wordCharClass(m_doc.characterAt(e)) == cls )
+	while( e < total && matchesClass(m_doc.characterAt(e)) )
 		++e;
 	outStart = s;
 	outEnd = e;
@@ -2792,6 +2891,8 @@ void TextEdit::wordBoundsAt(TextDocument::pos_t pos, TextDocument::pos_t &outSta
 void TextEdit::mousePressEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
+		m_preedit.clear();
+		m_preeditCursor = 0;
 		m_dragging = true;
 		m_wordDragging = false;
 		bool keep = (event->modifiers() & Qt::ShiftModifier) != 0;
@@ -2895,6 +2996,8 @@ void TextEdit::focusInEvent(QFocusEvent *event)
 void TextEdit::focusOutEvent(QFocusEvent *event)
 {
 	QAbstractScrollArea::focusOutEvent(event);
+	m_preedit.clear();
+	m_preeditCursor = 0;
 	if( m_blinkTimer )
 		m_blinkTimer->stop();
 	m_caretVisible = true;
@@ -2925,24 +3028,24 @@ bool TextEdit::indentSelection(bool unindent)
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
 		if( !unindent ) {
 			m_doc.insert(lineStart, QStringLiteral("  "));
-			if( !hadSelection )
+			if( startLine == endLine )
 				singleLineDelta = 2;
 			changed = true;
 		} else {
 			const TextDocument::pos_t len = mgr.lineLength(ln);
 			if( len >= 1 && m_doc.characterAt(lineStart) == QChar('\t') ) {
 				m_doc.erase(lineStart, lineStart + 1);
-				if( !hadSelection )
+				if( startLine == endLine )
 					singleLineDelta = -1;
 				changed = true;
 			} else if( len >= 2 && m_doc.characterAt(lineStart) == QChar(' ') && m_doc.characterAt(lineStart + 1) == QChar(' ') ) {
 				m_doc.erase(lineStart, lineStart + 2);
-				if( !hadSelection )
+				if( startLine == endLine )
 					singleLineDelta = -2;
 				changed = true;
 			} else if( len >= 1 && m_doc.characterAt(lineStart) == QChar(' ') ) {
 				m_doc.erase(lineStart, lineStart + 1);
-				if( !hadSelection )
+				if( startLine == endLine )
 					singleLineDelta = -1;
 				changed = true;
 			}
@@ -2951,13 +3054,24 @@ bool TextEdit::indentSelection(bool unindent)
 	m_doc.undoMgr().closeBlock();
 
 	if( changed ) {
+		const TextDocument::pos_t maxPos = m_doc.characterCount();
 		if( !hadSelection ) {
 			const TextDocument::pos_t lineStart = mgr.lineStartPos(startLine);
 			const TextDocument::pos_t newPos = (singleLineDelta >= 0)
 				? (selStart + singleLineDelta)
 				: qMax(lineStart, selStart + singleLineDelta);
-			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), newPos, m_doc.characterCount()));
-		} else if( startLine < endLine ) {
+			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), newPos, maxPos));
+		} else if( startLine == endLine ) {
+			const TextDocument::pos_t lineStart = mgr.lineStartPos(startLine);
+			const TextDocument::pos_t newStart = (singleLineDelta >= 0)
+				? (selStart + singleLineDelta)
+				: qMax(lineStart, selStart + singleLineDelta);
+			const TextDocument::pos_t newEnd = (singleLineDelta >= 0)
+				? (selEnd + singleLineDelta)
+				: qMax(lineStart, selEnd + singleLineDelta);
+			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), newStart, maxPos));
+			m_cursor.setPosition(qBound(static_cast<TextDocument::pos_t>(0), newEnd, maxPos), TextCursor::KeepAnchor);
+		} else {
 			const TextDocument::pos_t newStart = mgr.lineStartPos(startLine);
 			const TextDocument::pos_t newEnd = (endLine + 1 < mgr.lineCount())
 				? mgr.lineStartPos(endLine + 1)
@@ -3071,18 +3185,34 @@ void TextEdit::inputMethodEvent(QInputMethodEvent *event)
 		enterInsertModeFromIme();
 	}
 	bool textChanged = false;
-	if( event->replacementLength() > 0 ) {
-		TextDocument::pos_t pos = m_cursor.position() + event->replacementStart();
-		m_cursor.setPosition(pos);
-		m_cursor.setPosition(pos + event->replacementLength(), TextCursor::KeepAnchor);
-		m_cursor.removeSelectedText();
-		textChanged = true;
+	const bool hasRep = (event->replacementLength() > 0);
+	const bool hasCommit = !event->commitString().isEmpty();
+	if( hasRep && hasCommit )
+		m_doc.undoMgr().openBlock();
+	if( hasRep ) {
+		const TextDocument::pos_t maxPos = m_doc.characterCount();
+		const TextDocument::pos_t startPos = qBound(
+			static_cast<TextDocument::pos_t>(0),
+			m_cursor.position() + event->replacementStart(),
+			maxPos);
+		const TextDocument::pos_t endPos = qBound(
+			startPos,
+			startPos + event->replacementLength(),
+			maxPos);
+		if( endPos > startPos ) {
+			m_cursor.setPosition(startPos);
+			m_cursor.setPosition(endPos, TextCursor::KeepAnchor);
+			m_cursor.removeSelectedText();
+			textChanged = true;
+		}
 	}
-	if( !event->commitString().isEmpty() ) {
+	if( hasCommit ) {
 		m_cursor.insertText(event->commitString());
 		m_vi.recordImeCommit(event->commitString());
 		textChanged = true;
 	}
+	if( hasRep && hasCommit )
+		m_doc.undoMgr().closeBlock();
 	m_preedit = event->preeditString();
 	m_preeditCursor = (int)m_preedit.size();
 	for( const QInputMethodEvent::Attribute &attr : event->attributes() ) {
@@ -3118,9 +3248,19 @@ QVariant TextEdit::inputMethodQuery(Qt::InputMethodQuery query) const
 		int ln = mgr.lineAtPos(m_cursor.position());
 		return (int)(m_cursor.position() - mgr.lineStartPos(ln));
 	}
+	case Qt::ImAnchorPosition: {
+		int ln = mgr.lineAtPos(m_cursor.position());
+		int anLn = mgr.lineAtPos(m_cursor.anchor());
+		if( anLn == ln )
+			return (int)(m_cursor.anchor() - mgr.lineStartPos(ln));
+		return (anLn < ln) ? 0 : (int)(mgr.lineLength(ln));
+	}
 	case Qt::ImSurroundingText: {
 		int ln = mgr.lineAtPos(m_cursor.position());
-		return m_doc.findBlockByNumber(ln).text();
+		QString s = m_doc.findBlockByNumber(ln).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
 	}
 	case Qt::ImCurrentSelection:
 		return m_cursor.selectedText();

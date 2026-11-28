@@ -211,6 +211,7 @@ private:
 	int m_preeditCursor = 0;
 	LineNumberArea *m_lineNumberArea = nullptr;
 	QTimer *m_blinkTimer = nullptr;
+	QTimer *m_searchMarkerTimer = nullptr;
 	bool m_caretVisible = true;
 	bool m_keisenMode = false;
 	bool m_thickKeisen = false;
