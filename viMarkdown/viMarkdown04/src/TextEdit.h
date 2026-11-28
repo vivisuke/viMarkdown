@@ -121,6 +121,8 @@ public:
 	void toggleList();
 	void toggleCheckbox();
 	void toggleSeqNum();
+	void toggleInline(const QString &delimiter);
+	void makeLink();
 	void setCursorPosition(int pos, int anchor = -1);
 	void applyPreviewEdit(int srcStart, int srcEnd, const QString &text);
 	void notifyTextChanged();

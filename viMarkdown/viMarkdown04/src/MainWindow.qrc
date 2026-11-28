@@ -11,11 +11,25 @@
         <file>images/format_align_right_48.png</file>
         <file>images/format_indent_increase_48.png</file>
         <file>images/format_indent_decrease_48.png</file>
+        <file alias="images/new_main_window_48.png">../../src/images/new_main_window_48.png</file>
+        <file alias="images/file_open_48.png">../../src/images/file_open_48.png</file>
+        <file alias="images/save_48.png">../../src/images/save_48.png</file>
+        <file alias="images/save_as_48.png">../../src/images/save_as_48.png</file>
+        <file alias="images/print_48.png">../../src/images/print_48.png</file>
+        <file alias="images/close_48.png">../../src/images/close_48.png</file>
+        <file alias="images/settings_48.png">../../src/images/settings_48.png</file>
         <file alias="images/difference.png">../../src/images/difference.png</file>
         <file alias="images/diffWithFile.png">../../src/images/diffWithFile.png</file>
         <file alias="images/format_heading_48.png">../../src/images/format_heading_48.png</file>
         <file alias="images/format_list_bulleted_48.png">../../src/images/format_list_bulleted_48.png</file>
         <file alias="images/format_list_numbered_48.png">../../src/images/format_list_numbered_48.png</file>
         <file alias="images/format_checkbox_48.png">../../src/images/format_checkbox_48.png</file>
+        <file alias="images/format_bold_48.png">../../src/images/format_bold_48.png</file>
+        <file alias="images/format_italic_48.png">../../src/images/format_italic_48.png</file>
+        <file alias="images/strikethrough_s_48.png">../../src/images/strikethrough_s_48.png</file>
+        <file alias="images/link_48.png">../../src/images/link_48.png</file>
+        <file alias="images/table_edit_48.png">../../src/images/table_edit_48.png</file>
+        <file alias="images/thin_48.png">../../src/images/thin_48.png</file>
+        <file alias="images/thick_48.png">../../src/images/thick_48.png</file>
     </qresource>
 </RCC>

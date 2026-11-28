@@ -16,6 +16,7 @@
 #include <QDirIterator>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -994,11 +995,18 @@ MainWindow::MainWindow(QWidget *parent)
     outputAct->setText(tr("Outpu&tBar"));
     QAction *calAct = m_calendarDock->toggleViewAction();
     calAct->setText(tr("&CalendarBar"));
+    QAction *actClearOutput = new QAction(tr("&Clear Output"), this);
+    actClearOutput->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+    connect(actClearOutput, &QAction::triggered, this, [this]() {
+        if (ui && ui->plainTextEdit)
+            ui->plainTextEdit->clear();
+    });
     viewMenu->addAction(outlineAct);
     viewMenu->addAction(dirAct);
     viewMenu->addAction(outputAct);
+    viewMenu->addAction(actClearOutput);
     viewMenu->addAction(calAct);
-    menuBar()->insertMenu(ui->menuTest->menuAction(), viewMenu);
+    menuBar()->insertMenu(ui->menuOther->menuAction(), viewMenu);
 
     QMenu *naviMenu = new QMenu(tr("&Navi"), this);
     QAction *actSwitchPane = naviMenu->addAction(tr("&Switch Pane"));
@@ -1010,7 +1018,7 @@ MainWindow::MainWindow(QWidget *parent)
         QKeySequence(Qt::CTRL | Qt::Key_6),
     });
     connect(actAltFile, &QAction::triggered, this, &MainWindow::onSwitchToAltFile);
-    menuBar()->insertMenu(ui->menuTest->menuAction(), naviMenu);
+    menuBar()->insertMenu(ui->menuOther->menuAction(), naviMenu);
 
     QMenu *toolMenu = new QMenu(tr("&Tool"), this);
     m_actDiffMode = toolMenu->addAction(tr("&diff"));
@@ -1029,7 +1037,9 @@ MainWindow::MainWindow(QWidget *parent)
             recomputeDiffForTab(m_pendingDiffTab);
     });
     toolMenu->addSeparator();
-    QAction *actKeisenMode = toolMenu->addAction(tr("&Keisen mode"));
+    QAction *actKeisenMode = toolMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/table_edit_48.png")), tr("&Keisen mode"));
+    actKeisenMode->setToolTip(tr("Keisen Mode (Shift+F5)"));
     actKeisenMode->setCheckable(true);
     actKeisenMode->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
     connect(actKeisenMode, &QAction::toggled, this, [this](bool checked) {
@@ -1049,10 +1059,14 @@ MainWindow::MainWindow(QWidget *parent)
             4000);
     });
     toolMenu->addSeparator();
-    QAction *actThinKeisen = toolMenu->addAction(tr("T&hin Keisen"));
+    QAction *actThinKeisen = toolMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/thin_48.png")), tr("T&hin Keisen"));
+    actThinKeisen->setToolTip(tr("Thin Keisen"));
     actThinKeisen->setCheckable(true);
     actThinKeisen->setChecked(true);
-    QAction *actThickKeisen = toolMenu->addAction(tr("Th&ick Keisen"));
+    QAction *actThickKeisen = toolMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/thick_48.png")), tr("Th&ick Keisen"));
+    actThickKeisen->setToolTip(tr("Thick Keisen"));
     actThickKeisen->setCheckable(true);
     connect(actThinKeisen, &QAction::triggered, this, [this, actThinKeisen, actThickKeisen]() {
         m_thickKeisen = false;
@@ -1080,7 +1094,11 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
-    menuBar()->insertMenu(ui->menuTest->menuAction(), toolMenu);
+    menuBar()->insertMenu(ui->menuOther->menuAction(), toolMenu);
+    ui->mainToolBar->addSeparator();
+    ui->mainToolBar->addAction(actKeisenMode);
+    ui->mainToolBar->addAction(actThinKeisen);
+    ui->mainToolBar->addAction(actThickKeisen);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     //	メニューバーをメインツールバーに統合（viMarkdown と同じ方式）
     ui->mainToolBar->insertWidget(ui->action_Undo, ui->menuBar);
@@ -1311,18 +1329,35 @@ MainWindow::MainWindow(QWidget *parent)
         if (!state.isEmpty())
             restoreState(state);
     }
-    QAction *actNewWindow = new QAction(tr("&New"), this);
+    QAction *actNewWindow = new QAction(
+        QIcon(QStringLiteral(":/MainWindow/images/new_main_window_48.png")), tr("&New"), this);
+    actNewWindow->setToolTip(tr("New Window"));
     actNewWindow->setShortcut(QKeySequence::New);
     ui->menuFile->insertAction(ui->action_NewTab, actNewWindow);
+    ui->fileToolBar->insertAction(ui->action_NewTab, actNewWindow);
     connect(actNewWindow, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
+    ui->action_Open->setIcon(QIcon(QStringLiteral(":/MainWindow/images/file_open_48.png")));
+    ui->fileToolBar->addAction(ui->action_Open);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
+    ui->action_Save->setIcon(QIcon(QStringLiteral(":/MainWindow/images/save_48.png")));
+    ui->fileToolBar->addAction(ui->action_Save);
     connect(ui->action_Save, &QAction::triggered, this, &MainWindow::onSave);
+    QAction *actSaveAs = new QAction(
+        QIcon(QStringLiteral(":/MainWindow/images/save_as_48.png")), tr("Save&As..."), this);
+    actSaveAs->setToolTip(tr("Save As..."));
+    actSaveAs->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+    ui->menuFile->insertAction(ui->menu_Export->menuAction(), actSaveAs);
+    ui->fileToolBar->addAction(actSaveAs);
+    connect(actSaveAs, &QAction::triggered, this, &MainWindow::onSaveAs);
     connect(ui->action_ExportPDF, &QAction::triggered, this, &MainWindow::onExportPDF);
     connect(ui->action_ExportHTML, &QAction::triggered, this, &MainWindow::onExportHTML);
     connect(ui->action_ExportODT, &QAction::triggered, this, &MainWindow::onExportODT);
+    ui->action_Print->setIcon(QIcon(QStringLiteral(":/MainWindow/images/print_48.png")));
     connect(ui->action_Print, &QAction::triggered, this, &MainWindow::onPrint);
     connect(ui->action_PrintPreview, &QAction::triggered, this, &MainWindow::onPrintPreview);
+    ui->action_Close->setIcon(QIcon(QStringLiteral(":/MainWindow/images/close_48.png")));
+    ui->fileToolBar->addAction(ui->action_Close);
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
     connect(ui->action_Undo, &QAction::triggered, this, &MainWindow::onUndo);
@@ -1418,11 +1453,55 @@ MainWindow::MainWindow(QWidget *parent)
             edit->setFocus();
         }
     });
+    QMenu *inlineMenu = new QMenu(tr("&Inline"), this);
+    QAction *actBold = inlineMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/format_bold_48.png")), tr("&Bold"));
+    actBold->setToolTip(tr("Bold"));
+    connect(actBold, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleInline(QStringLiteral("**"));
+            edit->setFocus();
+        }
+    });
+    QAction *actItalic = inlineMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/format_italic_48.png")), tr("&Italic"));
+    actItalic->setToolTip(tr("Italic"));
+    connect(actItalic, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleInline(QStringLiteral("*"));
+            edit->setFocus();
+        }
+    });
+    QAction *actStrike = inlineMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/strikethrough_s_48.png")), tr("&Strikethrough"));
+    actStrike->setToolTip(tr("Strikethrough"));
+    connect(actStrike, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleInline(QStringLiteral("~~"));
+            edit->setFocus();
+        }
+    });
+    QAction *actLink = inlineMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/link_48.png")), tr("&Link"));
+    actLink->setToolTip(tr("Link"));
+    connect(actLink, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->makeLink();
+            edit->setFocus();
+        }
+    });
+    ui->menuEdit->insertMenu(ui->menu_Format->menuAction(), inlineMenu);
+
     ui->menuEdit->insertMenu(ui->menu_Format->menuAction(), blockMenu);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, actHeading);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, actList);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, actSeqNum);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, actCheckbox);
+    ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actBold);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actItalic);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actStrike);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actLink);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
 
     connect(ui->action_AlignLeft, &QAction::triggered, this, [this]() {
@@ -1464,7 +1543,10 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     updateUndoRedoEnabled();
+    ui->action_Settings->setIcon(QIcon(QStringLiteral(":/MainWindow/images/settings_48.png")));
     ui->action_Settings->setShortcut(QKeySequence(Qt::Key_F8));
+    ui->fileToolBar->addSeparator();
+    ui->fileToolBar->addAction(ui->action_Settings);
     connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(0); });
     auto *fontColorSettingsSc = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8), this);
     connect(fontColorSettingsSc, &QShortcut::activated, this, [this]() { onSettings(1); });
@@ -2722,6 +2804,27 @@ void MainWindow::onSave()
         saveTab(m_tabWidget->currentIndex());
 }
 
+void MainWindow::onSaveAs()
+{
+    if (!m_tabWidget)
+        return;
+    const int index = m_tabWidget->currentIndex();
+    if (index < 0)
+        return;
+    QWidget *tab = m_tabWidget->widget(index);
+    QString initPath = tab ? tab->property(PROP_FILE_PATH).toString() : QString();
+    if (initPath.isEmpty())
+        initPath = m_lastDir;
+    const QString filePath = QFileDialog::getSaveFileName(
+        this,
+        tr("Save As"),
+        initPath,
+        tr("Markdown Files (*.md);;Text Files (*.txt);;All Files (*)"));
+    if (filePath.isEmpty())
+        return;
+    saveTab(index, filePath);
+}
+
 bool MainWindow::openFile(const QString &filePath)
 {
     QFileInfo fi(filePath);
@@ -3362,6 +3465,10 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_automationMode) {
+        event->accept();
+        return;
+    }
     if (m_tabWidget) {
         for (int i = 0; i < m_tabWidget->count(); ++i) {
             if (!maybeSaveTab(i)) {
@@ -4421,5 +4528,270 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
     }
 #endif
     return QMainWindow::nativeEvent(eventType, message, result);
+}
+
+bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &outLogPath)
+{
+    m_automationMode = true;
+    QStringList logLines;
+    auto log = [&](const QString &msg) {
+        logLines.append(msg);
+    };
+    auto flushLog = [&]() {
+        const QString dstPath = outLogPath.isEmpty() ? (scriptPath + QStringLiteral(".out.txt")) : outLogPath;
+        QFile outFile(dstPath);
+        if (outFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            QTextStream ts(&outFile);
+            ts.setEncoding(QStringConverter::Utf8);
+            for (const QString &l : logLines)
+                ts << l << '\n';
+        }
+    };
+    auto waitMs = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(qMax(1, ms), &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    auto resolveTargetWidget = [&](const QString &focusName) -> QWidget * {
+        if (focusName == QStringLiteral("preview"))
+            return currentPreviewEdit();
+        if (focusName == QStringLiteral("diff"))
+            return currentDiffEdit();
+        return currentTextEdit();
+    };
+
+    QFile scriptFile(scriptPath);
+    if (!scriptFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        log(QStringLiteral("[ERROR] Cannot open script: %1").arg(scriptPath));
+        flushLog();
+        return false;
+    }
+
+    QTextStream in(&scriptFile);
+    in.setEncoding(QStringConverter::Utf8);
+    QString currentFocus = QStringLiteral("editor");
+    bool allOk = true;
+    int lineNo = 0;
+
+    log(QStringLiteral("[START] script=%1").arg(scriptPath));
+    while (!in.atEnd()) {
+        ++lineNo;
+        const QString rawLine = in.readLine();
+        const QString trimmed = rawLine.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QChar('#')))
+            continue;
+
+        const qsizetype sp = trimmed.indexOf(QChar(' '));
+        const QString cmd = (sp < 0) ? trimmed : trimmed.left(sp);
+        const QString arg = (sp < 0) ? QString() : trimmed.mid(sp + 1).trimmed();
+
+        if (cmd == QStringLiteral("wait")) {
+            waitMs(arg.toInt());
+        } else if (cmd == QStringLiteral("resize")) {
+            const QStringList wh = arg.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+            if (wh.size() >= 2) {
+                resize(wh[0].toInt(), wh[1].toInt());
+                waitMs(50);
+            }
+        } else if (cmd == QStringLiteral("open")) {
+            const bool ok = openFile(arg);
+            log(QStringLiteral("[L%1] open %2 -> %3").arg(lineNo).arg(arg, ok ? QStringLiteral("OK") : QStringLiteral("FAIL")));
+            if (!ok) allOk = false;
+            waitMs(50);
+        } else if (cmd == QStringLiteral("new_tab")) {
+            onNewTab();
+            waitMs(30);
+        } else if (cmd == QStringLiteral("focus")) {
+            currentFocus = arg.toLower();
+            if (QWidget *w = resolveTargetWidget(currentFocus)) {
+                w->setFocus();
+                log(QStringLiteral("[L%1] focus %2 -> OK").arg(lineNo).arg(currentFocus));
+            } else {
+                log(QStringLiteral("[L%1] focus %2 -> NULL").arg(lineNo).arg(currentFocus));
+                allOk = false;
+            }
+            waitMs(20);
+        } else if (cmd == QStringLiteral("type")) {
+            QWidget *target = resolveTargetWidget(currentFocus);
+            if (!target) {
+                log(QStringLiteral("[L%1] type -> no target").arg(lineNo));
+                allOk = false;
+            } else {
+                target->setFocus();
+                for (qsizetype i = 0; i < arg.size(); ++i) {
+                    QChar ch = arg[i];
+                    if (ch == QChar('\\') && i + 1 < arg.size()) {
+                        const QChar nxt = arg[i + 1];
+                        if (nxt == QChar('n')) {
+                            QKeyEvent ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\n"));
+                            QApplication::sendEvent(target, &ev);
+                            ++i;
+                            continue;
+                        } else if (nxt == QChar('t')) {
+                            QKeyEvent ev(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
+                            QApplication::sendEvent(target, &ev);
+                            ++i;
+                            continue;
+                        } else if (nxt == QChar('\\')) {
+                            ch = QChar('\\');
+                            ++i;
+                        }
+                    }
+                    QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch));
+                    QApplication::sendEvent(target, &ev);
+                }
+                waitMs(30);
+            }
+        } else if (cmd == QStringLiteral("key")) {
+            QWidget *target = resolveTargetWidget(currentFocus);
+            if (!target) {
+                log(QStringLiteral("[L%1] key %2 -> no target").arg(lineNo).arg(arg));
+                allOk = false;
+            } else {
+                target->setFocus();
+                Qt::KeyboardModifiers mods = Qt::NoModifier;
+                QString keyName = arg;
+                while (true) {
+                    if (keyName.startsWith(QStringLiteral("Ctrl+"), Qt::CaseInsensitive)) {
+                        mods |= Qt::ControlModifier;
+                        keyName = keyName.mid(5);
+                    } else if (keyName.startsWith(QStringLiteral("Shift+"), Qt::CaseInsensitive)) {
+                        mods |= Qt::ShiftModifier;
+                        keyName = keyName.mid(6);
+                    } else if (keyName.startsWith(QStringLiteral("Alt+"), Qt::CaseInsensitive)) {
+                        mods |= Qt::AltModifier;
+                        keyName = keyName.mid(4);
+                    } else {
+                        break;
+                    }
+                }
+                int qtKey = 0;
+                QString keyText;
+                if (keyName.compare(QStringLiteral("Return"), Qt::CaseInsensitive) == 0
+                    || keyName.compare(QStringLiteral("Enter"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Return;
+                    keyText = QStringLiteral("\n");
+                } else if (keyName.compare(QStringLiteral("Backspace"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Backspace;
+                } else if (keyName.compare(QStringLiteral("Delete"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Delete;
+                } else if (keyName.compare(QStringLiteral("Tab"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Tab;
+                    keyText = QStringLiteral("\t");
+                } else if (keyName.compare(QStringLiteral("Backtab"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Backtab;
+                } else if (keyName.compare(QStringLiteral("Left"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Left;
+                } else if (keyName.compare(QStringLiteral("Right"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Right;
+                } else if (keyName.compare(QStringLiteral("Up"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Up;
+                } else if (keyName.compare(QStringLiteral("Down"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Down;
+                } else if (keyName.compare(QStringLiteral("Home"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Home;
+                } else if (keyName.compare(QStringLiteral("End"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_End;
+                } else if (keyName.compare(QStringLiteral("Escape"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_Escape;
+                } else if (keyName.size() == 1) {
+                    const QChar c = keyName[0].toUpper();
+                    qtKey = c.unicode();
+                    if (mods == Qt::NoModifier)
+                        keyText = keyName;
+                }
+                if (qtKey != 0) {
+                    QKeyEvent ev(QEvent::KeyPress, qtKey, mods, keyText);
+                    QApplication::sendEvent(target, &ev);
+                    waitMs(30);
+                } else {
+                    log(QStringLiteral("[L%1] unknown key: %2").arg(lineNo).arg(arg));
+                    allOk = false;
+                }
+            }
+        } else if (cmd == QStringLiteral("action")) {
+            const QString a = arg.toLower();
+            TextEdit *edit = activeTextEdit();
+            if (a == QStringLiteral("heading") && edit) edit->toggleHeading();
+            else if (a == QStringLiteral("list") && edit) edit->toggleList();
+            else if (a == QStringLiteral("seqnum") && edit) edit->toggleSeqNum();
+            else if (a == QStringLiteral("checkbox") && edit) edit->toggleCheckbox();
+            else if (a == QStringLiteral("indent") && edit) edit->indent();
+            else if (a == QStringLiteral("unindent") && edit) edit->unindent();
+            else if (a == QStringLiteral("undo")) onUndo();
+            else if (a == QStringLiteral("redo")) onRedo();
+            else if (a == QStringLiteral("diff_on") && m_actDiffMode) m_actDiffMode->setChecked(true);
+            else if (a == QStringLiteral("diff_off") && m_actDiffMode) m_actDiffMode->setChecked(false);
+            else if (a == QStringLiteral("vi_on")) ui->action_ViKeybind->setChecked(true);
+            else if (a == QStringLiteral("vi_off")) ui->action_ViKeybind->setChecked(false);
+            else if (a == QStringLiteral("new_window")) onNewWindow();
+            else if (a == QStringLiteral("save")) onSave();
+            else if (a == QStringLiteral("test_gap_buffer")) do_test_gapBuffer(this);
+            else if (a == QStringLiteral("test_piece_table")) do_test_pieceTable(this);
+            else if (a == QStringLiteral("test_replace_all")) do_perf_replaceAll(this);
+            else if (a == QStringLiteral("test_line_mgr")) do_test_lineMgr(this);
+            else if (a == QStringLiteral("test_view_line_mgr")) do_test_viewLineMgr(this);
+            else if (a == QStringLiteral("test_text_document")) do_test_textDocument(this);
+            else if (a == QStringLiteral("test_vi")) do_test_vi(this);
+            else {
+                log(QStringLiteral("[L%1] unknown action: %2").arg(lineNo).arg(arg));
+                allOk = false;
+            }
+            waitMs(50);
+        } else if (cmd == QStringLiteral("dump_state")) {
+            log(QStringLiteral("--- STATE (L%1) ---").arg(lineNo));
+            log(QStringLiteral("windowTitle=%1").arg(windowTitle()));
+            if (m_tabWidget) {
+                log(QStringLiteral("tabCount=%1 currentIndex=%2").arg(m_tabWidget->count()).arg(m_tabWidget->currentIndex()));
+                for (int i = 0; i < m_tabWidget->count(); ++i)
+                    log(QStringLiteral("  tab[%1]=%2").arg(i).arg(m_tabWidget->tabText(i)));
+            }
+            if (TextEdit *edit = currentTextEdit()) {
+                const TextCursor tc = edit->textCursor();
+                const int ln = edit->document()->lineMgr().lineAtPos(tc.position());
+                const int col = static_cast<int>(tc.position() - edit->document()->lineMgr().lineStartPos(ln));
+                log(QStringLiteral("editor: chars=%1 lines=%2 modified=%3 cursor=(pos=%4, ln=%5, col=%6)")
+                    .arg(edit->document()->characterCount())
+                    .arg(edit->document()->lineMgr().lineCount())
+                    .arg(edit->document()->isModified() ? 1 : 0)
+                    .arg(tc.position()).arg(ln).arg(col));
+            }
+            if (m_outlineTree) {
+                QStringList tops;
+                for (int i = 0; i < m_outlineTree->topLevelItemCount(); ++i)
+                    tops.append(m_outlineTree->topLevelItem(i)->text(0));
+                log(QStringLiteral("outlineTops=[%1]").arg(tops.join(QStringLiteral(", "))));
+            }
+        } else if (cmd == QStringLiteral("dump_text")) {
+            log(QStringLiteral("--- EDITOR TEXT (L%1) ---").arg(lineNo));
+            if (TextEdit *edit = currentTextEdit())
+                log(edit->toPlainText());
+            log(QStringLiteral("--- END EDITOR TEXT ---"));
+        } else if (cmd == QStringLiteral("dump_preview")) {
+            log(QStringLiteral("--- PREVIEW TEXT (L%1) ---").arg(lineNo));
+            if (MarkdownPreview *prv = currentPreviewEdit())
+                log(prv->toPlainText());
+            log(QStringLiteral("--- END PREVIEW TEXT ---"));
+        } else if (cmd == QStringLiteral("dump_output")) {
+            log(QStringLiteral("--- OUTPUT TEXT (L%1) ---").arg(lineNo));
+            if (ui && ui->plainTextEdit)
+                log(ui->plainTextEdit->toPlainText());
+            log(QStringLiteral("--- END OUTPUT TEXT ---"));
+        } else if (cmd == QStringLiteral("screenshot")) {
+            waitMs(80);
+            const QPixmap pm = grab();
+            const bool saved = pm.save(arg);
+            log(QStringLiteral("[L%1] screenshot %2 (%3x%4) -> %5")
+                .arg(lineNo).arg(arg).arg(pm.width()).arg(pm.height())
+                .arg(saved ? QStringLiteral("OK") : QStringLiteral("FAIL")));
+            if (!saved) allOk = false;
+        } else {
+            log(QStringLiteral("[L%1] unknown command: %2").arg(lineNo).arg(cmd));
+            allOk = false;
+        }
+    }
+    log(QStringLiteral("[END] status=%1").arg(allOk ? QStringLiteral("OK") : QStringLiteral("FAIL")));
+    flushLog();
+    return allOk;
 }
 

@@ -31,6 +31,8 @@ public:
     ~MainWindow();
 
     void do_output(const QString& txt);
+    bool runAutomationScript(const QString &scriptPath, const QString &outLogPath = QString());
+    void setAutomationMode(bool enabled) { m_automationMode = enabled; }
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -69,6 +71,7 @@ private:
     void onNewTab();
     void onOpen();
     void onSave();
+    void onSaveAs();
     void onExportPDF();
     void onExportHTML();
     void onExportODT();
@@ -164,5 +167,6 @@ private:
     int m_exHistIdx = -1;
     QString m_lastDir;
     QList<QPointer<QWidget>> m_tabHistory;
+    bool m_automationMode = false;
 };
 

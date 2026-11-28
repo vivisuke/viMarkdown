@@ -1,0 +1,5 @@
+resize 1200 760
+action test_vi
+wait 200
+dump_output
+screenshot C:/Users/ntsud/.gemini/antigravity/brain/a33cda87-2f1d-47d4-b2ee-646f91c5f0fa/scratch/test_vi_shot.png

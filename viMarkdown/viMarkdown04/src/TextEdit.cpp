@@ -1504,6 +1504,104 @@ void TextEdit::toggleSeqNum()
 	afterChange(changed);
 }
 
+void TextEdit::toggleInline(const QString &delimiter)
+{
+	if( delimiter.isEmpty() ) return;
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const int dlen = static_cast<int>(delimiter.size());
+
+	if( m_cursor.hasSelection() ) {
+		const TextDocument::pos_t selStart = m_cursor.selectionStart();
+		const TextDocument::pos_t selEnd = m_cursor.selectionEnd();
+		if( mgr.lineAtPos(selStart) != mgr.lineAtPos(selEnd) )
+			return;	//	複数行選択時は無視（v0.3 互換）
+		bool wrapped = false;
+		if( selStart >= dlen && selEnd + dlen <= m_doc.characterCount() ) {
+			wrapped = true;
+			for( int i = 0; i < dlen; ++i ) {
+				if( m_doc.characterAt(selStart - dlen + i) != delimiter[i]
+					|| m_doc.characterAt(selEnd + i) != delimiter[i] ) {
+					wrapped = false;
+					break;
+				}
+			}
+		}
+		m_doc.undoMgr().openBlock();
+		if( wrapped ) {
+			m_doc.erase(selEnd, selEnd + dlen);
+			m_doc.erase(selStart - dlen, selStart);
+			m_cursor.setPosition(selStart - dlen);
+			m_cursor.setPosition(selEnd - dlen, TextCursor::KeepAnchor);
+		} else {
+			m_doc.insert(selEnd, delimiter);
+			m_doc.insert(selStart, delimiter);
+			m_cursor.setPosition(selStart + dlen);
+			m_cursor.setPosition(selEnd + dlen, TextCursor::KeepAnchor);
+		}
+		m_doc.undoMgr().closeBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		afterChange(true);
+	} else {
+		const TextDocument::pos_t pos = m_cursor.position();
+		m_doc.undoMgr().openBlock();
+		m_doc.insert(pos, delimiter + delimiter);
+		m_doc.undoMgr().closeBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		m_cursor.setPosition(pos + dlen);
+		afterChange(true);
+	}
+}
+
+void TextEdit::makeLink()
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	if( mgr.lineCount() <= 0 ) return;
+
+	TextDocument::pos_t repStart = m_cursor.position();
+	TextDocument::pos_t repEnd = repStart;
+	QString selText;
+
+	if( m_cursor.hasSelection() ) {
+		repStart = m_cursor.selectionStart();
+		repEnd = m_cursor.selectionEnd();
+		if( mgr.lineAtPos(repStart) != mgr.lineAtPos(repEnd) )
+			return;	//	複数行選択時は無視（v0.3 互換）
+		selText = m_cursor.selectedText();
+	} else {
+		const int ln = mgr.lineAtPos(repStart);
+		TextDocument::pos_t lineEnd = mgr.lineEndPos(ln);
+		if( lineEnd > mgr.lineStartPos(ln) && lineEnd <= m_doc.characterCount() && m_doc.characterAt(lineEnd - 1) == QChar('\n') )
+			--lineEnd;
+		if( repStart < lineEnd ) {
+			TextDocument::pos_t ws = 0, we = 0;
+			wordBoundsAt(repStart, ws, we);
+			if( we > ws ) {
+				repStart = ws;
+				repEnd = we;
+				TextCursor tmp(&m_doc);
+				tmp.setPosition(ws);
+				tmp.setPosition(we, TextCursor::KeepAnchor);
+				selText = tmp.selectedText();
+			} else {
+				return;
+			}
+		}
+	}
+
+	const QString replacement = QChar('[') + selText + QStringLiteral("](url)");
+	m_doc.undoMgr().openBlock();
+	if( repEnd > repStart )
+		m_doc.erase(repStart, repEnd);
+	m_doc.insert(repStart, replacement);
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	const TextDocument::pos_t urlStart = repStart + 1 + static_cast<TextDocument::pos_t>(selText.size()) + 2;
+	m_cursor.setPosition(urlStart);
+	m_cursor.setPosition(urlStart + 3, TextCursor::KeepAnchor);
+	afterChange(true);
+}
+
 void TextEdit::setCursorPosition(int pos, int anchor)
 {
 	const int maxPos = m_doc.characterCount();
