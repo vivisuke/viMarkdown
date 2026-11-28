@@ -1975,7 +1975,7 @@ void MainWindow::onCurrentTabChanged(int index)
             m_tabHistory.removeAt(i);
     }
     if (index < 0) {
-        setWindowTitle(QStringLiteral("TestBuffer"));
+        setWindowTitle(QStringLiteral("viMarkdown ") + VER_STR);
         if (m_actDiffMode) {
             const QSignalBlocker sb(m_actDiffMode);
             m_actDiffMode->setChecked(false);
@@ -1995,7 +1995,7 @@ void MainWindow::onCurrentTabChanged(int index)
             m_actDiffMode->setChecked(w->property(PROP_DIFF_MODE).toBool());
         }
     }
-    setWindowTitle(m_tabWidget->tabText(index) + QStringLiteral(" - TestBuffer"));
+    setWindowTitle(m_tabWidget->tabText(index) + QStringLiteral(" - viMarkdown ") + VER_STR);
     updateUndoRedoEnabled();
     if (QWidget *w = m_tabWidget->widget(index)) {
         const QString fp = w->property(PROP_FILE_PATH).toString();
@@ -2045,7 +2045,7 @@ void MainWindow::updateTabTitle(QWidget *tab)
     if (m_tabWidget->tabToolTip(index) != tip)
         m_tabWidget->setTabToolTip(index, tip);
     if (index == m_tabWidget->currentIndex())
-        setWindowTitle(display + QStringLiteral(" - TestBuffer"));
+        setWindowTitle(display + QStringLiteral(" - viMarkdown ") + VER_STR);
 }
 
 void MainWindow::onSwitchToAltFile()
