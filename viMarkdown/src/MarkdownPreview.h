@@ -75,6 +75,8 @@ signals:
 
 protected:
     void	focusInEvent(QFocusEvent *event) override;
+    void	focusOutEvent(QFocusEvent *event) override;
+    void	leaveEvent(QEvent *event) override;
     void	keyPressEvent(QKeyEvent *e) override;
     void	mousePressEvent(QMouseEvent *e) override;
     void	mouseMoveEvent(QMouseEvent *e) override;

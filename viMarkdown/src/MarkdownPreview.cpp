@@ -408,9 +408,18 @@ void MarkdownPreview::focusInEvent(QFocusEvent *e) {
 		((MainWindow*)m_mainWindow)->close_cmdLine();
 	QTextEdit::focusInEvent(e);
 }
+void MarkdownPreview::focusOutEvent(QFocusEvent *e) {
+	m_processing = false;
+	QTextEdit::focusOutEvent(e);
+}
+void MarkdownPreview::leaveEvent(QEvent *e) {
+	m_processing = false;
+	QTextEdit::leaveEvent(e);
+}
 void MarkdownPreview::keyPressEvent(QKeyEvent *e) {
 	QTextCursor cursor = textCursor();
 	if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {		//	改行入力
+		if( isReadOnly() ) return;
 #if 0
 		if( gvi.m_currentMode == ViMode::Normal ) {
 			emit do_viCmd(u'\n', cursor);
@@ -440,24 +449,29 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *e) {
 			setTextCursor(cursor);
 		}
 #ifdef Q_OS_WIN
-		HWND hwnd = (HWND)this->winId();
-		HIMC himc = ImmGetContext(hwnd);
-		if( himc ) {
-			ImmSetOpenStatus(himc, FALSE);
-			ImmReleaseContext(hwnd, himc);
+		HWND hwnd = (HWND)this->effectiveWinId();
+		if( hwnd ) {
+			HIMC himc = ImmGetContext(hwnd);
+			if( himc ) {
+				ImmSetOpenStatus(himc, FALSE);
+				ImmReleaseContext(hwnd, himc);
+			}
 		}
 #endif
 		return;
 	}
 	if (e->key() == Qt::Key_Tab) {
+		if( isReadOnly() ) return;
 		emit Tab_pressed();
 		return;
 	}
 	if (e->key() == Qt::Key_Backspace) {
+		if( isReadOnly() ) return;
 		emit BS_pressed((e->modifiers() & Qt::ControlModifier) != 0);
 		return;
 	}
 	if (e->key() == Qt::Key_Delete) {
+		if( isReadOnly() ) return;
 		emit Del_pressed((e->modifiers() & Qt::ControlModifier) != 0);
 		return;
 	}
@@ -475,18 +489,26 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *e) {
 			return;
 		}
 		if (e->key() == Qt::Key_X ) {
+			if( isReadOnly() ) return;
 			emit cut_triggered();
 			return;
 		}
 		if (e->key() == Qt::Key_Z ) {
-			emit undo_triggered();
+			if( isReadOnly() ) return;
+			if( shift )
+				emit redo_triggered();
+			else
+				emit undo_triggered();
 			return;
 		}
 		if (e->key() == Qt::Key_Y ) {
+			if( isReadOnly() ) return;
 			emit redo_triggered();
 			return;
 		}
 	} else {	//	NOT Ctrl +
+		const auto moveMode = ((e->modifiers() & Qt::ShiftModifier) != 0)
+			? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor;
 		if (e->key() == Qt::Key_Right || e->key() == Qt::Key_Down) {
 			QTextEdit::keyPressEvent(e);
 			QTextCursor cursor = textCursor();
@@ -496,7 +518,7 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *e) {
 				//block = block.next();
 				//auto text2 = block.text();
 				//cursor.setPosition(block.position());
-				cursor.movePosition(QTextCursor::Right);
+				cursor.movePosition(QTextCursor::Right, moveMode);
 				setTextCursor(cursor);
 			}
 			return;
@@ -506,7 +528,7 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *e) {
 			QTextCursor cursor = textCursor();
 			QTextBlock block = cursor.block();
 			if( blockType(block) == BT_TABLE /*&& block.previous().isValid() && block.previous().userState() == BT_CELL*/ ) {
-				cursor.movePosition(QTextCursor::Left);
+				cursor.movePosition(QTextCursor::Left, moveMode);
 				setTextCursor(cursor);
 			}
 			return;
@@ -871,8 +893,8 @@ void MarkdownPreview::insertMarkdown(QTextDocument *doc, int bn0, int nBlocks, /
 		bool bComment = false;		//	コメントがあった
 		//QString buf = lst[m_ix];
 		QTextBlock srcBlock = doc->findBlockByNumber(bn0 + m_ix);
-		if( !srcBlock.isVisible() ) continue;
 		if (!srcBlock.isValid()) break;
+		if( !srcBlock.isVisible() ) continue;
 		QString buf = srcBlock.text();
 		BlockData *data = getBlockData(srcBlock, true);			//	true for 初期化
 		const QString buf0 = buf;
@@ -935,6 +957,8 @@ void MarkdownPreview::insertMarkdown(QTextDocument *doc, int bn0, int nBlocks, /
 			if( i < 1 || i > 6 ) return false;
 			return i == s.size() || s[i] == u' ' || s[i] == u'\t';
 		};
+		if( !re_numlist.match(buf).hasMatch() )
+			m_listNum = 0;
 		if( isAtxHeading(buf) ) {
 			do_body(srcBlock0, cursor);
 			do_heading(srcBlock, cursor, buf);
@@ -1096,8 +1120,8 @@ void MarkdownPreview::do_table(int bn0, int nBlocks, QTextBlock& srcBlock, QText
 	int max_clmn = m_tableTokens.size();
 	bool inComment = false;
 	while( m_ix < nBlocks ) {
+		if( !srcBlock.isValid() ) break;
 		assert(srcBlock.blockNumber() == bn0 + m_ix);
-		assert( srcBlock.isValid() );
 		BlockData *data = getBlockData(srcBlock, true);
 		if( inComment ) {
 			if( srcBlock.text().indexOf("-->") >= 0 )		//	とりあえず --> 以降は無視
@@ -1356,14 +1380,16 @@ void MarkdownPreview::do_keisen_block(int bn0, int nBlocks, QTextBlock& srcBlock
 			while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);		//	skip u' ';
 			int ix = buf.indexOf(u';');
 			if( ix < 0 ) break;
-			bgcolor = QColor(buf.left(ix));
+			QColor c(buf.left(ix).trimmed().toString());
+			if( c.isValid() ) bgcolor = c;
 			buf = buf.mid(ix+1);
 		} else if( buf.startsWith(u"color:", Qt::CaseInsensitive) ) {
 			buf = buf.mid(QString(u"color:").size());
 			while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);		//	skip u' ';
 			int ix = buf.indexOf(u';');
 			if( ix < 0 ) break;
-			color = QColor(buf.left(ix));
+			QColor c(buf.left(ix).trimmed().toString());
+			if( c.isValid() ) color = c;
 			buf = buf.mid(ix+1);
 		} else
 			break;
@@ -1390,19 +1416,22 @@ void MarkdownPreview::do_keisen_block(int bn0, int nBlocks, QTextBlock& srcBlock
 	}
 	const int nLines = (int)lines.size();
 	if( nLines <= 0 ) return;
-	const int lineHeight = fm.lineSpacing();
-	const int height = lineHeight * nLines;
+	const int lineHeight = qMax(1, fm.lineSpacing());
+	width = qBound(1, width, 4096);
+	const int height = qBound(1, lineHeight * nLines, 4096);
 	const int halfW = qMax(1, fm.horizontalAdvance(u'A'));
 
-	//	各行の「表示列(vc) → 連結ビット」マップを構築（隣接セルとの太さ合わせ用）
+	//	各行の「表示列(vc) → 連結ビット」マップを構築（隣接セルとの太さ合わせ用・O(n)累積）
 	QVector<QHash<int, ushort>> rowBits(nLines);
 	for(int i = 0; i < nLines; ++i) {
 		const QString &line = lines[i];
+		int adv = 0;
 		for(int j = 0; j < line.size(); ++j) {
 			if( isKeisenChar(line[j]) ) {
-				const int vc = fm.horizontalAdvance(line.left(j)) / halfW;
+				const int vc = adv / halfW;
 				rowBits[i].insert(vc, getConnectionBits(line[j]));
 			}
+			adv += fm.horizontalAdvance(line[j]);
 		}
 	}
 
@@ -1417,6 +1446,7 @@ void MarkdownPreview::do_keisen_block(int bn0, int nBlocks, QTextBlock& srcBlock
 	};
 
 	QImage img(width, height, QImage::Format_RGB32);
+	if( img.isNull() ) return;
 	img.fill(bgcolor);
 	QPainter painter(&img);
 	painter.setFont(font);
@@ -1427,18 +1457,25 @@ void MarkdownPreview::do_keisen_block(int bn0, int nBlocks, QTextBlock& srcBlock
 	for(int i = 0; i < nLines; ++i) {
 		const QString &line = lines[i];
 		const int yTop = lineHeight * i;
+		if( yTop >= height ) break;
 		const int yBot = yTop + lineHeight;
 		const int cy = yTop + lineHeight / 2;
 		const int yBaseline = yTop + (lineHeight + fm.ascent() - fm.descent()) / 2;
 
+		int adv0 = 0;
 		for(int j = 0; j < line.size(); ++j) {
 			const QChar ch = line[j];
-			if( ch == u' ' ) continue;
-			const int adv0 = fm.horizontalAdvance(line.left(j));
-			const int adv1 = fm.horizontalAdvance(line.left(j + 1));
+			const int chW = fm.horizontalAdvance(ch);
+			const int adv1 = adv0 + chW;
+			if( ch == u' ' ) {
+				adv0 = adv1;
+				continue;
+			}
 			const int xL = 5 + adv0;
 			const int xR = 5 + adv1;
 			const int cx = (xL + xR) / 2;
+			const int vc = adv0 / halfW;
+			adv0 = adv1;
 			const ushort bits = isKeisenChar(ch) ? getConnectionBits(ch) : 0;
 
 			if( bits == 0 ) {
@@ -1452,7 +1489,6 @@ void MarkdownPreview::do_keisen_block(int bn0, int nBlocks, QTextBlock& srcBlock
 			int d = armStyle(bits, K_DN);
 			int l = armStyle(bits, K_LT);
 			int r = armStyle(bits, K_RT);
-			const int vc = adv0 / halfW;
 
 			//	隣接セルが細線で接続している場合、太線側の接続半辺を細線に合わせて段差を解消
 			if( u == 2 && i > 0 && armStyle(rowBits[i - 1].value(vc, 0), K_DN) == 1 ) u = 1;
@@ -1496,7 +1532,7 @@ void MarkdownPreview::do_keisen_block(int bn0, int nBlocks, QTextBlock& srcBlock
 	cursor.mergeBlockFormat(blockFormat);
 	cursor.insertImage(img);
 	cursor.insertBlock();
-	//cursor.setBlockFormat(QTextBlockFormat());		//	トップマージンリセット
+	cursor.setBlockFormat(QTextBlockFormat());		//	トップマージンリセット
 }
 void MarkdownPreview::do_SVG(int bn0, int nBlocks, QTextBlock& srcBlock, QTextCursor& cursor) {
 	setBlockType(srcBlock, BT_SVG_BEGIN);
@@ -1572,8 +1608,8 @@ void MarkdownPreview::do_SVG(int bn0, int nBlocks, QTextBlock& srcBlock, QTextCu
 					}
 				}
 			}
-			width = qBound(1, qRound(width * wd), 4096);
-			height = qBound(1, qRound(height * ht), 4096);
+			if( width > 0 ) width = qBound(1, qRound(width * wd), 4096);
+			if( height > 0 ) height = qBound(1, qRound(height * ht), 4096);
 			break;
 		}
 	}
@@ -1589,9 +1625,9 @@ void MarkdownPreview::do_SVG(int bn0, int nBlocks, QTextBlock& srcBlock, QTextCu
         //##qDebug() << "load failed.";
         return;
     }
-    if( width <= 0 ) width = qMax(1, qRound(document->width()));
-    if( height <= 0 ) height = qMax(1, qRound(document->height()));
-    QImage image(width, height, QImage::Format_ARGB32);
+    if( width <= 0 ) width = qBound(1, qRound(document->width() * wd), 4096);
+    if( height <= 0 ) height = qBound(1, qRound(document->height() * ht), 4096);
+    QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
     if( image.isNull() ) return;
     image.fill(Qt::white);
     lunasvg::Bitmap bitmap(
@@ -1710,8 +1746,10 @@ void MarkdownPreview::do_quote(int bn0, int nBlocks, QTextBlock &srcBlock, QText
 	}
 #endif
 	BlockData* data = getBlockData(srcBlock);
-	data->m_charFlags[0] = data->m_charFlags[1] = PCF_QUOTE;	//	"> " 固定
-	srcBlock.setUserData(data);
+	if( data != nullptr && data->m_charFlags.size() >= 2 ) {
+		data->m_charFlags[0] = data->m_charFlags[1] = PCF_QUOTE;	//	"> " 固定
+		srcBlock.setUserData(data);
+	}
 	//QString buf0 = buf + "\n";
 	buf = buf.mid(2);
 	while( ++m_ix < nBlocks && (srcBlock = srcBlock.next()).isValid() ) {
@@ -1719,8 +1757,10 @@ void MarkdownPreview::do_quote(int bn0, int nBlocks, QTextBlock &srcBlock, QText
 		buf += "\n" + srcBlock.text().mid(2);
 		//buf0 += m_lst[m_ix] + "\n";
 		BlockData* data = getBlockData(srcBlock);
-		data->m_charFlags[0] = data->m_charFlags[1] = PCF_QUOTE;	//	"> " 固定
-		srcBlock.setUserData(data);
+		if( data != nullptr && data->m_charFlags.size() >= 2 ) {
+			data->m_charFlags[0] = data->m_charFlags[1] = PCF_QUOTE;	//	"> " 固定
+			srcBlock.setUserData(data);
+		}
 	}
 #if 0	//	insertMarkdown 版 → なんか全然だめ
 	cursor.insertMarkdown(buf0);
