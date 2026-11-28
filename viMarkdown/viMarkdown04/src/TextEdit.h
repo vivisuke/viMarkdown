@@ -117,6 +117,10 @@ public:
 	void setLineAlignment(Qt::Alignment align);
 	void indent();
 	void unindent();
+	void toggleHeading();
+	void toggleList();
+	void toggleCheckbox();
+	void toggleSeqNum();
 	void setCursorPosition(int pos, int anchor = -1);
 	void applyPreviewEdit(int srcStart, int srcEnd, const QString &text);
 	void notifyTextChanged();

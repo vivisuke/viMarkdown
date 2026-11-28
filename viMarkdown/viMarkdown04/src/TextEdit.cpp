@@ -1251,6 +1251,259 @@ void TextEdit::unindent()
 		afterChange(true);
 }
 
+namespace {
+int leadingSpacesOf(const QString &txt)
+{
+	int i = 0;
+	while( i < txt.size() && txt[i] == QChar(' ') ) ++i;
+	return i;
+}
+int checkboxPrefixLen(const QString &txt)
+{
+	const int i = leadingSpacesOf(txt);
+	if( txt.size() < i + 6 || !txt.mid(i, 2).startsWith(QStringLiteral("- ")) )
+		return 0;
+	const QChar c = txt[i + 3];
+	if( txt[i + 2] == QChar('[') && (c == QChar(' ') || c == QChar('x') || c == QChar('X')) &&
+		txt[i + 4] == QChar(']') && txt[i + 5] == QChar(' ') )
+		return i + 6;
+	return 0;
+}
+int listPrefixLen(const QString &txt)
+{
+	const int i = leadingSpacesOf(txt);
+	if( txt.size() >= i + 2 && txt[i] == QChar('-') && txt[i + 1] == QChar(' ') )
+		return i + 2;
+	return 0;
+}
+int numListPrefixLen(const QString &txt)
+{
+	const int i = leadingSpacesOf(txt);
+	int j = i;
+	while( j < txt.size() && txt[j] >= QChar('0') && txt[j] <= QChar('9') ) ++j;
+	if( j == i ) return 0;
+	if( txt.size() >= j + 2 && txt[j] == QChar('.') && txt[j + 1] == QChar(' ') )
+		return j + 2;
+	return 0;
+}
+}
+
+void TextEdit::toggleHeading()
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	if( mgr.lineCount() <= 0 ) return;
+	const int ln = mgr.lineAtPos(m_cursor.position());
+	const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+	QString buf = m_doc.findBlockByNumber(ln).text();
+	if( buf.endsWith(QChar('\n')) ) buf.chop(1);
+	if( buf.endsWith(QChar('\r')) ) buf.chop(1);
+
+	TextDocument::pos_t newPos = lineStart;
+	m_doc.undoMgr().openBlock();
+	if( !buf.startsWith(QChar('#')) ) {
+		m_doc.insert(lineStart, QStringLiteral("# "));
+		newPos = lineStart + 2;
+	} else {
+		int h = 0;
+		while( h < buf.size() && buf[h] == QChar('#') ) ++h;
+		if( h < 6 ) {
+			m_doc.insert(lineStart + h, QStringLiteral("#"));
+			newPos = lineStart + h + 1;
+		} else {
+			while( h < buf.size() && buf[h] == QChar(' ') ) ++h;
+			m_doc.erase(lineStart, lineStart + h);
+			newPos = lineStart;
+		}
+	}
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+	m_cursor.setPosition(newPos);
+	afterChange(true);
+}
+
+void TextEdit::toggleList()
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	if( mgr.lineCount() <= 0 ) return;
+	const bool hadSelection = m_cursor.hasSelection();
+	int startLine = mgr.lineAtPos(m_cursor.selectionStart());
+	int endLine = mgr.lineAtPos(m_cursor.selectionEnd());
+	if( hadSelection && endLine > startLine && m_cursor.selectionEnd() == mgr.lineStartPos(endLine) )
+		--endLine;
+
+	auto lineTextAt = [&](int ln) {
+		QString s = m_doc.findBlockByNumber(ln).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+	const bool removeList = (listPrefixLen(lineTextAt(startLine)) != 0);
+	bool changed = false;
+	m_doc.undoMgr().openBlock();
+	for( int ln = startLine; ln <= endLine; ++ln ) {
+		const QString txt = lineTextAt(ln);
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+		if( removeList ) {
+			const int n = listPrefixLen(txt);
+			if( n != 0 ) {
+				m_doc.erase(lineStart + n - 2, lineStart + n);
+				changed = true;
+			}
+		} else if( listPrefixLen(txt) == 0 ) {
+			const int sp = leadingSpacesOf(txt);
+			const int n = numListPrefixLen(txt);
+			if( n > 0 )
+				m_doc.erase(lineStart + sp, lineStart + n);
+			m_doc.insert(lineStart + sp, QStringLiteral("- "));
+			changed = true;
+		}
+	}
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	if( !hadSelection ) {
+		TextDocument::pos_t eol = mgr.lineEndPos(startLine);
+		if( eol > mgr.lineStartPos(startLine) && m_doc.characterAt(eol - 1) == QChar('\n') )
+			--eol;
+		m_cursor.setPosition(eol);
+	} else {
+		m_cursor.setPosition(mgr.lineStartPos(startLine));
+		if( endLine + 1 < mgr.lineCount() ) {
+			m_cursor.setPosition(mgr.lineStartPos(endLine + 1), TextCursor::KeepAnchor);
+		} else {
+			TextDocument::pos_t eol = mgr.lineEndPos(endLine);
+			if( eol > mgr.lineStartPos(endLine) && m_doc.characterAt(eol - 1) == QChar('\n') )
+				--eol;
+			m_cursor.setPosition(eol, TextCursor::KeepAnchor);
+		}
+	}
+	afterChange(changed);
+}
+
+void TextEdit::toggleCheckbox()
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	if( mgr.lineCount() <= 0 ) return;
+	const bool hadSelection = m_cursor.hasSelection();
+	int startLine = mgr.lineAtPos(m_cursor.selectionStart());
+	int endLine = mgr.lineAtPos(m_cursor.selectionEnd());
+	if( hadSelection && endLine > startLine && m_cursor.selectionEnd() == mgr.lineStartPos(endLine) )
+		--endLine;
+
+	auto lineTextAt = [&](int ln) {
+		QString s = m_doc.findBlockByNumber(ln).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+	const bool removeCb = (checkboxPrefixLen(lineTextAt(startLine)) != 0);
+	bool changed = false;
+	m_doc.undoMgr().openBlock();
+	for( int ln = startLine; ln <= endLine; ++ln ) {
+		const QString txt = lineTextAt(ln);
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+		if( removeCb ) {
+			const int n = checkboxPrefixLen(txt);
+			if( n != 0 ) {
+				m_doc.erase(lineStart + n - 6, lineStart + n);
+				changed = true;
+			}
+		} else if( checkboxPrefixLen(txt) == 0 ) {
+			const int listLen = listPrefixLen(txt);
+			if( listLen > 0 ) {
+				m_doc.insert(lineStart + listLen, QStringLiteral("[ ] "));
+			} else {
+				const int sp = leadingSpacesOf(txt);
+				m_doc.insert(lineStart + sp, QStringLiteral("- [ ] "));
+			}
+			changed = true;
+		}
+	}
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	if( !hadSelection ) {
+		TextDocument::pos_t eol = mgr.lineEndPos(startLine);
+		if( eol > mgr.lineStartPos(startLine) && m_doc.characterAt(eol - 1) == QChar('\n') )
+			--eol;
+		m_cursor.setPosition(eol);
+	} else {
+		m_cursor.setPosition(mgr.lineStartPos(startLine));
+		if( endLine + 1 < mgr.lineCount() ) {
+			m_cursor.setPosition(mgr.lineStartPos(endLine + 1), TextCursor::KeepAnchor);
+		} else {
+			TextDocument::pos_t eol = mgr.lineEndPos(endLine);
+			if( eol > mgr.lineStartPos(endLine) && m_doc.characterAt(eol - 1) == QChar('\n') )
+				--eol;
+			m_cursor.setPosition(eol, TextCursor::KeepAnchor);
+		}
+	}
+	afterChange(changed);
+}
+
+void TextEdit::toggleSeqNum()
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	if( mgr.lineCount() <= 0 ) return;
+	const bool hadSelection = m_cursor.hasSelection();
+	int startLine = mgr.lineAtPos(m_cursor.selectionStart());
+	int endLine = mgr.lineAtPos(m_cursor.selectionEnd());
+	if( hadSelection && endLine > startLine && m_cursor.selectionEnd() == mgr.lineStartPos(endLine) )
+		--endLine;
+
+	auto lineTextAt = [&](int ln) {
+		QString s = m_doc.findBlockByNumber(ln).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+	const bool removeNum = (numListPrefixLen(lineTextAt(startLine)) != 0);
+	bool changed = false;
+	m_doc.undoMgr().openBlock();
+	for( int ln = startLine; ln <= endLine; ++ln ) {
+		const QString txt = lineTextAt(ln);
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+		if( removeNum ) {
+			const int n = numListPrefixLen(txt);
+			if( n != 0 ) {
+				const int sp = leadingSpacesOf(txt);
+				m_doc.erase(lineStart + sp, lineStart + n);
+				changed = true;
+			}
+		} else if( numListPrefixLen(txt) == 0 ) {
+			const int listLen = listPrefixLen(txt);
+			if( listLen > 0 ) {
+				m_doc.erase(lineStart + listLen - 2, lineStart + listLen);
+				m_doc.insert(lineStart + listLen - 2, QStringLiteral("1. "));
+			} else {
+				const int sp = leadingSpacesOf(txt);
+				m_doc.insert(lineStart + sp, QStringLiteral("1. "));
+			}
+			changed = true;
+		}
+	}
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	if( !hadSelection ) {
+		TextDocument::pos_t eol = mgr.lineEndPos(startLine);
+		if( eol > mgr.lineStartPos(startLine) && m_doc.characterAt(eol - 1) == QChar('\n') )
+			--eol;
+		m_cursor.setPosition(eol);
+	} else {
+		m_cursor.setPosition(mgr.lineStartPos(startLine));
+		if( endLine + 1 < mgr.lineCount() ) {
+			m_cursor.setPosition(mgr.lineStartPos(endLine + 1), TextCursor::KeepAnchor);
+		} else {
+			TextDocument::pos_t eol = mgr.lineEndPos(endLine);
+			if( eol > mgr.lineStartPos(endLine) && m_doc.characterAt(eol - 1) == QChar('\n') )
+				--eol;
+			m_cursor.setPosition(eol, TextCursor::KeepAnchor);
+		}
+	}
+	afterChange(changed);
+}
+
 void TextEdit::setCursorPosition(int pos, int anchor)
 {
 	const int maxPos = m_doc.characterCount();

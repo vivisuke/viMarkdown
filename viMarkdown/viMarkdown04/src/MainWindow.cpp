@@ -902,6 +902,17 @@ MainWindow::MainWindow(QWidget *parent)
     dirHeaderRow->setSpacing(2);
     m_dirPathLabel = new QLabel(dirContainer);
     m_dirPathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *dirHomeBtn = new QPushButton(style()->standardIcon(QStyle::SP_DirHomeIcon), QString(), dirContainer);
+    dirHomeBtn->setFixedWidth(28);
+    dirHomeBtn->setToolTip(tr("Default Directory"));
+    dirHomeBtn->setFocusPolicy(Qt::ClickFocus);
+    connect(dirHomeBtn, &QPushButton::clicked, this, [this]() {
+        const QString homeDir = defaultDiaryBaseDir();
+        if (QDir(homeDir).exists())
+            updateDirBar(homeDir);
+        else
+            updateDirBar(QDir::homePath());
+    });
     auto *dirUpBtn = new QPushButton(style()->standardIcon(QStyle::SP_FileDialogToParent), QString(), dirContainer);
     dirUpBtn->setFixedWidth(28);
     dirUpBtn->setToolTip(tr("Parent Directory"));
@@ -922,6 +933,7 @@ MainWindow::MainWindow(QWidget *parent)
             updateDirBar(chosen);
     });
     dirHeaderRow->addWidget(m_dirPathLabel, 1);
+    dirHeaderRow->addWidget(dirHomeBtn);
     dirHeaderRow->addWidget(dirUpBtn);
     dirHeaderRow->addWidget(dirBrowseBtn);
     dirLayout->addLayout(dirHeaderRow);
@@ -1365,6 +1377,37 @@ MainWindow::MainWindow(QWidget *parent)
                 statusBar()->showMessage(tr("No GFM Table at cursor or selection"), 3000);
         }
     });
+    QMenu *blockMenu = new QMenu(tr("&Block"), this);
+    QAction *actHeading = blockMenu->addAction(tr("&Heading"));
+    connect(actHeading, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleHeading();
+            edit->setFocus();
+        }
+    });
+    QAction *actList = blockMenu->addAction(tr("&List"));
+    connect(actList, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleList();
+            edit->setFocus();
+        }
+    });
+    QAction *actCheckbox = blockMenu->addAction(tr("&Checkbox"));
+    connect(actCheckbox, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleCheckbox();
+            edit->setFocus();
+        }
+    });
+    QAction *actSeqNum = blockMenu->addAction(tr("Seq&Num"));
+    connect(actSeqNum, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleSeqNum();
+            edit->setFocus();
+        }
+    });
+    ui->menuEdit->insertMenu(ui->menu_Format->menuAction(), blockMenu);
+
     connect(ui->action_AlignLeft, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = currentTextEdit())
             edit->setLineAlignment(Qt::AlignLeft);
