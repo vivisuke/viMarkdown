@@ -1378,35 +1378,48 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     QMenu *blockMenu = new QMenu(tr("&Block"), this);
-    QAction *actHeading = blockMenu->addAction(tr("&Heading"));
+    QAction *actHeading = blockMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/format_heading_48.png")), tr("&Heading"));
+    actHeading->setToolTip(tr("Heading"));
     connect(actHeading, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleHeading();
             edit->setFocus();
         }
     });
-    QAction *actList = blockMenu->addAction(tr("&List"));
+    QAction *actList = blockMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/format_list_bulleted_48.png")), tr("&List"));
+    actList->setToolTip(tr("List"));
     connect(actList, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleList();
             edit->setFocus();
         }
     });
-    QAction *actCheckbox = blockMenu->addAction(tr("&Checkbox"));
-    connect(actCheckbox, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = activeTextEdit()) {
-            edit->toggleCheckbox();
-            edit->setFocus();
-        }
-    });
-    QAction *actSeqNum = blockMenu->addAction(tr("Seq&Num"));
+    QAction *actSeqNum = blockMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/format_list_numbered_48.png")), tr("Seq&Num"));
+    actSeqNum->setToolTip(tr("Numbered List"));
     connect(actSeqNum, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleSeqNum();
             edit->setFocus();
         }
     });
+    QAction *actCheckbox = blockMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/format_checkbox_48.png")), tr("&Checkbox"));
+    actCheckbox->setToolTip(tr("Checkbox"));
+    connect(actCheckbox, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->toggleCheckbox();
+            edit->setFocus();
+        }
+    });
     ui->menuEdit->insertMenu(ui->menu_Format->menuAction(), blockMenu);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actHeading);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actList);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actSeqNum);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actCheckbox);
+    ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
 
     connect(ui->action_AlignLeft, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = currentTextEdit())
@@ -3358,7 +3371,13 @@ void MainWindow::updateOutlineForTab(QWidget *tabWidget)
         top = new QTreeWidgetItem(m_outlineTree);
         top->setData(0, Qt::UserRole, QVariant::fromValue(reinterpret_cast<quintptr>(tabWidget)));
     }
-    top->setText(0, m_tabWidget->tabText(tabIdx));
+    QString title = tabWidget->property(PROP_BASE_TITLE).toString();
+    if (title.isEmpty()) {
+        title = m_tabWidget->tabText(tabIdx);
+        if (title.endsWith(QStringLiteral(" *")))
+            title.chop(2);
+    }
+    top->setText(0, title);
     qDeleteAll(top->takeChildren());
 
     auto *splitter = qobject_cast<QSplitter *>(tabWidget);
