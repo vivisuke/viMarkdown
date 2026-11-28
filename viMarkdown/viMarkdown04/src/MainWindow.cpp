@@ -1311,6 +1311,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (!state.isEmpty())
             restoreState(state);
     }
+    QAction *actNewWindow = new QAction(tr("&New"), this);
+    actNewWindow->setShortcut(QKeySequence::New);
+    ui->menuFile->insertAction(ui->action_NewTab, actNewWindow);
+    connect(actNewWindow, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
     connect(ui->action_Save, &QAction::triggered, this, &MainWindow::onSave);
@@ -2563,6 +2567,31 @@ void MainWindow::onSettings(int initialTab)
     }
 }
 
+void MainWindow::onNewWindow()
+{
+    static int s_winOffset = 0;
+    s_winOffset = (s_winOffset % 10) + 1;
+    auto *win = new MainWindow();
+    win->setAttribute(Qt::WA_DeleteOnClose, true);
+    win->move(pos() + QPoint(24 * s_winOffset, 24 * s_winOffset));
+    win->show();
+    win->raise();
+    win->activateWindow();
+}
+
+void MainWindow::activateTab(int index)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return;
+    m_tabWidget->setCurrentIndex(index);
+    if (isMinimized())
+        showNormal();
+    raise();
+    activateWindow();
+    if (TextEdit *edit = currentTextEdit())
+        edit->setFocus();
+}
+
 void MainWindow::onNewTab()
 {
     TextEdit *edit = addEditorTab(QStringLiteral("Untitled-%1").arg(++m_tabNumber));
@@ -2658,7 +2687,7 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
         m_tabWidget->setTabText(index, fi.fileName());
         m_tabWidget->setTabToolTip(index, filePath);
         if (index == m_tabWidget->currentIndex())
-            setWindowTitle(fi.fileName() + QStringLiteral(" - TestBuffer"));
+            setWindowTitle(fi.fileName() + QStringLiteral(" - viMarkdown ") + VER_STR);
         edit->setMarkdownHighlight(isMarkdown);
         if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
             if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
@@ -2700,10 +2729,18 @@ bool MainWindow::openFile(const QString &filePath)
 
     int existing = findTabByFilePath(cleanPath);
     if (existing >= 0) {
-        m_tabWidget->setCurrentIndex(existing);
-        if (TextEdit *edit = currentTextEdit())
-            edit->setFocus();
+        activateTab(existing);
         return true;
+    }
+    for (QWidget *topW : QApplication::topLevelWidgets()) {
+        auto *otherWin = qobject_cast<MainWindow *>(topW);
+        if (!otherWin || otherWin == this)
+            continue;
+        const int otherIdx = otherWin->findTabByFilePath(cleanPath);
+        if (otherIdx >= 0) {
+            otherWin->activateTab(otherIdx);
+            return true;
+        }
     }
 
     QString text;
@@ -2760,7 +2797,7 @@ bool MainWindow::openFile(const QString &filePath)
             preview->clear();
         }
     }
-    setWindowTitle(fi.fileName() + QStringLiteral(" - TestBuffer"));
+    setWindowTitle(fi.fileName() + QStringLiteral(" - viMarkdown ") + VER_STR);
     updateOutlineForTab(m_tabWidget->currentWidget());
     updateUndoRedoEnabled();
     statusBar()->showMessage(

@@ -52,6 +52,7 @@ private:
     void scheduleDiffUpdate(QWidget *tab);
     void recomputeDiffForTab(QWidget *tab);
     int findTabByFilePath(const QString &cleanPath) const;
+    void activateTab(int index);
     bool saveTab(int index, const QString &explicitPath = QString());
     bool maybeSaveTab(int index);
     void closeTabForce(int index);
@@ -64,6 +65,7 @@ private:
     void onSwitchToAltFile();
     void onSwitchPane();
     void onTabCloseRequested(int index);
+    void onNewWindow();
     void onNewTab();
     void onOpen();
     void onSave();
