@@ -264,6 +264,12 @@ const QVector<ViTestCase> kViTestCases = {
 			"D",   "a┃b\n",
 		}
 	},
+	{ "Delete words with multiplied count (2d3w)",
+		"┃one two three four five six seven\n",
+		{
+			"2d3w", "┃seven\n",
+		}
+	},
 	{ "Delete lines (dj, dk) and undo",
 		"first\nsec┃ond\nthird\nfourth\n",
 		{
@@ -389,6 +395,21 @@ const QVector<ViTestCase> kViTestCases = {
 			":%s/hello/goodbye/",    "┃Xgoodbye world\ngoodbye again\n",
 			"u",                     "┃Xhello world\nhello again\n",
 			"u",                     "┃hello world\nhello again\n",
+		}
+	},
+	{ "Ex Global Substitute (:g/pat/s/.../)",
+		"┃keep foo\nTODO foo foo\nkeep2 foo\nTODO foo\n",
+		{
+			":g/TODO/s/foo/bar/g",   "┃keep foo\nTODO bar bar\nkeep2 foo\nTODO bar\n",
+			":2,3g/TODO/s/bar/baz/", "keep foo\n┃TODO baz bar\nkeep2 foo\nTODO bar\n",
+		}
+	},
+	{ "Ex Range - Backward search (?pat?, ?pat?d)",
+		"alpha 1\nbeta 2\nalpha 3\n┃gamma 4\n",
+		{
+			":?beta?",   "alpha 1\n┃beta 2\nalpha 3\ngamma 4\n",
+			":?alpha?d", "┃beta 2\nalpha 3\ngamma 4\n",
+			":?alpha?",  "beta 2\n┃alpha 3\ngamma 4\n",
 		}
 	},
 };

@@ -94,9 +94,10 @@ private:
     void applyLineSpacing(int percent);
     void applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch);
     void applyTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
+    void applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
-    void applyOutputFontSize(int pointSize);
+    void applyOutputFont(const QString &family, int pointSize);
     bool openFile(const QString &filePath);
     void addToRecentFiles(const QString &fullPath);
     void onAboutToShow_RecentFiles();
@@ -137,10 +138,13 @@ private:
     QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
     QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
     QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
+    QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
+    QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
     QString m_editorFontFamily;
     int m_editorFontSize = 10;
     QString m_previewFontFamily;
     int m_previewFontSize = 10;
+    QString m_outputFontFamily = QStringLiteral("Courier New");
     int m_outputFontSize = 10;
     bool m_viKeybind = false;
     bool m_keisenMode = false;

@@ -92,10 +92,13 @@ const QStringView KEY_EDITOR_FONT_FAMILY(u"editor/fontFamily");
 const QStringView KEY_EDITOR_FONT_SIZE(u"editor/fontSize");
 const QStringView KEY_PREVIEW_FONT_FAMILY(u"preview/fontFamily");
 const QStringView KEY_PREVIEW_FONT_SIZE(u"preview/fontSize");
+const QStringView KEY_OUTPUT_FONT_FAMILY(u"output/fontFamily");
 const QStringView KEY_OUTPUT_FONT_SIZE(u"output/fontSize");
 const QStringView KEY_TABLE_HEADER_COLOR(u"preview/tableHeaderColor");
 const QStringView KEY_TABLE_ZEBRA_COLOR1(u"preview/tableZebraColor1");
 const QStringView KEY_TABLE_ZEBRA_COLOR2(u"preview/tableZebraColor2");
+const QStringView KEY_CODE_BLOCK_BG_COLOR(u"preview/codeBlockBgColor");
+const QStringView KEY_QUOTE_BG_COLOR(u"preview/quoteBgColor");
 const QStringView KEY_VI_KEYBIND(u"editor/viKeybind");
 const QStringView KEY_SEARCH_HISTORY(u"search/history");
 const QStringView KEY_REPLACE_HISTORY(u"search/replace");
@@ -367,6 +370,9 @@ MainWindow::MainWindow(QWidget *parent)
         m_editorFontSize = qBound(3, settings.value(KEY_EDITOR_FONT_SIZE, 10).toInt(), 64);
         m_previewFontFamily = settings.value(KEY_PREVIEW_FONT_FAMILY).toString();
         m_previewFontSize = qBound(3, settings.value(KEY_PREVIEW_FONT_SIZE, 10).toInt(), 64);
+        m_outputFontFamily = settings.value(KEY_OUTPUT_FONT_FAMILY, QStringLiteral("Courier New")).toString();
+        if (m_outputFontFamily.trimmed().isEmpty())
+            m_outputFontFamily = QStringLiteral("Courier New");
         m_outputFontSize = qBound(3, settings.value(KEY_OUTPUT_FONT_SIZE, 10).toInt(), 64);
         QColor thc = settings.value(KEY_TABLE_HEADER_COLOR, m_tableHeaderColor).value<QColor>();
         if (thc.isValid()) m_tableHeaderColor = thc;
@@ -374,6 +380,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (tz1.isValid()) m_tableZebraColor1 = tz1;
         QColor tz2 = settings.value(KEY_TABLE_ZEBRA_COLOR2, m_tableZebraColor2).value<QColor>();
         if (tz2.isValid()) m_tableZebraColor2 = tz2;
+        QColor cbg = settings.value(KEY_CODE_BLOCK_BG_COLOR, m_codeBlockBgColor).value<QColor>();
+        if (cbg.isValid()) m_codeBlockBgColor = cbg;
+        QColor qbg = settings.value(KEY_QUOTE_BG_COLOR, m_quoteBgColor).value<QColor>();
+        if (qbg.isValid()) m_quoteBgColor = qbg;
         m_viKeybind = settings.value(KEY_VI_KEYBIND, false).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
@@ -400,7 +410,7 @@ MainWindow::MainWindow(QWidget *parent)
         onClipboardDataChanged();
     }
     ui->action_ViKeybind->setChecked(m_viKeybind);
-    applyOutputFontSize(m_outputFontSize);
+    applyOutputFont(m_outputFontFamily, m_outputFontSize);
     m_tabWidget = new HoverCloseTabWidget(this);
     m_tabWidget->setTabsClosable(false);
     m_tabWidget->setMovable(true);
@@ -1222,6 +1232,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->setFont(pf);
         preview->document()->setDefaultFont(pf);
         preview->setTableColors(m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2);
+        preview->setBlockBgColors(m_codeBlockBgColor, m_quoteBgColor);
     }
     preview->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_previewFontSize + delta, 64);
@@ -1749,6 +1760,19 @@ void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, co
     }
 }
 
+void MainWindow::applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg)
+{
+    if (codeBg.isValid()) m_codeBlockBgColor = codeBg;
+    if (quoteBg.isValid()) m_quoteBgColor = quoteBg;
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
+        if (auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr)
+            preview->setBlockBgColors(m_codeBlockBgColor, m_quoteBgColor);
+    }
+}
+
 void MainWindow::applyEditorFont(const QString &family, int pointSize)
 {
     if (!family.isEmpty())
@@ -1797,11 +1821,13 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
     }
 }
 
-void MainWindow::applyOutputFontSize(int pointSize)
+void MainWindow::applyOutputFont(const QString &family, int pointSize)
 {
+    if (!family.isEmpty())
+        m_outputFontFamily = family;
     m_outputFontSize = qBound(3, pointSize, 64);
     if (ui && ui->plainTextEdit) {
-        QFont f(QStringLiteral("Courier New"), m_outputFontSize);
+        QFont f(m_outputFontFamily.isEmpty() ? QStringLiteral("Courier New") : m_outputFontFamily, m_outputFontSize);
         f.setStyleHint(QFont::Monospace);
         ui->plainTextEdit->setFont(f);
     }
@@ -1817,10 +1843,13 @@ void MainWindow::onSettings(int initialTab)
     const int origFontSize = m_editorFontSize;
     const QString origPreviewFontFamily = m_previewFontFamily;
     const int origPreviewFontSize = m_previewFontSize;
+    const QString origOutputFontFamily = m_outputFontFamily;
     const int origOutputFontSize = m_outputFontSize;
     const QColor origTableHeader = m_tableHeaderColor;
     const QColor origTableZebra1 = m_tableZebraColor1;
     const QColor origTableZebra2 = m_tableZebraColor2;
+    const QColor origCodeBlockBg = m_codeBlockBgColor;
+    const QColor origQuoteBg = m_quoteBgColor;
     const QString origDefaultDir = defaultDiaryBaseDir();
     const bool origViKeybind = m_viKeybind;
 
@@ -1979,19 +2008,50 @@ void MainWindow::onSettings(int initialTab)
         }
     });
     previewForm->addRow(tr("Table Zebra Color 2:"), tableZebra2ColorBtn);
+
+    auto *codeBlockBgBtn = new QPushButton(previewGroup);
+    setColorButtonStyle(codeBlockBgBtn, m_codeBlockBgColor);
+    connect(codeBlockBgBtn, &QPushButton::clicked, &dlg, [this, &dlg, codeBlockBgBtn]() {
+        QColor c = QColorDialog::getColor(m_codeBlockBgColor, &dlg, tr("Select Code Block Background Color"));
+        if (c.isValid()) {
+            setColorButtonStyle(codeBlockBgBtn, c);
+            applyPreviewBlockBgColors(c, m_quoteBgColor);
+        }
+    });
+    previewForm->addRow(tr("Code Block Color:"), codeBlockBgBtn);
+
+    auto *quoteBgBtn = new QPushButton(previewGroup);
+    setColorButtonStyle(quoteBgBtn, m_quoteBgColor);
+    connect(quoteBgBtn, &QPushButton::clicked, &dlg, [this, &dlg, quoteBgBtn]() {
+        QColor c = QColorDialog::getColor(m_quoteBgColor, &dlg, tr("Select Quote Background Color"));
+        if (c.isValid()) {
+            setColorButtonStyle(quoteBgBtn, c);
+            applyPreviewBlockBgColors(m_codeBlockBgColor, c);
+        }
+    });
+    previewForm->addRow(tr("Quote Color:"), quoteBgBtn);
     groupsRow->addWidget(previewGroup, 1);
 
     fontColorLayout->addLayout(groupsRow);
 
     auto *outputGroup = new QGroupBox(tr("Output"), fontColorPage);
     auto *outputForm = new QFormLayout(outputGroup);
+    auto *outputFontCombo = new QFontComboBox(outputGroup);
+    outputFontCombo->setFontFilters(QFontComboBox::MonospacedFonts);
+    if (!m_outputFontFamily.isEmpty())
+        outputFontCombo->setCurrentFont(QFont(m_outputFontFamily));
+    connect(outputFontCombo, &QFontComboBox::currentFontChanged, this, [this](const QFont &f) {
+        applyOutputFont(f.family(), m_outputFontSize);
+    });
+    outputForm->addRow(tr("Font:"), outputFontCombo);
+
     auto *outputFontSizeSpin = new QSpinBox(outputGroup);
     outputFontSizeSpin->setRange(3, 64);
     outputFontSizeSpin->setSingleStep(1);
     outputFontSizeSpin->setSuffix(QStringLiteral(" pt"));
     outputFontSizeSpin->setValue(m_outputFontSize);
     connect(outputFontSizeSpin, &QSpinBox::valueChanged, this, [this](int val) {
-        applyOutputFontSize(val);
+        applyOutputFont(m_outputFontFamily, val);
     });
     outputForm->addRow(tr("Font Size:"), outputFontSizeSpin);
     fontColorLayout->addWidget(outputGroup);
@@ -2021,6 +2081,7 @@ void MainWindow::onSettings(int initialTab)
             ui->action_ViKeybind->setChecked(viKeybindChk->isChecked());
         applyEditorFont(fontCombo->currentFont().family(), fontSizeSpin->value());
         applyPreviewFont(previewFontCombo->currentFont().family(), previewFontSizeSpin->value());
+        applyOutputFont(outputFontCombo->currentFont().family(), outputFontSizeSpin->value());
         applyLineSpacing(lineSpacingSpin->value());
         QSettings settings;
         settings.setValue(KEY_EDITOR_FONT_FAMILY, m_editorFontFamily);
@@ -2034,14 +2095,18 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_TABLE_HEADER_COLOR, m_tableHeaderColor);
         settings.setValue(KEY_TABLE_ZEBRA_COLOR1, m_tableZebraColor1);
         settings.setValue(KEY_TABLE_ZEBRA_COLOR2, m_tableZebraColor2);
+        settings.setValue(KEY_CODE_BLOCK_BG_COLOR, m_codeBlockBgColor);
+        settings.setValue(KEY_QUOTE_BG_COLOR, m_quoteBgColor);
+        settings.setValue(KEY_OUTPUT_FONT_FAMILY, m_outputFontFamily);
         settings.setValue(KEY_OUTPUT_FONT_SIZE, m_outputFontSize);
     } else {
         applyEditorFont(origFontFamily, origFontSize);
         applyPreviewFont(origPreviewFontFamily, origPreviewFontSize);
-        applyOutputFontSize(origOutputFontSize);
+        applyOutputFont(origOutputFontFamily, origOutputFontSize);
         applyLineSpacing(origPercent);
         applyColors(origHeading, origEmphasis, origSearchMatch);
         applyTableColors(origTableHeader, origTableZebra1, origTableZebra2);
+        applyPreviewBlockBgColors(origCodeBlockBg, origQuoteBg);
     }
 }
 
@@ -2252,7 +2317,7 @@ MOTION
   %        matching bracket
  
 EDIT
-  x/X      del char at/before                r{c}/R  replace char / mode *
+  x/X      del char at/before                r{c}/R  replace char / mode
   D/dd     del to EOL / del line             C/cc    change to EOL / change line
   d{m}     del to motion                     c{m}    change to motion
   yy/Y     yank line                         y{m}    yank to motion
@@ -2265,7 +2330,7 @@ SEARCH
   *        search word under cursor          n/N     next/prev match  
  
 SCROLL / FOLD
-  z.  center *         zEnter  to top *      z-  to bottom *
+  z. / zz  center      zEnter / zt  to top   z- / zb  to bottom
   za  toggle fold      zc  close fold        zo  open fold
   zM  close all folds  zR  open all folds
 

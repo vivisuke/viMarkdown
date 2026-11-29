@@ -27,6 +27,7 @@ public:
 	void setMarkdown(TextDocument *srcDoc);
 	void updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool *outHeadingsChanged = nullptr);
 	void setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
+	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	int srcToPrvPos(int srcPos) const;
@@ -69,6 +70,8 @@ private:
 	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
 	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
+	QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
+	QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
 	QTimer *m_blinkTimer = nullptr;
 	bool m_caretVisible = true;
 	QString m_pressedAnchor;

@@ -2382,9 +2382,9 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 			constexpr qreal kPadY = 5.0;
 			constexpr qreal kBarWidth = 3.0;
 			constexpr qreal kPadLeft = kPadY + kBarWidth;	//	縦線の内側に上下と同じ余白を確保
-			const QColor quoteBg(0xF0, 0xF8, 0xFF);
+			const QColor quoteBg = m_quoteBgColor;
 			const QColor quoteBar(0x90, 0xB8, 0xDC);
-			const QColor codeBg(0xF8, 0xF8, 0xF8);
+			const QColor codeBg = m_codeBlockBgColor;
 			const QColor codeBorder(0xDC, 0xDC, 0xDC);
 			constexpr qreal kCodePadX = 8.0;
 
@@ -3109,6 +3109,13 @@ void MarkdownPreview::setTableColors(const QColor &header, const QColor &zebra1,
 	if( header.isValid() ) m_tableHeaderColor = header;
 	if( zebra1.isValid() ) m_tableZebraColor1 = zebra1;
 	if( zebra2.isValid() ) m_tableZebraColor2 = zebra2;
+}
+
+void MarkdownPreview::setBlockBgColors(const QColor &codeBg, const QColor &quoteBg)
+{
+	if( codeBg.isValid() ) m_codeBlockBgColor = codeBg;
+	if( quoteBg.isValid() ) m_quoteBgColor = quoteBg;
+	viewport()->update();
 }
 
 void MarkdownPreview::setMarkdown(const QString &markdown)

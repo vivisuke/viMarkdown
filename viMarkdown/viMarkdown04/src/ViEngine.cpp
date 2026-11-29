@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QKeyEvent>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <algorithm>
 
 namespace {
@@ -185,19 +186,22 @@ int parseExLineSpec(const QString &text, qsizetype &ix, int curLine, int totalLi
 		qsizetype s = ix;
 		while( ix < text.size() && text[ix].isDigit() ) ++ix;
 		base = text.mid(s, ix - s).toInt();
-	} else if( text[ix] == QChar('/') ) {
-		++ix;
+	} else if( text[ix] == QChar('/') || text[ix] == QChar('?') ) {
+		const QChar delim = text[ix++];
+		const bool forward = (delim == QChar('/'));
 		qsizetype s = ix;
-		while( ix < text.size() && text[ix] != QChar('/') ) {
+		while( ix < text.size() && text[ix] != delim ) {
 			if( text[ix] == QChar('\\') && ix + 1 < text.size() ) ++ix;
 			++ix;
 		}
 		const QString pat = text.mid(s, ix - s);
-		if( ix < text.size() && text[ix] == QChar('/') ) ++ix;
+		if( ix < text.size() && text[ix] == delim ) ++ix;
 		const QRegularExpression re(pat);
 		if( !re.isValid() ) return -1;
 		for( int step = 1; step <= totalLines; ++step ) {
-			const int ln = ((curLine - 1 + step) % totalLines);
+			const int ln = forward
+				? ((curLine - 1 + step) % totalLines)
+				: (((curLine - 1 - step) % totalLines + totalLines) % totalLines);
 			if( re.match(lineTextWithoutNl(doc, ln)).hasMatch() ) {
 				base = ln + 1;
 				break;
@@ -287,6 +291,7 @@ QString ViEngine::modeLabel() const
 void ViEngine::resetPending()
 {
 	m_repeatCount = 0;
+	m_opCount = 1;
 	m_operator = QChar();
 	m_prefix = QChar();
 }
@@ -338,7 +343,8 @@ void ViEngine::replayDot(TextEdit *edit, int repeatTimes)
 
 int ViEngine::effectiveCount() const
 {
-	return m_repeatCount > 0 ? m_repeatCount : 1;
+	const qint64 c = static_cast<qint64>(m_repeatCount > 0 ? m_repeatCount : 1) * qMax(1, m_opCount);
+	return static_cast<int>(qMin<qint64>(100000, c));
 }
 
 void ViEngine::notifyMode(TextEdit *edit)
@@ -558,7 +564,8 @@ bool ViEngine::computeMotionTarget(
 		return true;
 	}
 	case 'G': {
-		const int targetLn = (m_repeatCount > 0) ? qBound(0, m_repeatCount - 1, nLines - 1) : (nLines - 1);
+		const bool hasCount = (m_repeatCount > 0 || m_opCount > 1);
+		const int targetLn = hasCount ? qBound(0, count - 1, nLines - 1) : (nLines - 1);
 		outPos = firstNonBlankPos(*doc, targetLn);
 		outLinewise = true;
 		return true;
@@ -1197,6 +1204,30 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			return true;
 		}
 		if( pref == QChar('z') ) {
+			const bool isEnter = (key == Qt::Key_Return || key == Qt::Key_Enter);
+			if( effCh == QChar('t') || isEnter || effCh == QChar('z') || effCh == QChar('.')
+				|| effCh == QChar('b') || effCh == QChar('-') ) {
+				TextDocument *doc = edit->document();
+				const ViewLineMgr &mgr = doc->lineMgr();
+				const int curLn = mgr.lineAtPos(edit->textCursor().position());
+				if( isEnter || effCh == QChar('.') || effCh == QChar('-') ) {
+					TextCursor c = edit->textCursor();
+					c.setPosition(firstNonBlankPos(*doc, curLn));
+					edit->setTextCursor(c);
+				}
+				const int curVLine = mgr.viewLineAtPos(edit->textCursor().position());
+				const int visLines = qMax(1, edit->visibleLineCount());
+				if( QScrollBar *vbar = edit->verticalScrollBar() ) {
+					int targetTop = curVLine;
+					if( effCh == QChar('z') || effCh == QChar('.') )
+						targetTop = curVLine - visLines / 2;
+					else if( effCh == QChar('b') || effCh == QChar('-') )
+						targetTop = curVLine - visLines + 1;
+					vbar->setValue(qBound(0, targetTop, vbar->maximum()));
+				}
+				discardCurrentCmd();
+				return true;
+			}
 			if( edit->markdownHighlight() ) {
 				TextDocument *doc = edit->document();
 				ViewLineMgr &mgr = doc->lineMgr();
@@ -1497,6 +1528,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	case '>':
 	case '<':
 		m_operator = effCh;
+		m_opCount = (m_repeatCount > 0) ? m_repeatCount : 1;
+		m_repeatCount = 0;
 		return true;
 	case 'r':
 	case 'Z':
@@ -1773,6 +1806,24 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 		return;
 	}
 
+	//	:{range}p / :{range}P / :{range}nu[mber]
+	if( cmd == QStringLiteral("p") || exCmdMatch(cmd, "pr", "print")
+		|| cmd == QStringLiteral("P") || exCmdMatch(cmd, "nu", "number") ) {
+		const bool withNum = (cmd == QStringLiteral("P") || exCmdMatch(cmd, "nu", "number"));
+		const int l1 = qBound(0, rangeStart - 1, totalLines - 1);
+		const int l2 = qBound(l1, rangeEnd - 1, totalLines - 1);
+		QString out;
+		for( int ln = l1; ln <= l2; ++ln ) {
+			if( withNum )
+				out += QStringLiteral("%1: %2\n").arg(ln + 1, 4).arg(lineTextWithoutNl(*doc, ln));
+			else
+				out += lineTextWithoutNl(*doc, ln) + QLatin1Char('\n');
+		}
+		if( cb.showOutput && !out.isEmpty() )
+			cb.showOutput(out);
+		return;
+	}
+
 	//	:{range}s/pat/rep/[g][i]
 	if( exCmdMatch(cmd, "s", "substitute") ) {
 		const QString rest = text.mid(ix);
@@ -1792,7 +1843,9 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			return out;
 		};
 		qsizetype p = 1;
-		const QString pat = splitNext(p);
+		QString pat = splitNext(p);
+		if( pat.isEmpty() ) pat = m_lastSearchPat;
+		if( pat.isEmpty() ) return;
 		const QString rep = splitNext(p);
 		const QString flags = rest.mid(p);
 		const bool global = flags.contains(QChar('g'));
@@ -1861,12 +1914,17 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			}
 		}
 		if( p < rest.size() && rest[p] == delim ) ++p;
-		const QString subCmd = rest.mid(p).trimmed();
+		if( pat.isEmpty() ) pat = m_lastSearchPat;
+		if( pat.isEmpty() ) return;
+		QString subCmd = rest.mid(p).trimmed();
+		if( subCmd.isEmpty() )
+			subCmd = QStringLiteral("p");
 		const QRegularExpression re(pat);
 		if( !re.isValid() ) {
 			if( cb.showStatus ) cb.showStatus(QStringLiteral("Invalid regex: %1").arg(pat));
 			return;
 		}
+		m_lastSearchPat = pat;
 		const int l1 = hasRange ? qBound(0, rangeStart - 1, totalLines - 1) : 0;
 		const int l2 = hasRange ? qBound(l1, rangeEnd - 1, totalLines - 1) : (totalLines - 1);
 		if( subCmd == QStringLiteral("d") || subCmd == QStringLiteral("delete") ) {
@@ -1896,6 +1954,46 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 				cb.showStatus(QStringLiteral("%1 line(s) deleted").arg(delCount));
 			return;
 		}
+		if( subCmd == QStringLiteral("p") || subCmd == QStringLiteral("print")
+			|| subCmd == QStringLiteral("P") || subCmd == QStringLiteral("nu") || subCmd == QStringLiteral("number") ) {
+			const bool withNum = (subCmd == QStringLiteral("P") || subCmd == QStringLiteral("nu") || subCmd == QStringLiteral("number"));
+			QString out;
+			for( int ln = l1; ln <= l2; ++ln ) {
+				const bool matched = re.match(lineTextWithoutNl(*doc, ln)).hasMatch();
+				if( matched != invert ) {
+					if( withNum )
+						out += QStringLiteral("%1: %2\n").arg(ln + 1, 4).arg(lineTextWithoutNl(*doc, ln));
+					else
+						out += lineTextWithoutNl(*doc, ln) + QLatin1Char('\n');
+				}
+			}
+			if( cb.showOutput && !out.isEmpty() )
+				cb.showOutput(out);
+			return;
+		}
+		//	任意 Ex コマンド（:g/pat/s/.../ 等）をマッチ行に対して実行
+		QVector<int> matchedLines;
+		for( int ln = l1; ln <= l2; ++ln ) {
+			const bool matched = re.match(lineTextWithoutNl(*doc, ln)).hasMatch();
+			if( matched != invert )
+				matchedLines.push_back(ln + 1);
+		}
+		if( !matchedLines.isEmpty() ) {
+			ExCallbacks subCb = cb;
+			subCb.showStatus = nullptr;
+			doc->undoMgr().openBlock();
+			for( int k = static_cast<int>(matchedLines.size()) - 1; k >= 0; --k ) {
+				executeExCommand(edit, QStringLiteral("%1%2").arg(matchedLines[k]).arg(subCmd), subCb);
+			}
+			doc->undoMgr().closeBlock();
+			TextCursor c = edit->textCursor();
+			c.setPosition(firstNonBlankPos(*doc, qMin(l1, doc->lineMgr().lineCount() - 1)));
+			edit->setTextCursor(c);
+			edit->notifyTextChanged();
+		}
+		if( cb.showStatus )
+			cb.showStatus(QStringLiteral("%1 line(s) matched").arg(matchedLines.size()));
+		return;
 	}
 
 	if( cb.showStatus )

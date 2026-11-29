@@ -95,6 +95,7 @@ private:
 	bool m_enabled = false;
 	ViMode m_mode = ViMode::Normal;
 	int m_repeatCount = 0;
+	int m_opCount = 1;
 	QChar m_operator;			//	'd', 'c', 'y', '>', '<'
 	QChar m_prefix;				//	'g', 'r', 'f', 'F', 't', 'T', 'Z'
 	QChar m_lastFindChar;
