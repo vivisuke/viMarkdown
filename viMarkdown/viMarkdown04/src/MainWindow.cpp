@@ -2069,6 +2069,60 @@ void MainWindow::onOpen()
     openFile(filePath);
 }
 
+static QString buildDefaultSavePath(TextDocument *doc, const QString &baseDir)
+{
+    const QString dir = baseDir.isEmpty() ? QDir::currentPath() : baseDir;
+    if (!doc)
+        return dir;
+    const int nLines = doc->lineMgr().lineCount();
+    QString candidate;
+    bool inCode = false;
+    for (int ln = 0; ln < nLines; ++ln) {
+        QString line = doc->findBlockByNumber(ln).text();
+        if (line.endsWith(QChar('\n'))) line.chop(1);
+        if (line.endsWith(QChar('\r'))) line.chop(1);
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(QStringLiteral("```"))) {
+            inCode = !inCode;
+            continue;
+        }
+        if (inCode)
+            continue;
+        if (trimmed.startsWith(QStringLiteral("# ")) || trimmed.startsWith(QStringLiteral("#\t"))) {
+            const QString title = trimmed.mid(1).trimmed();
+            if (!title.isEmpty()) {
+                candidate = title;
+                break;
+            }
+        }
+    }
+    if (candidate.isEmpty() && nLines > 0) {
+        QString line0 = doc->findBlockByNumber(0).text();
+        if (line0.endsWith(QChar('\n'))) line0.chop(1);
+        if (line0.endsWith(QChar('\r'))) line0.chop(1);
+        candidate = line0.trimmed();
+    }
+    QString sanitized;
+    sanitized.reserve(candidate.size());
+    for (const QChar ch : candidate) {
+        const ushort u = ch.unicode();
+        if (u < 0x20 || ch == QChar('\\') || ch == QChar('/') || ch == QChar(':')
+            || ch == QChar('*') || ch == QChar('?') || ch == QChar('"')
+            || ch == QChar('<') || ch == QChar('>') || ch == QChar('|')) {
+            continue;
+        }
+        sanitized.append(ch);
+    }
+    sanitized = sanitized.trimmed();
+    while (sanitized.endsWith(QChar('.')) || sanitized.endsWith(QChar(' ')))
+        sanitized.chop(1);
+    if (sanitized.size() > 80)
+        sanitized = sanitized.left(80).trimmed();
+    if (sanitized.isEmpty())
+        return dir;
+    return QDir(dir).filePath(sanitized + QStringLiteral(".md"));
+}
+
 bool MainWindow::saveTab(int index, const QString &explicitPath)
 {
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
@@ -2081,10 +2135,11 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     QString filePath = explicitPath.isEmpty() ? tab->property(PROP_FILE_PATH).toString() : explicitPath;
     const bool isNewPath = !explicitPath.isEmpty() || filePath.isEmpty();
     if (filePath.isEmpty()) {
+        const QString defaultPath = buildDefaultSavePath(edit->document(), m_lastDir);
         filePath = QFileDialog::getSaveFileName(
             this,
             tr("Save File"),
-            m_lastDir,
+            defaultPath,
             tr("Markdown Files (*.md);;Text Files (*.txt);;All Files (*)"));
         if (filePath.isEmpty())
             return false;
@@ -2189,8 +2244,10 @@ void MainWindow::onSaveAs()
         return;
     QWidget *tab = m_tabWidget->widget(index);
     QString initPath = tab ? tab->property(PROP_FILE_PATH).toString() : QString();
-    if (initPath.isEmpty())
-        initPath = m_lastDir;
+    if (initPath.isEmpty()) {
+        TextEdit *edit = textEditAt(index);
+        initPath = buildDefaultSavePath(edit ? edit->document() : nullptr, m_lastDir);
+    }
     const QString filePath = QFileDialog::getSaveFileName(
         this,
         tr("Save As"),
@@ -3532,9 +3589,16 @@ void MainWindow::onGrep()
     dirRow->addWidget(browseBtn);
     form->addRow(tr("&Folder:"), dirRow);
 
-    auto *filterEdit = new QLineEdit(m_grepFilter, &dlg);
-    filterEdit->setPlaceholderText(QStringLiteral("*.md"));
-    form->addRow(tr("File &Types:"), filterEdit);
+    auto *filterCombo = new QComboBox(&dlg);
+    filterCombo->setEditable(true);
+    filterCombo->setInsertPolicy(QComboBox::NoInsert);
+    filterCombo->addItems({
+        QStringLiteral("*.md"),
+        QStringLiteral("*.txt"),
+        QStringLiteral("*.*"),
+    });
+    filterCombo->setCurrentText(m_grepFilter.trimmed().isEmpty() ? QStringLiteral("*.md") : m_grepFilter);
+    form->addRow(tr("File &Types:"), filterCombo);
     layout->addLayout(form);
 
     auto *optsRow1 = new QHBoxLayout();
@@ -3570,7 +3634,7 @@ void MainWindow::onGrep()
 
     const QString searchText = patCombo->currentText();
     const QString dirPath = QDir::cleanPath(dirCombo->currentText().trimmed());
-    QString filterText = filterEdit->text().trimmed();
+    QString filterText = filterCombo->currentText().trimmed();
     if (filterText.isEmpty())
         filterText = QStringLiteral("*.md");
     if (searchText.isEmpty() || dirPath.isEmpty())
