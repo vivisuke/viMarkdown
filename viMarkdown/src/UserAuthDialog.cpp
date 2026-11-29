@@ -10,9 +10,7 @@ UserAuthDialog::UserAuthDialog(QWidget *parent, bool authenticated)
 {
 	ui->setupUi(this);
 	connect(ui->buttonBox, &QDialogButtonBox::accepted, this, &UserAuthDialog::accept);
-	connect(ui->radioButton_commercial, &QRadioButton::toggled, ui->lineEdit, &QWidget::setEnabled);
 	connect(ui->radioButton_commercial, &QRadioButton::toggled, ui->label, &QWidget::setEnabled);
-	ui->lineEdit->setEnabled(g.m_userType == UT_COMMERCIAL);
 	ui->label->setEnabled(g.m_userType == UT_COMMERCIAL);
 	switch (g.m_userType) {
 	case UT_STUDENT:	ui->radioButton_student->setChecked(true);	break;
@@ -20,8 +18,12 @@ UserAuthDialog::UserAuthDialog(QWidget *parent, bool authenticated)
 	case UT_COMMERCIAL:	ui->radioButton_commercial->setChecked(true);	break;
 	default:			ui->radioButton_trial->setChecked(true);	break;	//	UT_TRIAL
 	}
-	//	認証済み時は保存した文字数ぶんダミー文字をセットして ● を表示（ハッシュ文字列そのものは出さない）
+	//	認証済み時は保存した文字数ぶんダミー文字をセットして ● を表示し、編集不可にする
 	ui->lineEdit->setText((authenticated && g.m_authPasswordLen > 0) ? QString(g.m_authPasswordLen, u'*') : QString());
+	ui->lineEdit->setEnabled(g.m_userType == UT_COMMERCIAL && !authenticated);
+	connect(ui->radioButton_commercial, &QRadioButton::toggled, this, [this](bool checked) {
+		ui->lineEdit->setEnabled(checked && !m_authenticated);
+	});
 	connect(ui->radioButton_student, &QRadioButton::toggled, this, &UserAuthDialog::onModified);
 	connect(ui->radioButton_noncommercial, &QRadioButton::toggled, this, &UserAuthDialog::onModified);
 	connect(ui->radioButton_commercial, &QRadioButton::toggled, this, &UserAuthDialog::onModified);
@@ -35,8 +37,12 @@ UserAuthDialog::~UserAuthDialog()
 	delete ui;
 }
 void UserAuthDialog::onModified() {
-	//	種別またはパスワード欄が変更されたら、認証済み表示は取り下げる
-	m_authenticated = false;
+	//	種別またはパスワード欄が変更されたら、認証済み表示を取り下げてダミー表示をクリア
+	if( m_authenticated ) {
+		m_authenticated = false;
+		ui->lineEdit->clear();
+	}
+	ui->lineEdit->setEnabled(ui->radioButton_commercial->isChecked());
 	updateMessLabel();
 }
 void UserAuthDialog::updateMessLabel() {
