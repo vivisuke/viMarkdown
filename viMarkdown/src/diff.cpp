@@ -455,6 +455,58 @@ static bool readDiffPeerFile(const QString &fullPath, QString &content, QStringC
 	content.replace('\r', '\n');
 	return true;
 }
+bool MainWindow::saveDiffPeer(DocWidget *docWidget) {
+	if( docWidget == nullptr || docWidget->m_diffview == nullptr )
+		return false;
+	QString path = docWidget->m_diffPeerFullPath;
+	if( path.isEmpty() ) {
+		path = QFileDialog::getSaveFileName(
+			this,
+			"Save File",
+			QString(),
+			"markdown (*.md);;all (*.*)",
+			nullptr,
+			QFileDialog::DontUseNativeDialog
+		);
+		if( path.isEmpty() ) return false;
+		if( QFileInfo(path).suffix().isEmpty() ) path += ".md";
+	}
+	QSaveFile file(path);
+	QIODevice::OpenMode mode = QIODevice::WriteOnly;
+	if( docWidget->m_diffPeerEncoding != QStringConverter::Utf16
+	 && docWidget->m_diffPeerEncoding != QStringConverter::Utf16LE
+	 && docWidget->m_diffPeerEncoding != QStringConverter::Utf16BE ) {
+		mode |= QIODevice::Text;
+	}
+	if( !file.open(mode) ) {
+		QMessageBox::warning(this, tr("Error"), tr("Cannot write file:\n%1").arg(path));
+		return false;
+	}
+	QTextStream out(&file);
+	out.setEncoding(docWidget->m_diffPeerEncoding);
+	out.setGenerateByteOrderMark(docWidget->m_diffPeerWithBOM);
+	MarkdownEditor *diffView = docWidget->m_diffview;
+	if( diffView->dummyInserted() ) {
+		QStringList lines;
+		for( QTextBlock block = diffView->document()->firstBlock(); block.isValid(); block = block.next() ) {
+			if( isDummyLine(diffView, block) && block.text().isEmpty() ) continue;
+			lines << block.text();
+		}
+		out << lines.join(u'\n');
+	} else {
+		out << diffView->toPlainText();
+	}
+	out.flush();
+	if( out.status() != QTextStream::Ok || !file.commit() ) {
+		QMessageBox::warning(this, tr("Error"), tr("Cannot write file:\n%1").arg(path));
+		return false;
+	}
+	docWidget->m_diffPeerFullPath = path;
+	docWidget->m_diffPeerTitle = QFileInfo(path).fileName();
+	docWidget->m_diffviewLabel->setText(docWidget->m_diffPeerTitle);
+	diffView->document()->setModified(false);
+	return true;
+}
 bool MainWindow::confirmSaveDiffPeer(DocWidget *docWidget) {
 	if( docWidget == nullptr || docWidget->m_diffview == nullptr )
 		return true;
@@ -471,53 +523,7 @@ bool MainWindow::confirmSaveDiffPeer(DocWidget *docWidget) {
 		QMessageBox::Save
 	);
 	if( reply == QMessageBox::Save ) {
-		if( path.isEmpty() ) {
-			path = QFileDialog::getSaveFileName(
-				this,
-				"Save File",
-				QString(),
-				"markdown (*.md);;all (*.*)",
-				nullptr,
-				QFileDialog::DontUseNativeDialog
-			);
-			if( path.isEmpty() ) return false;
-			if( QFileInfo(path).suffix().isEmpty() ) path += ".md";
-		}
-		QSaveFile file(path);
-		QIODevice::OpenMode mode = QIODevice::WriteOnly;
-		if( docWidget->m_diffPeerEncoding != QStringConverter::Utf16
-		 && docWidget->m_diffPeerEncoding != QStringConverter::Utf16LE
-		 && docWidget->m_diffPeerEncoding != QStringConverter::Utf16BE ) {
-			mode |= QIODevice::Text;
-		}
-		if( !file.open(mode) ) {
-			QMessageBox::warning(this, tr("Error"), tr("Cannot write file:\n%1").arg(path));
-			return false;
-		}
-		QTextStream out(&file);
-		out.setEncoding(docWidget->m_diffPeerEncoding);
-		out.setGenerateByteOrderMark(docWidget->m_diffPeerWithBOM);
-		MarkdownEditor *diffView = docWidget->m_diffview;
-		if( diffView->dummyInserted() ) {
-			QStringList lines;
-			for( QTextBlock block = diffView->document()->firstBlock(); block.isValid(); block = block.next() ) {
-				if( isDummyLine(diffView, block) && block.text().isEmpty() ) continue;
-				lines << block.text();
-			}
-			out << lines.join(u'\n');
-		} else {
-			out << diffView->toPlainText();
-		}
-		out.flush();
-		if( out.status() != QTextStream::Ok || !file.commit() ) {
-			QMessageBox::warning(this, tr("Error"), tr("Cannot write file:\n%1").arg(path));
-			return false;
-		}
-		docWidget->m_diffPeerFullPath = path;
-		docWidget->m_diffPeerTitle = QFileInfo(path).fileName();
-		docWidget->m_diffviewLabel->setText(docWidget->m_diffPeerTitle);
-		diffView->document()->setModified(false);
-		return true;
+		return saveDiffPeer(docWidget);
 	} else if( reply == QMessageBox::Discard ) {
 		return true;
 	}

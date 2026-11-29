@@ -4007,7 +4007,7 @@ const QList<ViTestCase> viTestCases = {
 	    {
 	        "dd", "┃first\n",       // 最終行を削除
 	        "p", "first\n"
-	             "┃second"          // 行ペーストで最終行が復元され、末尾改行は付かない
+	             "┃second\n"        // 行ペーストで最終行が復元される（#1694: ヤンク末尾に改行を保証）
 	    }
 	},
 	{ "No trailing newline - undo after dd on last line",

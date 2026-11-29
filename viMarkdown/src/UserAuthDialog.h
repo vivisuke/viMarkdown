@@ -19,6 +19,7 @@ public:
 	QString password() const {
 		return ui->lineEdit->text();
 	}
+	bool isAuthenticated() const { return m_authenticated; }
 
 	void	onModified();
 

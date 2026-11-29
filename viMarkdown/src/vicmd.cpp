@@ -2627,7 +2627,8 @@ void MainWindow::on_cmdLine_enter() {
 }
 //	文書が無い状態（タブ全閉じ）で ':' が押されたら ex コマンドラインを開く
 bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
-	if( event->type() == QEvent::KeyPress && getCurDocWidget() == nullptr
+	if( event->type() == QEvent::KeyPress && QApplication::activeWindow() == this
+		&& getCurDocWidget() == nullptr
 		&& QApplication::activeModalWidget() == nullptr && !m_cmdLine->isVisible() ) {
 		QKeyEvent *ke = static_cast<QKeyEvent*>(event);
 		if( ke->text() == ":" && (ke->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0 ) {

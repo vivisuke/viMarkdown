@@ -20,8 +20,8 @@ UserAuthDialog::UserAuthDialog(QWidget *parent, bool authenticated)
 	case UT_COMMERCIAL:	ui->radioButton_commercial->setChecked(true);	break;
 	default:			ui->radioButton_trial->setChecked(true);	break;	//	UT_TRIAL
 	}
-	//ui->lineEdit->setText(g.m_authPassword);
-	ui->lineEdit->setText(g.m_userType == UT_COMMERCIAL ? g.m_authPassword : QString());
+	//	認証済み時は保存した文字数ぶんダミー文字をセットして ● を表示（ハッシュ文字列そのものは出さない）
+	ui->lineEdit->setText((authenticated && g.m_authPasswordLen > 0) ? QString(g.m_authPasswordLen, u'*') : QString());
 	connect(ui->radioButton_student, &QRadioButton::toggled, this, &UserAuthDialog::onModified);
 	connect(ui->radioButton_noncommercial, &QRadioButton::toggled, this, &UserAuthDialog::onModified);
 	connect(ui->radioButton_commercial, &QRadioButton::toggled, this, &UserAuthDialog::onModified);

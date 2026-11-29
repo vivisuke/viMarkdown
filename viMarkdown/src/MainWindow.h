@@ -53,6 +53,7 @@ QT_END_NAMESPACE
 #define	KEY_NUM_HIGH_FIRE			u"numHighFire"
 #define	KEY_USER_TYPE				u"userType"
 #define	KEY_AUTH_PASSWORD			u"authPassword"
+#define	KEY_AUTH_PASSWORD_LEN		u"authPasswordLen"
 
 enum {
     SystemDefault = 0,  // Localeに従う（OSの設定に依存）
@@ -160,7 +161,8 @@ struct Global {
 	int		m_userType = UT_TRIAL;	//	ユーザ種別
     QString	m_defaultDir;			//	（load, save) デフォルトディレクトリ
     QString	m_lastSearchedPat;		//	最新検索文字列
-    QString	m_authPassword;		//	認証パスワード
+    QString	m_authPassword;		//	認証パスワード（ハッシュ値）
+    int		m_authPasswordLen = 0;	//	認証パスワード文字数（●表示用）
     //QTextCursor	m_matchedCursor;	//	一致位置カーソル
 	QColor	m_activeLnColor;		//	アクティブ時アンダーライン行カーソル色
 	QColor	m_inactiveLnColor;		//	非アクティブ時アンダーライン行カーソル色
@@ -411,6 +413,7 @@ protected:
     void	toggleCursor();
     void	do_settings(int page=0);
     void	do_close(bool forced = false);
+    bool	saveDiffPeer(DocWidget *docWidget);
     bool	confirmSaveDiffPeer(DocWidget *docWidget);
     void	diffview_open();
     void	updateUndoRedoEnabled();

@@ -332,6 +332,7 @@ void MainWindow::load_settings() {
 	g.m_firstDayOfWeek = settings.value(KEY_FIRST_DAY_OF_WEEK, 1).toInt();		//	1 for 月曜日
 	g.m_userType = settings.value(KEY_USER_TYPE, UT_TRIAL).toInt();
 	g.m_authPassword = settings.value(KEY_AUTH_PASSWORD).toString();
+	g.m_authPasswordLen = settings.value(KEY_AUTH_PASSWORD_LEN, 0).toInt();
 }
 void MainWindow::save_settings() {
     QSettings settings;
@@ -368,6 +369,7 @@ void MainWindow::save_settings() {
     settings.setValue(KEY_FIRST_DAY_OF_WEEK, g.m_firstDayOfWeek);
     settings.setValue(KEY_USER_TYPE, g.m_userType);
     settings.setValue(KEY_AUTH_PASSWORD, g.m_authPassword);
+    settings.setValue(KEY_AUTH_PASSWORD_LEN, g.m_authPasswordLen);
 }
 void MainWindow::insertSearchComboBox() {
 	m_searchCB = new QComboBox;
@@ -720,6 +722,7 @@ void MainWindow::do_replace_next(const QString srcText, const QString dstText) {
 	DocWidget *docWidget = getCurDocWidget();
 	if( docWidget == nullptr ) return;
 	MarkdownEditor *mdEditor = docWidget->m_editor;
+	if( mdEditor->isReadOnly() ) return;
 	QTextCursor cursor = mdEditor->textCursor();
 	if( cursor.hasSelection() ) {
 		QString selected = cursor.selectedText();
@@ -753,6 +756,8 @@ void MainWindow::do_replace_all(const QString srcText, const QString dstText) {
 	if( !g.m_regexp && !g.m_ignoreCase && srcText == dstText ) return;
 	DocWidget *docWidget = getCurDocWidget();
 	if( docWidget == nullptr ) return;
+	MarkdownEditor *mdEditor = docWidget->m_editor;
+	if( mdEditor->isReadOnly() ) return;
 	QTextDocument::FindFlags flags;
 	if( !g.m_ignoreCase )
 		flags |= QTextDocument::FindCaseSensitively;
@@ -765,7 +770,6 @@ void MainWindow::do_replace_all(const QString srcText, const QString dstText) {
 			return;
 		}
 	}
-	MarkdownEditor *mdEditor = docWidget->m_editor;
 	QTextDocument *doc = mdEditor->document();
 	QTextCursor cursor(doc), cursor2;
 	cursor.beginEditBlock();
@@ -794,6 +798,7 @@ void MainWindow::do_replace_all(const QString srcText, const QString dstText) {
 	if( replacedCount > 0 ) {
 		m_replaceHist.push_front(dstText);
 		m_replaceHist.removeDuplicates();	//	重複削除
+		while( m_replaceHist.size() > 20 ) m_replaceHist.pop_back();
 		mdEditor->setTextCursor(cursor);
 		statusBar()->showMessage(tr("%1 occurrence(s) replaced.").arg(replacedCount), 5000);
 	} else {
@@ -856,14 +861,16 @@ bool MainWindow::do_search(const QString srcText, bool backward) {
 	g.m_lastSearchedPat = srcText;
 	mdEditor->highlightSearchText(srcText);
 	mdEditor->setFocus();
-	m_searchHist.push_front(srcText);
-	m_searchHist.removeDuplicates();	//	重複削除
-	while( m_searchHist.size() > 20 ) m_searchHist.pop_back();
-	{
-		QSignalBlocker blocker(m_searchCB);
-		m_searchCB->clear();
-		m_searchCB->addItems(m_searchHist);
-		m_searchCB->setCurrentText(srcText);
+	if( !srcText.isEmpty() ) {
+		m_searchHist.push_front(srcText);
+		m_searchHist.removeDuplicates();	//	重複削除
+		while( m_searchHist.size() > 20 ) m_searchHist.pop_back();
+		{
+			QSignalBlocker blocker(m_searchCB);
+			m_searchCB->clear();
+			m_searchCB->addItems(m_searchHist);
+			m_searchCB->setCurrentText(srcText);
+		}
 	}
     return found;
 }
@@ -906,6 +913,7 @@ void MainWindow::onAction_FindWord() {
 		mdEditor->setTextCursor(cursor);
 	}
 	QString pat = cursor.selectedText();
+	if( pat.isEmpty() ) return;
 	if( g.m_regexp )
 		pat = QRegularExpression::escape(pat);
 	m_searchCB->setCurrentText(g.m_lastSearchedPat = pat);
@@ -1996,7 +2004,6 @@ Keisen mode: Shift + F5
 }
 void MainWindow::onAction_ViCheatSheet() {
 	do_output(R"(viMarkdown — Vi Cheat Sheet
-tail *: not yet implemented
  
 MODE
   i/a/o/O  insert before/after/below/above   I/A  line start/end
@@ -2011,7 +2018,7 @@ MOTION
   %        matching bracket
  
 EDIT
-  x/X      del char at/before                r{c}/R  replace char / mode *
+  x/X      del char at/before                r{c}/R  replace char / mode
   D/dd     del to EOL / del line             C/cc    change to EOL / change line
   d{m}     del to motion                     c{m}    change to motion
   yy/Y     yank line                         y{m}    yank to motion
@@ -2024,7 +2031,7 @@ SEARCH
   *        search word under cursor          n/N     next/prev match  
  
 SCROLL / FOLD
-  z.  center *         zEnter  to top *      z-  to bottom *
+  z.  center           zEnter  to top        z-  to bottom
   za  toggle fold      zc  close fold        zo  open fold
   zM  close all folds  zR  open all folds
 
@@ -2439,8 +2446,11 @@ void MainWindow::onAction_SaveAs() {
 void MainWindow::onAction_SaveAll() {
 	for(int ix = 0; ix < ui->tabWidget->count(); ++ix) {
 		DocWidget *docWidget = (DocWidget*)ui->tabWidget->widget(ix);
-		if( docWidget != nullptr && docWidget->isModified() )
+		if( docWidget == nullptr ) continue;
+		if( docWidget->isModified() )
 			do_save(false, ix);
+		if( docWidget->m_diffMode && docWidget->m_diffview != nullptr && docWidget->m_diffview->document()->isModified() )
+			saveDiffPeer(docWidget);
 	}
 }
 bool MainWindow::do_save(bool fDialog, int ix) {
@@ -2613,7 +2623,10 @@ void MainWindow::onAction_ExportAsPDF() {
     printer.setOutputFormat(QPrinter::PdfFormat);
     printer.setOutputFileName(fileName);
 
-    docWidget->m_preview->print(&printer);
+    if( docWidget->m_docType == DocType::Plain || docWidget->m_diffMode )
+        docWidget->m_editor->print(&printer);
+    else
+        docWidget->m_preview->print(&printer);
     statusBar()->showMessage(tr("PDF export completed."), 5000);
 }
 void MainWindow::onAction_Close() {
@@ -2687,7 +2700,6 @@ int parseMdFile(const QString fullPath, DayInfo &di) {
 	return DIARY_NORMAL;
 }
 void MainWindow::onCalendarPageChanged(int year, int month) {
-	qDebug() << year << ", " << month;
 	QString dirPath = QString("%1/diary/%2/%3")
                         .arg(g.m_defaultDir)
                         .arg(year, 4, 10, QChar('0'))
@@ -2742,10 +2754,7 @@ void MainWindow::do_openDiary(QDate date) {
 	//qDebug() << "dir = " << dir;
 	QDir diaryDir(dir);
     if (!diaryDir.exists()) {
-        if (diaryDir.mkpath(".")) { // mkpath("整ったパス") で階層ごと作成
-            qDebug() << "Created directory:" << dir;
-        } else {
-            qDebug() << "Failed to create directory:" << dir;
+        if (!diaryDir.mkpath(".")) { // mkpath("整ったパス") で階層ごと作成
             return;
         }
     }
@@ -2774,7 +2783,6 @@ void MainWindow::do_openDiary(QDate date) {
 	            tOut.setEncoding(QStringConverter::Utf8);
 	            tOut << "# {{yyyy-MM-dd}}\n\n## Todo\n- [ ] \n\n## Notes\n- \n\n";
 	            templateFile.close();
-	            qDebug() << "Created default template file:" << templatePath;
 	        }
 	    }
 	    QString content;	//	日付.md 内容
@@ -2843,10 +2851,14 @@ void MainWindow::onAction_Print() {
     QPrintDialog dialog(&printer, this);
     dialog.setWindowTitle("print Markdown");
     if (dialog.exec() == QDialog::Accepted) {
-        docWidget->m_preview->print(&printer);
+        if( docWidget->m_docType == DocType::Plain || docWidget->m_diffMode )
+            docWidget->m_editor->print(&printer);
+        else
+            docWidget->m_preview->print(&printer);
     }
 }
 bool isCheckbox(const QString txt, int s) {
+	if( s < 0 || s + 4 > txt.size() ) return false;
 	return txt[s] == '[' && (txt[s+1] == ' ' || txt[s+1] == 'x' || txt[s+1] == 'X') && txt[s+2] == ']' && txt[s+3] == ' ';
 }
 int isCheckboxBlock(const QTextBlock& block) {		//	空白+ "- [{ xX}] " で始まるか？ return 0 for not List, 1以上 for 文字数
@@ -3802,7 +3814,7 @@ void MainWindow::onMdEditCurPosChanged() {
 	if( cur == nullptr || (editor != cur->m_editor && editor != cur->m_diffview) ) return;
 	QTextCursor cursor = editor->textCursor();
 	int clmn = cursor.position() - cursor.block().position();
-	m_lcLabel->setText(QString("%1:%2 (pos = %3)").arg(cursor.blockNumber()+1).arg(clmn+1).arg(cursor.position()));
+	m_lcLabel->setText(QString("%1:%2").arg(cursor.blockNumber()+1).arg(clmn+1));
 #else
 	qDebug() << "MainWindow::onMdEditCurPosChanged()";
 	MarkdownEditor *mdEditor = (MarkdownEditor*)sender();
@@ -3846,8 +3858,8 @@ void MainWindow::onAction_UserAuth() {
 	UserAuthDialog dlg(this, authenticated);
 	if( dlg.exec() != QDialog::Accepted ) return;
 	if( g.m_userType == UT_COMMERCIAL ) {
-		//	商用ユーザの場合はパスワード照合（既に認証済みで空欄OKの場合は維持）
-		if( authenticated && dlg.password().isEmpty() ) {
+		//	商用ユーザの場合はパスワード照合（既に認証済みで未変更または空欄OKの場合は維持）
+		if( authenticated && (dlg.isAuthenticated() || dlg.password().isEmpty()) ) {
 			g.m_authPassword = authPasswordHash();
 		} else if( !checkAuthPassword(dlg.password()) ) {
 			QMessageBox::warning(this, tr("User Authentication"), tr("Incorrect password."));
@@ -3855,6 +3867,7 @@ void MainWindow::onAction_UserAuth() {
 			return;
 		} else {
 			g.m_authPassword = hashAuthPassword(dlg.password());		//	認証成功時はハッシュ値のみ保持・保存
+			g.m_authPasswordLen = dlg.password().size();
 			QMessageBox::information(this, tr("User Authentication"), tr("You have been authenticated as a legitimate user."));
 		}
 	}
@@ -3889,7 +3902,6 @@ void MainWindow::onAction_SlideShow() {
 			lst.push_back(buf.trimmed());
 		}
 	}
-	qDebug() << lst;
 	SlideShow *ss = new SlideShow(this);
 	ss->setAttribute(Qt::WA_DeleteOnClose);		//	close時にメモリクリア
 	ss->startPresentation();
