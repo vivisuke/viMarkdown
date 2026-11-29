@@ -112,6 +112,8 @@ private:
     void updateDirBar(const QString &dirPath = QString());
     void onDirItemDoubleClicked(QTreeWidgetItem *item, int column);
 
+    void	onAction_MarkdownCheatSheet();
+    void	onAction_ViCheatSheet();
     void	onAction_About();
     void	onBenchmarkPushBack();
     void	onBenchmarkPushFront();

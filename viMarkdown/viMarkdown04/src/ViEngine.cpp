@@ -1063,7 +1063,15 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return false;
 	}
 
-	//	Shift + 矢印 / Home / End / PageUp / PageDown は TextEdit 標準の範囲選択へ委譲
+	//	Normal モードの矢印キー（修飾なし / Shift 付き）は TextEdit 標準の通常移動へ委譲（行頭 ← での折り畳みも行わない）
+	if( m_mode == ViMode::Normal && !ctrl && !alt
+		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) ) {
+		resetPending();
+		discardCurrentCmd();
+		return false;
+	}
+
+	//	Shift + Home / End / PageUp / PageDown（および Visual モードの Shift + 矢印）は TextEdit 標準の範囲選択へ委譲
 	if( (event->modifiers() & Qt::ShiftModifier) != 0 && !alt
 		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down
 			|| key == Qt::Key_Home || key == Qt::Key_End || key == Qt::Key_PageUp || key == Qt::Key_PageDown) ) {
@@ -1072,7 +1080,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return false;
 	}
 
-	//	矢印キーを h/j/k/l にマップ
+	//	Visual モードの矢印キー等を h/j/k/l にマップ
 	QChar effCh = ch;
 	if( key == Qt::Key_Left ) effCh = QChar('h');
 	else if( key == Qt::Key_Right ) effCh = QChar('l');

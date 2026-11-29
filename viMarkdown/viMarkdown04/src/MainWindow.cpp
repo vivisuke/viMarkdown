@@ -30,6 +30,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1156,6 +1157,12 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, &MainWindow::onBenchmarkPushBack);
     connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, &MainWindow::onBenchmarkPushFront);
+    QMenu *cheatSheetMenu = new QMenu(tr("&CheatSheet"), this);
+    QAction *actMarkdownCheatSheet = cheatSheetMenu->addAction(tr("&Markdown"));
+    connect(actMarkdownCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MarkdownCheatSheet);
+    QAction *actViCheatSheet = cheatSheetMenu->addAction(tr("&vi"));
+    connect(actViCheatSheet, &QAction::triggered, this, &MainWindow::onAction_ViCheatSheet);
+    ui->menuOther->insertMenu(ui->action_AboutViMarkdown, cheatSheetMenu);
 	connect(ui->action_AboutViMarkdown, &QAction::triggered, this, &MainWindow::onAction_About);
     {
         const QDate today = QDate::currentDate();
@@ -1794,8 +1801,8 @@ void MainWindow::applyOutputFontSize(int pointSize)
 {
     m_outputFontSize = qBound(3, pointSize, 64);
     if (ui && ui->plainTextEdit) {
-        QFont f = ui->plainTextEdit->font();
-        f.setPointSize(m_outputFontSize);
+        QFont f(QStringLiteral("Courier New"), m_outputFontSize);
+        f.setStyleHint(QFont::Monospace);
         ui->plainTextEdit->setFont(f);
     }
 }
@@ -2155,6 +2162,128 @@ void MainWindow::onClipboardHistory()
             edit->setFocus();
         }
     }
+}
+
+void MainWindow::onAction_MarkdownCheatSheet()
+{
+    const bool isJapanese = (QLocale::system().language() == QLocale::Japanese);
+    do_output(isJapanese ? QStringLiteral(R"(
+マークダウン書式：
+# タイトル
+## 大見出し
+### 中見出し
+本文...
+**ボールド** *イタリック* ~~打ち消し線~~
+1. 連番
+- リスト
+- [ ] チェックボックス
+リンク: [テキスト](url) or [テキスト](filename.md#見出し)
+画像: ![テキスト](image.png) or 画像ペースト
+表組み:
+|見出し|見出し|
+|-----:|------|
+|   123|abc   |
+
+```CSV
+見出し, 見出し
+123, abc
+```
+```SVG
+<svg width="320" height="200">
+  <ellipse cx="160" cy="100" rx="100" ry="50" fill="yellow" stroke="green" stroke-width="2"/>
+  <text x="160" y="100" font-family="Arial" font-size="24" text-anchor="middle" dominant-baseline="central" >
+Hello SVG!
+</text>
+</svg>
+```
+罫線モード: Shift + F5
+　罫線描画: Ctrl + 上下左右キー
+　罫線消去: Ctrl + Shift + 上下左右キー
+)") : QStringLiteral(R"(
+Markdown syntax:
+# Title
+## Heading 1
+### Heading 2
+Body text...
+**Bold** *Italic* ~~Strikethrough~~
+1. Numbered list
+- Bullet list
+- [ ] Checkbox
+Link: [Text](url) or [Text](filename.md#heading)
+Image: ![Text](image.png) or Paste image
+Table:
+|Header|Header|
+|-----:|------|
+|   123|abc   |
+
+```CSV
+Header, Header
+123, abc
+```
+```SVG
+<svg width="320" height="200">
+  <ellipse cx="160" cy="100" rx="100" ry="50" fill="yellow" stroke="green" stroke-width="2"/>
+  <text x="160" y="100" font-family="Arial" font-size="24" text-anchor="middle" dominant-baseline="central" >
+Hello SVG!
+</text>
+</svg>
+```
+Keisen mode: Shift + F5
+　Draw: Ctrl + Arrow keys
+　Erase: Ctrl + Shift + Arrow keys
+)"));
+}
+
+void MainWindow::onAction_ViCheatSheet()
+{
+    do_output(QStringLiteral(R"(viMarkdown — Vi Cheat Sheet
+tail *: not yet implemented
+ 
+MODE
+  i/a/o/O  insert before/after/below/above   I/A  line start/end
+  s/S/cc   delete char/line and insert       Esc  command mode
+ 
+MOTION
+  h/j/k/l  left/down/up/right                0/^/$   line start(col0)/nonblank/end
+  w/W/b/B  next/prev word/WORD               gg/G/{n}G  top/bottom/line n
+  e/E      end of word/WORD                  H/M/L   screen top/mid/bottom
+  f/F{c}   find char forward/backward        ]]/[[   next/prev heading
+  t/T{c}   till char forward/backward        ;/,     repeat f/F/t/T  fwd/rev
+  %        matching bracket
+ 
+EDIT
+  x/X      del char at/before                r{c}/R  replace char / mode *
+  D/dd     del to EOL / del line             C/cc    change to EOL / change line
+  d{m}     del to motion                     c{m}    change to motion
+  yy/Y     yank line                         y{m}    yank to motion
+  p/P      paste after/before                J       join lines
+  >>/<<    indent/unindent                   ~       toggle case
+  u/U      undo/redo                         .       repeat last edit
+ 
+SEARCH
+  /{pat}   search forward                    ?{pat}  search backward  
+  *        search word under cursor          n/N     next/prev match  
+ 
+SCROLL / FOLD
+  z.  center *         zEnter  to top *      z-  to bottom *
+  za  toggle fold      zc  close fold        zo  open fold
+  zM  close all folds  zR  open all folds
+
+EX
+  :w[rite]  save                          :q[uit]/!   quit / force quit
+  :{n}      jump to line n                :{r}d[elete] delete range
+  :{r}p     print lines                   :{r}P       print with line nums
+  :{r}s/pat/rep/[g]  substitute           :{r}g/pat/cmd  global execution
+  :{r}nu[mber]       number lines         :w filename        save as
+  Up/Down     command history  
+ 
+  Range {r} modifiers:
+    {num}   line num         .  current line     $  last line
+    /pat/   match fwd        ?pat? match bwd     +n/-n  relative offset
+    ;       range separator  
+ 
+COUNT  {n}{cmd} repeats n times.  {n}op{m}move multiplies (2d3w = 6 words).
+)"));
 }
 
 void MainWindow::onNewWindow()
