@@ -29,6 +29,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -104,6 +105,7 @@ const QStringView KEY_GREP_SUBDIR(u"search/grepSubdir");
 const QStringView KEY_GREP_CLEAR_OUTPUT(u"search/grepClearOutput");
 const QStringView KEY_GREP_FILTER(u"search/grepFilter");
 const QStringView KEY_DIRBAR_FILTER(u"dirBar/filter");
+const QStringView KEY_CLIPBOARD_HISTORY(u"edit/clipboardHistory");
 const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
 const QStringView KEY_WINDOW_STATE(u"window/state");
 const char PROP_BASE_TITLE[] = "baseTitle";
@@ -388,6 +390,13 @@ MainWindow::MainWindow(QWidget *parent)
         m_grepDirHist = settings.value(KEY_GREP_DIR_HISTORY).toStringList();
         while (m_grepDirHist.size() > 20)
             m_grepDirHist.pop_back();
+        m_clipboardHist = settings.value(KEY_CLIPBOARD_HISTORY).toStringList();
+        while (m_clipboardHist.size() > 50)
+            m_clipboardHist.pop_back();
+    }
+    if (QClipboard *cb = QApplication::clipboard()) {
+        connect(cb, &QClipboard::dataChanged, this, &MainWindow::onClipboardDataChanged);
+        onClipboardDataChanged();
     }
     ui->action_ViKeybind->setChecked(m_viKeybind);
     applyOutputFontSize(m_outputFontSize);
@@ -935,6 +944,11 @@ MainWindow::MainWindow(QWidget *parent)
         if (TextEdit *edit = activeTextEdit())
             edit->paste();
     });
+    QAction *actClipboardHist = new QAction(tr("Clipboard&Hist"), this);
+    actClipboardHist->setShortcut(QKeySequence(Qt::ALT | Qt::Key_H));
+    ui->menuEdit->insertAction(ui->action_SelectAll, actClipboardHist);
+    connect(actClipboardHist, &QAction::triggered, this, &MainWindow::onClipboardHistory);
+
     connect(ui->action_SelectAll, &QAction::triggered, this, [this]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->selectAll(); return; }
@@ -2021,6 +2035,125 @@ void MainWindow::onSettings(int initialTab)
         applyLineSpacing(origPercent);
         applyColors(origHeading, origEmphasis, origSearchMatch);
         applyTableColors(origTableHeader, origTableZebra1, origTableZebra2);
+    }
+}
+
+void MainWindow::onClipboardDataChanged()
+{
+    QClipboard *cb = QApplication::clipboard();
+    if (!cb)
+        return;
+    const QString text = cb->text();
+    if (text.isEmpty())
+        return;
+    if (!m_clipboardHist.isEmpty() && m_clipboardHist.first() == text)
+        return;
+    m_clipboardHist.removeAll(text);
+    m_clipboardHist.push_front(text);
+    while (m_clipboardHist.size() > 50)
+        m_clipboardHist.pop_back();
+
+    QStringList toSave;
+    toSave.reserve(m_clipboardHist.size());
+    for (const QString &s : m_clipboardHist) {
+        if (s.size() <= 65536)
+            toSave.append(s);
+    }
+    QSettings settings;
+    settings.setValue(KEY_CLIPBOARD_HISTORY, toSave);
+}
+
+void MainWindow::onClipboardHistory()
+{
+    onClipboardDataChanged();
+    QPointer<QWidget> prevFocus = QApplication::focusWidget();
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Clipboard History"));
+    dlg.resize(520, 320);
+    auto *layout = new QVBoxLayout(&dlg);
+
+    auto *list = new QListWidget(&dlg);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    for (const QString &s : m_clipboardHist) {
+        QString display = s;
+        display.replace(QStringLiteral("\r\n"), QStringLiteral(" \u21B5 "));
+        display.replace(QChar('\r'), QStringLiteral(" \u21B5 "));
+        display.replace(QChar('\n'), QStringLiteral(" \u21B5 "));
+        if (display.size() > 200)
+            display = display.left(200) + QStringLiteral("...");
+        auto *item = new QListWidgetItem(display, list);
+        item->setData(Qt::UserRole, s);
+        item->setToolTip(s.size() > 1000 ? (s.left(1000) + QStringLiteral("...")) : s);
+    }
+    if (list->count() > 0)
+        list->setCurrentRow(0);
+    layout->addWidget(list, 1);
+
+    auto *btnRow = new QHBoxLayout();
+    auto *btnInsert = new QPushButton(tr("Insert at Cursor"), &dlg);
+    auto *btnUpdateCB = new QPushButton(tr("&Update Clipboard"), &dlg);
+    auto *btnCancel = new QPushButton(tr("Cancel"), &dlg);
+    btnInsert->setDefault(true);
+    btnInsert->setEnabled(list->count() > 0);
+    btnUpdateCB->setEnabled(list->count() > 0);
+    btnRow->addStretch();
+    btnRow->addWidget(btnInsert);
+    btnRow->addWidget(btnUpdateCB);
+    btnRow->addWidget(btnCancel);
+    btnRow->addStretch();
+    layout->addLayout(btnRow);
+
+    enum class Action { Cancel, Insert, UpdateClipboard };
+    Action chosenAction = Action::Cancel;
+
+    connect(btnInsert, &QPushButton::clicked, &dlg, [&]() {
+        chosenAction = Action::Insert;
+        dlg.accept();
+    });
+    connect(list, &QListWidget::itemDoubleClicked, &dlg, [&](QListWidgetItem *) {
+        chosenAction = Action::Insert;
+        dlg.accept();
+    });
+    connect(btnUpdateCB, &QPushButton::clicked, &dlg, [&]() {
+        chosenAction = Action::UpdateClipboard;
+        dlg.accept();
+    });
+    connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+
+    list->setFocus();
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    QListWidgetItem *curItem = list->currentItem();
+    if (!curItem)
+        return;
+    QString text = curItem->data(Qt::UserRole).toString();
+    if (text.isEmpty())
+        return;
+
+    if (chosenAction == Action::UpdateClipboard) {
+        if (QClipboard *cb = QApplication::clipboard())
+            cb->setText(text);
+        statusBar()->showMessage(tr("Clipboard updated."), 3000);
+        return;
+    }
+
+    if (chosenAction == Action::Insert) {
+        text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        text.replace(QChar('\r'), QChar('\n'));
+        if (auto *le = qobject_cast<QLineEdit *>(prevFocus.data())) {
+            le->insert(text);
+            le->setFocus();
+            return;
+        }
+        if (TextEdit *edit = activeTextEdit()) {
+            const TextCursor c = edit->textCursor();
+            const int s = static_cast<int>(c.hasSelection() ? c.selectionStart() : c.position());
+            const int e = static_cast<int>(c.hasSelection() ? c.selectionEnd() : c.position());
+            edit->applyPreviewEdit(s, e, text);
+            edit->setFocus();
+        }
     }
 }
 

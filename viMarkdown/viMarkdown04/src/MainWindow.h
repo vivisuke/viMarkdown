@@ -81,6 +81,8 @@ private:
     void onUndo();
     void onRedo();
     void updateUndoRedoEnabled();
+    void onClipboardDataChanged();
+    void onClipboardHistory();
     void onSettings(int initialTab = 0);
     void onReplace();
     bool findAndSelectMatch(const QString &src, bool forward);
@@ -156,6 +158,7 @@ private:
     QStringList m_toolbarSearchHist;
     QStringList m_replaceHist;
     QStringList m_grepDirHist;
+    QStringList m_clipboardHist;
     QChar m_cmdPrefix;
     bool m_incSearchActive = false;
     QPointer<QWidget> m_incSearchEdit;
