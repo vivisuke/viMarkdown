@@ -163,6 +163,7 @@ protected:
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
 	bool focusNextPrevChild(bool next) override;
+	bool event(QEvent *event) override;
 
 private:
 	void doKeisenLeft(bool erase, bool thick);

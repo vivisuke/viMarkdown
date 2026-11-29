@@ -3197,6 +3197,22 @@ bool TextEdit::focusNextPrevChild(bool next)
 	return false;	//	Tab / Shift+Tab でフォーカス移動させずインデント操作に使う
 }
 
+bool TextEdit::event(QEvent *event)
+{
+	if( event->type() == QEvent::ShortcutOverride
+		&& m_vi.isEnabled()
+		&& (m_vi.mode() == ViMode::Normal || m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) ) {
+		auto *ke = static_cast<QKeyEvent *>(event);
+		const bool ctrlOnly = (ke->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == Qt::ControlModifier;
+		if( ctrlOnly && (ke->key() == Qt::Key_F || ke->key() == Qt::Key_B
+			|| ke->key() == Qt::Key_D || ke->key() == Qt::Key_U || ke->key() == Qt::Key_R) ) {
+			event->accept();
+			return true;
+		}
+	}
+	return QAbstractScrollArea::event(event);
+}
+
 bool TextEdit::indentSelection(bool unindent)
 {
 	const ViewLineMgr &mgr = m_doc.lineMgr();

@@ -1051,9 +1051,20 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			return true;
 		}
 		if( key == Qt::Key_F || key == Qt::Key_B || key == Qt::Key_D || key == Qt::Key_U ) {
-			TextDocument::pos_t target = 0;
-			bool lw = false, inc = false;
-			if( computeMotionTarget(edit, QChar(key), true, effectiveCount(), false, QChar(), target, lw, inc) ) {
+			const int cnt = effectiveCount();
+			const int page = qMax(1, edit->visibleLineCount());
+			const int step = (key == Qt::Key_D || key == Qt::Key_U) ? qMax(1, page / 2) : page;
+			const int dir = (key == Qt::Key_F || key == Qt::Key_D) ? 1 : -1;
+			TextDocument *doc = edit->document();
+			const ViewLineMgr &mgr = doc->lineMgr();
+			if( QScrollBar *vbar = edit->verticalScrollBar() ) {
+				const int newTop = qBound(0, vbar->value() + dir * step * cnt, vbar->maximum());
+				vbar->setValue(newTop);
+				const int targetVLine = (key == Qt::Key_F || key == Qt::Key_B)
+					? qBound(0, (dir > 0 ? newTop : newTop + page - 1), qMax(0, mgr.viewLineCount() - 1))
+					: qBound(0, mgr.viewLineAtPos(edit->textCursor().position()) + dir * step * cnt, qMax(0, mgr.viewLineCount() - 1));
+				const int targetLn = mgr.viewLineToLine(targetVLine);
+				const TextDocument::pos_t target = firstNonBlankPos(*doc, targetLn);
 				if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
 					m_visualCursor = target;
 					updateVisualSelection(edit);
@@ -1062,6 +1073,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					c.setPosition(target);
 					edit->setTextCursor(c);
 				}
+				vbar->setValue(newTop);
 				resetPending();
 				discardCurrentCmd();
 				return true;
