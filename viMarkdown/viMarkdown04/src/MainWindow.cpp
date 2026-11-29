@@ -376,9 +376,9 @@ MainWindow::MainWindow(QWidget *parent)
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
         m_grepClearOutput = settings.value(KEY_GREP_CLEAR_OUTPUT, true).toBool();
-        m_grepFilter = settings.value(KEY_GREP_FILTER, QStringLiteral("*.md")).toString();
+        m_grepFilter = settings.value(KEY_GREP_FILTER, QStringLiteral("*.md; *.markdown")).toString();
         if (m_grepFilter.trimmed().isEmpty())
-            m_grepFilter = QStringLiteral("*.md");
+            m_grepFilter = QStringLiteral("*.md; *.markdown");
         m_toolbarSearchHist = settings.value(KEY_SEARCH_HISTORY).toStringList();
         while (m_toolbarSearchHist.size() > 20)
             m_toolbarSearchHist.pop_back();
@@ -488,15 +488,14 @@ MainWindow::MainWindow(QWidget *parent)
     m_dirFilterCB->setEditable(true);
     m_dirFilterCB->setFocusPolicy(Qt::ClickFocus);
     m_dirFilterCB->addItems({
-        QStringLiteral("*.md"),
-        QStringLiteral("*.md; *.txt"),
-        QStringLiteral("*.cpp; *.h"),
+        QStringLiteral("*.md; *.markdown"),
+        QStringLiteral("*.txt"),
         QStringLiteral("*.*")
     });
     {
         QSettings settings;
-        const QString savedFilter = settings.value(KEY_DIRBAR_FILTER, QStringLiteral("*.md")).toString().trimmed();
-        m_dirFilterCB->setCurrentText(savedFilter.isEmpty() ? QStringLiteral("*.md") : savedFilter);
+        const QString savedFilter = settings.value(KEY_DIRBAR_FILTER, QStringLiteral("*.md; *.markdown")).toString().trimmed();
+        m_dirFilterCB->setCurrentText(savedFilter.isEmpty() ? QStringLiteral("*.md; *.markdown") : savedFilter);
     }
     connect(m_dirFilterCB, &QComboBox::currentTextChanged, this, [this](const QString &f) {
         QSettings settings;
@@ -3593,11 +3592,11 @@ void MainWindow::onGrep()
     filterCombo->setEditable(true);
     filterCombo->setInsertPolicy(QComboBox::NoInsert);
     filterCombo->addItems({
-        QStringLiteral("*.md"),
+        QStringLiteral("*.md; *.markdown"),
         QStringLiteral("*.txt"),
         QStringLiteral("*.*"),
     });
-    filterCombo->setCurrentText(m_grepFilter.trimmed().isEmpty() ? QStringLiteral("*.md") : m_grepFilter);
+    filterCombo->setCurrentText(m_grepFilter.trimmed().isEmpty() ? QStringLiteral("*.md; *.markdown") : m_grepFilter);
     form->addRow(tr("File &Types:"), filterCombo);
     layout->addLayout(form);
 
@@ -3636,7 +3635,7 @@ void MainWindow::onGrep()
     const QString dirPath = QDir::cleanPath(dirCombo->currentText().trimmed());
     QString filterText = filterCombo->currentText().trimmed();
     if (filterText.isEmpty())
-        filterText = QStringLiteral("*.md");
+        filterText = QStringLiteral("*.md; *.markdown");
     if (searchText.isEmpty() || dirPath.isEmpty())
         return;
 
@@ -3700,7 +3699,7 @@ void MainWindow::doGrep(const QString &searchText, const QString &dirPath, const
 
     QStringList filters = filterText.split(QRegularExpression(QStringLiteral("[;\\s,]+")), Qt::SkipEmptyParts);
     if (filters.isEmpty())
-        filters << QStringLiteral("*.md");
+        filters << QStringLiteral("*.md") << QStringLiteral("*.markdown");
 
     QString outBuf;
     outBuf.reserve(8192);
@@ -3918,7 +3917,7 @@ void MainWindow::updateDirBar(const QString &dirPath)
     const QString filterText = m_dirFilterCB ? m_dirFilterCB->currentText().trimmed() : QStringLiteral("*.md");
     QStringList filters = filterText.split(QRegularExpression(QStringLiteral("[;\\s,]+")), Qt::SkipEmptyParts);
     if (filters.isEmpty())
-        filters << QStringLiteral("*.md");
+        filters << QStringLiteral("*.md") << QStringLiteral("*.markdown");
     const QFileInfoList files = dir.entryInfoList(filters, QDir::Files, QDir::Name | QDir::IgnoreCase);
     for (const QFileInfo &fi : files) {
         auto *item = new QTreeWidgetItem(m_dirTree);
