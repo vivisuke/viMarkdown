@@ -48,6 +48,7 @@ protected:
 	void insertFromMimeData(const QMimeData *source) override;
 	void dropEvent(QDropEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
@@ -70,6 +71,8 @@ private:
 	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
 	QTimer *m_blinkTimer = nullptr;
 	bool m_caretVisible = true;
+	QString m_pressedAnchor;
+	QPoint m_pressPos;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void(int, bool)> m_onCheckboxToggled;
 	std::function<void(int, int, const QString &)> m_onEdit;

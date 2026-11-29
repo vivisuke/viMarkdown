@@ -129,9 +129,9 @@ SPR# 状 P Open Close ver     Type  概要
 0125 ◎ C 11/29 11/29 04001│ToDo│TextEditの検索マーカー更新をデバウンス化しカーソル点滅時の再解析負荷を軽減（Gemini）
 0126 ◎ C 11/29 11/29 04001│問題│TextEditのAltキー誤挿入・Undo二重更新・CSV未閉じ行・IMEクエリ不備を修正（Gemini）
 0120 ◎ C 11/29 11/29 04001│ToDo│diff 処理コードを MainWindow.cpp から分離
-0121 ● C 11/29            │ToDo│
-0122 ● C 11/29            │ToDo│
-0123 ● C 11/29            │ToDo│
+0121 ◎ C 11/29 11/29 04001│ToDo│フォルダーバー > [...]：ToolTip を Folder → Directory に
+0122 ◎ C 11/29 11/29 04001│ToDo│プレビュー：リンクにマウスオーバーでマウスポインタを指差しアイコンに変え、左クリックのみでリンク先URLを
+0123 ● C 11/29            │ToDo│[hoge](#hoge) 対応
 0124 ● C 11/29            │ToDo│
 0125 ● C 11/29            │ToDo│
 0126 ● C 11/29            │ToDo│

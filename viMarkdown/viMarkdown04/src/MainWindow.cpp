@@ -471,10 +471,10 @@ MainWindow::MainWindow(QWidget *parent)
     });
     auto *dirBrowseBtn = new QPushButton(QStringLiteral("..."), dirContainer);
     dirBrowseBtn->setFixedWidth(28);
-    dirBrowseBtn->setToolTip(tr("Select Folder"));
+    dirBrowseBtn->setToolTip(tr("Select Directory"));
     dirBrowseBtn->setFocusPolicy(Qt::ClickFocus);
     connect(dirBrowseBtn, &QPushButton::clicked, this, [this]() {
-        const QString chosen = QFileDialog::getExistingDirectory(this, tr("Select Folder"), m_currentDirBarPath);
+        const QString chosen = QFileDialog::getExistingDirectory(this, tr("Select Directory"), m_currentDirBarPath);
         if (!chosen.isEmpty())
             updateDirBar(chosen);
     });

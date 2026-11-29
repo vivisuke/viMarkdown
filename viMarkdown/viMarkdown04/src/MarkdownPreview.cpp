@@ -1713,14 +1713,14 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 
 void MarkdownPreview::mouseMoveEvent(QMouseEvent *event)
 {
-	const bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
-	const QString href = ctrl ? anchorAt(event->pos()) : QString();
+	const QString href = anchorAt(event->pos());
 	viewport()->setCursor(href.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
 	QTextEdit::mouseMoveEvent(event);
 }
 
 void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 {
+	m_pressedAnchor.clear();
 	if( event->button() == Qt::LeftButton ) {
 		QTextCursor cur = cursorForPosition(event->pos());
 		QTextBlock block = cur.block();
@@ -1740,23 +1740,29 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 				return;
 			}
 		}
-		if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
-			const QString href = anchorAt(event->pos());
-			if( !href.isEmpty() ) {
-				if( href.startsWith(QChar('#')) ) {
-					event->accept();
-					return;
-				}
+		m_pressedAnchor = anchorAt(event->pos());
+		m_pressPos = event->pos();
+	}
+	QTextEdit::mousePressEvent(event);
+}
+
+void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
+{
+	QTextEdit::mouseReleaseEvent(event);
+	if( event->button() == Qt::LeftButton && !m_pressedAnchor.isEmpty() ) {
+		const QString href = m_pressedAnchor;
+		m_pressedAnchor.clear();
+		if( !textCursor().hasSelection()
+			&& (event->pos() - m_pressPos).manhattanLength() <= QApplication::startDragDistance()
+			&& anchorAt(event->pos()) == href ) {
+			if( !href.startsWith(QChar('#')) ) {
 				QUrl url(href);
 				if( url.isRelative() && document() && document()->baseUrl().isValid() )
 					url = document()->baseUrl().resolved(url);
 				QDesktopServices::openUrl(url);
-				event->accept();
-				return;
 			}
 		}
 	}
-	QTextEdit::mousePressEvent(event);
 }
 
 void MarkdownPreview::wheelEvent(QWheelEvent *event)
