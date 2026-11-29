@@ -2568,6 +2568,7 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 	const int maxPos = qMax(0, doc->characterCount() - 1);
 	const int prvPos = qBound(0, srcToPrvPos(srcPos), maxPos);
 	const QSignalBlocker blocker(this);
+	const QSignalBlocker sbBlocker(verticalScrollBar());
 	QTextCursor cur = textCursor();
 	if( srcAnchor >= 0 && srcAnchor != srcPos ) {
 		const int prvAnchor = qBound(0, srcToPrvPos(srcAnchor), maxPos);

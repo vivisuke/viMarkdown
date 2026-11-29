@@ -570,6 +570,39 @@ bool ViEngine::computeMotionTarget(
 		outLinewise = true;
 		return true;
 	}
+	case 'H':
+	case 'M':
+	case 'L': {
+		const int topVLine = edit->verticalScrollBar() ? edit->verticalScrollBar()->value() : 0;
+		const int maxVLine = qMax(0, mgr.viewLineCount() - 1);
+		const int visLines = qMax(1, edit->visibleLineCount());
+		const int botVLine = qMin(maxVLine, topVLine + visLines - 1);
+		int targetVLine = topVLine;
+		if( key == QChar('H') )
+			targetVLine = qBound(topVLine, topVLine + count - 1, botVLine);
+		else if( key == QChar('L') )
+			targetVLine = qBound(topVLine, botVLine - (count - 1), botVLine);
+		else
+			targetVLine = (topVLine + botVLine) / 2;
+		const int targetLn = mgr.viewLineToLine(targetVLine);
+		outPos = firstNonBlankPos(*doc, targetLn);
+		const int outVLine = mgr.viewLineAtPos(outPos);
+		if( outVLine < topVLine ) {
+			if( targetLn + 1 < nLines ) {
+				const TextDocument::pos_t nextPos = firstNonBlankPos(*doc, targetLn + 1);
+				if( mgr.viewLineAtPos(nextPos) <= botVLine )
+					outPos = nextPos;
+				else
+					outPos = mgr.viewLineStartPos(topVLine);
+			} else {
+				outPos = mgr.viewLineStartPos(topVLine);
+			}
+		} else if( outVLine > botVLine ) {
+			outPos = mgr.viewLineStartPos(botVLine);
+		}
+		outLinewise = true;
+		return true;
+	}
 	case '%':
 		outPos = findMatchingBracket(*doc, pos);
 		outInclusive = true;

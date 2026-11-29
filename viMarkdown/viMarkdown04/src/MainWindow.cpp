@@ -2302,50 +2302,55 @@ Keisen mode: Shift + F5
 void MainWindow::onAction_ViCheatSheet()
 {
     do_output(QStringLiteral(R"(viMarkdown — Vi Cheat Sheet
-tail *: not yet implemented
  
 MODE
-  i/a/o/O  insert before/after/below/above   I/A  line start/end
-  s/S/cc   delete char/line and insert       Esc  command mode
+  i/a/o/O  insert before/after/below/above   I/A         line start/end
+  s/S/cc   delete char/line and insert       Esc/Ctrl-[  normal mode
+  v/V      visual / visual line mode         R           replace mode
  
 MOTION
-  h/j/k/l  left/down/up/right                0/^/$   line start(col0)/nonblank/end
-  w/W/b/B  next/prev word/WORD               gg/G/{n}G  top/bottom/line n
-  e/E      end of word/WORD                  H/M/L   screen top/mid/bottom
-  f/F{c}   find char forward/backward        ]]/[[   next/prev heading
-  t/T{c}   till char forward/backward        ;/,     repeat f/F/t/T  fwd/rev
-  %        matching bracket
+  h/j/k/l  left/down/up/right                0/^/$       line start(col0)/nonblank/end
+  w/W/b/B  next/prev word/WORD               gg/G/{n}G   top/bottom/line n
+  e/E      end of word/WORD                  H/M/L       screen top/mid/bottom
+  f/F{c}   find char forward/backward        ]]/[[       next/prev heading
+  t/T{c}   till char forward/backward        ;/,         repeat f/F/t/T fwd/rev
+  +/-      next/prev line (nonblank)         %           matching bracket
  
 EDIT
-  x/X      del char at/before                r{c}/R  replace char / mode
-  D/dd     del to EOL / del line             C/cc    change to EOL / change line
-  d{m}     del to motion                     c{m}    change to motion
-  yy/Y     yank line                         y{m}    yank to motion
-  p/P      paste after/before                J       join lines
-  >>/<<    indent/unindent                   ~       toggle case
-  u/U      undo/redo                         .       repeat last edit
+  x/X      del char at/before                r{c}/R      replace char / mode
+  D/dd     del to EOL / del line             C/cc        change to EOL / change line
+  d{m}     del to motion                     c{m}        change to motion
+  yy/Y     yank line                         y{m}        yank to motion
+  p/P      paste after/before                J           join lines
+  >>/<<    indent/unindent                   ~           toggle case
+  u        undo                              U / Ctrl-r  redo
+  .        repeat last edit                  ZZ / ZQ     save&close / force close
  
 SEARCH
-  /{pat}   search forward                    ?{pat}  search backward  
-  *        search word under cursor          n/N     next/prev match  
+  /{pat}   search forward                    ?{pat}      search backward
+  */#      search word under cursor fwd/bwd  n/N         next/prev match
  
 SCROLL / FOLD
-  z. / zz  center      zEnter / zt  to top   z- / zb  to bottom
-  za  toggle fold      zc  close fold        zo  open fold
-  zM  close all folds  zR  open all folds
-
+  Ctrl-f/b page down/up                      Ctrl-d/u    half-page down/up
+  z. / zz  center                            zEnter / zt to top
+  z- / zb  to bottom                         h (col0)    toggle heading fold
+  za       toggle fold                       zc / zo     close / open fold
+  zM / zR  close / open all folds
+ 
 EX
-  :w[rite]  save                          :q[uit]/!   quit / force quit
-  :{n}      jump to line n                :{r}d[elete] delete range
-  :{r}p     print lines                   :{r}P       print with line nums
-  :{r}s/pat/rep/[g]  substitute           :{r}g/pat/cmd  global execution
-  :{r}nu[mber]       number lines         :w filename        save as
-  Up/Down     command history  
+  :w[rite] [file]     save / save as         :q[uit][!]      quit / force quit
+  :wq / :x[it]        save and quit          :e[dit] [file]  open file
+  :new / :enew        new tab                :pwd / :cd dir  print / change dir
+  :{n}                jump to line n         :{r}d[elete]    delete range
+  :{r}y[ank]          yank range             :{r}p           print lines
+  :{r}P / :{r}nu[mber] print with line nums  :noh[lsearch]   clear search highlight
+  :{r}s/pat/rep/[g][i] substitute            :{r}g[!]/pat/cmd / :v/pat/cmd  global
+  Up/Down             command history
  
   Range {r} modifiers:
-    {num}   line num         .  current line     $  last line
+    {num}   line num         .  current line     $  last line     %  all lines
     /pat/   match fwd        ?pat? match bwd     +n/-n  relative offset
-    ;       range separator  
+    , / ;   range separator
  
 COUNT  {n}{cmd} repeats n times.  {n}op{m}move multiplies (2d3w = 6 words).
 )"));
