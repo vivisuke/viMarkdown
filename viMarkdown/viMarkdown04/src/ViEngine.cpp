@@ -1495,9 +1495,16 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		m_prefix = effCh;
 		return true;
 	case 'x': {
-		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
-		const TextDocument::pos_t delEnd = qMin(lineEnd, pos + cnt);
+		const TextCursor cur = edit->textCursor();
 		resetPending();
+		if( cur.hasSelection() ) {
+			applyOperatorRange(edit, QChar('d'), cur.selectionStart(), cur.selectionEnd(), false, false);
+			return true;
+		}
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
+		TextDocument::pos_t delEnd = qMin(lineEnd, pos + cnt);
+		if( key == Qt::Key_Delete && delEnd == pos && pos < doc->characterCount() )
+			delEnd = pos + 1;	//	空行での Delete は改行を削除
 		if( delEnd > pos )
 			applyOperatorRange(edit, QChar('d'), pos, delEnd, false, false);
 		return true;
