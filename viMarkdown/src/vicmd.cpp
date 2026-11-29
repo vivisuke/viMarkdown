@@ -159,6 +159,19 @@ void save_preffered_x() {
 	if( gvi.m_editor != nullptr ) {
 	}
 }
+static QString normalizedSelectedText(const QTextCursor &cursor, bool ensureTrailingNewline = false) {
+	QString s = cursor.selectedText();
+	s.replace(QChar(0x2029), QLatin1Char('\n'));
+	if( ensureTrailingNewline && !s.endsWith(QLatin1Char('\n')) )
+		s.append(QLatin1Char('\n'));
+	return s;
+}
+static QString safeRepeated(const QString &s, int count) {
+	if( s.isEmpty() || count <= 0 ) return QString();
+	constexpr qint64 kMaxChars = 10 * 1024 * 1024;	//	10M文字上限（v0.3 #1702）
+	const qint64 maxCount = qMax<qint64>(1, kMaxChars / s.size());
+	return s.repeated((int)qMin<qint64>(count, maxCount));
+}
 void MainWindow::do_cdy_moved(QTextCursor& cursor) {
 	assert( gvi.m_editor != nullptr );
 	if( gvi.m_operator == ' ' ) return;
@@ -188,11 +201,21 @@ void MainWindow::do_cdy_moved(QTextCursor& cursor) {
 		gvi.m_lastEditCommand = gvi.m_operator + gvi.m_lastMoveCommand;
 	if( gvi.m_operator == 'c' ) {		//	c<move>
 		if( cursor.hasSelection() ) {
-			//cursor.deleteChar();
+			gvi.m_linewiseYanked = gvi.m_linewiseMoved;
+			if( gvi.m_linewiseMoved ) {
+				//	行単位モーションの c は対象行の先頭〜最終対象行の行末（改行手前）を削除し、空行上で挿入開始（v0.3 #1700）
+				auto start = cursor.selectionStart();
+				auto end = cursor.selectionEnd();
+				cursor.setPosition(start);
+				cursor.movePosition(QTextCursor::StartOfBlock);
+				cursor.setPosition(end, QTextCursor::KeepAnchor);
+				cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+			}
 			if( gvi.m_editor != nullptr ) {
 				gvi.m_editor->openUndoBlock();
-				gvi.m_yankBuffer = cursor.selectedText();
-				gvi.m_editor->do_deleteText(cursor);
+				gvi.m_yankBuffer = normalizedSelectedText(cursor, gvi.m_linewiseMoved);
+				if( cursor.hasSelection() )
+					gvi.m_editor->do_deleteText(cursor);
 			}
 		}
 		gvi.m_currentMode = ViMode::Insert;
@@ -210,7 +233,7 @@ void MainWindow::do_cdy_moved(QTextCursor& cursor) {
 					cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);	//	最終行には次ブロックが無いため、文書末尾まで広げる
 				//cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor);
 			}
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor, gvi.m_linewiseMoved);
 			if( gvi.m_operator == 'd' ) {
 				if(gvi.m_editor != nullptr)
 					gvi.m_editor->do_deleteText(cursor);
@@ -372,12 +395,12 @@ void MainWindow::do_vi_insert(QChar cmd, QTextCursor& cursor, int rcnt) {
 		cursor.beginEditBlock();
 		//g.m_editBlockOpen = true;
 		if( rcnt > 1 ) {
-			cursor.movePosition(QTextCursor::Down, QTextCursor::KeepAnchor, rcnt - 1);
+			cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor, rcnt - 1);
 			rcnt = 1;
 		}
 		cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
 		if( cursor.hasSelection() ) {
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor);
 			gvi.m_linewiseYanked = false;
 			//cursor.deleteChar();
 			if( gvi.m_editor != nullptr )
@@ -424,7 +447,7 @@ void MainWindow::do_vi_delete(QChar cmd, QTextCursor& cursor, int rcnt) {		//	x 
 				cursor.setPosition(gvi.m_vAnchor, QTextCursor::KeepAnchor);
 				cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
 			}
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor);
 			gvi.m_linewiseYanked = false;
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_deleteText(cursor);
@@ -432,6 +455,8 @@ void MainWindow::do_vi_delete(QChar cmd, QTextCursor& cursor, int rcnt) {		//	x 
 				cursor.deleteChar();
 			moveLeftIfAtEol(cursor);
 			gvi.m_vMode = u' ';
+			if( gvi.m_editor != nullptr )
+				gvi.m_editor->highlightVText(cursor);
 			break;
 		}
 		return;
@@ -441,7 +466,7 @@ void MainWindow::do_vi_delete(QChar cmd, QTextCursor& cursor, int rcnt) {		//	x 
 		case 'x':
 		case 'X':
 			selectVisualLineRange(cursor, gvi.m_vAnchorBlock);
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor, true);
 			gvi.m_linewiseYanked = true;
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_deleteText(cursor);
@@ -462,7 +487,7 @@ void MainWindow::do_vi_delete(QChar cmd, QTextCursor& cursor, int rcnt) {		//	x 
 				cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
 		}
 		if( cursor.hasSelection() ) {
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor);
 			gvi.m_linewiseYanked = false;
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_deleteText(cursor);
@@ -475,7 +500,7 @@ void MainWindow::do_vi_delete(QChar cmd, QTextCursor& cursor, int rcnt) {		//	x 
 		while( --rcnt >= 0 && cursor.position() > block.position() )	//	行頭でない場合
 			cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor);
 		if( cursor.hasSelection() ) {
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor);
 			gvi.m_linewiseYanked = false;
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_deleteText(cursor);
@@ -485,10 +510,10 @@ void MainWindow::do_vi_delete(QChar cmd, QTextCursor& cursor, int rcnt) {		//	x 
 		break;
 	case 'D':
 		if( rcnt > 1 )
-			cursor.movePosition(QTextCursor::Down, QTextCursor::KeepAnchor, rcnt - 1);
+			cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor, rcnt - 1);
 		cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
 		if( cursor.hasSelection() ) {
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor);
 			gvi.m_linewiseYanked = false;
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_deleteText(cursor);
@@ -548,17 +573,20 @@ void do_yank_line(QTextCursor& cursor, int rcnt) {
 #endif
 }
 int heading_level(QTextBlock block) {
-	QString text = block.text().trimmed();
-	int i = 0;
-	while( i < text.size() && text[i] == u'#' ) ++i;
-	if( i != 0 ) return i;
 	auto bt = blockType(block);
-	if( bt == BT_LIST || bt == BT_CHECKBOX || bt == BT_NUMLIST ) {
-		text = block.text();
-		while( i < text.size() && text[i] == u' ' ) ++i;
-		i += 10;
+	if( bt == BT_HEADING ) {
+		QString text = block.text().trimmed();
+		int i = 0;
+		while( i < text.size() && text[i] == u'#' ) ++i;
+		return i;
 	}
-	return i;
+	if( bt == BT_LIST || bt == BT_CHECKBOX || bt == BT_NUMLIST ) {
+		QString text = block.text();
+		int i = 0;
+		while( i < text.size() && text[i] == u' ' ) ++i;
+		return i + 10;
+	}
+	return 0;
 }
 bool is_folded(QTextBlock block);
 bool is_foldable(QTextBlock block);
@@ -569,8 +597,6 @@ void do_fold(QTextBlock block /*, QTextDocument *doc*/) {	//	block は見出し�
 	setBlockFolded(block, true);	//	折り畳み状態フラグON
 	QTextDocument *doc = (QTextDocument*)block.document();
 	while( (block = block.next()).isValid() ) {
-		//if( blockType(block) == BT_HEADING && heading_level(block) <= lvl )
-		//	break;
 		int l2 = heading_level(block);
 		if( l2 != 0 && l2 <= lvl )
 			break;
@@ -585,15 +611,18 @@ void do_unfold(QTextBlock block /*, QTextDocument *doc*/) {	//	block は見出�
 	while( (block = block.next()).isValid() && !block.isVisible() ) {
         block.setVisible(true); // ブロックを表示
         doc->markContentsDirty(block.position(), block.length());
-        if( blockType(block) == BT_HEADING && blockFolded(block) ) {
+        if( blockFolded(block) ) {
             int child_lvl = heading_level(block);
-            // 子見出しと同等以上のレベルの見出しが現れるまで、ポインタだけを進めてスキップ
-            while( block.next().isValid() ) {
-                QTextBlock nextBlock = block.next();
-                if( blockType(nextBlock) == BT_HEADING && heading_level(nextBlock) <= child_lvl ) {
-                    break;
+            if( child_lvl != 0 ) {
+                // 子見出し/リストと同等以上のレベルが現れるまで、ポインタだけを進めてスキップ（v0.3 #1698）
+                while( block.next().isValid() ) {
+                    QTextBlock nextBlock = block.next();
+                    int l2 = heading_level(nextBlock);
+                    if( l2 != 0 && l2 <= child_lvl ) {
+                        break;
+                    }
+                    block = nextBlock; // 表示を切り替えず、ただポインタを進める
                 }
-                block = nextBlock; // 表示を切り替えず、ただポインタを進める
             }
         }
 	}
@@ -701,8 +730,10 @@ void MainWindow::do_prefix_cmd(QChar cmd, QTextCursor& cursor, int rcnt, DocWidg
 	case 'Z':
 		switch( cmd.unicode() ) {
 		case 'Z':		//	ZZ
-			if( do_save() )
+			if( do_save() ) {
+				gvi.m_editor = nullptr;	//	閉じたエディタへの後続アクセスを防止（v0.3 #1696）
 				do_close();
+			}
 			break;
 		}
 		break;
@@ -711,7 +742,7 @@ void MainWindow::do_prefix_cmd(QChar cmd, QTextCursor& cursor, int rcnt, DocWidg
 		case '[': {	//	[[
 			QTextBlock block = cursor.block().previous();
 			while (block.isValid()) {
-				if (blockType(block) == BT_HEADING) {
+				if (block.isVisible() && blockType(block) == BT_HEADING) {
 					if (--rcnt == 0) {
 						cursor.setPosition(block.position());
 						break;
@@ -731,7 +762,7 @@ void MainWindow::do_prefix_cmd(QChar cmd, QTextCursor& cursor, int rcnt, DocWidg
 		case ']': {	//	]]
 			QTextBlock block = cursor.block().next();
 			while (block.isValid()) {
-				if (blockType(block) == BT_HEADING) {
+				if (block.isVisible() && blockType(block) == BT_HEADING) {
 					if (--rcnt == 0) {
 						cursor.setPosition(block.position());
 						break;
@@ -792,18 +823,30 @@ bool MainWindow::do_cdy(QChar cmd, QTextCursor& cursor) {
 		if( cursor.hasSelection() ) {
 			switch( cmd.unicode() ) {
 			case 'c':	//	選択状態で c
-				gvi.m_yankBuffer = cursor.selectedText();
+				gvi.m_yankBuffer = normalizedSelectedText(cursor, gvi.m_linewiseYanked);
+				if( gvi.m_linewiseYanked ) {
+					//	Visual-Line の c は末尾改行を残して空行上で挿入開始する（v0.3 #1700）
+					const int selStart = cursor.selectionStart();
+					const int selEnd = cursor.selectionEnd();
+					if( selEnd > selStart && cursor.selectedText().endsWith(QChar(0x2029)) ) {
+						cursor.setPosition(selStart);
+						if( selEnd - 1 > selStart )
+							cursor.setPosition(selEnd - 1, QTextCursor::KeepAnchor);
+					}
+				}
 				if( gvi.m_editor != nullptr ) {
 					gvi.m_editor->openUndoBlock();
-					gvi.m_editor->do_deleteText(cursor);
+					if( cursor.hasSelection() )
+						gvi.m_editor->do_deleteText(cursor);
 				}
 				//gvi.m_viCmdMode = false;
 				gvi.m_currentMode = ViMode::Insert;
 				gvi.m_vMode = u' ';
-				gvi.m_editor->highlightVText(cursor);
+				if( gvi.m_editor != nullptr )
+					gvi.m_editor->highlightVText(cursor);
 				return true;
 			case 'd':	//	選択状態で d
-				gvi.m_yankBuffer = cursor.selectedText();
+				gvi.m_yankBuffer = normalizedSelectedText(cursor, gvi.m_linewiseYanked);
 				//cursor.deleteChar();
 				if( gvi.m_editor != nullptr )
 					gvi.m_editor->do_deleteText(cursor);
@@ -811,18 +854,28 @@ bool MainWindow::do_cdy(QChar cmd, QTextCursor& cursor) {
 				if( cursor.block().text().length() > 0 && cursor.positionInBlock() >= cursor.block().text().length() )
 					cursor.movePosition(QTextCursor::Left);
 				gvi.m_vMode = u' ';
-				gvi.m_editor->highlightVText(cursor);
+				if( gvi.m_editor != nullptr )
+					gvi.m_editor->highlightVText(cursor);
 				return true;
 			case 'y':	//	選択状態で y
-				gvi.m_yankBuffer = cursor.selectedText();
+				gvi.m_yankBuffer = normalizedSelectedText(cursor, gvi.m_linewiseYanked);
 				statusBar()->showMessage(QString("%1 charactors yanked.").arg(gvi.m_yankBuffer.size()), 5000);
 				cursor.setPosition(cursor.selectionStart());
 				cursor.clearSelection();
 				gvi.m_vMode = u' ';
-				gvi.m_editor->highlightVText(cursor);
+				if( gvi.m_editor != nullptr )
+					gvi.m_editor->highlightVText(cursor);
+				return true;
+			default:	//	Visual 中の < / > 等は演算子待ちを残留させず解除する（v0.3 #1701）
+				cursor.clearSelection();
+				if( gvi.m_editor != nullptr )
+					gvi.m_editor->highlightVText(cursor);
 				return true;
 			}
 		}
+		if( gvi.m_editor != nullptr )
+			gvi.m_editor->highlightVText(cursor);
+		return true;
 	}
 	gvi.m_operator = cmd;
 	if( gvi.m_repeatCount != 0 ) gvi.m_opCount = gvi.m_repeatCount;
@@ -891,7 +944,7 @@ bool MainWindow::do_vi_operator(QChar cmd, QTextCursor& cursor, int rcnt, DocWid
 			cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor, rcnt);
 #endif
 			if( cursor.hasSelection() ) {
-				gvi.m_yankBuffer = cursor.selectedText();
+				gvi.m_yankBuffer = normalizedSelectedText(cursor, true);
 				gvi.m_linewiseYanked = true;
 				//cursor.deleteChar();
 				if( gvi.m_editor != nullptr ) {
@@ -1032,30 +1085,34 @@ bool MainWindow::do_vi_operator(QChar cmd, QTextCursor& cursor, int rcnt, DocWid
 	}
 	return true;
 }
-void do_vi_H(QTextCursor& cursor, int rcnt, DocWidget* docWidget) {
+void do_vi_H(QTextCursor& cursor, int rcnt, DocWidget* docWidget, QTextCursor::MoveMode moveMode = QTextCursor::MoveAnchor) {
 	QPoint topLeft(0, 0);	//	左上点
+	QTextCursor target;
 	if( cursor.document() == docWidget->m_editor->document() )
-		cursor = docWidget->m_editor->cursorForPosition(topLeft);
+		target = docWidget->m_editor->cursorForPosition(topLeft);
 	else if( docWidget->m_diffview != nullptr && cursor.document() == docWidget->m_diffview->document() )
-		cursor = docWidget->m_diffview->cursorForPosition(topLeft);
+		target = docWidget->m_diffview->cursorForPosition(topLeft);
 	else
-		cursor = docWidget->m_preview->cursorForPosition(topLeft);
+		target = docWidget->m_preview->cursorForPosition(topLeft);
 	if( rcnt > 1 )
-		cursor.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor, rcnt - 1);
-	hat(cursor);
+		target.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor, rcnt - 1);
+	hat(target);
+	cursor.setPosition(target.position(), moveMode);
 }
-void do_vi_L(QTextCursor& cursor, int rcnt, DocWidget* docWidget) {
+void do_vi_L(QTextCursor& cursor, int rcnt, DocWidget* docWidget, QTextCursor::MoveMode moveMode = QTextCursor::MoveAnchor) {
+	QTextCursor target;
 	if( cursor.document() == docWidget->m_editor->document() )
-		cursor = docWidget->m_editor->cursorForPosition(QPoint(0, docWidget->m_editor->viewport()->height() - 1));
+		target = docWidget->m_editor->cursorForPosition(QPoint(0, docWidget->m_editor->viewport()->height() - 1));
 	else if( docWidget->m_diffview != nullptr && cursor.document() == docWidget->m_diffview->document() )
-		cursor = docWidget->m_diffview->cursorForPosition(QPoint(0, docWidget->m_diffview->viewport()->height() - 1));
+		target = docWidget->m_diffview->cursorForPosition(QPoint(0, docWidget->m_diffview->viewport()->height() - 1));
 	else
-		cursor = docWidget->m_preview->cursorForPosition(QPoint(0, docWidget->m_preview->viewport()->height() - 1));
+		target = docWidget->m_preview->cursorForPosition(QPoint(0, docWidget->m_preview->viewport()->height() - 1));
 	if( rcnt > 1 )
-		cursor.movePosition(QTextCursor::PreviousBlock, QTextCursor::MoveAnchor, rcnt - 1);
-	hat(cursor);
+		target.movePosition(QTextCursor::PreviousBlock, QTextCursor::MoveAnchor, rcnt - 1);
+	hat(target);
+	cursor.setPosition(target.position(), moveMode);
 }
-void do_vi_M(QTextCursor& cursor, DocWidget* docWidget) {
+void do_vi_M(QTextCursor& cursor, DocWidget* docWidget, QTextCursor::MoveMode moveMode = QTextCursor::MoveAnchor) {
 	int h, l;	//	H, L block number
 	QPoint topLeft(0, 0);	//	左上点
 	if( cursor.document() == docWidget->m_editor->document() ) {
@@ -1072,10 +1129,12 @@ void do_vi_M(QTextCursor& cursor, DocWidget* docWidget) {
 		l = docWidget->m_preview->cursorForPosition(bottomLeft).block().blockNumber();
 	}
 	QTextBlock block = cursor.document()->findBlockByNumber((h+l)/2);
-	cursor.setPosition(block.position());
-	hat(cursor);
+	QTextCursor target(cursor.document());
+	target.setPosition(block.position());
+	hat(target);
+	cursor.setPosition(target.position(), moveMode);
 }
-void do_match_paren(QTextCursor& cursor) {
+void do_match_paren(QTextCursor& cursor, QTextCursor::MoveMode moveMode = QTextCursor::MoveAnchor) {
 	QTextDocument *doc = cursor.document();
 	QTextBlock block = cursor.block();
 	int lineEnd = block.position() + block.text().size();
@@ -1089,6 +1148,21 @@ void do_match_paren(QTextCursor& cursor) {
 		}
 		++pos;
 	}
+	auto applyMatchPos = [&](int matchedPos) {
+		if( moveMode == QTextCursor::KeepAnchor ) {
+			//	% は inclusive モーション（v0.3 #1703）
+			if( matchedPos >= cursor.anchor() ) {
+				cursor.setPosition(matchedPos, QTextCursor::KeepAnchor);
+				cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+			} else {
+				const int origAnchor = cursor.anchor();
+				cursor.setPosition(qMin(origAnchor + 1, qMax(0, doc->characterCount() - 1)));
+				cursor.setPosition(matchedPos, QTextCursor::KeepAnchor);
+			}
+		} else {
+			cursor.setPosition(matchedPos);
+		}
+	};
 	int depth = 1;
 	if( pix%2 == 0 ) {		//	openParen[pix] を発見（pix は偶数）
 		const QString pp = paren.mid(pix, 2);
@@ -1097,7 +1171,7 @@ void do_match_paren(QTextCursor& cursor) {
 			if( ix == 0 ) ++depth;
 			else if( ix == 1 ) {
 				if( --depth == 0 ) {
-					cursor.setPosition(pos);
+					applyMatchPos(pos);
 					return;
 				}
 			}
@@ -1109,7 +1183,7 @@ void do_match_paren(QTextCursor& cursor) {
 			if( ix == 1 ) ++depth;
 			else if( ix == 0 ) {
 				if( --depth == 0 ) {
-					cursor.setPosition(pos);
+					applyMatchPos(pos);
 					return;
 				}
 			}
@@ -1139,9 +1213,17 @@ void MainWindow::do_vi_motion(QChar cmd, QTextCursor& cursor, int rcnt, DocWidge
 	gvi.m_lastMoveCommand = cmd;
 	switch( cmd.unicode() ) {
 	case 'k': {
-		do {
-			if( !cursor.movePosition(QTextCursor::Up, moveMode, rcnt) ) break;
-		} while( cursor.block().isValid() && !cursor.block().isVisible() );
+		for(int i = 0; i < rcnt; ++i) {
+			QTextCursor prev = cursor;
+			if( !cursor.movePosition(QTextCursor::PreviousBlock, moveMode) ) break;
+			while( cursor.block().isValid() && !cursor.block().isVisible() ) {
+				if( !cursor.movePosition(QTextCursor::PreviousBlock, moveMode) ) {
+					cursor = prev;
+					goto doneK;
+				}
+			}
+		}
+	doneK:
 		block = cursor.block();
 		assert( block.isValid() );
 		//if( gvi.m_preferred_x == INT_MAX ) {
@@ -1161,9 +1243,17 @@ void MainWindow::do_vi_motion(QChar cmd, QTextCursor& cursor, int rcnt, DocWidge
 		break;
 	}
 	case 'j': {
-		do {
-			if( !cursor.movePosition(QTextCursor::NextBlock, moveMode, rcnt) ) break;
-		} while( cursor.block().isValid() && !cursor.block().isVisible() );
+		for(int i = 0; i < rcnt; ++i) {
+			QTextCursor prev = cursor;
+			if( !cursor.movePosition(QTextCursor::NextBlock, moveMode) ) break;
+			while( cursor.block().isValid() && !cursor.block().isVisible() ) {
+				if( !cursor.movePosition(QTextCursor::NextBlock, moveMode) ) {
+					cursor = prev;	//	末尾まで折り畳まれている場合は元の表示行に留まる（v0.3 #1697）
+					goto doneJ;
+				}
+			}
+		}
+	doneJ:
 		block = cursor.block();
 		assert( block.isValid() );
 		//if( gvi.m_preferred_x == INT_MAX ) {	//	'$' で行末移動してた場合
@@ -1184,7 +1274,7 @@ void MainWindow::do_vi_motion(QChar cmd, QTextCursor& cursor, int rcnt, DocWidge
 	}
 	case 'h':
 		if( cursor.position() == block.position() ) {		//	行頭にいる場合
-			if( !docWidget->m_diffMode ) {
+			if( !docWidget->m_diffMode && gvi.m_operator == u' ' && gvi.m_vMode == u' ' ) {
 				if( is_folded(block) ) {
 					do_unfold(block);
 					docWidget->m_editor->drawFoldLine(cursor, block);
@@ -1214,7 +1304,8 @@ void MainWindow::do_vi_motion(QChar cmd, QTextCursor& cursor, int rcnt, DocWidge
 			auto pos = cursor.position();
 			if( isEditor ) {
 				targetEd->moveToNextWord(cursor, /*select = */gvi.m_operator != ' ');
-				if( i+1 < rcnt && cursor.position() == block.position() + block.text().size() )		//	行末にいる場合
+				QTextBlock curBlock = cursor.block();
+				if( i+1 < rcnt && cursor.position() == curBlock.position() + curBlock.text().size() )		//	行末にいる場合（v0.3 #1704）
 					cursor.movePosition(QTextCursor::Right, moveMode);
 			} else
 				docWidget->m_preview->moveToNextWord(cursor, /*select = */gvi.m_operator != ' ');
@@ -1347,7 +1438,7 @@ doneW:
 		hat(cursor, moveMode);
 		break;
 	case '%':
-		do_match_paren(cursor);
+		do_match_paren(cursor, moveMode);
 		break;
 	case 'G':
 		if( gvi.m_repeatCount == 0 || !(block = doc->findBlockByNumber(gvi.m_repeatCount - 1)).isValid() ) {
@@ -1364,13 +1455,16 @@ doneW:
 		gvi.m_linewiseMoved = true;
 		break;
 	case 'H':
-		do_vi_H(cursor, rcnt, docWidget);
+		do_vi_H(cursor, rcnt, docWidget, moveMode);
+		gvi.m_linewiseMoved = true;
 		break;
 	case 'L':
-		do_vi_L(cursor, rcnt, docWidget);
+		do_vi_L(cursor, rcnt, docWidget, moveMode);
+		gvi.m_linewiseMoved = true;
 		break;
 	case 'M':
-		do_vi_M(cursor, docWidget);
+		do_vi_M(cursor, docWidget, moveMode);
+		gvi.m_linewiseMoved = true;
 		break;
 	case '*':		//	カーソル位置単語検索
 		onAction_FindWord();
@@ -1548,28 +1642,33 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 		gvi.m_lastMoveCommand = QString(gvi.m_fFtT) + cmd;
 		if( do_fFtT(cursor, gvi.m_fFtT, cmd, rcnt) )
 			do_cdy_moved(cursor);
+		if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
+			gvi.m_editor->highlightVText(cursor);
 	} else if( gvi.m_prefix == 'r' ) {
 		do_r(cmd, cursor, rcnt);
 	} else if( gvi.m_prefix != ' ' ) {
 		do_prefix_cmd(cmd, cursor, rcnt, docWidget);		//	{g z r [ ]} cmd
-	} else if( cmd == 'g' || cmd == 'z' || cmd == 'Z' || cmd == 'r' || cmd == '[' || cmd == ']' ) {
+		if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
+			gvi.m_editor->highlightVText(cursor);
+	} else if( cmd == 'g' || cmd == '[' || cmd == ']' || (gvi.m_operator == ' ' && (cmd == 'z' || cmd == 'Z' || cmd == 'r')) ) {
 		gvi.m_prefix = cmd;
 		completed = false;
 	} else if( gvi.m_operator != ' ' && gvi.m_operator == cmd ) {		//	cc dd yy << >>
-		completed = do_vi_operator(cmd, cursor, rcnt * gvi.m_opCount, docWidget);		//	op cmd
-	} else if( cmd == 'c' || cmd == 'd' || cmd == 'y' || cmd == '<' || cmd == '>' ) {
+		int totalCnt = (int)qMin<qint64>(100000, (qint64)rcnt * gvi.m_opCount);
+		completed = do_vi_operator(cmd, cursor, totalCnt, docWidget);		//	op cmd
+	} else if( gvi.m_operator == ' ' && (cmd == 'c' || cmd == 'd' || cmd == 'y' || cmd == '<' || cmd == '>') ) {
 		completed = do_cdy(cmd, cursor);
 		//gvi.m_operator = cmd;
 		//if( gvi.m_repeatCount != 0 ) gvi.m_opCount = gvi.m_repeatCount;
 		//gvi.m_repeatCount = 0;
 		//completed = false;
-	} else if( cmd == 'i' || cmd == 'I' || cmd == 'a' || cmd == 'A' || cmd == 'o' || cmd == 'O' || cmd == 's' || cmd == 'S' || cmd == 'C' ) {
+	} else if( gvi.m_operator == ' ' && (cmd == 'i' || cmd == 'I' || cmd == 'a' || cmd == 'A' || cmd == 'o' || cmd == 'O' || cmd == 's' || cmd == 'S' || cmd == 'C') ) {
 		do_vi_insert(cmd, cursor, rcnt);
-	} else if( cmd == u'R' ) {
+	} else if( gvi.m_operator == ' ' && cmd == u'R' ) {
 		gvi.m_currentMode = ViMode::Replace;
 		gvi.m_editor->setOverwriteMode(true);
 		gvi.m_editor->openUndoBlock();
-	} else if( cmd == 'x' || cmd == 'X' || cmd == 'D' ) {
+	} else if( gvi.m_operator == ' ' && (cmd == 'x' || cmd == 'X' || cmd == 'D') ) {
 		do_vi_delete(cmd, cursor,rcnt);
 	}
 	// else if( cmd == 'c' || cmd == 'd' || cmd == 'y' || cmd == 'g' || cmd == 'z' || cmd == 'r' ||
@@ -1582,8 +1681,12 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			auto moveMode = gvi.m_operator == ' ' ? QTextCursor::MoveAnchor : QTextCursor::KeepAnchor;
 			cursor.movePosition(QTextCursor::StartOfBlock, moveMode);
 			do_cdy_moved(cursor);
+			if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
+				gvi.m_editor->highlightVText(cursor);
 		} else {
-			gvi.m_repeatCount = gvi.m_repeatCount * 10 + (cmd.unicode() - u'0');
+			constexpr int kMaxViCount = 100000;	//	int オーバーフロー防止（v0.3 #1702）
+			if( gvi.m_repeatCount <= kMaxViCount )
+				gvi.m_repeatCount = qMin(kMaxViCount, gvi.m_repeatCount * 10 + (cmd.unicode() - u'0'));
 			completed = false;
 		}
 	} else if( cmd == 'h' || cmd == 'j' || cmd == 'k' || cmd == 'l' || cmd == ' ' || cmd == '%' || 
@@ -1591,14 +1694,18 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 	           cmd == '$' || cmd == '^' || cmd == '-' || cmd == '+' || cmd == 'n' || cmd == 'N' || cmd == '*' ||
 	           cmd == '\n' || cmd == 'G' || cmd == 'H' || cmd == 'L' || cmd == 'M' )
 	{
-	    do_vi_motion(cmd, cursor, rcnt*gvi.m_opCount, docWidget);
+		int totalCnt = (int)qMin<qint64>(100000, (qint64)rcnt * gvi.m_opCount);
+	    do_vi_motion(cmd, cursor, totalCnt, docWidget);
 	} else {
 		auto moveMode = gvi.m_operator == ' ' ? QTextCursor::MoveAnchor : QTextCursor::KeepAnchor;
 		QTextDocument *doc = cursor.document();
 		QTextBlock block = cursor.block();
 		QChar c;		//	for , ;
 		QString buf;	//	for .
-		switch( cmd.unicode() ) {
+		//	演算子待ち中はモーション系（f/F/t/T/;/,）以外のコマンドを拒否する（v0.3 #1701）
+		if( gvi.m_operator != ' ' && cmd != 'f' && cmd != 'F' && cmd != 't' && cmd != 'T' && cmd != ';' && cmd != ',' ) {
+			completed = true;
+		} else switch( cmd.unicode() ) {
 		case 'f':
 		case 'F':
 		case 't':
@@ -1647,10 +1754,11 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 					insertPos = cursor.position();
 				}
 				// テキスト挿入
+				const QString pasteText = safeRepeated(gvi.m_yankBuffer, rcnt);
 				if( gvi.m_editor != nullptr )
-					gvi.m_editor->do_insertText(cursor, gvi.m_yankBuffer.repeated(rcnt));
+					gvi.m_editor->do_insertText(cursor, pasteText);
 				else
-					cursor.insertText(gvi.m_yankBuffer.repeated(rcnt));
+					cursor.insertText(pasteText);
 				if( undoOpened )
 					gvi.m_editor->closeUndoBlock();
 				// ペースト後のカーソル位置調整
@@ -1688,7 +1796,7 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 				}
 				auto pos = cursor.position();
 				//cursor.insertText(gvi.m_yankBuffer.repeated(rcnt));
-				gvi.m_editor->do_insertText(cursor, gvi.m_yankBuffer.repeated(rcnt));
+				gvi.m_editor->do_insertText(cursor, safeRepeated(gvi.m_yankBuffer, rcnt));
 				if( gvi.m_linewiseYanked ) {	//	行単位ペースト
 					//cursor.movePosition(QTextCursor::Up);
 					cursor.setPosition(pos);
@@ -1717,6 +1825,7 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			break;
 		}
 		case 'U': {
+			docWidget->removeDummyBlocks();
 			int pos = 0;
 			uchar f = gvi.m_editor->redoActionFlags();
 			for(int i = 0; i < rcnt; ++i) {
@@ -1731,8 +1840,10 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			break;
 		}
 		case ';':		//	同方向再検索
-			if( do_fFtT(cursor, gvi.m_last_fFtT, gvi.m_last_fFtT_char, rcnt, true) )
+			if( gvi.m_last_fFtT != u' ' && do_fFtT(cursor, gvi.m_last_fFtT, gvi.m_last_fFtT_char, rcnt, true) )
 				do_cdy_moved(cursor);	//	演算子＋; 対応（#1375）
+			if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
+				gvi.m_editor->highlightVText(cursor);
 #if 0
 			switch( gvi.m_last_fFtT.unicode() ) {
 			case 'f':
@@ -1757,9 +1868,13 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			case 'T':
 				c = QChar(u'T' + u't' - gvi.m_last_fFtT.unicode());
 				break;
+			default:
+				break;
 			}
-			if( do_fFtT(cursor, c, gvi.m_last_fFtT_char, rcnt, true) )
+			if( !c.isNull() && do_fFtT(cursor, c, gvi.m_last_fFtT_char, rcnt, true) )
 				do_cdy_moved(cursor);	//	演算子＋, 対応（#1375）
+			if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
+				gvi.m_editor->highlightVText(cursor);
 			break;
 		case '.':	//	redo
 			if( gvi.m_redoing || gvi.m_lastEditCommand.isEmpty() ) break;
@@ -1870,10 +1985,10 @@ void MainWindow::do_viCmd_completed(QTextCursor& cursor, QChar cmd) {	//	vicmd �
 			gvi.m_editor->savePrefferedX(cursor);
 	}
 	if( gvi.m_redoing && gvi.m_currentMode == ViMode::Insert ) {
-		if( !gvi.m_insertedText.isEmpty() ) {
+		if( !gvi.m_insertedText.isEmpty() && gvi.m_editor != nullptr ) {
 			auto text = gvi.m_insertedText;
 			if( gvi.m_repeatCount > 1 )
-				text = gvi.m_insertedText.repeated(gvi.m_repeatCount);
+				text = safeRepeated(gvi.m_insertedText, gvi.m_repeatCount);
 			gvi.m_editor->do_insertText(cursor, text);
 		}
 		if( cursor.position() > cursor.block().position() )		//	[#1280] exitInsertMode と同様、ブロック先頭では左移動しない
@@ -1897,15 +2012,17 @@ void MainWindow::do_viCmd_completed(QTextCursor& cursor, QChar cmd) {	//	vicmd �
 	gvi.m_pendingCommand.clear();
 	gvi.m_isEditCommand = false;
 	if( docWidget != nullptr ) {
-		gvi.m_editor->viewport()->update();
-		gvi.m_editor->prohibitMergeUndo();
+		if( gvi.m_editor != nullptr ) {
+			gvi.m_editor->viewport()->update();
+			gvi.m_editor->prohibitMergeUndo();
+		}
 		docWidget->m_preview->viewport()->update();
 	}
 	//##qDebug() << "gvi.m_lastEditCommand = " << gvi.m_lastEditCommand;
 }
 void MainWindow::exitInsertMode(QTextCursor& cursor) {
 	if( gvi.m_insRepCount > 1 && !gvi.m_insertedText.isEmpty() ) {
-		QString txt = gvi.m_insertedText.repeated(gvi.m_insRepCount - 1);
+		QString txt = safeRepeated(gvi.m_insertedText, gvi.m_insRepCount - 1);
 		//QString txt;
 		//for(int i = 0; i < gvi.m_insRepCount - 1; ++i)
 		//	txt += gvi.m_insertedText;
@@ -2208,6 +2325,7 @@ void MainWindow::do_global(const QString &text, int ix, QTextCursor& cursor, QTe
         //##qDebug() << "Invalid regexp:" << re.errorString();
         return; // パターンが不正な場合は中断
     }
+    g.m_lastSearchedPat = pat;	//	:g/pat/s//rep/ 等で直前のパターンを参照できるよう保存（v0.3 #1695）
     int rangeStart = gvi.m_nRange == 0 ? 1 : qMax(1, gvi.m_rangeStart);
     int rangeEnd = gvi.m_nRange == 0 ? doc->blockCount() : qMin(doc->blockCount(), gvi.m_rangeEnd);
     bool removedDummy = false;
@@ -2841,15 +2959,20 @@ void MainWindow::close_cmdLine() {
 	gvi.m_currentMode = ViMode::Normal;
 	//gvi.m_cmdlineMode = false;
 	gvi.m_pendingCommand.clear();
+	gvi.m_repeatCount = 0;	//	コマンドライン終了時にカウント・演算子待ちをリセット（v0.3 #1699）
+	gvi.m_opCount = 1;
+	gvi.m_operator = u' ';
+	gvi.m_prefix = u' ';
+	gvi.m_fFtT = u' ';
 	if( gvi.m_prevFocusWidget != nullptr )
 		gvi.m_prevFocusWidget->setFocus();
 #ifdef Q_OS_WIN
 	HWND hwnd;
 	if( qobject_cast<MarkdownEditor*>(gvi.m_prevFocusWidget) != nullptr
 		|| qobject_cast<MarkdownPreview*>(gvi.m_prevFocusWidget) != nullptr )
-		hwnd = (HWND)gvi.m_prevFocusWidget->winId();
+		hwnd = (HWND)gvi.m_prevFocusWidget->effectiveWinId();
 	else
-		hwnd = (HWND)this->winId();
+		hwnd = (HWND)this->effectiveWinId();
 	HIMC himc = ImmGetContext(hwnd);
 	if( himc ) {
 		ImmSetOpenStatus(himc, FALSE);

@@ -225,7 +225,7 @@ struct ViStatus {
     QString	m_yankBuffer;
     QString	m_cmdArg;					//	コマンド引数部分
     QStringList	m_exhist;				//	ex コマンド履歴、先頭が最新コマンド
-    MarkdownEditor	*m_editor = nullptr;		//	フォーカスを持っているマークダウンエディタ
+    QPointer<MarkdownEditor>	m_editor;		//	フォーカスを持っているマークダウンエディタ（v0.3 #1696）
     //MarkdownPreview	*m_preview = nullptr;	//	フォーカスを持っているマークダウンプレビュー
     QPointer<QWidget>	m_prevFocusWidget;	//	:/? 押下時点でフォーカスを持っていた Widget
 };
