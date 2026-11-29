@@ -22,6 +22,7 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QTextBlock>
 #include <QTextBlockFormat>
@@ -917,12 +918,276 @@ bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QStri
 	return true;
 }
 
+enum class CodeLang {
+	None = 0,
+	Cpp,
+	Java,
+	JavaScript,
+	TypeScript,
+	Python,
+};
+
+CodeLang parseCodeFenceLang(const QString &rawLine)
+{
+	qsizetype i = 0;
+	while( i < rawLine.size() && (rawLine[i] == QChar(' ') || rawLine[i] == QChar('\t')) )
+		++i;
+	if( i + 3 > rawLine.size() || QStringView(rawLine).mid(i, 3) != u"```" )
+		return CodeLang::None;
+	i += 3;
+	while( i < rawLine.size() && (rawLine[i] == QChar(' ') || rawLine[i] == QChar('\t')) )
+		++i;
+	qsizetype end = i;
+	while( end < rawLine.size() && !rawLine[end].isSpace() )
+		++end;
+	if( end <= i )
+		return CodeLang::None;
+	const QString lang = rawLine.mid(i, end - i).toLower();
+	if( lang == QStringLiteral("c++") || lang == QStringLiteral("cpp")
+		|| lang == QStringLiteral("cxx") || lang == QStringLiteral("cc") )
+		return CodeLang::Cpp;
+	if( lang == QStringLiteral("java") )
+		return CodeLang::Java;
+	if( lang == QStringLiteral("javascript") || lang == QStringLiteral("js") )
+		return CodeLang::JavaScript;
+	if( lang == QStringLiteral("typescript") || lang == QStringLiteral("ts") )
+		return CodeLang::TypeScript;
+	if( lang == QStringLiteral("python") || lang == QStringLiteral("py") )
+		return CodeLang::Python;
+	return CodeLang::None;
+}
+
+const QSet<QString> &codeKeywordsFor(CodeLang lang)
+{
+	static const QSet<QString> kEmpty;
+	static const QSet<QString> kCpp = {
+		QStringLiteral("alignas"), QStringLiteral("alignof"), QStringLiteral("and"), QStringLiteral("and_eq"),
+		QStringLiteral("asm"), QStringLiteral("auto"), QStringLiteral("bitand"), QStringLiteral("bitor"),
+		QStringLiteral("bool"), QStringLiteral("break"), QStringLiteral("case"), QStringLiteral("catch"),
+		QStringLiteral("char"), QStringLiteral("char8_t"), QStringLiteral("char16_t"), QStringLiteral("char32_t"),
+		QStringLiteral("class"), QStringLiteral("compl"), QStringLiteral("concept"), QStringLiteral("const"),
+		QStringLiteral("consteval"), QStringLiteral("constexpr"), QStringLiteral("constinit"), QStringLiteral("const_cast"),
+		QStringLiteral("continue"), QStringLiteral("co_await"), QStringLiteral("co_return"), QStringLiteral("co_yield"),
+		QStringLiteral("decltype"), QStringLiteral("default"), QStringLiteral("delete"), QStringLiteral("do"),
+		QStringLiteral("double"), QStringLiteral("dynamic_cast"), QStringLiteral("else"), QStringLiteral("enum"),
+		QStringLiteral("explicit"), QStringLiteral("export"), QStringLiteral("extern"), QStringLiteral("false"),
+		QStringLiteral("final"), QStringLiteral("float"), QStringLiteral("for"), QStringLiteral("friend"),
+		QStringLiteral("goto"), QStringLiteral("if"), QStringLiteral("inline"), QStringLiteral("int"),
+		QStringLiteral("long"), QStringLiteral("mutable"), QStringLiteral("namespace"), QStringLiteral("new"),
+		QStringLiteral("noexcept"), QStringLiteral("not"), QStringLiteral("not_eq"), QStringLiteral("nullptr"),
+		QStringLiteral("operator"), QStringLiteral("or"), QStringLiteral("or_eq"), QStringLiteral("override"),
+		QStringLiteral("private"), QStringLiteral("protected"), QStringLiteral("public"), QStringLiteral("register"),
+		QStringLiteral("reinterpret_cast"), QStringLiteral("requires"), QStringLiteral("return"), QStringLiteral("short"),
+		QStringLiteral("signed"), QStringLiteral("sizeof"), QStringLiteral("static"), QStringLiteral("static_assert"),
+		QStringLiteral("static_cast"), QStringLiteral("struct"), QStringLiteral("switch"), QStringLiteral("template"),
+		QStringLiteral("this"), QStringLiteral("thread_local"), QStringLiteral("throw"), QStringLiteral("true"),
+		QStringLiteral("try"), QStringLiteral("typedef"), QStringLiteral("typeid"), QStringLiteral("typename"),
+		QStringLiteral("union"), QStringLiteral("unsigned"), QStringLiteral("using"), QStringLiteral("virtual"),
+		QStringLiteral("void"), QStringLiteral("volatile"), QStringLiteral("wchar_t"), QStringLiteral("while"),
+		QStringLiteral("xor"), QStringLiteral("xor_eq"),
+	};
+	static const QSet<QString> kJava = {
+		QStringLiteral("abstract"), QStringLiteral("assert"), QStringLiteral("boolean"), QStringLiteral("break"),
+		QStringLiteral("byte"), QStringLiteral("case"), QStringLiteral("catch"), QStringLiteral("char"),
+		QStringLiteral("class"), QStringLiteral("const"), QStringLiteral("continue"), QStringLiteral("default"),
+		QStringLiteral("do"), QStringLiteral("double"), QStringLiteral("else"), QStringLiteral("enum"),
+		QStringLiteral("extends"), QStringLiteral("false"), QStringLiteral("final"), QStringLiteral("finally"),
+		QStringLiteral("float"), QStringLiteral("for"), QStringLiteral("goto"), QStringLiteral("if"),
+		QStringLiteral("implements"), QStringLiteral("import"), QStringLiteral("instanceof"), QStringLiteral("int"),
+		QStringLiteral("interface"), QStringLiteral("long"), QStringLiteral("native"), QStringLiteral("new"),
+		QStringLiteral("null"), QStringLiteral("package"), QStringLiteral("permits"), QStringLiteral("private"),
+		QStringLiteral("protected"), QStringLiteral("public"), QStringLiteral("record"), QStringLiteral("return"),
+		QStringLiteral("sealed"), QStringLiteral("short"), QStringLiteral("static"), QStringLiteral("strictfp"),
+		QStringLiteral("super"), QStringLiteral("switch"), QStringLiteral("synchronized"), QStringLiteral("this"),
+		QStringLiteral("throw"), QStringLiteral("throws"), QStringLiteral("transient"), QStringLiteral("true"),
+		QStringLiteral("try"), QStringLiteral("var"), QStringLiteral("void"), QStringLiteral("volatile"),
+		QStringLiteral("while"), QStringLiteral("yield"),
+	};
+	static const QSet<QString> kJs = {
+		QStringLiteral("async"), QStringLiteral("await"), QStringLiteral("break"), QStringLiteral("case"),
+		QStringLiteral("catch"), QStringLiteral("class"), QStringLiteral("const"), QStringLiteral("continue"),
+		QStringLiteral("debugger"), QStringLiteral("default"), QStringLiteral("delete"), QStringLiteral("do"),
+		QStringLiteral("else"), QStringLiteral("export"), QStringLiteral("extends"), QStringLiteral("false"),
+		QStringLiteral("finally"), QStringLiteral("for"), QStringLiteral("from"), QStringLiteral("function"),
+		QStringLiteral("get"), QStringLiteral("if"), QStringLiteral("import"), QStringLiteral("in"),
+		QStringLiteral("instanceof"), QStringLiteral("let"), QStringLiteral("new"), QStringLiteral("null"),
+		QStringLiteral("of"), QStringLiteral("return"), QStringLiteral("set"), QStringLiteral("static"),
+		QStringLiteral("super"), QStringLiteral("switch"), QStringLiteral("this"), QStringLiteral("throw"),
+		QStringLiteral("true"), QStringLiteral("try"), QStringLiteral("typeof"), QStringLiteral("undefined"),
+		QStringLiteral("var"), QStringLiteral("void"), QStringLiteral("while"), QStringLiteral("with"),
+		QStringLiteral("yield"),
+	};
+	static const QSet<QString> kTs = []() {
+		QSet<QString> s = kJs;
+		const QStringList extra = {
+			QStringLiteral("abstract"), QStringLiteral("any"), QStringLiteral("as"), QStringLiteral("asserts"),
+			QStringLiteral("bigint"), QStringLiteral("boolean"), QStringLiteral("declare"), QStringLiteral("enum"),
+			QStringLiteral("implements"), QStringLiteral("infer"), QStringLiteral("interface"), QStringLiteral("is"),
+			QStringLiteral("keyof"), QStringLiteral("module"), QStringLiteral("namespace"), QStringLiteral("never"),
+			QStringLiteral("number"), QStringLiteral("object"), QStringLiteral("override"), QStringLiteral("private"),
+			QStringLiteral("protected"), QStringLiteral("public"), QStringLiteral("readonly"), QStringLiteral("require"),
+			QStringLiteral("satisfies"), QStringLiteral("string"), QStringLiteral("symbol"), QStringLiteral("type"),
+			QStringLiteral("unique"), QStringLiteral("unknown"),
+		};
+		for( const QString &kw : extra ) s.insert(kw);
+		return s;
+	}();
+	static const QSet<QString> kPython = {
+		QStringLiteral("False"), QStringLiteral("None"), QStringLiteral("True"), QStringLiteral("and"),
+		QStringLiteral("as"), QStringLiteral("assert"), QStringLiteral("async"), QStringLiteral("await"),
+		QStringLiteral("break"), QStringLiteral("case"), QStringLiteral("class"), QStringLiteral("continue"),
+		QStringLiteral("def"), QStringLiteral("del"), QStringLiteral("elif"), QStringLiteral("else"),
+		QStringLiteral("except"), QStringLiteral("finally"), QStringLiteral("for"), QStringLiteral("from"),
+		QStringLiteral("global"), QStringLiteral("if"), QStringLiteral("import"), QStringLiteral("in"),
+		QStringLiteral("is"), QStringLiteral("lambda"), QStringLiteral("match"), QStringLiteral("nonlocal"),
+		QStringLiteral("not"), QStringLiteral("or"), QStringLiteral("pass"), QStringLiteral("raise"),
+		QStringLiteral("return"), QStringLiteral("try"), QStringLiteral("while"), QStringLiteral("with"),
+		QStringLiteral("yield"),
+	};
+	switch( lang ) {
+	case CodeLang::Cpp:        return kCpp;
+	case CodeLang::Java:       return kJava;
+	case CodeLang::JavaScript: return kJs;
+	case CodeLang::TypeScript: return kTs;
+	case CodeLang::Python:     return kPython;
+	default:                   return kEmpty;
+	}
+}
+
+void insertHighlightedCodeLine(
+	QTextCursor &cursor,
+	const QString &rawLine,
+	const QTextCharFormat &baseFmt,
+	CodeLang lang,
+	bool &inBlockComment)
+{
+	if( lang == CodeLang::None || rawLine.isEmpty() ) {
+		cursor.insertText(rawLine, baseFmt);
+		return;
+	}
+	const QSet<QString> &keywords = codeKeywordsFor(lang);
+	const bool isPy = (lang == CodeLang::Python);
+	const bool hasTemplateStr = (lang == CodeLang::JavaScript || lang == CodeLang::TypeScript);
+
+	QTextCharFormat kwFmt = baseFmt;
+	kwFmt.setForeground(QColor(0x00, 0x00, 0xCC));	//	キーワード：青＋ボールド
+	kwFmt.setFontWeight(QFont::Bold);
+	QTextCharFormat cmtFmt = baseFmt;
+	cmtFmt.setForeground(QColor(0x4A, 0x9A, 0x4A));	//	コメント：すこし薄い緑
+
+	const qsizetype len = rawLine.size();
+	qsizetype i = 0;
+	qsizetype plainStart = 0;
+	auto flushPlain = [&](qsizetype upTo) {
+		if( upTo > plainStart )
+			cursor.insertText(rawLine.mid(plainStart, upTo - plainStart), baseFmt);
+	};
+	auto isIdentStart = [](QChar c) {
+		const ushort u = c.unicode();
+		return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || u == '_';
+	};
+	auto isIdentCont = [](QChar c) {
+		const ushort u = c.unicode();
+		return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '_';
+	};
+
+	while( i < len ) {
+		if( inBlockComment ) {
+			const qsizetype closePos = rawLine.indexOf(QStringLiteral("*/"), i);
+			if( closePos < 0 ) {
+				flushPlain(i);
+				cursor.insertText(rawLine.mid(i), cmtFmt);
+				plainStart = len;
+				return;
+			}
+			flushPlain(i);
+			const qsizetype endPos = closePos + 2;
+			cursor.insertText(rawLine.mid(i, endPos - i), cmtFmt);
+			inBlockComment = false;
+			i = endPos;
+			plainStart = i;
+			continue;
+		}
+
+		const QChar ch = rawLine[i];
+
+		//	行コメント
+		if( isPy && ch == QChar('#') ) {
+			flushPlain(i);
+			cursor.insertText(rawLine.mid(i), cmtFmt);
+			plainStart = len;
+			return;
+		}
+		if( !isPy && ch == QChar('/') && i + 1 < len && rawLine[i + 1] == QChar('/') ) {
+			flushPlain(i);
+			cursor.insertText(rawLine.mid(i), cmtFmt);
+			plainStart = len;
+			return;
+		}
+
+		//	ブロックコメント（/* ... */）
+		if( !isPy && ch == QChar('/') && i + 1 < len && rawLine[i + 1] == QChar('*') ) {
+			flushPlain(i);
+			const qsizetype closePos = rawLine.indexOf(QStringLiteral("*/"), i + 2);
+			if( closePos < 0 ) {
+				cursor.insertText(rawLine.mid(i), cmtFmt);
+				inBlockComment = true;
+				plainStart = len;
+				return;
+			}
+			const qsizetype endPos = closePos + 2;
+			cursor.insertText(rawLine.mid(i, endPos - i), cmtFmt);
+			i = endPos;
+			plainStart = i;
+			continue;
+		}
+
+		//	文字列・文字リテラル（中のキーワードやコメント記号を誤検出しないようスキップ）
+		if( ch == QChar('"') || ch == QChar('\'') || (hasTemplateStr && ch == QChar('`')) ) {
+			const QChar quote = ch;
+			++i;
+			while( i < len ) {
+				if( rawLine[i] == QChar('\\') && i + 1 < len ) {
+					i += 2;
+					continue;
+				}
+				if( rawLine[i] == quote ) {
+					++i;
+					break;
+				}
+				++i;
+			}
+			continue;
+		}
+
+		//	識別子・キーワード判定
+		if( isIdentStart(ch) ) {
+			qsizetype end = i + 1;
+			while( end < len && isIdentCont(rawLine[end]) )
+				++end;
+			const QString word = rawLine.mid(i, end - i);
+			if( keywords.contains(word) ) {
+				flushPlain(i);
+				cursor.insertText(word, kwFmt);
+				plainStart = end;
+			}
+			i = end;
+			continue;
+		}
+
+		++i;
+	}
+	flushPlain(len);
+}
+
 struct ParseState {
 	int activeListIndent = 0;
 	int listNum = 0;
 	bool inQuote = false;
 	bool inCodeBlock = false;
 	bool codeHasLines = false;
+	CodeLang codeLang = CodeLang::None;
+	bool codeInBlockComment = false;
 	bool inHtmlComment = false;
 	bool sawHtmlComment = false;
 	bool hasEmittedBlock = false;
@@ -1093,11 +1358,15 @@ LineMgr::LineType parseAndAppendLine(
 		if( !st.inCodeBlock ) {
 			st.inCodeBlock = true;
 			st.codeHasLines = false;
+			st.codeLang = parseCodeFenceLang(rawLine);
+			st.codeInBlockComment = false;
 		} else {
 			st.inCodeBlock = false;
 			if( st.codeHasLines )
 				finishBlockMarginIfNeeded(cursor, kBlockCode);
 			st.codeHasLines = false;
+			st.codeLang = CodeLang::None;
+			st.codeInBlockComment = false;
 		}
 		return LineMgr::LT_CODE_FENCE;
 	}
@@ -1117,7 +1386,7 @@ LineMgr::LineType parseAndAppendLine(
 		cursor.setBlockCharFormat(cf);
 		cursor.block().setUserState(kBlockCode);
 		const int prvPos = cursor.position();
-		cursor.insertText(rawLine, cf);
+		insertHighlightedCodeLine(cursor, rawLine, cf, st.codeLang, st.codeInBlockComment);
 		if( spans && lineStartPos >= 0 )
 			spans->push_back({lineStartPos, prvPos, static_cast<int>(rawLine.size())});
 		st.codeHasLines = true;
@@ -2115,8 +2384,8 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 			constexpr qreal kPadLeft = kPadY + kBarWidth;	//	縦線の内側に上下と同じ余白を確保
 			const QColor quoteBg(0xF0, 0xF8, 0xFF);
 			const QColor quoteBar(0x90, 0xB8, 0xDC);
-			const QColor codeBg(0xF2, 0xF2, 0xF2);
-			const QColor codeBorder(0xD4, 0xD4, 0xD4);
+			const QColor codeBg(0xF8, 0xF8, 0xF8);
+			const QColor codeBorder(0xDC, 0xDC, 0xDC);
 			constexpr qreal kCodePadX = 8.0;
 
 			QTextBlock b = cursorForPosition(QPoint(0, 0)).block();

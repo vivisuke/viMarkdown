@@ -169,6 +169,7 @@ private:
 	void doKeisenRight(bool erase, bool thick);
 	void doKeisenUp(bool erase, bool thick);
 	void doKeisenDown(bool erase, bool thick);
+	void replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocument::pos_t delEnd, const QString &insText);
 	bool indentSelection(bool unindent);
 	void handleReturnKey();
 	int lineHeight() const;
