@@ -1305,8 +1305,20 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
         reflectDiffWord(splitter, false, srcLine, rangeIdx);
     });
-    edit->setCursorChangedCallback([edit, preview, syncingCursor]() {
-        if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode())
+    edit->setCursorChangedCallback([this, splitter, edit, preview, syncingCursor]() {
+        if (*syncingCursor)
+            return;
+        if (edit->isDiffMode()) {
+            if (m_diffTimer && m_diffTimer->isActive())
+                return;
+            if (auto *de = (splitter && splitter->count() >= 4) ? dynamic_cast<TextEdit *>(splitter->widget(3)) : nullptr) {
+                *syncingCursor = true;
+                syncDiffPeerCursor(edit, de);
+                *syncingCursor = false;
+            }
+            return;
+        }
+        if (!edit->markdownHighlight())
             return;
         *syncingCursor = true;
         const TextCursor tc = edit->textCursor();
@@ -1362,6 +1374,13 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
         reflectDiffWord(splitter, true, srcLine, rangeIdx);
+    });
+    diffEdit->setCursorChangedCallback([this, edit, diffEdit, syncingCursor]() {
+        if (*syncingCursor || !diffEdit->isDiffMode() || (m_diffTimer && m_diffTimer->isActive()))
+            return;
+        *syncingCursor = true;
+        syncDiffPeerCursor(diffEdit, edit);
+        *syncingCursor = false;
     });
     diffEdit->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_editorFontSize + delta, 64);

@@ -836,13 +836,10 @@ QStringList g_diffTestCase[] = {
         "=AAA\n",
         "=AAA\n",
     },
-    {"Ex substitute in diff mode skips dummy lines and supports undo (#1451)",
+    {"Ex substitute in diff mode uses logical lines and supports undo (#1451)",
         "-\n=keep\n=aaa\n",
         "+xxx\n=keep\n=aaa\n",
-        "L:1,1s/^/X/",
-        "-\n=keep\n=aaa\n",
-        "+xxx\n=keep\n=aaa\n",
-        "L:3,3s/^/X/",
+        "L:2,2s/^/X/",
         "-\n=keep\n!《Xaaa》\n",
         "+xxx\n=keep\n!《aaa》\n",
         "Lu",
@@ -1350,10 +1347,10 @@ void MainWindow::onAction_TestDiff()
             ++ri;
         }
         if (ri < lrows.size()) {
+            const DiffDisplayRow &trailRow = rows[lrows[ri]];
             const bool isTrailingEmptyOnly = (ri + 1 == lrows.size())
-                && rows[lrows[ri]].line >= 0
-                && rows[lrows[ri]].flag == DIFF_NONE
-                && lineTextOf(doc, rows[lrows[ri]].line).isEmpty();
+                && ((trailRow.line >= 0 && trailRow.flag == DIFF_NONE && lineTextOf(doc, trailRow.line).isEmpty())
+                    || (trailRow.line < 0 && trailRow.flag == DIFF_PADDING));
             if (!isTrailingEmptyOnly) {
                 const int ln = rows[lrows[ri]].line;
                 do_output(QStringLiteral("\n[FAILED #%1] Extra unexpected row %2 ('%3')\n")
@@ -1640,6 +1637,8 @@ void MainWindow::onAction_TestDiff()
         }
         for (int i = 0; i < tc.size();) {
             ++total_tested;
+            bool acted = false;
+            bool actedRight = false;
             if (i == 0) {
                 do_output(QStringLiteral("\n") + tc[0]);
                 setDiffTestText(editor, tc[++i]);
@@ -1647,6 +1646,9 @@ void MainWindow::onAction_TestDiff()
                 ++i;
             } else {
                 QString error;
+                acted = true;
+                actedRight = tc[i].startsWith(u'R');
+                (actedRight ? diffview : editor)->setFocus();
                 if (!runDiffAction(tc[i], error)) {
                     do_output(QStringLiteral("\n[FAILED #%1] invalid action \"%2\": %3\n")
                                   .arg(++total_failed).arg(tc[i], error));
@@ -1655,7 +1657,11 @@ void MainWindow::onAction_TestDiff()
                 i += 3;
             }
             do_output(QStringLiteral("."));
+            if (m_diffTimer)
+                m_diffTimer->stop();
             recomputeDiffForTab(splitter);
+            if (acted)
+                syncDiffPeerCursor(actedRight ? diffview : editor, actedRight ? editor : diffview);
             QCoreApplication::processEvents();
             bool ok = testDiffSide(editor, tc[i - 2]);
             if (ok)

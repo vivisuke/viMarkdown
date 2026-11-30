@@ -98,19 +98,25 @@ void computeWordDiff(
     std::vector<LineSpan> spans1, spans2;
     int off1 = 0;
     for (int i = 0; i < n1 && s1 + i < static_cast<int>(lines1.size()); ++i) {
+        if (i > 0) {
+            text1 += u'\n';
+            ++off1;
+        }
         const QString &ln = lines1[s1 + i];
         spans1.push_back({s1 + i, off1, static_cast<int>(ln.size())});
         text1 += ln;
-        text1 += u'\n';
-        off1 += static_cast<int>(ln.size()) + 1;
+        off1 += static_cast<int>(ln.size());
     }
     int off2 = 0;
     for (int i = 0; i < n2 && s2 + i < static_cast<int>(lines2.size()); ++i) {
+        if (i > 0) {
+            text2 += u'\n';
+            ++off2;
+        }
         const QString &ln = lines2[s2 + i];
         spans2.push_back({s2 + i, off2, static_cast<int>(ln.size())});
         text2 += ln;
-        text2 += u'\n';
-        off2 += static_cast<int>(ln.size()) + 1;
+        off2 += static_cast<int>(ln.size());
     }
 
     const std::vector<DiffWordToken> tokens1 = tokenizeDiffWords(text1);
@@ -119,14 +125,15 @@ void computeWordDiff(
     d.compose();
     const auto ses = d.getSes().getSequence();
 
-    auto appendRange = [](const std::vector<LineSpan> &spans, QVector<DiffLineInfo> &infos, int pos, int len) {
+    auto appendRange = [](const std::vector<LineSpan> &spans, QVector<DiffLineInfo> &infos, int pos, int len,
+                          int peerLine = -1, int peerStart = -1, int peerLength = 0) {
         if (len <= 0) return;
         for (const auto &sp : spans) {
             if (pos <= sp.textStart + sp.textLen) {
                 const int col = pos - sp.textStart;
                 const int clampedLen = qMin(len, sp.textLen - col);
                 if (clampedLen > 0 && sp.lineIdx >= 0 && sp.lineIdx < infos.size())
-                    infos[sp.lineIdx].ranges.append({col, clampedLen});
+                    infos[sp.lineIdx].ranges.append({col, clampedLen, peerLine, peerStart, peerLength});
                 return;
             }
         }
@@ -174,14 +181,26 @@ void computeWordDiff(
             if (len2 > 0 && l2s >= 0 && l2s < info2.size())
                 info2[l2s].ranges.append({c2s, len2, l1s, c1s, len1});
         } else {
+            const int p2Line = (ok2 && l2s == l2e) ? l2s : -1;
+            const int p2Start = (p2Line >= 0) ? c2s : -1;
+            const int p2Len = (p2Line >= 0) ? qMax(0, c2e - c2s) : 0;
+            const int p1Line = (ok1 && l1s == l1e) ? l1s : -1;
+            const int p1Start = (p1Line >= 0) ? c1s : -1;
+            const int p1Len = (p1Line >= 0) ? qMax(0, c1e - c1s) : 0;
             for (const auto &tok : delToks)
-                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()));
+                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()), p2Line, p2Start, p2Len);
             for (const auto &tok : addToks)
-                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()));
+                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()), p1Line, p1Start, p1Len);
         }
 
-        if (runDel > runAdd && (runAdd == 0 || runDelNL != runAddNL))
+        const int delNonNL = runDel - runDelNL;
+        const int addNonNL = runAdd - runAddNL;
+        if (delNonNL > 0 && addNonNL == 0)
+            gaps2.push_back(addS);
+        else if (runDel > runAdd && (runAdd == 0 || runDelNL != runAddNL))
             gaps2.push_back(pos2);
+        else if (addNonNL > 0 && delNonNL == 0)
+            gaps1.push_back(delS);
         else if (runAdd > runDel && (runDel == 0 || runDelNL != runAddNL))
             gaps1.push_back(pos1);
         delToks.clear();
@@ -214,7 +233,7 @@ void computeWordDiff(
 
     auto distributeGaps = [](const std::vector<LineSpan> &spans, QVector<DiffLineInfo> &infos,
                              const std::vector<int> &gaps, int totalLen) {
-        const int maxPos = qMax(0, totalLen - 1);
+        const int maxPos = qMax(0, totalLen);
         size_t gi = 0;
         for (const auto &sp : spans) {
             while (gi < gaps.size() && qMin(gaps[gi], maxPos) - sp.textStart <= sp.textLen) {
@@ -264,6 +283,15 @@ void computeDiffLayout(
         lines2.push_back(std::move(s));
     }
 
+    //	末尾改行の後ろに生じるセンチネル空行（または完全空文書）を diff 比較対象から分離し、
+    //	末尾改行あり文書 vs なし文書の比較で余分な変更行が出ないようにする
+    const bool hasTrail1 = (n1 > 1 && lines1.back().isEmpty()) || (n1 == 1 && doc1->characterCount() == 0);
+    const bool hasTrail2 = (n2 > 1 && lines2.back().isEmpty()) || (n2 == 1 && doc2->characterCount() == 0);
+    if (hasTrail1) lines1.pop_back();
+    if (hasTrail2) lines2.pop_back();
+    const int effN1 = static_cast<int>(lines1.size());
+    const int effN2 = static_cast<int>(lines2.size());
+
     info1.assign(n1, DiffLineInfo{});
     info2.assign(n2, DiffLineInfo{});
 
@@ -289,21 +317,21 @@ void computeDiffLayout(
     auto flushHunk = [&]() {
         if (nDelete == 0 && nAdd == 0) return;
         if (nAdd == 0) {
-            for (int k = 0; k < nDelete && cur1 < n1; ++k, ++cur1) {
+            for (int k = 0; k < nDelete && cur1 < effN1; ++k, ++cur1) {
                 const int vc = emitPhysicalLine(mgr1, cur1, DIFF_ADDED, rows1, info1);
                 emitDummies(vc, DIFF_DELETED, rows2);
             }
         } else if (nDelete == 0) {
-            for (int k = 0; k < nAdd && cur2 < n2; ++k, ++cur2) {
+            for (int k = 0; k < nAdd && cur2 < effN2; ++k, ++cur2) {
                 const int vc = emitPhysicalLine(mgr2, cur2, DIFF_ADDED, rows2, info2);
                 emitDummies(vc, DIFF_DELETED, rows1);
             }
         } else {
             computeWordDiff(lines1, cur1, nDelete, lines2, cur2, nAdd, info1, info2);
             int totalVc1 = 0, totalVc2 = 0;
-            for (int k = 0; k < nDelete && cur1 < n1; ++k, ++cur1)
+            for (int k = 0; k < nDelete && cur1 < effN1; ++k, ++cur1)
                 totalVc1 += emitPhysicalLine(mgr1, cur1, DIFF_MODIFIED, rows1, info1);
-            for (int k = 0; k < nAdd && cur2 < n2; ++k, ++cur2)
+            for (int k = 0; k < nAdd && cur2 < effN2; ++k, ++cur2)
                 totalVc2 += emitPhysicalLine(mgr2, cur2, DIFF_MODIFIED, rows2, info2);
             const int diffVc = totalVc1 - totalVc2;
             if (diffVc > 0)
@@ -318,8 +346,8 @@ void computeDiffLayout(
         switch (item.second.type) {
         case dtl::SES_COMMON: {
             flushHunk();
-            const int vc1 = (cur1 < n1) ? emitPhysicalLine(mgr1, cur1++, DIFF_NONE, rows1, info1) : 0;
-            const int vc2 = (cur2 < n2) ? emitPhysicalLine(mgr2, cur2++, DIFF_NONE, rows2, info2) : 0;
+            const int vc1 = (cur1 < effN1) ? emitPhysicalLine(mgr1, cur1++, DIFF_NONE, rows1, info1) : 0;
+            const int vc2 = (cur2 < effN2) ? emitPhysicalLine(mgr2, cur2++, DIFF_NONE, rows2, info2) : 0;
             if (vc1 > vc2)
                 emitDummies(vc1 - vc2, DIFF_PADDING, rows2);
             else if (vc2 > vc1)
@@ -335,6 +363,16 @@ void computeDiffLayout(
         }
     }
     flushHunk();
+
+    //	分離した末尾空行を DIFF_NONE として末尾に復元（左右の行数を揃える）
+    if (hasTrail1 || hasTrail2) {
+        const int vc1 = hasTrail1 ? emitPhysicalLine(mgr1, n1 - 1, DIFF_NONE, rows1, info1) : 0;
+        const int vc2 = hasTrail2 ? emitPhysicalLine(mgr2, n2 - 1, DIFF_NONE, rows2, info2) : 0;
+        if (vc1 > vc2)
+            emitDummies(vc1 - vc2, DIFF_PADDING, rows2);
+        else if (vc2 > vc1)
+            emitDummies(vc2 - vc1, DIFF_PADDING, rows1);
+    }
 }
 
 //----------------------------------------------------------------------
@@ -534,6 +572,11 @@ void MainWindow::recomputeDiffForTab(QWidget *tab)
     }
     if (miniMap)
         miniMap->setViewportRange(clampedScroll, edit->visibleLineCount());
+    QWidget *fw = QApplication::focusWidget();
+    if (fw && (fw == diffEdit || diffEdit->isAncestorOf(fw)))
+        syncDiffPeerCursor(diffEdit, edit);
+    else if (fw && (fw == edit || edit->isAncestorOf(fw)))
+        syncDiffPeerCursor(edit, diffEdit);
 }
 
 void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
@@ -715,6 +758,74 @@ void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int 
     dstEdit->setTextCursor(cur);
     dstEdit->notifyTextChanged();
     recomputeDiffForTab(splitter);
+}
+
+void MainWindow::syncDiffPeerCursor(TextEdit *srcEdit, TextEdit *dstEdit)
+{
+    if (!srcEdit || !dstEdit || !srcEdit->isDiffMode() || !dstEdit->isDiffMode())
+        return;
+    const QVector<DiffDisplayRow> &srcRows = srcEdit->diffRows();
+    const QVector<DiffDisplayRow> &dstRows = dstEdit->diffRows();
+    const int nRows = qMin(static_cast<int>(srcRows.size()), static_cast<int>(dstRows.size()));
+    if (nRows == 0)
+        return;
+
+    const TextDocument *srcDoc = srcEdit->document();
+    const TextDocument *dstDoc = dstEdit->document();
+    const ViewLineMgr &srcMgr = srcDoc->lineMgr();
+    const ViewLineMgr &dstMgr = dstDoc->lineMgr();
+    const TextDocument::pos_t srcPos = srcEdit->textCursor().position();
+    const int srcLn = srcMgr.lineAtPos(srcPos);
+    const int srcCol = static_cast<int>(srcPos - srcMgr.lineStartPos(srcLn));
+
+    int rowIdx = -1;
+    for (int r = 0; r < nRows; ++r) {
+        if (srcRows[r].line == srcLn && srcRows[r].seg == 0) {
+            rowIdx = r;
+            break;
+        }
+    }
+    if (rowIdx < 0)
+        return;
+
+    int dstLn = dstRows[rowIdx].line;
+    if (dstLn < 0 || dstLn >= dstMgr.lineCount())
+        return;
+
+    const int dstLineLen = static_cast<int>(dstMgr.lineLength(dstLn));
+    int dstCol = qBound(0, srcCol, dstLineLen);
+
+    if (srcRows[rowIdx].flag == DIFF_MODIFIED) {
+        const auto &srcInfos = srcEdit->diffLineInfos();
+        if (srcLn >= 0 && srcLn < srcInfos.size()) {
+            const auto &ranges = srcInfos[srcLn].ranges;
+            int delta = 0;
+            bool mapped = false;
+            for (const auto &r : ranges) {
+                if (r.peerLine != dstLn || r.peerStart < 0)
+                    continue;
+                if (srcCol < r.start) {
+                    dstCol = qBound(0, srcCol + delta, dstLineLen);
+                    mapped = true;
+                    break;
+                }
+                if (srcCol <= r.start + r.length) {
+                    if (srcCol == r.start + r.length)
+                        dstCol = qBound(0, r.peerStart + r.peerLength, dstLineLen);
+                    else
+                        dstCol = qBound(0, r.peerStart + qMin(srcCol - r.start, r.peerLength), dstLineLen);
+                    mapped = true;
+                    break;
+                }
+                delta += (r.peerLength - r.length);
+            }
+            if (!mapped)
+                dstCol = qBound(0, srcCol + delta, dstLineLen);
+        }
+    }
+
+    const int targetPos = static_cast<int>(dstMgr.lineStartPos(dstLn)) + dstCol;
+    dstEdit->setCursorPosition(targetPos);
 }
 
 void MainWindow::onToggleDiffMode(bool checked)
