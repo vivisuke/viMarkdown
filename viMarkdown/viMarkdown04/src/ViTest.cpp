@@ -1,5 +1,6 @@
 #include "ViTest.h"
 #include "MainWindow.h"
+#include "MarkdownPreview.h"
 #include "TextEdit.h"
 #include "ViEngine.h"
 
@@ -3521,6 +3522,8 @@ void do_test_vi(MainWindow *mw)
 		int pos = 0, anchor = -1;
 		const QString initText = removeCursor(tc.m_initialText, pos, anchor);
 		edit.setPlainText(initText);
+		MarkdownPreview preview;
+		preview.setMarkdown(edit.document());
 		edit.document()->setModified(false);
 		edit.viEngine()->setEnabled(true);
 		{

@@ -282,6 +282,16 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 	}
 	const ViMode prevMode = m_mode;
 	m_mode = m;
+	if( m == ViMode::Insert ) {
+		m_insertSessionKeys.clear();
+		if( !m_changeUndoOpen && !m_replayingDot && edit ) {
+			edit->document()->undoMgr().openBlock();
+			m_changeUndoOpen = true;
+		}
+	} else if( m == ViMode::Normal ) {
+		m_insertRepeatCount = 1;
+		m_insertSessionKeys.clear();
+	}
 	if( !m_replayingDot && (m == ViMode::Insert || m == ViMode::Replace) && !m_curCmdKeys.isEmpty() )
 		m_recordingInsert = true;
 	resetPending();
@@ -341,28 +351,45 @@ void ViEngine::discardCurrentCmd()
 
 void ViEngine::recordImeCommit(const QString &text)
 {
-	if( !m_replayingDot && m_recordingInsert && !text.isEmpty() )
-		m_curCmdKeys.push_back({0, Qt::NoModifier, text, true});
+	if( !text.isEmpty() ) {
+		if( m_mode == ViMode::Insert )
+			m_insertSessionKeys.push_back({0, Qt::NoModifier, text, true});
+		if( !m_replayingDot && m_recordingInsert )
+			m_curCmdKeys.push_back({0, Qt::NoModifier, text, true});
+	}
 }
 
-void ViEngine::replayDot(TextEdit *edit, int repeatTimes)
+void ViEngine::replayDot(TextEdit *edit, int overrideCount)
 {
 	if( !edit || m_lastEditKeys.isEmpty() || m_replayingDot )
 		return;
-	const QVector<RecordedKey> keys = m_lastEditKeys;
+	QVector<RecordedKey> keys = m_lastEditKeys;
+	if( overrideCount > 0 ) {
+		qsizetype skip = 0;
+		while( skip < keys.size() && !keys[skip].isImeCommit
+			&& keys[skip].text.size() == 1 && keys[skip].text[0].isDigit() ) {
+			++skip;
+		}
+		QVector<RecordedKey> patched;
+		const QString num = QString::number(overrideCount);
+		patched.reserve(num.size() + keys.size() - skip);
+		for( const QChar d : num )
+			patched.push_back({d.unicode(), Qt::NoModifier, QString(d), false});
+		for( qsizetype i = skip; i < keys.size(); ++i )
+			patched.push_back(keys[i]);
+		keys = std::move(patched);
+	}
 	m_replayingDot = true;
 	TextDocument *doc = edit->document();
 	doc->undoMgr().openBlock();
-	for( int r = 0; r < repeatTimes; ++r ) {
-		for( const RecordedKey &rk : keys ) {
-			if( rk.isImeCommit ) {
-				TextCursor c = edit->textCursor();
-				c.insertText(rk.text);
-				edit->setTextCursor(c);
-			} else {
-				QKeyEvent ev(QEvent::KeyPress, rk.key, rk.modifiers, rk.text);
-				edit->replayKeyEvent(&ev);
-			}
+	for( const RecordedKey &rk : keys ) {
+		if( rk.isImeCommit ) {
+			TextCursor c = edit->textCursor();
+			c.insertText(rk.text);
+			edit->setTextCursor(c);
+		} else {
+			QKeyEvent ev(QEvent::KeyPress, rk.key, rk.modifiers, rk.text);
+			edit->replayKeyEvent(&ev);
 		}
 	}
 	doc->undoMgr().closeBlock();
@@ -568,8 +595,16 @@ bool ViEngine::computeMotionTarget(
 			outInclusive = true;
 			return true;
 		}
-		for( int i = 0; i < count; ++i )
+		for( int i = 0; i < count; ++i ) {
+			const TextDocument::pos_t prevP = p;
+			const int prevLn = mgr.lineAtPos(prevP);
+			const TextDocument::pos_t prevLineEnd = mgr.lineEndPos(prevLn);
 			p = nextWordStart(*doc, p, big);
+			if( forOperator && opChar == QChar('d') && i == count - 1
+				&& prevP < prevLineEnd && p > prevLineEnd ) {
+				p = prevLineEnd;
+			}
+		}
 		outPos = p;
 		return true;
 	}
@@ -593,8 +628,11 @@ bool ViEngine::computeMotionTarget(
 		return true;
 	}
 	case 'G': {
+		int effLines = nLines;
+		if( effLines > 1 && mgr.lineLength(effLines - 1) == 0 )
+			--effLines;
 		const bool hasCount = (m_repeatCount > 0 || m_opCount > 1);
-		const int targetLn = hasCount ? qBound(0, count - 1, nLines - 1) : (nLines - 1);
+		const int targetLn = hasCount ? qBound(0, count - 1, effLines - 1) : (effLines - 1);
 		outPos = firstNonBlankPos(*doc, targetLn);
 		outLinewise = true;
 		return true;
@@ -722,8 +760,10 @@ bool ViEngine::applyOperatorRange(
 
 		if( op == QChar('y') ) {
 			TextCursor c = edit->textCursor();
+			const int origLn = mgr.lineAtPos(c.position());
 			c.clearSelection();
-			c.setPosition(start);
+			if( l1 < origLn )
+				c.setPosition(start);
 			edit->setTextCursor(c);
 			if( m_cb.showStatus )
 				m_cb.showStatus(QStringLiteral("%1 line(s) yanked").arg(l2 - l1 + 1));
@@ -740,12 +780,10 @@ bool ViEngine::applyOperatorRange(
 			return true;
 		}
 		if( op == QChar('d') ) {
-			TextDocument::pos_t delStart = start;
-			TextDocument::pos_t delEnd = endWithNl;
-			//	最終行を含む削除で直前に改行があればそれも消す
-			if( l2 + 1 >= mgr.lineCount() && delStart > 0 && doc->characterAt(delStart - 1) == QChar('\n') )
-				--delStart;
+			const TextDocument::pos_t delStart = start;
+			const TextDocument::pos_t delEnd = endWithNl;
 			edit->applyPreviewEdit(static_cast<int>(delStart), static_cast<int>(delEnd), QString());
+			doc->undoMgr().setFlag(kUndoFlagLinewise);
 			int effLines = doc->lineMgr().lineCount();
 			if( effLines > 1 && doc->lineMgr().lineLength(effLines - 1) == 0 )
 				--effLines;
@@ -1062,6 +1100,27 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	//	Insert / Replace モード
 	if( m_mode == ViMode::Insert || m_mode == ViMode::Replace ) {
 		if( key == Qt::Key_Escape || (ctrl && key == Qt::Key_BracketLeft) ) {
+			if( m_mode == ViMode::Insert && m_insertRepeatCount > 1 && !m_insertSessionKeys.isEmpty() ) {
+				const int extra = m_insertRepeatCount - 1;
+				const QVector<RecordedKey> sesKeys = m_insertSessionKeys;
+				m_insertRepeatCount = 1;
+				m_insertSessionKeys.clear();
+				const bool prevRec = m_recordingInsert;
+				m_recordingInsert = false;
+				for( int r = 0; r < extra; ++r ) {
+					for( const RecordedKey &rk : sesKeys ) {
+						if( rk.isImeCommit ) {
+							TextCursor tc = edit->textCursor();
+							tc.insertText(rk.text);
+							edit->setTextCursor(tc);
+						} else {
+							QKeyEvent rev(QEvent::KeyPress, rk.key, rk.modifiers, rk.text);
+							edit->replayKeyEvent(&rev);
+						}
+					}
+				}
+				m_recordingInsert = prevRec;
+			}
 			if( !m_replayingDot && m_recordingInsert ) {
 				m_curCmdKeys.push_back({Qt::Key_Escape, Qt::NoModifier, QString(), false});
 				m_lastEditKeys = m_curCmdKeys;
@@ -1077,9 +1136,11 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			setMode(ViMode::Normal, edit);
 			return true;
 		}
-		if( !m_replayingDot && m_recordingInsert
-			&& key != Qt::Key_Shift && key != Qt::Key_Control && key != Qt::Key_Alt && key != Qt::Key_Meta ) {
-			m_curCmdKeys.push_back({key, event->modifiers(), txt, false});
+		if( key != Qt::Key_Shift && key != Qt::Key_Control && key != Qt::Key_Alt && key != Qt::Key_Meta ) {
+			if( m_mode == ViMode::Insert )
+				m_insertSessionKeys.push_back({key, event->modifiers(), txt, false});
+			if( !m_replayingDot && m_recordingInsert )
+				m_curCmdKeys.push_back({key, event->modifiers(), txt, false});
 		}
 		if( m_mode == ViMode::Replace && !ctrl && !alt && !txt.isEmpty() && ch >= QChar(0x20) && ch != QChar(0x7f) ) {
 			TextDocument *doc = edit->document();
@@ -1244,7 +1305,10 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		if( pref == QChar('g') ) {
 			if( effCh == QChar('g') ) {
 				TextDocument *doc = edit->document();
-				const int targetLn = qBound(0, cnt - 1, doc->lineMgr().lineCount() - 1);
+				int effLines = doc->lineMgr().lineCount();
+				if( effLines > 1 && doc->lineMgr().lineLength(effLines - 1) == 0 )
+					--effLines;
+				const int targetLn = qBound(0, cnt - 1, effLines - 1);
 				const TextDocument::pos_t target = firstNonBlankPos(*doc, targetLn);
 				if( !op.isNull() ) {
 					applyOperatorRange(edit, op, edit->textCursor().position(), target, true, false);
@@ -1552,13 +1616,14 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 
 	switch( effCh.unicode() ) {
 	case '.': {
-		const int repeatTimes = effectiveCount();
+		const int overrideCount = (m_repeatCount > 0) ? m_repeatCount : 0;
 		resetPending();
 		discardCurrentCmd();
-		replayDot(edit, repeatTimes);
+		replayDot(edit, overrideCount);
 		return true;
 	}
 	case 'i':
+		m_insertRepeatCount = cnt;
 		setMode(ViMode::Insert, edit);
 		return true;
 	case 'a': {
@@ -1566,6 +1631,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		TextCursor c = edit->textCursor();
 		if( pos < lineEnd ) c.setPosition(pos + 1);
 		edit->setTextCursor(c);
+		m_insertRepeatCount = cnt;
 		setMode(ViMode::Insert, edit);
 		return true;
 	}
@@ -1573,6 +1639,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		TextCursor c = edit->textCursor();
 		c.setPosition(firstNonBlankPos(*doc, curLine));
 		edit->setTextCursor(c);
+		m_insertRepeatCount = cnt;
 		setMode(ViMode::Insert, edit);
 		return true;
 	}
@@ -1580,12 +1647,18 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		TextCursor c = edit->textCursor();
 		c.setPosition(mgr.lineEndPos(curLine));
 		edit->setTextCursor(c);
+		m_insertRepeatCount = cnt;
 		setMode(ViMode::Insert, edit);
 		return true;
 	}
 	case 'o': {
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
 		const QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		m_insertRepeatCount = cnt;
+		if( !m_changeUndoOpen && !m_replayingDot ) {
+			doc->undoMgr().openBlock();
+			m_changeUndoOpen = true;
+		}
 		edit->applyPreviewEdit(static_cast<int>(lineEnd), static_cast<int>(lineEnd), QStringLiteral("\n") + prefix);
 		setMode(ViMode::Insert, edit);
 		return true;
@@ -1593,6 +1666,11 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	case 'O': {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		m_insertRepeatCount = cnt;
+		if( !m_changeUndoOpen && !m_replayingDot ) {
+			doc->undoMgr().openBlock();
+			m_changeUndoOpen = true;
+		}
 		edit->applyPreviewEdit(static_cast<int>(lineStart), static_cast<int>(lineStart), prefix + QStringLiteral("\n"));
 		TextCursor c = edit->textCursor();
 		c.setPosition(lineStart + static_cast<TextDocument::pos_t>(prefix.size()));

@@ -113,6 +113,8 @@ private:
 	bool m_searchRegExp = true;
 	QVector<RecordedKey> m_curCmdKeys;
 	QVector<RecordedKey> m_lastEditKeys;
+	QVector<RecordedKey> m_insertSessionKeys;
+	int m_insertRepeatCount = 1;
 	bool m_recordingInsert = false;
 	bool m_replayingDot = false;
 	Callbacks m_cb;
