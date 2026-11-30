@@ -768,15 +768,52 @@ void MainWindow::onToggleDiffMode(bool checked)
     updateUndoRedoEnabled();
 }
 
+bool MainWindow::diffWithFilePath(const QString &filePath)
+{
+    if (!m_tabWidget || filePath.isEmpty())
+        return false;
+    auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
+    if (!splitter || splitter->count() < 4)
+        return false;
+    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    if (!diffEdit)
+        return false;
+
+    QString content;
+    QStringConverter::Encoding encoding = QStringConverter::Utf8;
+    bool withBOM = false;
+    bool useCRLF = false;
+    QString errMsg;
+    if (!readTextFileWithMeta(filePath, content, encoding, withBOM, useCRLF, errMsg)) {
+        QMessageBox::warning(this, tr("Open Error"),
+            tr("Could not open file:\n%1\n\n%2").arg(filePath, errMsg));
+        return false;
+    }
+
+    const QFileInfo fi(filePath);
+    const QString cleanPath = QDir::cleanPath(fi.absoluteFilePath());
+    m_lastDir = fi.absolutePath();
+    splitter->setProperty(PROP_DIFF_PEER_PATH, cleanPath);
+    splitter->setProperty(PROP_DIFF_PEER_LABEL, fi.fileName());
+    diffEdit->setPlainText(content);
+    diffEdit->document()->setModified(false);
+    if (m_actDiffMode && !m_actDiffMode->isChecked()) {
+        m_actDiffMode->setChecked(true);
+    } else {
+        recomputeDiffForTab(splitter);
+    }
+    updateTabTitle(splitter);
+    addToRecentDiffFiles(cleanPath);
+    statusBar()->showMessage(tr("Diff with: %1").arg(cleanPath), 5000);
+    return true;
+}
+
 void MainWindow::onDiffWithFile()
 {
     if (!m_tabWidget)
         return;
     auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
     if (!splitter || splitter->count() < 4)
-        return;
-    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
-    if (!diffEdit)
         return;
 
     QString initDir = m_lastDir;
@@ -792,30 +829,7 @@ void MainWindow::onDiffWithFile()
     if (filePath.isEmpty())
         return;
 
-    QString content;
-    QStringConverter::Encoding encoding = QStringConverter::Utf8;
-    bool withBOM = false;
-    bool useCRLF = false;
-    QString errMsg;
-    if (!readTextFileWithMeta(filePath, content, encoding, withBOM, useCRLF, errMsg)) {
-        QMessageBox::warning(this, tr("Open Error"),
-            tr("Could not open file:\n%1\n\n%2").arg(filePath, errMsg));
-        return;
-    }
-
-    const QFileInfo fi(filePath);
-    m_lastDir = fi.absolutePath();
-    splitter->setProperty(PROP_DIFF_PEER_PATH, QDir::cleanPath(fi.absoluteFilePath()));
-    splitter->setProperty(PROP_DIFF_PEER_LABEL, fi.fileName());
-    diffEdit->setPlainText(content);
-    diffEdit->document()->setModified(false);
-    if (m_actDiffMode && !m_actDiffMode->isChecked()) {
-        m_actDiffMode->setChecked(true);
-    } else {
-        recomputeDiffForTab(splitter);
-    }
-    updateTabTitle(splitter);
-    statusBar()->showMessage(tr("Diff with: %1").arg(filePath), 5000);
+    diffWithFilePath(filePath);
 }
 
 void MainWindow::onDiffWithClipboard()

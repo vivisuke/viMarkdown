@@ -61,6 +61,7 @@
 #include <QTextFragment>
 #include <QTextStream>
 #include <QTimer>
+#include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QUrl>
@@ -85,6 +86,7 @@
 namespace {
 const int N_RECENT_FILES = 10 + 26;
 const QStringView KEY_RECENT_FILES(u"recentFilePaths");
+const QStringView KEY_RECENT_DIFF_FILES(u"recentDiffFilePaths");
 const QStringView KEY_FAVORITE_FILES(u"favoriteFilePaths");
 const QStringView KEY_LINE_SPACING_PERCENT(u"editor/lineSpacingPercent");
 const QStringView KEY_HEADING_COLOR(u"editor/headingColor");
@@ -596,6 +598,8 @@ MainWindow::MainWindow(QWidget *parent)
     QAction *actDiffWithFile = toolMenu->addAction(QIcon(QStringLiteral(":/MainWindow/images/diffWithFile.png")), tr("diff with &file..."));
     actDiffWithFile->setToolTip(tr("Diff with file..."));
     connect(actDiffWithFile, &QAction::triggered, this, &MainWindow::onDiffWithFile);
+    m_recentDiffMenu = toolMenu->addMenu(tr("&Recent diff files"));
+    connect(m_recentDiffMenu, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentDiffFiles);
     QAction *actDiffWithClipboard = toolMenu->addAction(tr("diff with &Clipboard"));
     connect(actDiffWithClipboard, &QAction::triggered, this, &MainWindow::onDiffWithClipboard);
     m_diffTimer = new QTimer(this);
@@ -745,7 +749,11 @@ MainWindow::MainWindow(QWidget *parent)
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actRegExp);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actDiffMode);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actDiffWithFile);
+    auto *diffFileBtn = new QToolButton(ui->mainToolBar);
+    diffFileBtn->setDefaultAction(actDiffWithFile);
+    diffFileBtn->setMenu(m_recentDiffMenu);
+    diffFileBtn->setPopupMode(QToolButton::MenuButtonPopup);
+    ui->mainToolBar->insertWidget(ui->action_AlignLeft, diffFileBtn);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
     auto *searchEscShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchCB);
     searchEscShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -2656,6 +2664,55 @@ void MainWindow::addToRecentFiles(const QString &fullPath)
     while (recentFilePaths.size() > N_RECENT_FILES)
         recentFilePaths.pop_back();
     settings.setValue(KEY_RECENT_FILES, recentFilePaths);
+}
+
+void MainWindow::addToRecentDiffFiles(const QString &fullPath)
+{
+    if (fullPath.isEmpty())
+        return;
+    const QString clean = QDir::cleanPath(fullPath);
+    QSettings settings;
+    QStringList recent = settings.value(KEY_RECENT_DIFF_FILES).toStringList();
+    int ix;
+    while ((ix = recent.indexOf(clean)) >= 0)
+        recent.removeAt(ix);
+    recent.push_front(clean);
+    while (recent.size() > N_RECENT_FILES)
+        recent.pop_back();
+    settings.setValue(KEY_RECENT_DIFF_FILES, recent);
+}
+
+void MainWindow::onAboutToShow_RecentDiffFiles()
+{
+    if (!m_recentDiffMenu)
+        return;
+    m_recentDiffMenu->clear();
+    QSettings settings;
+    const QStringList recent = settings.value(KEY_RECENT_DIFF_FILES).toStringList();
+    if (recent.isEmpty()) {
+        QAction *emptyAct = m_recentDiffMenu->addAction(tr("(Empty)"));
+        emptyAct->setEnabled(false);
+        return;
+    }
+    int k = 0;
+    for (const QString &fullPathRaw : recent) {
+        QString key;
+        if (++k <= 10)
+            key = QString::number(k % 10);
+        else
+            key = QChar(u'A' + k - 11);
+        const QString fullPath = QDir::cleanPath(fullPathRaw);
+        QAction *act = m_recentDiffMenu->addAction(QStringLiteral("&%1 %2").arg(key, fullPath));
+        connect(act, &QAction::triggered, this, [this, fullPath, fullPathRaw]() {
+            if (!diffWithFilePath(fullPath)) {
+                QSettings s;
+                QStringList list = s.value(KEY_RECENT_DIFF_FILES).toStringList();
+                list.removeAll(fullPath);
+                list.removeAll(fullPathRaw);
+                s.setValue(KEY_RECENT_DIFF_FILES, list);
+            }
+        });
+    }
 }
 
 void MainWindow::onAboutToShow_RecentFiles()

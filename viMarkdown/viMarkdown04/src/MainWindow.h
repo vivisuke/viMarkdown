@@ -50,6 +50,9 @@ private:
     MarkdownPreview *currentPreviewEdit() const;
     void onToggleDiffMode(bool checked);
     void onDiffWithFile();
+    bool diffWithFilePath(const QString &filePath);
+    void addToRecentDiffFiles(const QString &fullPath);
+    void onAboutToShow_RecentDiffFiles();
     void onDiffWithClipboard();
     void scheduleDiffUpdate(QWidget *tab);
     void recomputeDiffForTab(QWidget *tab);
@@ -154,6 +157,7 @@ private:
     bool m_keisenMode = false;
     bool m_thickKeisen = false;
     QAction *m_actDiffMode = nullptr;
+    QMenu *m_recentDiffMenu = nullptr;
     QTimer *m_diffTimer = nullptr;
     QPointer<QWidget> m_pendingDiffTab;
     QLineEdit *m_cmdLine = nullptr;
