@@ -21,6 +21,9 @@ enum DiffLineFlag : uchar {
 struct DiffWordRange {
 	int start = 0;		//	論理行内の開始オフセット
 	int length = 0;		//	長さ
+	int peerLine = -1;	//	相手側の対応論理行番号（-1 なら未対応）
+	int peerStart = -1;	//	相手側の対応論理行内開始オフセット
+	int peerLength = 0;	//	相手側の対応長さ（0 なら挿入）
 };
 
 struct DiffLineInfo {
@@ -141,7 +144,10 @@ public:
 	void setDiffData(QVector<DiffDisplayRow> rows, QVector<DiffLineInfo> lineInfos);
 	void clearDiffData();
 	const QVector<DiffDisplayRow>& diffRows() const { return m_diffRows; }
+	const QVector<DiffLineInfo>& diffLineInfos() const { return m_diffLineInfos; }
+	bool isDiffHunkStartRow(int r) const;
 	void setApplyDiffHunkCallback(std::function<void(int)> cb) { m_onApplyDiffHunk = std::move(cb); }
+	void setReflectDiffWordCallback(std::function<void(int, int)> cb) { m_onReflectDiffWord = std::move(cb); }
 	int visibleLineCount() const { return pageLines(); }
 	void syncImeToViMode();
 	void enterInsertModeFromIme();
@@ -160,6 +166,7 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
@@ -193,7 +200,6 @@ private:
 	int totalDisplayRows() const;
 	int displayRowForViewLine(int viewLine) const;
 	int viewLineForDisplayRow(int displayRow) const;
-	bool isDiffHunkStartRow(int r) const;
 
 	TextDocument m_doc;
 	TextCursor m_cursor;
@@ -231,6 +237,7 @@ private:
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void()> m_onLayoutChanged;
 	std::function<void(int)> m_onApplyDiffHunk;
+	std::function<void(int, int)> m_onReflectDiffWord;
 };
 
 //----------------------------------------------------------------------

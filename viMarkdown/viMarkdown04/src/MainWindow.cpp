@@ -1293,6 +1293,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
         applyDiffHunk(splitter, false, dispRow);
     });
+    edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
+        reflectDiffWord(splitter, false, srcLine, rangeIdx);
+    });
     edit->setCursorChangedCallback([edit, preview, syncingCursor]() {
         if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode())
             return;
@@ -1347,6 +1350,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     diffEdit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
         applyDiffHunk(splitter, true, dispRow);
+    });
+    diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
+        reflectDiffWord(splitter, true, srcLine, rangeIdx);
     });
     diffEdit->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_editorFontSize + delta, 64);

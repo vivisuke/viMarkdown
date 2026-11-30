@@ -54,6 +54,7 @@ private:
     void scheduleDiffUpdate(QWidget *tab);
     void recomputeDiffForTab(QWidget *tab);
     void applyDiffHunk(QWidget *tab, bool fromRight, int dispRow);
+    void reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int rangeIdx);
     int findTabByFilePath(const QString &cleanPath) const;
     void activateTab(int index);
     bool saveTab(int index, const QString &explicitPath = QString());

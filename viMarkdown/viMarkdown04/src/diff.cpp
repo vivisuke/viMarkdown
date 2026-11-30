@@ -132,6 +132,21 @@ void computeWordDiff(
         }
     };
 
+    auto mapOffsetToLineCol = [](const std::vector<LineSpan> &spans, int pos, int &outLine, int &outCol) -> bool {
+        if (spans.empty()) return false;
+        for (const auto &sp : spans) {
+            if (pos <= sp.textStart + sp.textLen) {
+                outLine = sp.lineIdx;
+                outCol = qBound(0, pos - sp.textStart, sp.textLen);
+                return true;
+            }
+        }
+        const auto &last = spans.back();
+        outLine = last.lineIdx;
+        outCol = last.textLen;
+        return true;
+    };
+
     std::vector<int> gaps1, gaps2;
     int pos1 = 0, pos2 = 0;
     std::vector<DiffWordToken> delToks, addToks;
@@ -140,10 +155,31 @@ void computeWordDiff(
         const int runDel = static_cast<int>(delToks.size());
         const int runAdd = static_cast<int>(addToks.size());
         if (runDel == 0 && runAdd == 0) return;
-        for (const auto &tok : delToks)
-            appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()));
-        for (const auto &tok : addToks)
-            appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()));
+
+        int l1s = -1, c1s = 0, l1e = -1, c1e = 0;
+        int l2s = -1, c2s = 0, l2e = -1, c2e = 0;
+        const int delS = delToks.empty() ? pos1 : delToks.front().start;
+        const int delE = delToks.empty() ? pos1 : (delToks.back().start + static_cast<int>(delToks.back().text.size()));
+        const int addS = addToks.empty() ? pos2 : addToks.front().start;
+        const int addE = addToks.empty() ? pos2 : (addToks.back().start + static_cast<int>(addToks.back().text.size()));
+        const bool ok1 = mapOffsetToLineCol(spans1, delS, l1s, c1s) && mapOffsetToLineCol(spans1, delE, l1e, c1e);
+        const bool ok2 = mapOffsetToLineCol(spans2, addS, l2s, c2s) && mapOffsetToLineCol(spans2, addE, l2e, c2e);
+
+        if (ok1 && ok2 && runDelNL == 0 && runAddNL == 0 && l1s == l1e && l2s == l2e) {
+            //	単一行内の変更スパン：相手側対応範囲を記録して右クリック単語反映に対応
+            const int len1 = qMax(0, c1e - c1s);
+            const int len2 = qMax(0, c2e - c2s);
+            if (len1 > 0 && l1s >= 0 && l1s < info1.size())
+                info1[l1s].ranges.append({c1s, len1, l2s, c2s, len2});
+            if (len2 > 0 && l2s >= 0 && l2s < info2.size())
+                info2[l2s].ranges.append({c2s, len2, l1s, c1s, len1});
+        } else {
+            for (const auto &tok : delToks)
+                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()));
+            for (const auto &tok : addToks)
+                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()));
+        }
+
         if (runDel > runAdd && (runAdd == 0 || runDelNL != runAddNL))
             gaps2.push_back(pos2);
         else if (runAdd > runDel && (runDel == 0 || runDelNL != runAddNL))
@@ -620,6 +656,62 @@ void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
 
     TextCursor cur = dstEdit->textCursor();
     cur.setPosition(qBound(static_cast<TextDocument::pos_t>(0), dstStartPos, dstDoc->characterCount()));
+    dstEdit->setTextCursor(cur);
+    dstEdit->notifyTextChanged();
+    recomputeDiffForTab(splitter);
+}
+
+void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int rangeIdx)
+{
+    auto *splitter = qobject_cast<QSplitter *>(tab);
+    if (!splitter || splitter->count() < 4)
+        return;
+    auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    if (!leftEdit || !rightEdit || !leftEdit->isDiffMode() || !rightEdit->isDiffMode())
+        return;
+
+    TextEdit *srcEdit = fromRight ? rightEdit : leftEdit;
+    TextEdit *dstEdit = fromRight ? leftEdit : rightEdit;
+    const QVector<DiffLineInfo> &srcInfos = srcEdit->diffLineInfos();
+    if (srcLine < 0 || srcLine >= srcInfos.size())
+        return;
+    const auto &ranges = srcInfos[srcLine].ranges;
+    if (rangeIdx < 0 || rangeIdx >= ranges.size())
+        return;
+    const DiffWordRange &r = ranges[rangeIdx];
+    if (r.peerLine < 0 || r.peerStart < 0)
+        return;
+
+    TextDocument *srcDoc = srcEdit->document();
+    TextDocument *dstDoc = dstEdit->document();
+    const ViewLineMgr &srcMgr = srcDoc->lineMgr();
+    const ViewLineMgr &dstMgr = dstDoc->lineMgr();
+    if (srcLine >= srcMgr.lineCount() || r.peerLine >= dstMgr.lineCount())
+        return;
+
+    QString srcLineText = srcDoc->findBlockByNumber(srcLine).text();
+    if (srcLineText.endsWith(QChar('\n'))) srcLineText.chop(1);
+    if (srcLineText.endsWith(QChar('\r'))) srcLineText.chop(1);
+    if (r.start < 0 || r.start + r.length > srcLineText.size())
+        return;
+    const QString wordText = srcLineText.mid(r.start, r.length);
+
+    const TextDocument::pos_t dstLineStart = dstMgr.lineStartPos(r.peerLine);
+    const TextDocument::pos_t dstLineEnd = dstMgr.lineEndPos(r.peerLine);
+    const TextDocument::pos_t dstStartPos = qBound(dstLineStart, dstLineStart + r.peerStart, dstLineEnd);
+    const TextDocument::pos_t dstEndPos = qBound(dstStartPos, dstStartPos + r.peerLength, dstLineEnd);
+
+    dstDoc->undoMgr().openBlock();
+    if (dstEndPos > dstStartPos)
+        dstDoc->erase(dstStartPos, dstEndPos);
+    if (!wordText.isEmpty())
+        dstDoc->insert(dstStartPos, wordText);
+    dstDoc->undoMgr().closeBlock();
+    dstDoc->undoMgr().prohibitMergeUndo();
+
+    TextCursor cur = dstEdit->textCursor();
+    cur.setPosition(qBound(static_cast<TextDocument::pos_t>(0), dstStartPos + static_cast<TextDocument::pos_t>(wordText.size()), dstDoc->characterCount()));
     dstEdit->setTextCursor(cur);
     dstEdit->notifyTextChanged();
     recomputeDiffForTab(splitter);

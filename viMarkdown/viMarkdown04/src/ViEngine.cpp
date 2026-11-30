@@ -1449,6 +1449,68 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 						edit->setTextCursor(c);
 					}
 				}
+			} else if( effCh == QChar('c') && edit->isDiffMode() && !edit->diffRows().isEmpty() ) {
+				TextDocument *doc = edit->document();
+				const ViewLineMgr &mgr = doc->lineMgr();
+				const int totalLines = mgr.lineCount();
+				const QVector<DiffDisplayRow> &rows = edit->diffRows();
+				const int nRows = static_cast<int>(rows.size());
+				const int curLn = mgr.lineAtPos(edit->textCursor().position());
+				const bool forward = (pref == QChar(']'));
+
+				//	現在行に対応する先頭表示行を求める
+				int curRow = -1;
+				for( int r = 0; r < nRows; ++r ) {
+					if( rows[r].line == curLn ) {
+						curRow = r;
+						break;
+					}
+				}
+				if( curRow < 0 ) curRow = forward ? -1 : nRows;
+
+				//	ハンク先頭表示行 r に対する着地論理行を求める（ダミー行のみハンクは進行方向側の最近実論理行）
+				auto resolveHunkLine = [&](int hunkRow) -> int {
+					if( rows[hunkRow].line >= 0 )
+						return rows[hunkRow].line;
+					if( forward ) {
+						for( int k = hunkRow + 1; k < nRows; ++k )
+							if( rows[k].line >= 0 ) return rows[k].line;
+						for( int k = hunkRow - 1; k >= 0; --k )
+							if( rows[k].line >= 0 ) return rows[k].line;
+					} else {
+						for( int k = hunkRow - 1; k >= 0; --k )
+							if( rows[k].line >= 0 ) return rows[k].line;
+						for( int k = hunkRow + 1; k < nRows; ++k )
+							if( rows[k].line >= 0 ) return rows[k].line;
+					}
+					return curLn;
+				};
+
+				const int step = forward ? 1 : -1;
+				int targetLn = curLn;
+				int found = 0;
+				for( int r = curRow + step; r >= 0 && r < nRows; r += step ) {
+					if( edit->isDiffHunkStartRow(r) ) {
+						const int candLn = resolveHunkLine(r);
+						if( candLn != curLn || found > 0 ) {
+							targetLn = candLn;
+							if( ++found >= cnt ) break;
+						}
+					}
+				}
+				if( targetLn != curLn && targetLn >= 0 && targetLn < totalLines ) {
+					const TextDocument::pos_t target = mgr.lineStartPos(targetLn);
+					if( !op.isNull() ) {
+						applyOperatorRange(edit, op, edit->textCursor().position(), target, true, false);
+					} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+						m_visualCursor = target;
+						updateVisualSelection(edit);
+					} else {
+						TextCursor c = edit->textCursor();
+						c.setPosition(target);
+						edit->setTextCursor(c);
+					}
+				}
 			}
 			discardCurrentCmd();
 			return true;

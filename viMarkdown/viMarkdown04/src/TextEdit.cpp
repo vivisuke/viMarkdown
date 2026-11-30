@@ -2,12 +2,14 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
@@ -3181,6 +3183,62 @@ void TextEdit::mouseReleaseEvent(QMouseEvent *event)
 		m_wordDragging = false;
 	}
 	QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void TextEdit::contextMenuEvent(QContextMenuEvent *event)
+{
+	QMenu menu(this);
+
+	//	diff 表示中：変更行の差分単語を右クリックした場合は相手文書への反映メニューを先頭に追加
+	if( m_diffMode && m_onReflectDiffWord ) {
+		const QPoint vpPos = viewport()->mapFromGlobal(event->globalPos());
+		if( viewport()->rect().contains(vpPos) ) {
+			const ViewLineMgr &mgr = m_doc.lineMgr();
+			const TextDocument::pos_t docPos = posFromPoint(vpPos);
+			const int ln = mgr.lineAtPos(docPos);
+			if( ln >= 0 && ln < m_diffLineInfos.size() && m_diffLineInfos[ln].flag == DIFF_MODIFIED ) {
+				const int col = static_cast<int>(docPos - mgr.lineStartPos(ln));
+				const auto &ranges = m_diffLineInfos[ln].ranges;
+				for( int ri = 0; ri < ranges.size(); ++ri ) {
+					const DiffWordRange &r = ranges[ri];
+					if( r.peerLine >= 0 && col >= r.start && col <= r.start + r.length ) {
+						QString lineText = m_doc.findBlockByNumber(ln).text();
+						if( lineText.endsWith(QChar('\n')) ) lineText.chop(1);
+						if( lineText.endsWith(QChar('\r')) ) lineText.chop(1);
+						QString wordPreview = lineText.mid(r.start, r.length);
+						if( wordPreview.size() > 30 )
+							wordPreview = wordPreview.left(30) + QStringLiteral("...");
+						const QString label = m_diffRightPane
+							? tr("Reflect \"%1\" to Left Pane (\u226A)").arg(wordPreview)
+							: tr("Reflect \"%1\" to Right Pane (\u226B)").arg(wordPreview);
+						QAction *actReflect = menu.addAction(label);
+						connect(actReflect, &QAction::triggered, this, [this, ln, ri]() {
+							if( m_onReflectDiffWord )
+								m_onReflectDiffWord(ln, ri);
+						});
+						menu.addSeparator();
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	QAction *actUndo = menu.addAction(tr("&Undo"), this, &TextEdit::undo);
+	actUndo->setEnabled(m_doc.canUndo());
+	QAction *actRedo = menu.addAction(tr("&Redo"), this, &TextEdit::redo);
+	actRedo->setEnabled(m_doc.canRedo());
+	menu.addSeparator();
+	QAction *actCut = menu.addAction(tr("Cu&t"), this, &TextEdit::cut);
+	actCut->setEnabled(m_cursor.hasSelection());
+	QAction *actCopy = menu.addAction(tr("&Copy"), this, &TextEdit::copy);
+	actCopy->setEnabled(m_cursor.hasSelection());
+	QAction *actPaste = menu.addAction(tr("&Paste"), this, &TextEdit::paste);
+	actPaste->setEnabled(!QApplication::clipboard()->text().isEmpty());
+	menu.addSeparator();
+	menu.addAction(tr("Select &All"), this, &TextEdit::selectAll);
+
+	menu.exec(event->globalPos());
 }
 
 void TextEdit::wheelEvent(QWheelEvent *event)
