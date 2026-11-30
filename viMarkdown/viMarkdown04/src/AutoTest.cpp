@@ -20,7 +20,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 
-void MainWindow::onBenchmarkPushBack()
+void MainWindow::onBenchmarkPushBack(int sections)
 {
     TextEdit *edit = currentTextEdit();
     if (!edit) {
@@ -29,55 +29,63 @@ void MainWindow::onBenchmarkPushBack()
         if (!edit) return;
     }
 
-    //	1セクション = 見出し1行 + 本文24行 = 25行、4セクションで合計100行
-    constexpr int kSections = 4;
+    //	1セクション = 見出し1行 + 本文24行 = 25行（4セクション=100行, 40セクション=1000行）
+    const int kSections = qMax(1, sections);
     constexpr int kBodyLinesPerSection = 24;
     const QString bodyLine = QStringLiteral("body text ").repeated(10) + QChar('\n');
-    QString payload;
-    payload.reserve(kSections * (16 + kBodyLinesPerSection * bodyLine.size()));
+    QStringList lines;
+    lines.reserve(kSections * (1 + kBodyLinesPerSection));
+    qsizetype totalChars = 0;
     for (int s = 1; s <= kSections; ++s) {
-        payload += QStringLiteral("## heading %1\n").arg(s);
-        for (int b = 0; b < kBodyLinesPerSection; ++b)
-            payload += bodyLine;
+        const QString heading = QStringLiteral("## heading %1\n").arg(s);
+        lines.append(heading);
+        totalChars += heading.size();
+        for (int b = 0; b < kBodyLinesPerSection; ++b) {
+            lines.append(bodyLine);
+            totalChars += bodyLine.size();
+        }
     }
 
     const bool wasVi = edit->viEngine()->isEnabled();
     if (wasVi)
         edit->setViEnabled(false);
 
-    //	文書末尾へ移動してから1文字ずつ挿入
-    TextCursor cur = edit->textCursor();
-    cur.setPosition(edit->document()->characterCount());
-    edit->setTextCursor(cur);
-
-    const int totalLines = kSections * (1 + kBodyLinesPerSection);
-    const qsizetype totalChars = payload.size();
-    do_output(QStringLiteral("\n[Benchmark] Push_back: inserting %1 lines (%2 chars) 1 char at a time...\n")
+    const int totalLines = static_cast<int>(lines.size());
+    do_output(QStringLiteral("\n[Benchmark] push_back %1 lines: inserting %1 lines (%2 chars) 1 line at a time...\n")
                   .arg(totalLines).arg(totalChars));
+
+    MarkdownPreview *preview = currentPreviewEdit();
+    if (preview)
+        preview->resetConvertStats();
 
     QElapsedTimer timer;
     timer.start();
-    for (qsizetype i = 0; i < totalChars; ++i) {
-        const QChar ch = payload[i];
-        if (ch == QChar('\n')) {
-            QKeyEvent ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\n"));
-            edit->replayKeyEvent(&ev);
-        } else {
-            QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch));
-            edit->replayKeyEvent(&ev);
-        }
+    for (const QString &line : lines) {
+        TextCursor cur = edit->textCursor();
+        cur.setPosition(edit->document()->characterCount());
+        cur.insertText(line);
+        edit->setTextCursor(cur);
+        edit->notifyTextChanged();
     }
     const qint64 elapsedMs = timer.elapsed();
 
     if (wasVi)
         edit->setViEnabled(true);
 
-    const double avgMs = totalChars > 0 ? static_cast<double>(elapsedMs) / static_cast<double>(totalChars) : 0.0;
-    do_output(QStringLiteral("[Benchmark] Push_back done: %1 ms (%2 lines, %3 chars, %4 ms/char)\n")
+    const double avgMs = totalLines > 0 ? static_cast<double>(elapsedMs) / static_cast<double>(totalLines) : 0.0;
+    do_output(QStringLiteral("[Benchmark] push_back %2 lines done: %1 ms (%2 lines, %3 chars, %4 ms/line)\n")
                   .arg(elapsedMs).arg(totalLines).arg(totalChars).arg(avgMs, 0, 'f', 4));
+    if (preview) {
+        do_output(QStringLiteral("[Benchmark] Preview convert: full=%1, diff=%2 (1-line=%3, split=%4, merge=%5)\n")
+                      .arg(preview->fullConvertCount())
+                      .arg(preview->diffUpdateCount())
+                      .arg(preview->diffLineCount())
+                      .arg(preview->diffSplitCount())
+                      .arg(preview->diffMergeCount()));
+    }
 }
 
-void MainWindow::onBenchmarkPushFront()
+void MainWindow::onBenchmarkPushFront(int sections)
 {
     TextEdit *edit = currentTextEdit();
     if (!edit) {
@@ -86,50 +94,157 @@ void MainWindow::onBenchmarkPushFront()
         if (!edit) return;
     }
 
-    //	1セクション = 見出し1行 + 本文24行 = 25行、4セクションで合計100行
-    constexpr int kSections = 4;
+    //	1セクション = 見出し1行 + 本文24行 = 25行（4セクション=100行, 40セクション=1000行）
+    const int kSections = qMax(1, sections);
     constexpr int kBodyLinesPerSection = 24;
     const QString bodyLine = QStringLiteral("body text ").repeated(10) + QChar('\n');
-    QString payload;
-    payload.reserve(kSections * (16 + kBodyLinesPerSection * bodyLine.size()));
+    QStringList lines;
+    lines.reserve(kSections * (1 + kBodyLinesPerSection));
+    qsizetype totalChars = 0;
     for (int s = 1; s <= kSections; ++s) {
-        payload += QStringLiteral("## heading %1\n").arg(s);
-        for (int b = 0; b < kBodyLinesPerSection; ++b)
-            payload += bodyLine;
+        const QString heading = QStringLiteral("## heading %1\n").arg(s);
+        lines.append(heading);
+        totalChars += heading.size();
+        for (int b = 0; b < kBodyLinesPerSection; ++b) {
+            lines.append(bodyLine);
+            totalChars += bodyLine.size();
+        }
     }
 
     const bool wasVi = edit->viEngine()->isEnabled();
     if (wasVi)
         edit->setViEnabled(false);
 
-    const int totalLines = kSections * (1 + kBodyLinesPerSection);
-    const qsizetype totalChars = payload.size();
-    do_output(QStringLiteral("\n[Benchmark] push_front: inserting %1 lines (%2 chars) 1 char at a time at pos 0...\n")
+    const int totalLines = static_cast<int>(lines.size());
+    do_output(QStringLiteral("\n[Benchmark] push_front %1 lines: inserting %1 lines (%2 chars) 1 line at a time at pos 0...\n")
                   .arg(totalLines).arg(totalChars));
+
+    MarkdownPreview *preview = currentPreviewEdit();
+    if (preview)
+        preview->resetConvertStats();
 
     QElapsedTimer timer;
     timer.start();
-    for (qsizetype i = totalChars - 1; i >= 0; --i) {
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
         TextCursor cur = edit->textCursor();
         cur.setPosition(0);
+        cur.insertText(lines[i]);
         edit->setTextCursor(cur);
-        const QChar ch = payload[i];
-        if (ch == QChar('\n')) {
-            QKeyEvent ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\n"));
-            edit->replayKeyEvent(&ev);
-        } else {
-            QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch));
-            edit->replayKeyEvent(&ev);
-        }
+        edit->notifyTextChanged();
     }
     const qint64 elapsedMs = timer.elapsed();
 
     if (wasVi)
         edit->setViEnabled(true);
 
-    const double avgMs = totalChars > 0 ? static_cast<double>(elapsedMs) / static_cast<double>(totalChars) : 0.0;
-    do_output(QStringLiteral("[Benchmark] push_front done: %1 ms (%2 lines, %3 chars, %4 ms/char)\n")
+    const double avgMs = totalLines > 0 ? static_cast<double>(elapsedMs) / static_cast<double>(totalLines) : 0.0;
+    do_output(QStringLiteral("[Benchmark] push_front %2 lines done: %1 ms (%2 lines, %3 chars, %4 ms/line)\n")
                   .arg(elapsedMs).arg(totalLines).arg(totalChars).arg(avgMs, 0, 'f', 4));
+    if (preview) {
+        do_output(QStringLiteral("[Benchmark] Preview convert: full=%1, diff=%2 (1-line=%3, split=%4, merge=%5)\n")
+                      .arg(preview->fullConvertCount())
+                      .arg(preview->diffUpdateCount())
+                      .arg(preview->diffLineCount())
+                      .arg(preview->diffSplitCount())
+                      .arg(preview->diffMergeCount()));
+    }
+}
+
+void MainWindow::onBenchmarkPasteBreakdown(int sections)
+{
+    TextEdit *edit = currentTextEdit();
+    if (!edit) {
+        onNewTab();
+        edit = currentTextEdit();
+        if (!edit) return;
+    }
+    QWidget *tab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
+    MarkdownPreview *preview = currentPreviewEdit();
+
+    const int kSections = qMax(1, sections);
+    constexpr int kBodyLinesPerSection = 24;
+    const QString bodyLine = QStringLiteral("body text ").repeated(10) + QChar('\n');
+    const int totalLines = kSections * (1 + kBodyLinesPerSection);
+    QString payload;
+    payload.reserve(kSections * (20 + kBodyLinesPerSection * bodyLine.size()));
+    for (int s = 1; s <= kSections; ++s) {
+        payload += QStringLiteral("## heading %1\n").arg(s);
+        for (int b = 0; b < kBodyLinesPerSection; ++b)
+            payload += bodyLine;
+    }
+
+    do_output(QStringLiteral("\n[Benchmark] paste %1 lines (%2 chars) breakdown...\n")
+                  .arg(totalLines).arg(payload.size()));
+    if (preview)
+        preview->resetConvertStats();
+
+    auto toMs = [](qint64 ns) -> double { return static_cast<double>(ns) / 1000000.0; };
+
+    QElapsedTimer totalTimer;
+    QElapsedTimer stepTimer;
+    totalTimer.start();
+
+    // 1. TextDocument + LineMgr + ViewLineMgr への一括挿入
+    stepTimer.start();
+    TextCursor cur = edit->textCursor();
+    cur.setPosition(edit->document()->characterCount());
+    cur.insertText(payload);
+    const double tDocInsert = toMs(stepTimer.nsecsElapsed());
+
+    // 2. Editor カーソル・スクロールバー・再描画要求
+    stepTimer.start();
+    edit->setTextCursor(cur);
+    edit->refreshAfterFold();
+    const double tEditorRefresh = toMs(stepTimer.nsecsElapsed());
+
+    // 3. MarkdownPreview::updateMarkdown (setMarkdown)
+    bool headingsChanged = true;
+    double tPreviewUpdate = 0.0;
+    double tPreviewCursor = 0.0;
+    if (preview && edit->markdownHighlight() && !edit->isDiffMode()) {
+        const int curLine = edit->document()->lineMgr().lineAtPos(cur.position());
+        stepTimer.start();
+        preview->updateMarkdown(edit->document(), curLine, &headingsChanged);
+        tPreviewUpdate = toMs(stepTimer.nsecsElapsed());
+
+        // 4. Preview カーソル同期
+        stepTimer.start();
+        preview->setCursorFromSrcPos(static_cast<int>(cur.position()), -1);
+        tPreviewCursor = toMs(stepTimer.nsecsElapsed());
+    }
+
+    // 5. OutlineBar 更新
+    stepTimer.start();
+    if (tab && headingsChanged)
+        updateOutlineForTab(tab);
+    updateUndoRedoEnabled();
+    if (tab)
+        updateTabTitle(tab);
+    const double tOutline = toMs(stepTimer.nsecsElapsed());
+
+    // 6. Qt イベント処理（遅延レイアウト・初回ペイント）
+    stepTimer.start();
+    QApplication::processEvents();
+    const double tProcessEvents = toMs(stepTimer.nsecsElapsed());
+
+    const double tTotal = toMs(totalTimer.nsecsElapsed());
+
+    do_output(QStringLiteral("  1. Document insert (gap_buffer/LineMgr/ViewLineMgr): %1 ms\n").arg(tDocInsert, 8, 'f', 2));
+    do_output(QStringLiteral("  2. Editor refresh (scrollbars/update):               %1 ms\n").arg(tEditorRefresh, 8, 'f', 2));
+    do_output(QStringLiteral("  3. Preview updateMarkdown (setMarkdown):             %1 ms\n").arg(tPreviewUpdate, 8, 'f', 2));
+    do_output(QStringLiteral("  4. Preview setCursorFromSrcPos:                      %1 ms\n").arg(tPreviewCursor, 8, 'f', 2));
+    do_output(QStringLiteral("  5. OutlineBar / UI update:                           %1 ms\n").arg(tOutline, 8, 'f', 2));
+    do_output(QStringLiteral("  6. Qt processEvents (layout/paint):                  %1 ms\n").arg(tProcessEvents, 8, 'f', 2));
+    do_output(QStringLiteral("  ------------------------------------------------------------\n"));
+    do_output(QStringLiteral("  Total:                                               %1 ms\n").arg(tTotal, 8, 'f', 2));
+    if (preview) {
+        do_output(QStringLiteral("[Benchmark] Preview convert: full=%1, diff=%2 (1-line=%3, split=%4, merge=%5)\n")
+                      .arg(preview->fullConvertCount())
+                      .arg(preview->diffUpdateCount())
+                      .arg(preview->diffLineCount())
+                      .arg(preview->diffSplitCount())
+                      .arg(preview->diffMergeCount()));
+    }
 }
 
 bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &outLogPath)

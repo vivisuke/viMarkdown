@@ -1,0 +1,188 @@
+﻿
+Test vi commands...
+
+Move cursor down (j): ...
+Move cursor up (k): ...
+Move vertically through short lines (Column Memory): ..
+[FAILED #1] wrong cursor position.
+Before:   'line1\na┃b\nline3\n'
+Commands: 'j'
+Expected: 'line1\nab\nlin┃e3\n'
+Actual:   'line1\nab\nl┃ine3\n'
+
+h and l boundaries (No wrapping): ....
+Move right with count (nl): ...
+Move left with count (nh): ..
+Move down with count (nj): ..
+Move up with count (nk): ..
+Move forward word (w) - Basic spacing: ...
+[FAILED #2] wrong cursor position.
+Before:   'abc def ┃ghi'
+Commands: 'w'
+Expected: 'abc def gh┃i'
+Actual:   'abc def ghi┃'
+
+Move forward word (w) - Across lines and empty lines: ..
+[FAILED #3] wrong cursor position.
+Before:   'abc\n  ┃def\n\nghi'
+Commands: 'w'
+Expected: 'abc\n  def\n┃\nghi'
+Actual:   'abc\n  def\n\n┃ghi'
+
+Move forward word (w) - Across lines and empty lines(2): .
+[FAILED #4] wrong cursor position.
+Before:   '┃abc\n\n\ndef\n'
+Commands: 'w'
+Expected: 'abc\n┃\n\ndef\n'
+Actual:   'abc\n\n\n┃def\n'
+
+Move forward word (w) - Punctuation boundaries: .....
+[FAILED #5] wrong cursor position.
+Before:   'abc.def!┃ghi'
+Commands: 'w'
+Expected: 'abc.def!gh┃i'
+Actual:   'abc.def!ghi┃'
+
+Move forward multiple words (num w) - Basic counts: ...
+[FAILED #6] wrong cursor position.
+Before:   'abc def ghi jkl ┃mno'
+Commands: '3w'
+Expected: 'abc def ghi jkl mn┃o'
+Actual:   'abc def ghi jkl mno┃'
+
+Word motion and gg (2w, gg, 3w): ...
+Move forward word (w) - Japanese word classes: .....
+[FAILED #7] wrong cursor position.
+Before:   '日本語ひらがなカタカナ。┃漢字'
+Commands: 'w'
+Expected: '日本語ひらがなカタカナ。漢┃字'
+Actual:   '日本語ひらがなカタカナ。漢字┃'
+
+Move forward word (w) - Japanese mixed with alphanumeric and spaces: ......
+[FAILED #8] wrong cursor position.
+Before:   '日本語 abc カタカナ 123。┃ひらがな'
+Commands: 'w'
+Expected: '日本語 abc カタカナ 123。ひらが┃な'
+Actual:   '日本語 abc カタカナ 123。ひらがな┃'
+
+Move right/left (l/h) - Over emoji (surrogate pair): ..
+[FAILED #9] wrong cursor position.
+Before:   'a┃😀b\n'
+Commands: 'l'
+Expected: 'a😀┃b\n'
+Actual:   'a�┃�b\n'
+
+Delete character (x) - Emoji (surrogate pair): .
+[FAILED #10] wrong document text.
+Before:   'a┃😀b\n'
+Commands: 'x'
+Expected: 'a┃b\n'
+Actual:   'a┃�b\n'
+
+Move forward word (w) - Across emoji: ...
+Move to end of word (e) - Basic spacing: ...
+Move to end of word (e) - Across lines and empty lines: ...
+Move to end of word (e) - Punctuation boundaries: .....
+Move to end of multiple words (num e) - Basic counts: ...
+Move to end of word (e) - Japanese word classes: .....
+Move to end of word (e) - Japanese mixed with alphanumeric and spaces: ......
+Move backward word (b) - Basic spacing: ...
+Move backward word (b) - Across lines and empty lines: ..
+[FAILED #11] wrong cursor position.
+Before:   'abc\n  def\n\n┃ghi'
+Commands: 'b'
+Expected: 'abc\n  def\n┃\nghi'
+Actual:   'abc\n  ┃def\n\nghi'
+
+Move backward word (b) - Punctuation boundaries: .....
+Move backward multiple words (num b) - Basic counts: ...
+Move backward word (b) - Japanese word classes: .....
+Move backward word (b) - Japanese mixed with alphanumeric and spaces: ......
+Move forward WORD (W) - Basic spacing: ...
+[FAILED #12] wrong cursor position.
+Before:   'abc def ┃ghi'
+Commands: 'W'
+Expected: 'abc def gh┃i'
+Actual:   'abc def ghi┃'
+
+Move forward WORD (W) - Punctuation handling: ..
+[FAILED #13] wrong cursor position.
+Before:   'foo-bar.baz ┃qux'
+Commands: 'W'
+Expected: 'foo-bar.baz qu┃x'
+Actual:   'foo-bar.baz qux┃'
+
+Move forward WORD (W) - Mixed punctuation and spacing: ...
+[FAILED #14] wrong cursor position.
+Before:   'a.b   c,d.e!  ┃f'
+Commands: 'W'
+Expected: 'a.b   c,d.e!  ┃f'
+Actual:   'a.b   c,d.e!  f┃'
+
+Move to end of WORD (E) - Basic spacing: ....
+Move to end of WORD (E) - Punctuation handling: ..
+Move to end of WORD (E) - Starting inside a WORD: ..
+Move backward WORD (B) - Basic spacing: ....
+Move backward WORD (B) - Punctuation handling: ..
+Move backward WORD (B) - Starting at the start of a WORD: .
+Move to start of line (0): .......
+Move to first non-blank character (^): .....
+Move to end of line ($) and EOL memory: ..
+[FAILED #15] wrong cursor position.
+Before:   'ab┃c\n  defgh\n\nij\n'
+Commands: 'j'
+Expected: 'abc\n  defg┃h\n\nij\n'
+Actual:   'abc\n  ┃defgh\n\nij\n'
+
+Move to end of line with count (<num>$) and EOL memory: ........
+[FAILED #16] wrong cursor position.
+Before:   'abc\n  defg┃h\n\nij\n'
+Commands: '10$'
+Expected: 'abc\n  defgh\n\ni┃j\n'
+Actual:   'abc\n  defgh\n\nij\n┃'
+
+Move to end of last line with excessive count (<num>$): .
+[FAILED #17] wrong cursor position.
+Before:   '┃aaa\nbbb\n'
+Commands: '3$'
+Expected: 'aaa\nbb┃b\n'
+Actual:   'aaa\nbbb\n┃'
+
+Move to end of last line with excessive count (<num>$) - three lines: ...
+[FAILED #18] wrong cursor position.
+Before:   'aaa\n┃bbb\nccc\n'
+Commands: '4$'
+Expected: 'aaa\nbbb\ncc┃c\n'
+Actual:   'aaa\nbbb\nccc\n┃'
+
+Jump to matching bracket (%) - Basic and Search: ........
+Jump to matching bracket (%) - Nested: ..
+Jump to matching bracket (%) - Inner Nested: ..
+Find character (f and F) - Basic and Boundary: ......
+Find character (f and F) - Line limitation: ....
+Find character with count ([num]f and [num]F): .....
+Find till character (t and T) - Basic and Count: ........
+Find till character (t and T) - Line limitation: ....
+Repeat find character (; and ,): ...........
+Basic + command: .
++ command with indentation (skips whitespace): .
++ command with count (2+): .
++ command at the last line: .
+[FAILED #19] wrong cursor position.
+Before:   'first line\nsec┃ond line'
+Commands: '+'
+Expected: 'first line\nsec┃ond line'
+Actual:   'first line\n┃second line'
+
+Basic - command: .
+- command with indentation (skips whitespace): .
+- command with count (2-): .
+- command at the first line: .
+[FAILED #20] wrong cursor position.
+Before:   'fi┃rst line\nsecond line\n'
+Commands: '-'
+Expected: 'fi┃rst line\nsecond line\n'
+Actual:   '┃first line\nsecond line\n'
+
+
+=== Vi Test Summary: 854 / 874 PASS (97.7%), 20 FAILED ===

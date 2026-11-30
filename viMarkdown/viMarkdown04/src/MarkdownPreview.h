@@ -4,6 +4,7 @@
 #include <QTextEdit>
 #include <QVector>
 #include <functional>
+#include <memory>
 
 class QContextMenuEvent;
 class QDropEvent;
@@ -21,11 +22,18 @@ public:
 	};
 
 	explicit MarkdownPreview(QWidget *parent = nullptr);
-	~MarkdownPreview() override = default;
+	~MarkdownPreview() override;
 
 	void setMarkdown(const QString &markdown);
 	void setMarkdown(TextDocument *srcDoc);
 	void updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool *outHeadingsChanged = nullptr);
+	bool isAsyncBuilding() const { return static_cast<bool>(m_async); }
+	void resetConvertStats() { m_fullConvertCount = m_diffLineCount = m_diffSplitCount = m_diffMergeCount = 0; }
+	int fullConvertCount() const { return m_fullConvertCount; }
+	int diffUpdateCount() const { return m_diffLineCount + m_diffSplitCount + m_diffMergeCount; }
+	int diffLineCount() const { return m_diffLineCount; }
+	int diffSplitCount() const { return m_diffSplitCount; }
+	int diffMergeCount() const { return m_diffMergeCount; }
 	void setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
 	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
@@ -57,14 +65,23 @@ protected:
 	void focusOutEvent(QFocusEvent *event) override;
 
 private:
+	struct AsyncBuildState;
+	void cancelAsyncBuild();
+	void processAsyncChunk();
 	void updateImageSizes();
 
 	QVector<int> m_srcLineToBlock;
 	QVector<int> m_blockToSrcLine;
 	QVector<SyncSpan> m_syncSpans;
+	std::unique_ptr<AsyncBuildState> m_async;
+	QTimer *m_asyncTimer = nullptr;
 	int m_prevSrcLineCount = 0;
 	int m_prevSrcCharCount = 0;
 	bool m_prevHasMultiLineState = false;
+	int m_fullConvertCount = 0;
+	int m_diffLineCount = 0;
+	int m_diffSplitCount = 0;
+	int m_diffMergeCount = 0;
 	bool m_hasImages = false;
 	int m_lastImageMaxWidth = -1;
 	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);

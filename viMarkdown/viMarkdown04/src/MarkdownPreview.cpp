@@ -1959,6 +1959,21 @@ void insertKeisenBlock(
 }
 }
 
+struct MarkdownPreview::AsyncBuildState {
+	TextDocument *srcDoc = nullptr;
+	QStringList lines;
+	QVector<int> lineStarts;
+	ParseState st;
+	int nextLine = 0;
+	int nLines = 0;
+	int totalSrcChars = 0;
+	int prevScroll = 0;
+	int maxWInt = 0;
+	bool hasPendingCursor = false;
+	int pendingSrcPos = 0;
+	int pendingSrcAnchor = -1;
+};
+
 MarkdownPreview::MarkdownPreview(QWidget *parent)
 	: QTextEdit(parent)
 {
@@ -1972,12 +1987,28 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 		m_caretVisible = !m_caretVisible;
 		viewport()->update();
 	});
+	m_asyncTimer = new QTimer(this);
+	m_asyncTimer->setSingleShot(true);
+	m_asyncTimer->setInterval(0);
+	connect(m_asyncTimer, &QTimer::timeout, this, &MarkdownPreview::processAsyncChunk);
 	connect(this, &QTextEdit::cursorPositionChanged, this, [this]() {
 		m_caretVisible = true;
 		if( hasFocus() && m_blinkTimer )
 			m_blinkTimer->start();
 		viewport()->update();
 	});
+}
+
+MarkdownPreview::~MarkdownPreview()
+{
+	cancelAsyncBuild();
+}
+
+void MarkdownPreview::cancelAsyncBuild()
+{
+	if( m_asyncTimer )
+		m_asyncTimer->stop();
+	m_async.reset();
 }
 
 void MarkdownPreview::mouseMoveEvent(QMouseEvent *event)
@@ -2562,6 +2593,12 @@ int MarkdownPreview::prvToSrcPos(int prvPos) const
 
 void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 {
+	if( m_async ) {
+		m_async->hasPendingCursor = true;
+		m_async->pendingSrcPos = srcPos;
+		m_async->pendingSrcAnchor = srcAnchor;
+		return;
+	}
 	QTextDocument *doc = document();
 	if( !doc || m_syncSpans.isEmpty() )
 		return;
@@ -3121,6 +3158,8 @@ void MarkdownPreview::setBlockBgColors(const QColor &codeBg, const QColor &quote
 
 void MarkdownPreview::setMarkdown(const QString &markdown)
 {
+	cancelAsyncBuild();
+	++m_fullConvertCount;
 	const QSignalBlocker blocker(verticalScrollBar());
 	const QSignalBlocker selfBlocker(this);
 	QTextDocument *doc = document();
@@ -3284,54 +3323,22 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	moveCursor(QTextCursor::Start);
 }
 
-void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
+static int appendMarkdownLinesRange(
+	QTextCursor &cursor,
+	const QStringList &lines,
+	const QVector<int> &lineStarts,
+	int startLn,
+	int stopLn,
+	ParseState &st,
+	ViewLineMgr &mgr,
+	QVector<int> &srcLineToBlock,
+	QVector<int> &blockToSrcLine,
+	QVector<MarkdownPreview::SyncSpan> &syncSpans)
 {
-	if( !srcDoc ) {
-		m_srcLineToBlock.clear();
-		m_blockToSrcLine.clear();
-		m_syncSpans.clear();
-		m_hasImages = false;
-		m_lastImageMaxWidth = -1;
-		clear();
-		return;
-	}
-
-	const QSignalBlocker blocker(verticalScrollBar());
-	const QSignalBlocker selfBlocker(this);
-	const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
-
-	QTextDocument *doc = document();
-	doc->clear();
-
-	QTextCursor cursor(doc);
-	cursor.beginEditBlock();
-
-	ParseState st;
-	st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
-	const int maxWInt = qMax(0, viewport()->width() - 24);
-	st.maxImgWidth = static_cast<qreal>(maxWInt);
-	st.tableHeaderColor = m_tableHeaderColor;
-	st.tableZebraColor1 = m_tableZebraColor1;
-	st.tableZebraColor2 = m_tableZebraColor2;
-	ViewLineMgr &mgr = srcDoc->lineMgr();
-	const int nLines = mgr.lineCount();
-	QStringList lines;
-	QVector<int> lineStarts;
-	lines.reserve(nLines);
-	lineStarts.reserve(nLines);
-	for( int ln = 0; ln < nLines; ++ln ) {
-		lineStarts.append(static_cast<int>(mgr.lineStartPos(ln)));
-		QString line = srcDoc->findBlockByNumber(ln).text();
-		if( line.endsWith(QChar('\n')) ) line.chop(1);
-		if( line.endsWith(QChar('\r')) ) line.chop(1);
-		lines.append(line);
-	}
-	m_srcLineToBlock.fill(-1, nLines);
-	m_blockToSrcLine.clear();
-	m_syncSpans.clear();
-	m_syncSpans.reserve(nLines * 2);
-
-	for( int ln = 0; ln < nLines; ++ln ) {
+	const int nLines = static_cast<int>(lines.size());
+	const int limitLn = qMin(stopLn, nLines);
+	int ln = startLn;
+	for( ; ln < limitLn; ++ln ) {
 		const QString &line = lines[ln];
 		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line) ) {
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
@@ -3371,11 +3378,11 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 				rowStartPos.append(lineStarts[rowStartLine]);
 				rowCellCols.append(curCols);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {
-			const int startLn = ln;
+			const int startFenceLn = ln;
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QStringList svgLines;
 			while( ++ln < nLines && !isCodeFence(lines[ln]) ) {
@@ -3385,13 +3392,13 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 			if( ln < nLines && isCodeFence(lines[ln]) )
 				mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			const int endLn = qMin(ln, nLines - 1);
-			const int startSrcPos = lineStarts[startLn];
+			const int startSrcPos = lineStarts[startFenceLn];
 			const int endSrcPos = lineStarts[endLn] + static_cast<int>(lines[endLn].size());
-			insertSvgBlock(cursor, svgLines.join(QChar('\n')), st, startLn, endLn, m_srcLineToBlock, m_blockToSrcLine, startSrcPos, endSrcPos, &m_syncSpans);
+			insertSvgBlock(cursor, svgLines.join(QChar('\n')), st, startFenceLn, endLn, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isKeisenFence(line) ) {
-			const int startLn = ln;
+			const int startFenceLn = ln;
 			const QString fenceLine = line;
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QStringList keisenLines;
@@ -3402,9 +3409,9 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 			if( ln < nLines && isCodeFence(lines[ln]) )
 				mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			const int endLn = qMin(ln, nLines - 1);
-			const int startSrcPos = lineStarts[startLn];
+			const int startSrcPos = lineStarts[startFenceLn];
 			const int endSrcPos = lineStarts[endLn] + static_cast<int>(lines[endLn].size());
-			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startLn, endLn, m_srcLineToBlock, m_blockToSrcLine, startSrcPos, endSrcPos, &m_syncSpans);
+			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startFenceLn, endLn, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment ) {
@@ -3412,7 +3419,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 			BoxOptions boxOpt;
 			QString boxText;
 			if( parseBoxLine(line, boxIndent, boxOpt, boxText) ) {
-				const int endLn = parseAndInsertBoxBlock(cursor, lines, lineStarts, ln, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				const int endLn = parseAndInsertBoxBlock(cursor, lines, lineStarts, ln, st, srcLineToBlock, blockToSrcLine, &syncSpans);
 				for( int k = ln; k <= endLn; ++k )
 					mgr.setLineType(k, LineMgr::LT_TABLE);
 				ln = endLn;
@@ -3455,21 +3462,148 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 					rowStartPos.append(lineStarts[ln]);
 					rowCellCols.append(rowCols);
 				}
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans);
 				continue;
 			}
 		}
 
-		const LineMgr::LineType type = parseAndAppendLine(cursor, line, st, ln, lineStarts[ln], &m_syncSpans);
+		const LineMgr::LineType type = parseAndAppendLine(cursor, line, st, ln, lineStarts[ln], &syncSpans);
 		mgr.setLineType(ln, type);
 		if( st.lastLineEmitted ) {
 			const int bn = cursor.block().blockNumber();
-			m_srcLineToBlock[ln] = bn;
-			if( m_blockToSrcLine.size() <= bn )
-				m_blockToSrcLine.resize(bn + 1, ln);
-			m_blockToSrcLine[bn] = ln;
+			srcLineToBlock[ln] = bn;
+			if( blockToSrcLine.size() <= bn )
+				blockToSrcLine.resize(bn + 1, ln);
+			blockToSrcLine[bn] = ln;
 		}
 	}
+	return ln;
+}
+
+void MarkdownPreview::processAsyncChunk()
+{
+	if( !m_async || !m_async->srcDoc ) {
+		cancelAsyncBuild();
+		return;
+	}
+	constexpr int kChunkLines = 400;
+	const QSignalBlocker blocker(verticalScrollBar());
+	const QSignalBlocker selfBlocker(this);
+	QTextDocument *doc = document();
+	QTextCursor cursor(doc);
+	cursor.movePosition(QTextCursor::End);
+	cursor.beginEditBlock();
+
+	AsyncBuildState &a = *m_async;
+	ViewLineMgr &mgr = a.srcDoc->lineMgr();
+	if( mgr.lineCount() != a.nLines ) {
+		cancelAsyncBuild();
+		return;
+	}
+	a.nextLine = appendMarkdownLinesRange(
+		cursor, a.lines, a.lineStarts, a.nextLine, a.nextLine + kChunkLines,
+		a.st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans);
+
+	if( a.nextLine < a.nLines ) {
+		cursor.endEditBlock();
+		doc->setModified(false);
+		if( m_asyncTimer )
+			m_asyncTimer->start();
+		return;
+	}
+
+	if( a.st.inQuote )
+		finishBlockMarginIfNeeded(cursor, kBlockQuote);
+	if( a.st.inCodeBlock && a.st.codeHasLines )
+		finishBlockMarginIfNeeded(cursor, kBlockCode);
+	cursor.endEditBlock();
+
+	m_prevSrcLineCount = a.nLines;
+	m_prevSrcCharCount = a.totalSrcChars;
+	m_prevHasMultiLineState = a.st.inCodeBlock || a.st.inHtmlComment || a.st.inQuote || a.st.sawHtmlComment;
+	m_hasImages = a.st.hasImages;
+	m_lastImageMaxWidth = a.maxWInt;
+	doc->setModified(false);
+	if( QScrollBar *sb = verticalScrollBar() )
+		sb->setValue(qMin(a.prevScroll, sb->maximum()));
+
+	const bool applyCursor = a.hasPendingCursor;
+	const int pendingPos = a.pendingSrcPos;
+	const int pendingAnchor = a.pendingSrcAnchor;
+	m_async.reset();
+	if( applyCursor )
+		setCursorFromSrcPos(pendingPos, pendingAnchor);
+}
+
+void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
+{
+	cancelAsyncBuild();
+	if( !srcDoc ) {
+		m_srcLineToBlock.clear();
+		m_blockToSrcLine.clear();
+		m_syncSpans.clear();
+		m_hasImages = false;
+		m_lastImageMaxWidth = -1;
+		clear();
+		return;
+	}
+	++m_fullConvertCount;
+
+	const QSignalBlocker blocker(verticalScrollBar());
+	const QSignalBlocker selfBlocker(this);
+	const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
+
+	QTextDocument *doc = document();
+	doc->clear();
+
+	ParseState st;
+	st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
+	const int maxWInt = qMax(0, viewport()->width() - 24);
+	st.maxImgWidth = static_cast<qreal>(maxWInt);
+	st.tableHeaderColor = m_tableHeaderColor;
+	st.tableZebraColor1 = m_tableZebraColor1;
+	st.tableZebraColor2 = m_tableZebraColor2;
+	ViewLineMgr &mgr = srcDoc->lineMgr();
+	const int nLines = mgr.lineCount();
+	QStringList lines;
+	QVector<int> lineStarts;
+	lines.reserve(nLines);
+	lineStarts.reserve(nLines);
+	for( int ln = 0; ln < nLines; ++ln ) {
+		lineStarts.append(static_cast<int>(mgr.lineStartPos(ln)));
+		QString line = srcDoc->findBlockByNumber(ln).text();
+		if( line.endsWith(QChar('\n')) ) line.chop(1);
+		if( line.endsWith(QChar('\r')) ) line.chop(1);
+		lines.append(line);
+	}
+	m_srcLineToBlock.fill(-1, nLines);
+	m_blockToSrcLine.clear();
+	m_syncSpans.clear();
+	m_syncSpans.reserve(nLines * 2);
+
+	constexpr int kAsyncThresholdLines = 1000;
+	if( nLines > kAsyncThresholdLines ) {
+		m_prevSrcLineCount = 0;
+		m_prevSrcCharCount = 0;
+		m_prevHasMultiLineState = false;
+		auto state = std::make_unique<AsyncBuildState>();
+		state->srcDoc = srcDoc;
+		state->lines = std::move(lines);
+		state->lineStarts = std::move(lineStarts);
+		state->st = st;
+		state->nextLine = 0;
+		state->nLines = nLines;
+		state->totalSrcChars = static_cast<int>(srcDoc->characterCount());
+		state->prevScroll = prevScroll;
+		state->maxWInt = maxWInt;
+		m_async = std::move(state);
+		processAsyncChunk();
+		return;
+	}
+
+	QTextCursor cursor(doc);
+	cursor.beginEditBlock();
+	appendMarkdownLinesRange(cursor, lines, lineStarts, 0, nLines, st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans);
 	if( st.inQuote )
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	if( st.inCodeBlock && st.codeHasLines )
@@ -3543,6 +3677,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	if( outHeadingsChanged )
 		*outHeadingsChanged = true;
 	if( !srcDoc ) {
+		cancelAsyncBuild();
 		clear();
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();
@@ -3559,7 +3694,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	const int newTotalSrcChars = static_cast<int>(srcDoc->characterCount());
 
 	//	Fast Path A: 単一行インプレース編集（本文・見出しの1文字入力/削除等）
-	if( !m_prevHasMultiLineState
+	if( !m_async && !m_prevHasMultiLineState
 		&& nLines == m_prevSrcLineCount
 		&& hintSrcLine >= 0 && hintSrcLine < nLines
 		&& m_srcLineToBlock.size() == nLines
@@ -3643,6 +3778,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							sb->setValue(qMin(prevScroll, sb->maximum()));
 						if( outHeadingsChanged )
 							*outHeadingsChanged = (oldType == LineMgr::LT_HEADING || newType == LineMgr::LT_HEADING);
+						++m_diffLineCount;
 						return;
 					}
 				}
@@ -3651,7 +3787,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	}
 
 	//	Fast Path B: 任意位置（先頭・途中・末尾）での改行による1行→2行分割
-	if( !m_prevHasMultiLineState
+	if( !m_async && !m_prevHasMultiLineState
 		&& nLines == m_prevSrcLineCount + 1
 		&& m_prevSrcLineCount > 0
 		&& hintSrcLine >= 1 && hintSrcLine < nLines
@@ -3766,6 +3902,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								sb->setValue(qMin(prevScroll, sb->maximum()));
 							if( outHeadingsChanged )
 								*outHeadingsChanged = (oldType0 == LineMgr::LT_HEADING || newType0 == LineMgr::LT_HEADING || newType1 == LineMgr::LT_HEADING);
+							++m_diffSplitCount;
 							return;
 						}
 					}
@@ -3775,7 +3912,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	}
 
 	//	Fast Path C: 改行削除・1行削除による2行→1行統合（Backspace / Delete / dd 等）
-	if( !m_prevHasMultiLineState
+	if( !m_async && !m_prevHasMultiLineState
 		&& nLines == m_prevSrcLineCount - 1
 		&& nLines > 0
 		&& hintSrcLine >= 0 && hintSrcLine < nLines
@@ -3878,6 +4015,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 									sb->setValue(qMin(prevScroll, sb->maximum()));
 								if( outHeadingsChanged )
 									*outHeadingsChanged = true;
+								++m_diffMergeCount;
 								return;
 							}
 						}

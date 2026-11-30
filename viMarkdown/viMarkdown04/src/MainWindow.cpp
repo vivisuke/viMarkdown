@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "MarkdownPreview.h"
 #include "TextEdit.h"
+#include "UserAuthDialog.h"
 #include <QApplication>
 #include <QBuffer>
 #include <QCalendarWidget>
@@ -9,6 +10,7 @@
 #include <QCloseEvent>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDate>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -112,6 +114,9 @@ const QStringView KEY_DIRBAR_FILTER(u"dirBar/filter");
 const QStringView KEY_CLIPBOARD_HISTORY(u"edit/clipboardHistory");
 const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
 const QStringView KEY_WINDOW_STATE(u"window/state");
+const QStringView KEY_USER_TYPE(u"userType");
+const QStringView KEY_AUTH_PASSWORD(u"authPassword");
+const QStringView KEY_AUTH_PASSWORD_LEN(u"authPasswordLen");
 const char PROP_BASE_TITLE[] = "baseTitle";
 const char PROP_ENCODING[] = "encoding";
 const char PROP_WITH_BOM[] = "withBOM";
@@ -1162,14 +1167,18 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_TestVi, &QAction::triggered, this, [this]() {
         do_test_vi(this);
     });
-    connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, &MainWindow::onBenchmarkPushBack);
-    connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, &MainWindow::onBenchmarkPushFront);
+    connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, [this]() { onBenchmarkPushFront(4); });
+    connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, [this]() { onBenchmarkPushBack(4); });
+    connect(ui->action_BenchmarkPushFront1000, &QAction::triggered, this, [this]() { onBenchmarkPushFront(40); });
+    connect(ui->action_BenchmarkPushBack1000, &QAction::triggered, this, [this]() { onBenchmarkPushBack(40); });
+    connect(ui->action_BenchmarkPaste10000, &QAction::triggered, this, [this]() { onBenchmarkPasteBreakdown(400); });
     QMenu *cheatSheetMenu = new QMenu(tr("&CheatSheet"), this);
     QAction *actMarkdownCheatSheet = cheatSheetMenu->addAction(tr("&Markdown"));
     connect(actMarkdownCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MarkdownCheatSheet);
     QAction *actViCheatSheet = cheatSheetMenu->addAction(tr("&vi"));
     connect(actViCheatSheet, &QAction::triggered, this, &MainWindow::onAction_ViCheatSheet);
-    ui->menuOther->insertMenu(ui->action_AboutViMarkdown, cheatSheetMenu);
+    ui->menuOther->insertMenu(ui->action_UserAuth, cheatSheetMenu);
+    connect(ui->action_UserAuth, &QAction::triggered, this, &MainWindow::onAction_UserAuth);
 	connect(ui->action_AboutViMarkdown, &QAction::triggered, this, &MainWindow::onAction_About);
     {
         const QDate today = QDate::currentDate();
@@ -1281,6 +1290,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (edit->isDiffMode())
             scheduleDiffUpdate(splitter);
     });
+    edit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
+        applyDiffHunk(splitter, false, dispRow);
+    });
     edit->setCursorChangedCallback([edit, preview, syncingCursor]() {
         if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode())
             return;
@@ -1332,6 +1344,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     diffEdit->setLayoutChangedCallback([this, splitter, diffEdit]() {
         if (diffEdit->isDiffMode())
             scheduleDiffUpdate(splitter);
+    });
+    diffEdit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
+        applyDiffHunk(splitter, true, dispRow);
     });
     diffEdit->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_editorFontSize + delta, 64);
@@ -3308,6 +3323,58 @@ void MainWindow::onOutlineItemClicked(QTreeWidgetItem *item, int column)
         }
     }
     edit->setFocus();
+}
+
+static const QString &authPasswordHash()
+{
+    static const QString PASSWORD_HASH = QStringLiteral("acf1983a74876e026faca476a03b7fc21dd85ce24aad212a1b7672602de9b776");
+    return PASSWORD_HASH;
+}
+
+static QString hashAuthPassword(const QString &password)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(password.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+static bool checkAuthPassword(const QString &password)
+{
+    return hashAuthPassword(password) == authPasswordHash();
+}
+
+static bool checkStoredAuthPassword(const QString &stored)
+{
+    return stored == authPasswordHash() || hashAuthPassword(stored) == authPasswordHash();
+}
+
+void MainWindow::onAction_UserAuth()
+{
+    QSettings settings;
+    const int prevUserType = settings.value(KEY_USER_TYPE, UT_TRIAL).toInt();
+    QString authPassword = settings.value(KEY_AUTH_PASSWORD, QString()).toString();
+    int authPasswordLen = settings.value(KEY_AUTH_PASSWORD_LEN, 0).toInt();
+
+    const bool authenticated = (prevUserType == UT_COMMERCIAL && checkStoredAuthPassword(authPassword));
+    UserAuthDialog dlg(this, prevUserType, authenticated, authPasswordLen);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    int newUserType = dlg.userType();
+    if (newUserType == UT_COMMERCIAL) {
+        //	商用ユーザの場合はパスワード照合（既に認証済みで未変更または空欄OKの場合は維持）
+        if (authenticated && (dlg.isAuthenticated() || dlg.password().isEmpty())) {
+            authPassword = authPasswordHash();
+        } else if (!checkAuthPassword(dlg.password())) {
+            QMessageBox::warning(this, tr("User Authentication"), tr("Incorrect password."));
+            return;
+        } else {
+            authPassword = hashAuthPassword(dlg.password());
+            authPasswordLen = static_cast<int>(dlg.password().size());
+            QMessageBox::information(this, tr("User Authentication"), tr("You have been authenticated as a legitimate user."));
+        }
+    }
+    settings.setValue(KEY_USER_TYPE, newUserType);
+    settings.setValue(KEY_AUTH_PASSWORD, authPassword);
+    settings.setValue(KEY_AUTH_PASSWORD_LEN, authPasswordLen);
 }
 
 void MainWindow::onAction_About() {

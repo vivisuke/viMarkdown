@@ -53,6 +53,7 @@ private:
     void onDiffWithClipboard();
     void scheduleDiffUpdate(QWidget *tab);
     void recomputeDiffForTab(QWidget *tab);
+    void applyDiffHunk(QWidget *tab, bool fromRight, int dispRow);
     int findTabByFilePath(const QString &cleanPath) const;
     void activateTab(int index);
     bool saveTab(int index, const QString &explicitPath = QString());
@@ -115,9 +116,11 @@ private:
 
     void	onAction_MarkdownCheatSheet();
     void	onAction_ViCheatSheet();
+    void	onAction_UserAuth();
     void	onAction_About();
-    void	onBenchmarkPushBack();
-    void	onBenchmarkPushFront();
+    void	onBenchmarkPushBack(int sections = 4);
+    void	onBenchmarkPushFront(int sections = 4);
+    void	onBenchmarkPasteBreakdown(int sections = 400);
 
     Ui::MainWindowClass *ui;
     QTabWidget *m_tabWidget = nullptr;

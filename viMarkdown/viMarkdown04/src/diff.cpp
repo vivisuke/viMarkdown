@@ -500,6 +500,131 @@ void MainWindow::recomputeDiffForTab(QWidget *tab)
         miniMap->setViewportRange(clampedScroll, edit->visibleLineCount());
 }
 
+void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
+{
+    auto *splitter = qobject_cast<QSplitter *>(tab);
+    if (!splitter || splitter->count() < 4)
+        return;
+    auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    if (!leftEdit || !rightEdit || !leftEdit->isDiffMode() || !rightEdit->isDiffMode())
+        return;
+
+    TextEdit *srcEdit = fromRight ? rightEdit : leftEdit;
+    TextEdit *dstEdit = fromRight ? leftEdit : rightEdit;
+    const QVector<DiffDisplayRow> &srcRows = srcEdit->diffRows();
+    const QVector<DiffDisplayRow> &dstRows = dstEdit->diffRows();
+    const int nRows = qMin(static_cast<int>(srcRows.size()), static_cast<int>(dstRows.size()));
+    if (dispRow < 0 || dispRow >= nRows)
+        return;
+
+    auto isHunkFlag = [](uchar f) {
+        return f == DIFF_ADDED || f == DIFF_MODIFIED || f == DIFF_DELETED;
+    };
+    auto isHunkRow = [&](int r) {
+        return isHunkFlag(srcRows[r].flag) || isHunkFlag(dstRows[r].flag);
+    };
+    if (!isHunkRow(dispRow))
+        return;
+
+    //	ハンクの表示行範囲 [hunkStart, hunkEnd) を特定
+    int hunkStart = dispRow;
+    while (hunkStart > 0 && isHunkRow(hunkStart - 1))
+        --hunkStart;
+    int hunkEnd = dispRow + 1;
+    while (hunkEnd < nRows && isHunkRow(hunkEnd))
+        ++hunkEnd;
+
+    int srcFirstLine = -1, srcLastLine = -1;
+    int dstFirstLine = -1, dstLastLine = -1;
+    for (int r = hunkStart; r < hunkEnd; ++r) {
+        if (srcRows[r].line >= 0) {
+            if (srcFirstLine < 0) srcFirstLine = srcRows[r].line;
+            srcLastLine = srcRows[r].line;
+        }
+        if (dstRows[r].line >= 0) {
+            if (dstFirstLine < 0) dstFirstLine = dstRows[r].line;
+            dstLastLine = dstRows[r].line;
+        }
+    }
+
+    TextDocument *srcDoc = srcEdit->document();
+    TextDocument *dstDoc = dstEdit->document();
+    const ViewLineMgr &srcMgr = srcDoc->lineMgr();
+    const ViewLineMgr &dstMgr = dstDoc->lineMgr();
+
+    QStringList srcLines;
+    if (srcFirstLine >= 0 && srcLastLine >= srcFirstLine && srcLastLine < srcMgr.lineCount()) {
+        srcLines.reserve(srcLastLine - srcFirstLine + 1);
+        for (int ln = srcFirstLine; ln <= srcLastLine; ++ln) {
+            QString s = srcDoc->findBlockByNumber(ln).text();
+            if (s.endsWith(QChar('\n'))) s.chop(1);
+            if (s.endsWith(QChar('\r'))) s.chop(1);
+            srcLines.append(std::move(s));
+        }
+    }
+
+    TextDocument::pos_t dstStartPos = 0;
+    TextDocument::pos_t dstEndPos = 0;
+    QString insertText;
+
+    if (dstFirstLine >= 0 && dstLastLine >= dstFirstLine && dstLastLine < dstMgr.lineCount()) {
+        if (!srcLines.isEmpty()) {
+            //	置換：対象行の先頭〜最終対象行の改行手前までを差し替え
+            dstStartPos = dstMgr.lineStartPos(dstFirstLine);
+            dstEndPos = dstMgr.lineEndPos(dstLastLine);
+            insertText = srcLines.join(QChar('\n'));
+        } else {
+            //	削除：相手側のみに存在する行を丸ごと除去
+            if (dstFirstLine == 0 && dstLastLine == dstMgr.lineCount() - 1) {
+                dstStartPos = 0;
+                dstEndPos = dstDoc->characterCount();
+            } else if (dstLastLine + 1 < dstMgr.lineCount()) {
+                dstStartPos = dstMgr.lineStartPos(dstFirstLine);
+                dstEndPos = dstMgr.lineStartPos(dstLastLine + 1);
+            } else {
+                dstStartPos = dstMgr.lineEndPos(dstFirstLine - 1);
+                dstEndPos = dstDoc->characterCount();
+            }
+        }
+    } else if (!srcLines.isEmpty()) {
+        //	新規挿入：ハンク直前の相手側実論理行の直後に挿入
+        int insertLine = 0;
+        for (int r = hunkStart - 1; r >= 0; --r) {
+            if (dstRows[r].line >= 0) {
+                insertLine = dstRows[r].line + 1;
+                break;
+            }
+        }
+        if (dstDoc->characterCount() == 0) {
+            dstStartPos = dstEndPos = 0;
+            insertText = srcLines.join(QChar('\n'));
+        } else if (insertLine < dstMgr.lineCount()) {
+            dstStartPos = dstEndPos = dstMgr.lineStartPos(insertLine);
+            insertText = srcLines.join(QChar('\n')) + QChar('\n');
+        } else {
+            dstStartPos = dstEndPos = dstDoc->characterCount();
+            insertText = QChar('\n') + srcLines.join(QChar('\n'));
+        }
+    } else {
+        return;
+    }
+
+    dstDoc->undoMgr().openBlock();
+    if (dstEndPos > dstStartPos)
+        dstDoc->erase(dstStartPos, dstEndPos);
+    if (!insertText.isEmpty())
+        dstDoc->insert(dstStartPos, insertText);
+    dstDoc->undoMgr().closeBlock();
+    dstDoc->undoMgr().prohibitMergeUndo();
+
+    TextCursor cur = dstEdit->textCursor();
+    cur.setPosition(qBound(static_cast<TextDocument::pos_t>(0), dstStartPos, dstDoc->characterCount()));
+    dstEdit->setTextCursor(cur);
+    dstEdit->notifyTextChanged();
+    recomputeDiffForTab(splitter);
+}
+
 void MainWindow::onToggleDiffMode(bool checked)
 {
     if (!m_tabWidget)

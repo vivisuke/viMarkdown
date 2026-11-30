@@ -140,6 +140,8 @@ public:
 	bool isDiffRightPane() const { return m_diffRightPane; }
 	void setDiffData(QVector<DiffDisplayRow> rows, QVector<DiffLineInfo> lineInfos);
 	void clearDiffData();
+	const QVector<DiffDisplayRow>& diffRows() const { return m_diffRows; }
+	void setApplyDiffHunkCallback(std::function<void(int)> cb) { m_onApplyDiffHunk = std::move(cb); }
 	int visibleLineCount() const { return pageLines(); }
 	void syncImeToViMode();
 	void enterInsertModeFromIme();
@@ -191,6 +193,7 @@ private:
 	int totalDisplayRows() const;
 	int displayRowForViewLine(int viewLine) const;
 	int viewLineForDisplayRow(int displayRow) const;
+	bool isDiffHunkStartRow(int r) const;
 
 	TextDocument m_doc;
 	TextCursor m_cursor;
@@ -227,6 +230,7 @@ private:
 	std::function<void()> m_onCursorChanged;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void()> m_onLayoutChanged;
+	std::function<void(int)> m_onApplyDiffHunk;
 };
 
 //----------------------------------------------------------------------

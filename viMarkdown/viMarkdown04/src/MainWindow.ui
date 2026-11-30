@@ -110,13 +110,18 @@
      <property name="title">
       <string>&amp;Benchmark</string>
      </property>
-     <addaction name="action_BenchmarkPushBack"/>
      <addaction name="action_BenchmarkPushFront"/>
+     <addaction name="action_BenchmarkPushBack"/>
+     <addaction name="action_BenchmarkPushFront1000"/>
+     <addaction name="action_BenchmarkPushBack1000"/>
+     <addaction name="separator"/>
+     <addaction name="action_BenchmarkPaste10000"/>
     </widget>
     <addaction name="action_Settings"/>
     <addaction name="action_ViKeybind"/>
     <addaction name="menu_OtherTest"/>
     <addaction name="menu_Benchmark"/>
+    <addaction name="action_UserAuth"/>
     <addaction name="action_AboutViMarkdown"/>
    </widget>
    <addaction name="menuFile"/>
@@ -435,19 +440,39 @@
     <string>Ctrl+Alt+V</string>
    </property>
   </action>
+  <action name="action_UserAuth">
+   <property name="text">
+    <string>&amp;User Authentication...</string>
+   </property>
+  </action>
   <action name="action_AboutViMarkdown">
    <property name="text">
     <string>&amp;About viMarkdown</string>
    </property>
   </action>
-  <action name="action_BenchmarkPushBack">
-   <property name="text">
-    <string>Push_&amp;back</string>
-   </property>
-  </action>
   <action name="action_BenchmarkPushFront">
    <property name="text">
-    <string>push_&amp;front</string>
+    <string>push_&amp;front 100 lines</string>
+   </property>
+  </action>
+  <action name="action_BenchmarkPushBack">
+   <property name="text">
+    <string>push_&amp;back 100 lines</string>
+   </property>
+  </action>
+  <action name="action_BenchmarkPushFront1000">
+   <property name="text">
+    <string>push_front &amp;1000 lines</string>
+   </property>
+  </action>
+  <action name="action_BenchmarkPushBack1000">
+   <property name="text">
+    <string>push_back 1&amp;000 lines</string>
+   </property>
+  </action>
+  <action name="action_BenchmarkPaste10000">
+   <property name="text">
+    <string>&amp;paste 10000 lines (breakdown)</string>
    </property>
   </action>
  </widget>

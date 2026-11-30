@@ -218,6 +218,7 @@ void MainWindow::do_cdy_moved(QTextCursor& cursor) {
 					gvi.m_editor->do_deleteText(cursor);
 			}
 		}
+		gvi.m_insRepCount = 1;
 		gvi.m_currentMode = ViMode::Insert;
 		//gvi.m_viCmdMode = false;
 	} else if( gvi.m_operator == 'd' || gvi.m_operator == 'y' ) {	//	d<move> or y<move>
@@ -247,7 +248,7 @@ void MainWindow::do_cdy_moved(QTextCursor& cursor) {
 					}
 				}
 			} else {		//	y<move>
-				statusBar()->showMessage(QString("%1 charactors yanked.").arg(gvi.m_yankBuffer.size()), 5000);
+				statusBar()->showMessage(QString("%1 characters yanked.").arg(gvi.m_yankBuffer.size()), 5000);
 				cursor.setPosition(qMin(cursor.anchor(), cursor.position()));
 				//cursor.clearSelection();
 			}
@@ -308,14 +309,15 @@ void do_vi_change_line(QTextCursor& cursor, int &rcnt) {		//	for S, cc
 		cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor, rcnt - 1);
 	cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
 	if( cursor.hasSelection() ) {
-		gvi.m_yankBuffer = cursor.selectedText();
+		gvi.m_yankBuffer = normalizedSelectedText(cursor, true);
+		gvi.m_linewiseYanked = true;
 		//cursor.deleteChar();
 		gvi.m_editor->do_deleteText(cursor);
 	}
 	cursor.endEditBlock();
 	//gvi.m_joinEditBlock = true;
 	//gvi.m_repeatCount = 0;
-	//gvi.m_insRepCount = 1;
+	gvi.m_insRepCount = 1;
 	gvi.m_currentMode = ViMode::Insert;
 	//gvi.m_viCmdMode = false;
 	rcnt = 1;
@@ -353,7 +355,8 @@ void MainWindow::do_vi_insert(QChar cmd, QTextCursor& cursor, int rcnt) {
 		if( gvi.m_editor != nullptr )
 			gvi.m_editor->openUndoBlock();
 		if( cursor.hasSelection() ) {
-			gvi.m_yankBuffer = cursor.selectedText();
+			gvi.m_yankBuffer = normalizedSelectedText(cursor);
+			gvi.m_linewiseYanked = false;
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_deleteText(cursor);
 			//cursor.deleteChar();
@@ -840,6 +843,7 @@ bool MainWindow::do_cdy(QChar cmd, QTextCursor& cursor) {
 						gvi.m_editor->do_deleteText(cursor);
 				}
 				//gvi.m_viCmdMode = false;
+				gvi.m_insRepCount = 1;
 				gvi.m_currentMode = ViMode::Insert;
 				gvi.m_vMode = u' ';
 				if( gvi.m_editor != nullptr )
@@ -859,7 +863,7 @@ bool MainWindow::do_cdy(QChar cmd, QTextCursor& cursor) {
 				return true;
 			case 'y':	//	選択状態で y
 				gvi.m_yankBuffer = normalizedSelectedText(cursor, gvi.m_linewiseYanked);
-				statusBar()->showMessage(QString("%1 charactors yanked.").arg(gvi.m_yankBuffer.size()), 5000);
+				statusBar()->showMessage(QString("%1 characters yanked.").arg(gvi.m_yankBuffer.size()), 5000);
 				cursor.setPosition(cursor.selectionStart());
 				cursor.clearSelection();
 				gvi.m_vMode = u' ';
@@ -902,7 +906,7 @@ bool MainWindow::do_vi_operator(QChar cmd, QTextCursor& cursor, int rcnt, DocWid
 				return true;
 			case 'y':
 				gvi.m_yankBuffer = cursor.selectedText();
-				statusBar()->showMessage(QString("%1 charactors yanked.").arg(gvi.m_yankBuffer.size()), 5000);
+				statusBar()->showMessage(QString("%1 characters yanked.").arg(gvi.m_yankBuffer.size()), 5000);
 				cursor.setPosition(cursor.selectionStart());
 				return true;
 			}
@@ -966,7 +970,7 @@ bool MainWindow::do_vi_operator(QChar cmd, QTextCursor& cursor, int rcnt, DocWid
 			break;
 		case 'y':	//	yy
 			do_yank_line(cursor, rcnt);
-			statusBar()->showMessage(QString("%1 charactors yanked.").arg(gvi.m_yankBuffer.size()), 5000);
+			statusBar()->showMessage(QString("%1 characters yanked.").arg(gvi.m_yankBuffer.size()), 5000);
 			break;
 		//case 'g':	//	gg
 		//	cursor.movePosition(QTextCursor::Start);
@@ -1201,6 +1205,7 @@ void MainWindow::do_vi_motion(QChar cmd, QTextCursor& cursor, int rcnt, DocWidge
 						QTextCursor::MoveAnchor : QTextCursor::KeepAnchor;
 	QTextDocument *doc = cursor.document();
 	QTextBlock block = cursor.block();
+	gvi.m_lastMoveCommand = cmd;
 	bool isCw = false;
 	if( gvi.m_operator == 'c' && cmd == u'w' ) {
 		cmd = u'e';		//	cw は ce として処理
@@ -1210,7 +1215,6 @@ void MainWindow::do_vi_motion(QChar cmd, QTextCursor& cursor, int rcnt, DocWidge
 		cmd = u'E';		//	cW は cE として処理
 		isCw = true;
 	}
-	gvi.m_lastMoveCommand = cmd;
 	switch( cmd.unicode() ) {
 	case 'k': {
 		for(int i = 0; i < rcnt; ++i) {
@@ -1639,8 +1643,9 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 		}
 		return;
 	} else if( gvi.m_fFtT == 'f' || gvi.m_fFtT == 'F' || gvi.m_fFtT == 't' || gvi.m_fFtT == 'T' ) {
+		int totalCnt = (int)qMin<qint64>(100000, (qint64)rcnt * gvi.m_opCount);
 		gvi.m_lastMoveCommand = QString(gvi.m_fFtT) + cmd;
-		if( do_fFtT(cursor, gvi.m_fFtT, cmd, rcnt) )
+		if( do_fFtT(cursor, gvi.m_fFtT, cmd, totalCnt) )
 			do_cdy_moved(cursor);
 		if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
 			gvi.m_editor->highlightVText(cursor);
@@ -1665,6 +1670,7 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 	} else if( gvi.m_operator == ' ' && (cmd == 'i' || cmd == 'I' || cmd == 'a' || cmd == 'A' || cmd == 'o' || cmd == 'O' || cmd == 's' || cmd == 'S' || cmd == 'C') ) {
 		do_vi_insert(cmd, cursor, rcnt);
 	} else if( gvi.m_operator == ' ' && cmd == u'R' ) {
+		gvi.m_insRepCount = 1;
 		gvi.m_currentMode = ViMode::Replace;
 		gvi.m_editor->setOverwriteMode(true);
 		gvi.m_editor->openUndoBlock();
@@ -1679,6 +1685,7 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 	else if( cmd.unicode() >= '0' && cmd.unicode() <= '9' ) {
 		if( cmd == u'0' && gvi.m_repeatCount == 0 ) {
 			auto moveMode = gvi.m_operator == ' ' ? QTextCursor::MoveAnchor : QTextCursor::KeepAnchor;
+			gvi.m_lastMoveCommand = QStringLiteral("0");
 			cursor.movePosition(QTextCursor::StartOfBlock, moveMode);
 			do_cdy_moved(cursor);
 			if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
@@ -1722,7 +1729,7 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			break;
 		case 'Y':
 			do_yank_line(cursor, rcnt);
-			statusBar()->showMessage(QString("%1 charactors yanked.").arg(gvi.m_yankBuffer.size()), 5000);
+			statusBar()->showMessage(QString("%1 characters yanked.").arg(gvi.m_yankBuffer.size()), 5000);
 			break;
 		case 'p':
 			if( !gvi.m_yankBuffer.isEmpty() ) {
@@ -1810,10 +1817,12 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			do_join(cursor, rcnt);
 			break;
 		case 'u': {
+			if( gvi.m_editor == nullptr || !gvi.m_editor->canUndo() ) break;
 			docWidget->removeDummyBlocks();
 			int pos = 0;
 			uchar f = gvi.m_editor->undoActionFlags();
 			for(int i = 0; i < rcnt; ++i) {
+				if( !gvi.m_editor->canUndo() ) break;
 				pos = gvi.m_editor->do_undo();
 				//pos = docWidget->m_editor->do_undo();
 			}
@@ -1825,10 +1834,12 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			break;
 		}
 		case 'U': {
+			if( gvi.m_editor == nullptr || !gvi.m_editor->canRedo() ) break;
 			docWidget->removeDummyBlocks();
 			int pos = 0;
 			uchar f = gvi.m_editor->redoActionFlags();
 			for(int i = 0; i < rcnt; ++i) {
+				if( !gvi.m_editor->canRedo() ) break;
 				pos = gvi.m_editor->do_redo();
 				//pos = docWidget->m_editor->do_redo();
 			}
@@ -1839,9 +1850,12 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			moveLeftIfAtEol(cursor);
 			break;
 		}
-		case ';':		//	同方向再検索
-			if( gvi.m_last_fFtT != u' ' && do_fFtT(cursor, gvi.m_last_fFtT, gvi.m_last_fFtT_char, rcnt, true) )
+		case ';': {		//	同方向再検索
+			int totalCnt = (int)qMin<qint64>(100000, (qint64)rcnt * gvi.m_opCount);
+			if( gvi.m_last_fFtT != u' ' && do_fFtT(cursor, gvi.m_last_fFtT, gvi.m_last_fFtT_char, totalCnt, true) ) {
+				gvi.m_lastMoveCommand = QString(gvi.m_last_fFtT) + gvi.m_last_fFtT_char;
 				do_cdy_moved(cursor);	//	演算子＋; 対応（#1375）
+			}
 			if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
 				gvi.m_editor->highlightVText(cursor);
 #if 0
@@ -1858,7 +1872,8 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			do_fFtT(cursor, c, gvi.m_last_fFtT_char, rcnt);
 #endif
 			break;
-		case ',':		//	（前回と）逆方向再検索
+		}
+		case ',': {		//	（前回と）逆方向再検索
 			switch( gvi.m_last_fFtT.unicode()) {
 			case 'f':
 			case 'F':
@@ -1871,11 +1886,15 @@ void MainWindow::do_viCmd(QChar cmd, QTextCursor& cursor) {
 			default:
 				break;
 			}
-			if( !c.isNull() && do_fFtT(cursor, c, gvi.m_last_fFtT_char, rcnt, true) )
+			int totalCnt = (int)qMin<qint64>(100000, (qint64)rcnt * gvi.m_opCount);
+			if( !c.isNull() && do_fFtT(cursor, c, gvi.m_last_fFtT_char, totalCnt, true) ) {
+				gvi.m_lastMoveCommand = QString(c) + gvi.m_last_fFtT_char;
 				do_cdy_moved(cursor);	//	演算子＋, 対応（#1375）
+			}
 			if( gvi.m_vMode != u' ' && gvi.m_editor != nullptr )
 				gvi.m_editor->highlightVText(cursor);
 			break;
+		}
 		case '.':	//	redo
 			if( gvi.m_redoing || gvi.m_lastEditCommand.isEmpty() ) break;
 			//##qDebug() << "'.': gvi.m_lastEditCommand = " << gvi.m_lastEditCommand;
@@ -1993,6 +2012,7 @@ void MainWindow::do_viCmd_completed(QTextCursor& cursor, QChar cmd) {	//	vicmd �
 		}
 		if( cursor.position() > cursor.block().position() )		//	[#1280] exitInsertMode と同様、ブロック先頭では左移動しない
 			cursor.movePosition(QTextCursor::Left);
+		gvi.m_insRepCount = 1;
 		gvi.m_currentMode = ViMode::Normal;
 	}
 	gvi.m_opCount = 1;
@@ -2031,8 +2051,8 @@ void MainWindow::exitInsertMode(QTextCursor& cursor) {
 			if( gvi.m_editor != nullptr )
 				gvi.m_editor->do_insertText(cursor, txt);
 		}
-		gvi.m_insRepCount = 1;
 	}
+	gvi.m_insRepCount = 1;
 	//if( g.m_editBlockOpen ) {
 	//	//cursor.endEditBlock();
 	//	g.m_editBlockOpen = false;
@@ -2045,6 +2065,7 @@ void MainWindow::exitInsertMode(QTextCursor& cursor) {
 		cursor.movePosition(QTextCursor::Left);			//	１カラム左に移動
 		//##this->setTextCursor(cursor);
 	}
+	gvi.m_autotext.clear();
 	if( gvi.m_editor != nullptr )
 		gvi.m_editor->closeAllUndoBlock();
 	if( gvi.m_editor != nullptr )
@@ -2326,8 +2347,10 @@ void MainWindow::do_global(const QString &text, int ix, QTextCursor& cursor, QTe
         return; // パターンが不正な場合は中断
     }
     g.m_lastSearchedPat = pat;	//	:g/pat/s//rep/ 等で直前のパターンを参照できるよう保存（v0.3 #1695）
+    int totalLines = doc->blockCount();
+    if (doc->lastBlock().text().isEmpty() && totalLines > 1) --totalLines;
     int rangeStart = gvi.m_nRange == 0 ? 1 : qMax(1, gvi.m_rangeStart);
-    int rangeEnd = gvi.m_nRange == 0 ? doc->blockCount() : qMin(doc->blockCount(), gvi.m_rangeEnd);
+    int rangeEnd = gvi.m_nRange == 0 ? totalLines : qMin(totalLines, gvi.m_rangeEnd);
     bool removedDummy = false;
     if (!stripDummyAndConvertRange(docWidget, gvi.m_editor, rangeStart, rangeEnd, removedDummy))
         return;
@@ -2544,6 +2567,10 @@ void MainWindow::do_vi_search(const QString& text, QTextCursor& cursor, int rcnt
     int loopCount = qMax(1, rcnt);
     QTextCursor matchCursor;
     for (int i = 0; i < loopCount; ++i) {
+        // 前方検索の初回はカーソル直下のマッチに留まらないよう 1 文字進める（v0.3 #1731）
+        if (i == 0 && g.m_searchForward && !currentCursor.atEnd()) {
+            currentCursor.movePosition(QTextCursor::Right);
+        }
         // 現在のカーソル位置から検索を試みる
         matchCursor = doc->find(rx, currentCursor, flags);
         // 見つからなかった場合はファイルの端から折り返して再検索（Wrapscan）
@@ -2597,6 +2624,7 @@ void MainWindow::on_cmdLine_enter() {
 	m_cmdLine->hide();
 	QString text = m_cmdLine->text();
 	//##qDebug() << "cmdline text = " << text;
+	const int searchRepeat = gvi.m_repeatCount;
 	close_cmdLine();
     DocWidget *docWidget = getCurDocWidget();
     if( docWidget == nullptr ) {
@@ -2618,7 +2646,7 @@ void MainWindow::on_cmdLine_enter() {
 	auto t = m_prefixLabel->text();
 	if( t == "/" || t == "?" ) {
 		text = t + text;
-		do_vi_search(text, cursor, gvi.m_repeatCount, docWidget);
+		do_vi_search(text, cursor, searchRepeat, docWidget);
 		//	検索処理終了時にも vicmd 完結時処理をコールする（#0365）
 		QTextCursor cur2 = curEd->textCursor();
 		do_viCmd_completed(cur2, t[0]);
@@ -2721,6 +2749,8 @@ void MainWindow::do_exCmd(const QString &text, QTextCursor& cursor) {
 			if( ix == startIx ) {
 				if( nr == 1 )
 					gvi.m_rangeStart = gvi.m_rangeEnd = currentLine;
+				else
+					gvi.m_rangeEnd = currentLine;
 				break;	//	行番号無し
 			}
 			++gvi.m_nRange;
@@ -2779,9 +2809,12 @@ void MainWindow::do_exCmd(const QString &text, int ix, /*QString cmd, QChar nch,
 	//	cmd = cmd.left(cmd.size() - 1);
 	//}
 	if( is_match(cmd, "x") ) {
-		if( do_save() )
+		if( do_save() ) {
+			gvi.m_editor = nullptr;
 			do_close();
+		}
 	} else if( is_match(cmd, "q(uit") ) {
+		gvi.m_editor = nullptr;
 		do_close(nch == u'!');
 	} else if( is_match(cmd, "pwd") ) {
 		do_output(QString("\ncurrent directory: %1\n").arg(QDir::currentPath()));

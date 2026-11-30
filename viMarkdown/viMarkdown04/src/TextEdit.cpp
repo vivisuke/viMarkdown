@@ -2036,6 +2036,21 @@ void TextEdit::updateLineNumberAreaGeometry()
 	m_lineNumberArea->setGeometry(QRect(cr.left(), cr.top(), lineNumberAreaWidth(), cr.height()));
 }
 
+bool TextEdit::isDiffHunkStartRow(int r) const
+{
+	if( !m_diffMode || r < 0 || r >= m_diffRows.size() )
+		return false;
+	auto isHunkFlag = [](uchar f) {
+		return f == DIFF_ADDED || f == DIFF_MODIFIED || f == DIFF_DELETED;
+	};
+	if( !isHunkFlag(m_diffRows[r].flag) )
+		return false;
+	int prev = r - 1;
+	while( prev >= 0 && m_diffRows[prev].flag == DIFF_PADDING )
+		--prev;
+	return prev < 0 || !isHunkFlag(m_diffRows[prev].flag);
+}
+
 void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 {
 	static const QColor kColorUnmodified(0xDC, 0xDC, 0xDC);	//	未編集（明グレー）
@@ -2079,9 +2094,6 @@ void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 	if( m_diffMode && !m_diffRows.isEmpty() ) {
 		const int nRows = static_cast<int>(m_diffRows.size());
 		const QString mark = m_diffRightPane ? QStringLiteral("≪") : QStringLiteral("≫");
-		auto isHunkRow = [](uchar f) {
-			return f == DIFF_ADDED || f == DIFF_MODIFIED || f == DIFF_DELETED;
-		};
 		for( int i = 0; i < rows; ++i ) {
 			const int r = top + i;
 			if( r >= nRows ) break;
@@ -2097,9 +2109,7 @@ void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 					painter.drawText(right - fm.horizontalAdvance(num), i * lh + fm.ascent() + 4, num);
 				}
 			}
-			const bool curHunk = isHunkRow(row.flag);
-			const bool prevHunk = (r > 0) && (isHunkRow(m_diffRows[r - 1].flag) || m_diffRows[r - 1].flag == DIFF_PADDING);
-			if( curHunk && !prevHunk )
+			if( isDiffHunkStartRow(r) )
 				painter.drawText(2, i * lh + fm.ascent() + 4, mark);
 		}
 		return;
@@ -2185,6 +2195,17 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
 		setFocus();
+		if( m_diffMode && !m_diffRows.isEmpty() ) {
+			const int lh = lineHeight();
+			const int r = verticalScrollBar()->value() + (event->pos().y() >= 0 ? event->pos().y() / lh : -1);
+			const QString mark = m_diffRightPane ? QStringLiteral("≪") : QStringLiteral("≫");
+			const int markEndX = 2 + fontMetrics().horizontalAdvance(mark) + 4;
+			if( event->pos().x() <= markEndX && isDiffHunkStartRow(r) ) {
+				if( m_onApplyDiffHunk )
+					m_onApplyDiffHunk(r);
+				return;
+			}
+		}
 		const int ln = logicalLineFromY(event->pos().y());
 		const int foldColX = m_lineNumberArea->width() - fontMetrics().horizontalAdvance(QChar('9')) * 2;
 		ViewLineMgr &mgr = m_doc.lineMgr();
@@ -2218,6 +2239,17 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 void TextEdit::lineNumberAreaMouseMoveEvent(QMouseEvent *event)
 {
 	if( !m_lineDragging || m_lineAnchor < 0 ) {
+		if( m_diffMode && !m_diffRows.isEmpty() ) {
+			const int lh = lineHeight();
+			const int r = verticalScrollBar()->value() + (event->pos().y() >= 0 ? event->pos().y() / lh : -1);
+			const QString mark = m_diffRightPane ? QStringLiteral("≪") : QStringLiteral("≫");
+			const int markEndX = 2 + fontMetrics().horizontalAdvance(mark) + 4;
+			if( event->pos().x() <= markEndX && isDiffHunkStartRow(r) )
+				m_lineNumberArea->setCursor(Qt::PointingHandCursor);
+			else
+				m_lineNumberArea->unsetCursor();
+			return;
+		}
 		int hoverLn = -1;
 		const int foldColX = m_lineNumberArea->width() - fontMetrics().horizontalAdvance(QChar('9')) * 2;
 		if( !m_diffMode && m_markdownHighlight && event->pos().x() >= foldColX ) {
@@ -2260,6 +2292,8 @@ void TextEdit::lineNumberAreaMouseReleaseEvent(QMouseEvent *event)
 void TextEdit::lineNumberAreaLeaveEvent(QEvent *event)
 {
 	Q_UNUSED(event);
+	if( m_lineNumberArea )
+		m_lineNumberArea->unsetCursor();
 	if( m_hoverFoldLine != -1 ) {
 		m_hoverFoldLine = -1;
 		m_lineNumberArea->update();

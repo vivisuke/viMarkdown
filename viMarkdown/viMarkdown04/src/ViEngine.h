@@ -115,6 +115,7 @@ private:
 	QVector<RecordedKey> m_lastEditKeys;
 	QVector<RecordedKey> m_insertSessionKeys;
 	int m_insertRepeatCount = 1;
+	int m_preferredCol = -1;
 	bool m_recordingInsert = false;
 	bool m_replayingDot = false;
 	Callbacks m_cb;

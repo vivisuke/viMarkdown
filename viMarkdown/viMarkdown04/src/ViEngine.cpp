@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <algorithm>
+#include <climits>
 
 namespace {
 constexpr uchar kUndoFlagLinewise = UndoAction::FLAG_LINEWISE;
@@ -54,23 +55,50 @@ TextDocument::pos_t firstNonBlankPos(const TextDocument &doc, int line)
 	return pos;
 }
 
+TextDocument::pos_t stepCharForward(const TextDocument &doc, TextDocument::pos_t pos, TextDocument::pos_t limit)
+{
+	if( pos >= limit ) return limit;
+	if( pos + 1 < limit && doc.characterAt(pos).isHighSurrogate() && doc.characterAt(pos + 1).isLowSurrogate() )
+		return pos + 2;
+	return pos + 1;
+}
+
+TextDocument::pos_t stepCharBackward(const TextDocument &doc, TextDocument::pos_t pos, TextDocument::pos_t lineStart)
+{
+	if( pos <= lineStart ) return lineStart;
+	--pos;
+	if( pos > lineStart && doc.characterAt(pos).isLowSurrogate() && doc.characterAt(pos - 1).isHighSurrogate() )
+		--pos;
+	return pos;
+}
+
 TextDocument::pos_t nextWordStart(const TextDocument &doc, TextDocument::pos_t pos, bool bigWord)
 {
 	const TextDocument::pos_t total = doc.characterCount();
 	if( pos >= total ) return total;
-	if( bigWord ) {
+	if( doc.characterAt(pos) == QChar('\n') ) {
+		++pos;
+		if( pos < total && doc.characterAt(pos) == QChar('\n') )
+			return pos;
+	} else if( bigWord ) {
 		while( pos < total && !isSpaceOrNl(doc.characterAt(pos)) ) ++pos;
-		while( pos < total && isSpaceOrNl(doc.characterAt(pos)) ) ++pos;
-		return pos;
-	}
-	const ViCharClass cls = viCharClass(doc.characterAt(pos));
-	if( cls != VCC_SPACE && cls != VCC_NEWLINE ) {
-		while( pos < total && viCharClass(doc.characterAt(pos)) == cls ) ++pos;
+	} else {
+		const ViCharClass cls = viCharClass(doc.characterAt(pos));
+		if( cls != VCC_SPACE && cls != VCC_NEWLINE ) {
+			while( pos < total && viCharClass(doc.characterAt(pos)) == cls ) ++pos;
+		}
 	}
 	while( pos < total ) {
-		const ViCharClass c = viCharClass(doc.characterAt(pos));
-		if( c != VCC_SPACE && c != VCC_NEWLINE ) break;
-		++pos;
+		const QChar ch = doc.characterAt(pos);
+		if( ch == QChar('\n') ) {
+			++pos;
+			if( pos < total && doc.characterAt(pos) == QChar('\n') )
+				return pos;
+		} else if( ch == QChar(' ') || ch == QChar('\t') || ch == QChar(0x3000) ) {
+			++pos;
+		} else {
+			break;
+		}
 	}
 	return pos;
 }
@@ -79,15 +107,23 @@ TextDocument::pos_t prevWordStart(const TextDocument &doc, TextDocument::pos_t p
 {
 	if( pos <= 0 ) return 0;
 	--pos;
+	while( pos > 0 ) {
+		const QChar ch = doc.characterAt(pos);
+		if( ch == QChar('\n') ) {
+			if( doc.characterAt(pos - 1) == QChar('\n') )
+				return pos;
+			--pos;
+		} else if( ch == QChar(' ') || ch == QChar('\t') || ch == QChar(0x3000) ) {
+			--pos;
+		} else {
+			break;
+		}
+	}
+	if( pos == 0 && doc.characterAt(0) == QChar('\n') )
+		return 0;
 	if( bigWord ) {
-		while( pos > 0 && isSpaceOrNl(doc.characterAt(pos)) ) --pos;
 		while( pos > 0 && !isSpaceOrNl(doc.characterAt(pos - 1)) ) --pos;
 		return pos;
-	}
-	while( pos > 0 ) {
-		const ViCharClass c = viCharClass(doc.characterAt(pos));
-		if( c != VCC_SPACE && c != VCC_NEWLINE ) break;
-		--pos;
 	}
 	const ViCharClass cls = viCharClass(doc.characterAt(pos));
 	while( pos > 0 && viCharClass(doc.characterAt(pos - 1)) == cls )
@@ -269,6 +305,7 @@ void ViEngine::setEnabled(bool enabled)
 	m_enabled = enabled;
 	m_changeUndoOpen = false;
 	m_recordingInsert = false;
+	m_preferredCol = -1;
 	m_curCmdKeys.clear();
 	resetPending();
 	m_mode = enabled ? ViMode::Normal : ViMode::Insert;
@@ -484,21 +521,39 @@ bool ViEngine::computeMotionTarget(
 		return false;
 	}
 
+	if( !forOperator && key != QChar('j') && key != QChar('k') && key != QChar('$') )
+		m_preferredCol = -1;
+
 	switch( key.unicode() ) {
 	case 'h': {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
-		outPos = qMax(lineStart, pos - count);
+		TextDocument::pos_t p = pos;
+		for( int i = 0; i < count; ++i )
+			p = stepCharBackward(*doc, p, lineStart);
+		outPos = p;
 		return true;
 	}
 	case 'l':
 	case ' ': {
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
-		const TextDocument::pos_t limit = forOperator ? lineEnd : qMax(mgr.lineStartPos(curLine), lineEnd - 1);
-		outPos = qMin(limit, pos + count);
+		TextDocument::pos_t p = pos;
+		for( int i = 0; i < count; ++i ) {
+			const TextDocument::pos_t nxt = stepCharForward(*doc, p, lineEnd);
+			if( !forOperator && nxt >= lineEnd )
+				break;
+			p = nxt;
+		}
+		if( !forOperator && p > lineStart && p >= lineEnd )
+			p = stepCharBackward(*doc, lineEnd, lineStart);
+		outPos = p;
 		return true;
 	}
 	case 'j': {
 		const int col = static_cast<int>(pos - mgr.lineStartPos(curLine));
+		if( !forOperator && m_preferredCol < 0 )
+			m_preferredCol = col;
+		const int wantCol = forOperator ? col : m_preferredCol;
 		int targetLn = curLine;
 		for( int rem = count; rem > 0; ) {
 			int nextLn = targetLn + 1;
@@ -509,12 +564,17 @@ bool ViEngine::computeMotionTarget(
 		}
 		const TextDocument::pos_t s = mgr.lineStartPos(targetLn);
 		const TextDocument::pos_t e = mgr.lineEndPos(targetLn);
-		outPos = qMin(s + col, qMax(s, e - 1));
+		if( forOperator && targetLn == curLine )
+			return false;
+		outPos = (wantCol == INT_MAX) ? qMax(s, e - 1) : qMin(s + wantCol, qMax(s, e - 1));
 		outLinewise = true;
 		return true;
 	}
 	case 'k': {
 		const int col = static_cast<int>(pos - mgr.lineStartPos(curLine));
+		if( !forOperator && m_preferredCol < 0 )
+			m_preferredCol = col;
+		const int wantCol = forOperator ? col : m_preferredCol;
 		int targetLn = curLine;
 		for( int rem = count; rem > 0; ) {
 			int prevLn = targetLn - 1;
@@ -523,9 +583,11 @@ bool ViEngine::computeMotionTarget(
 			targetLn = prevLn;
 			--rem;
 		}
+		if( forOperator && targetLn == curLine )
+			return false;
 		const TextDocument::pos_t s = mgr.lineStartPos(targetLn);
 		const TextDocument::pos_t e = mgr.lineEndPos(targetLn);
-		outPos = qMin(s + col, qMax(s, e - 1));
+		outPos = (wantCol == INT_MAX) ? qMax(s, e - 1) : qMin(s + wantCol, qMax(s, e - 1));
 		outLinewise = true;
 		return true;
 	}
@@ -536,21 +598,31 @@ bool ViEngine::computeMotionTarget(
 		outPos = firstNonBlankPos(*doc, curLine);
 		return true;
 	case '$': {
-		const int targetLn = qMin(nLines - 1, curLine + count - 1);
+		int effLines = nLines;
+		if( effLines > 1 && mgr.lineLength(effLines - 1) == 0 )
+			--effLines;
+		const int targetLn = qMin(effLines - 1, curLine + count - 1);
 		const TextDocument::pos_t e = mgr.lineEndPos(targetLn);
 		outPos = forOperator ? e : qMax(mgr.lineStartPos(targetLn), e - 1);
 		outInclusive = !forOperator;
+		if( !forOperator )
+			m_preferredCol = INT_MAX;
 		return true;
 	}
 	case '+': {
+		int effLines = nLines;
+		if( effLines > 1 && mgr.lineLength(effLines - 1) == 0 )
+			--effLines;
 		int targetLn = curLine;
 		for( int rem = count; rem > 0; ) {
 			int nextLn = targetLn + 1;
-			while( nextLn < nLines && mgr.isLineHidden(nextLn) ) ++nextLn;
-			if( nextLn >= nLines ) break;
+			while( nextLn < effLines && mgr.isLineHidden(nextLn) ) ++nextLn;
+			if( nextLn >= effLines ) break;
 			targetLn = nextLn;
 			--rem;
 		}
+		if( targetLn == curLine )
+			return false;
 		outPos = firstNonBlankPos(*doc, targetLn);
 		outLinewise = true;
 		return true;
@@ -564,6 +636,8 @@ bool ViEngine::computeMotionTarget(
 			targetLn = prevLn;
 			--rem;
 		}
+		if( targetLn == curLine )
+			return false;
 		outPos = firstNonBlankPos(*doc, targetLn);
 		outLinewise = true;
 		return true;
@@ -604,6 +678,10 @@ bool ViEngine::computeMotionTarget(
 				&& prevP < prevLineEnd && p > prevLineEnd ) {
 				p = prevLineEnd;
 			}
+		}
+		if( !forOperator && p >= doc->characterCount() && doc->characterCount() > 0
+			&& doc->characterAt(doc->characterCount() - 1) != QChar('\n') ) {
+			p = stepCharBackward(*doc, doc->characterCount(), 0);
 		}
 		outPos = p;
 		return true;
@@ -720,6 +798,7 @@ bool ViEngine::applyOperatorRange(
 	TextEdit *edit, QChar op, TextDocument::pos_t p1, TextDocument::pos_t p2,
 	bool linewise, bool inclusive)
 {
+	m_preferredCol = -1;
 	TextDocument *doc = edit->document();
 	const ViewLineMgr &mgr = doc->lineMgr();
 	if( p1 > p2 ) std::swap(p1, p2);
@@ -741,6 +820,7 @@ bool ViEngine::applyOperatorRange(
 			edit->setTextCursor(c);
 			if( op == QChar('>') ) edit->indent();
 			else edit->unindent();
+			doc->undoMgr().setFlag(kUndoFlagLinewise);
 			c = edit->textCursor();
 			c.clearSelection();
 			c.setPosition(firstNonBlankPos(*doc, l1));
@@ -771,11 +851,18 @@ bool ViEngine::applyOperatorRange(
 			return true;
 		}
 		if( op == QChar('c') ) {
-			//	cc: 選択行の内容を消して空行にし Insert モードへ（1 Undo ブロックにまとめる）
+			//	cc / S: 先頭インデントを保持しつつ選択行の内容を消して Insert モードへ（1 Undo ブロックにまとめる）
+			const TextDocument::pos_t keepStart = firstNonBlankPos(*doc, l1);
 			const TextDocument::pos_t endNoNl = mgr.lineEndPos(l2);
 			doc->undoMgr().openBlock();
 			m_changeUndoOpen = true;
-			edit->applyPreviewEdit(static_cast<int>(start), static_cast<int>(endNoNl), QString());
+			if( endNoNl > keepStart )
+				edit->applyPreviewEdit(static_cast<int>(keepStart), static_cast<int>(endNoNl), QString());
+			else {
+				TextCursor c = edit->textCursor();
+				c.setPosition(keepStart);
+				edit->setTextCursor(c);
+			}
 			setMode(ViMode::Insert, edit);
 			return true;
 		}
@@ -862,8 +949,9 @@ bool ViEngine::doPut(TextEdit *edit, bool before, int count)
 			edit->setTextCursor(c);
 		} else {
 			const TextDocument::pos_t lineEnd = mgr.lineEndPos(ln);
+			const bool atEofWithoutNl = (ln == mgr.lineCount() - 1);
 			QString toIns = rep;
-			if( toIns.endsWith(QChar('\n')) ) toIns.chop(1);
+			if( !atEofWithoutNl && toIns.endsWith(QChar('\n')) ) toIns.chop(1);
 			toIns.prepend(QChar('\n'));
 			edit->applyPreviewEdit(static_cast<int>(lineEnd), static_cast<int>(lineEnd), toIns);
 			doc->undoMgr().setFlag(kUndoFlagLinewise);
@@ -888,18 +976,19 @@ bool ViEngine::doPut(TextEdit *edit, bool before, int count)
 
 bool ViEngine::search(TextEdit *edit, const QString &pattern, bool forward, int count)
 {
-	if( !edit || pattern.isEmpty() )
+	const QString pat = pattern.isEmpty() ? m_lastSearchPat : pattern;
+	if( !edit || pat.isEmpty() )
 		return false;
-	m_lastSearchPat = pattern;
+	m_lastSearchPat = pat;
 	m_lastSearchForward = forward;
-	edit->setSearchHighlight(pattern, m_searchIgnoreCase, m_searchRegExp);
+	edit->setSearchHighlight(pat, m_searchIgnoreCase, m_searchRegExp);
 
-	const QString eff = m_searchRegExp ? pattern : QRegularExpression::escape(pattern);
+	const QString eff = m_searchRegExp ? pat : QRegularExpression::escape(pat);
 	const QRegularExpression::PatternOptions opts = m_searchIgnoreCase
 		? QRegularExpression::CaseInsensitiveOption : QRegularExpression::NoPatternOption;
 	QRegularExpression re(eff, opts);
 	if( !re.isValid() )
-		re = QRegularExpression(QRegularExpression::escape(pattern), opts);
+		re = QRegularExpression(QRegularExpression::escape(pat), opts);
 
 	TextDocument *doc = edit->document();
 	const QString fullText = doc->toPlainText();
@@ -1263,16 +1352,24 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		resetPending();
 
 		if( pref == QChar('r') ) {
-			if( !ch.isNull() && ch >= QChar(0x20) && ch != QChar(0x7f) ) {
+			const bool isEnter = (key == Qt::Key_Return || key == Qt::Key_Enter || ch == QChar('\n'));
+			if( isEnter || (!ch.isNull() && ch >= QChar(0x20) && ch != QChar(0x7f)) ) {
 				TextDocument *doc = edit->document();
 				const TextDocument::pos_t pos = edit->textCursor().position();
 				const int ln = doc->lineMgr().lineAtPos(pos);
 				const TextDocument::pos_t lineEnd = doc->lineMgr().lineEndPos(ln);
 				if( pos + cnt <= lineEnd ) {
-					edit->applyPreviewEdit(static_cast<int>(pos), static_cast<int>(pos + cnt), QString(cnt, ch));
-					TextCursor c = edit->textCursor();
-					c.setPosition(pos + cnt - 1);
-					edit->setTextCursor(c);
+					if( isEnter ) {
+						edit->applyPreviewEdit(static_cast<int>(pos), static_cast<int>(pos + cnt), QStringLiteral("\n"));
+						TextCursor c = edit->textCursor();
+						c.setPosition(firstNonBlankPos(*doc, ln + 1));
+						edit->setTextCursor(c);
+					} else {
+						edit->applyPreviewEdit(static_cast<int>(pos), static_cast<int>(pos + cnt), QString(cnt, ch));
+						TextCursor c = edit->textCursor();
+						c.setPosition(pos + cnt - 1);
+						edit->setTextCursor(c);
+					}
 					commitLastEdit();
 					return true;
 				}
@@ -1388,10 +1485,6 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				auto findTargetHeading = [&]() -> int {
 					if( mgr.isFoldable(curLn) || mgr.isFolded(curLn) )
 						return curLn;
-					for( int k = curLn - 1; k >= 0; --k ) {
-						if( mgr.foldableEndLine(k) >= curLn )
-							return k;
-					}
 					return -1;
 				};
 				if( effCh == QChar('a') ) {
@@ -1653,7 +1746,15 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	}
 	case 'o': {
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
-		const QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		if( prefix.isEmpty() ) {
+			const TextDocument::pos_t ls = mgr.lineStartPos(curLine);
+			TextDocument::pos_t p = ls;
+			while( p < lineEnd && (doc->characterAt(p) == QChar(' ') || doc->characterAt(p) == QChar('\t')) )
+				++p;
+			for( TextDocument::pos_t i = ls; i < p; ++i )
+				prefix.append(doc->characterAt(i));
+		}
 		m_insertRepeatCount = cnt;
 		if( !m_changeUndoOpen && !m_replayingDot ) {
 			doc->undoMgr().openBlock();
@@ -1665,7 +1766,15 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	}
 	case 'O': {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
-		const QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
+		QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		if( prefix.isEmpty() ) {
+			TextDocument::pos_t p = lineStart;
+			while( p < lineEnd && (doc->characterAt(p) == QChar(' ') || doc->characterAt(p) == QChar('\t')) )
+				++p;
+			for( TextDocument::pos_t i = lineStart; i < p; ++i )
+				prefix.append(doc->characterAt(i));
+		}
 		m_insertRepeatCount = cnt;
 		if( !m_changeUndoOpen && !m_replayingDot ) {
 			doc->undoMgr().openBlock();
@@ -1710,7 +1819,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			return true;
 		}
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
-		TextDocument::pos_t delEnd = qMin(lineEnd, pos + cnt);
+		TextDocument::pos_t delEnd = pos;
+		for( int i = 0; i < cnt; ++i )
+			delEnd = stepCharForward(*doc, delEnd, lineEnd);
 		if( key == Qt::Key_Delete && delEnd == pos && pos < doc->characterCount() )
 			delEnd = pos + 1;	//	空行での Delete は改行を削除
 		if( delEnd > pos )
@@ -1726,13 +1837,21 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return true;
 	}
 	case 'D': {
-		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
+		int effLines = mgr.lineCount();
+		if( effLines > 1 && mgr.lineLength(effLines - 1) == 0 )
+			--effLines;
+		const int targetLn = qMin(effLines - 1, curLine + cnt - 1);
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(targetLn);
 		resetPending();
 		applyOperatorRange(edit, QChar('d'), pos, lineEnd, false, false);
 		return true;
 	}
 	case 'C': {
-		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
+		int effLines = mgr.lineCount();
+		if( effLines > 1 && mgr.lineLength(effLines - 1) == 0 )
+			--effLines;
+		const int targetLn = qMin(effLines - 1, curLine + cnt - 1);
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(targetLn);
 		resetPending();
 		if( lineEnd > pos )
 			applyOperatorRange(edit, QChar('c'), pos, lineEnd, false, false);
@@ -1783,20 +1902,28 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	case 'J': {
 		resetPending();
 		const int joins = qMax(1, cnt - (cnt > 1 ? 1 : 0));
+		TextDocument::pos_t firstJoinPos = -1;
+		doc->undoMgr().openBlock();
 		for( int j = 0; j < joins; ++j ) {
 			const int ln = doc->lineMgr().lineAtPos(edit->textCursor().position());
 			if( ln + 1 >= doc->lineMgr().lineCount() ) break;
+			const TextDocument::pos_t lineStart = doc->lineMgr().lineStartPos(ln);
 			const TextDocument::pos_t nlPos = doc->lineMgr().lineEndPos(ln);
 			TextDocument::pos_t nextStart = doc->lineMgr().lineStartPos(ln + 1);
 			const TextDocument::pos_t nextEnd = doc->lineMgr().lineEndPos(ln + 1);
 			while( nextStart < nextEnd && (doc->characterAt(nextStart) == QChar(' ') || doc->characterAt(nextStart) == QChar('\t')) )
 				++nextStart;
-			const bool needSpace = (nlPos > doc->lineMgr().lineStartPos(ln) && doc->characterAt(nlPos - 1) != QChar(' ') && nextStart < nextEnd);
+			const bool hasTrailingSpace = (nlPos > lineStart && doc->characterAt(nlPos - 1) == QChar(' '));
+			const bool needSpace = (nlPos > lineStart && !hasTrailingSpace && nextStart < nextEnd);
 			edit->applyPreviewEdit(static_cast<int>(nlPos), static_cast<int>(nextStart), needSpace ? QStringLiteral(" ") : QString());
+			const TextDocument::pos_t joinPos = (hasTrailingSpace && nextStart < nextEnd) ? (nlPos - 1) : nlPos;
+			if( firstJoinPos < 0 )
+				firstJoinPos = joinPos;
 			TextCursor c = edit->textCursor();
-			c.setPosition(nlPos);
+			c.setPosition(firstJoinPos);
 			edit->setTextCursor(c);
 		}
+		doc->undoMgr().closeBlock();
 		commitLastEdit();
 		return true;
 	}
@@ -1826,8 +1953,19 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	case 'U':
 		resetPending();
 		discardCurrentCmd();
-		for( int i = 0; i < cnt; ++i )
+		for( int i = 0; i < cnt; ++i ) {
+			const bool wasLinewise = (doc->undoMgr().redoActionFlags() & kUndoFlagLinewise) != 0;
+			const int origLn = doc->lineMgr().lineAtPos(edit->textCursor().position());
 			edit->redo();
+			if( wasLinewise ) {
+				int effLines = doc->lineMgr().lineCount();
+				if( effLines > 1 && doc->lineMgr().lineLength(effLines - 1) == 0 )
+					--effLines;
+				TextCursor c = edit->textCursor();
+				c.setPosition(firstNonBlankPos(*doc, qMin(origLn, effLines - 1)));
+				edit->setTextCursor(c);
+			}
+		}
 		clampCursorInNormal(edit);
 		return true;
 	default:
