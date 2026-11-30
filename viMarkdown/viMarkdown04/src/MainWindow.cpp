@@ -1175,6 +1175,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_TestVi, &QAction::triggered, this, [this]() {
         do_test_vi(this);
     });
+    connect(ui->action_TestDiff, &QAction::triggered, this, &MainWindow::onAction_TestDiff);
     connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, [this]() { onBenchmarkPushFront(4); });
     connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, [this]() { onBenchmarkPushBack(4); });
     connect(ui->action_BenchmarkPushFront1000, &QAction::triggered, this, [this]() { onBenchmarkPushFront(40); });

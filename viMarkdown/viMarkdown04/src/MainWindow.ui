@@ -105,6 +105,7 @@
      <addaction name="action_ViewLineMgr"/>
      <addaction name="action_TextDocument"/>
      <addaction name="action_TestVi"/>
+     <addaction name="action_TestDiff"/>
     </widget>
     <widget class="QMenu" name="menu_Benchmark">
      <property name="title">
@@ -438,6 +439,14 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Alt+V</string>
+   </property>
+  </action>
+  <action name="action_TestDiff">
+   <property name="text">
+    <string>&amp;Diff</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+-</string>
    </property>
   </action>
   <action name="action_UserAuth">
