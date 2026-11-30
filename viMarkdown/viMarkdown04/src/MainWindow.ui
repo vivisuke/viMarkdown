@@ -100,7 +100,6 @@
       <string>&amp;Test</string>
      </property>
      <addaction name="action_gap_buffer"/>
-     <addaction name="action_PieceTable"/>
      <addaction name="action_replace_All"/>
      <addaction name="action_LineMgr"/>
      <addaction name="action_ViewLineMgr"/>
@@ -387,11 +386,6 @@
   <action name="action_gap_buffer">
    <property name="text">
     <string>gap_buffer</string>
-   </property>
-  </action>
-  <action name="action_PieceTable">
-   <property name="text">
-    <string>PieceTable</string>
    </property>
   </action>
   <action name="action_replace_All">

@@ -226,6 +226,35 @@ int parseExLineSpec(const QString &text, qsizetype &ix, int curLine, int totalLi
 	return qBound(1, base, qMax(1, totalLines));
 }
 
+QString expandExReplace(const QString &rep, const QRegularExpressionMatch &m)
+{
+	QString out;
+	out.reserve(rep.size());
+	for( qsizetype i = 0; i < rep.size(); ++i ) {
+		const QChar c = rep[i];
+		if( c == QChar('\\') && i + 1 < rep.size() ) {
+			const QChar nxt = rep[i + 1];
+			if( nxt == QChar('\\') ) { out.append(QChar('\\')); ++i; }
+			else if( nxt == QChar('&') ) { out.append(QChar('&')); ++i; }
+			else if( nxt == QChar('n') ) { out.append(QChar('\n')); ++i; }
+			else if( nxt == QChar('t') ) { out.append(QChar('\t')); ++i; }
+			else if( nxt >= QChar('0') && nxt <= QChar('9') ) {
+				const int idx = nxt.unicode() - '0';
+				if( idx <= m.lastCapturedIndex() )
+					out.append(m.captured(idx));
+				++i;
+			} else {
+				out.append(c);
+			}
+		} else if( c == QChar('&') ) {
+			out.append(m.captured(0));
+		} else {
+			out.append(c);
+		}
+	}
+	return out;
+}
+
 bool exCmdMatch(const QString &cmd, const char *shortName, const char *fullName)
 {
 	if( cmd.isEmpty() ) return false;
@@ -607,11 +636,16 @@ bool ViEngine::computeMotionTarget(
 		outPos = findMatchingBracket(*doc, pos);
 		outInclusive = true;
 		return true;
+	case 'f':
+	case 'F':
+	case 't':
+	case 'T':
 	case ';':
 	case ',': {
 		if( m_lastFindCmd.isNull() || m_lastFindChar.isNull() )
 			return false;
-		QChar cmd = m_lastFindCmd;
+		const bool isRepeat = (key == QChar(';') || key == QChar(','));
+		QChar cmd = isRepeat ? m_lastFindCmd : key;
 		if( key == QChar(',') ) {
 			if( cmd == QChar('f') ) cmd = QChar('F');
 			else if( cmd == QChar('F') ) cmd = QChar('f');
@@ -624,7 +658,10 @@ bool ViEngine::computeMotionTarget(
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
 		TextDocument::pos_t p = pos;
 		int found = 0;
-		for( TextDocument::pos_t i = pos + (fwd ? 1 : -1); i >= lineStart && i < lineEnd; i += (fwd ? 1 : -1) ) {
+		TextDocument::pos_t startIdx = pos + (fwd ? 1 : -1);
+		if( isRepeat && till && startIdx >= lineStart && startIdx < lineEnd && doc->characterAt(startIdx) == m_lastFindChar )
+			startIdx += (fwd ? 1 : -1);
+		for( TextDocument::pos_t i = startIdx; i >= lineStart && i < lineEnd; i += (fwd ? 1 : -1) ) {
 			if( doc->characterAt(i) == m_lastFindChar ) {
 				p = i;
 				if( ++found == count ) break;
@@ -650,6 +687,10 @@ bool ViEngine::applyOperatorRange(
 	if( p1 > p2 ) std::swap(p1, p2);
 
 	if( linewise ) {
+		if( op == QChar('d') && doc->characterCount() == 0 ) {
+			discardCurrentCmd();
+			return false;
+		}
 		const int l1 = mgr.lineAtPos(p1);
 		const int l2 = mgr.lineAtPos(p2);
 		const TextDocument::pos_t start = mgr.lineStartPos(l1);
@@ -705,7 +746,10 @@ bool ViEngine::applyOperatorRange(
 			if( l2 + 1 >= mgr.lineCount() && delStart > 0 && doc->characterAt(delStart - 1) == QChar('\n') )
 				--delStart;
 			edit->applyPreviewEdit(static_cast<int>(delStart), static_cast<int>(delEnd), QString());
-			const int targetLn = qMin(l1, doc->lineMgr().lineCount() - 1);
+			int effLines = doc->lineMgr().lineCount();
+			if( effLines > 1 && doc->lineMgr().lineLength(effLines - 1) == 0 )
+				--effLines;
+			const int targetLn = qMin(l1, effLines - 1);
 			TextCursor c = edit->textCursor();
 			c.setPosition(firstNonBlankPos(*doc, targetLn));
 			edit->setTextCursor(c);
@@ -1181,7 +1225,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				m_lastFindChar = ch;
 				TextDocument::pos_t target = 0;
 				bool lw = false, inc = false;
-				if( computeMotionTarget(edit, QChar(';'), false, cnt, !op.isNull(), op, target, lw, inc) ) {
+				if( computeMotionTarget(edit, pref, false, cnt, !op.isNull(), op, target, lw, inc) ) {
 					if( !op.isNull() ) {
 						applyOperatorRange(edit, op, edit->textCursor().position(), target, lw, inc);
 					} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
@@ -1721,8 +1765,10 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 	if( text.isEmpty() ) return;
 
 	TextDocument *doc = edit ? edit->document() : nullptr;
-	const int totalLines = doc ? doc->lineMgr().lineCount() : 1;
-	const int curLine = (doc && edit) ? (doc->lineMgr().lineAtPos(edit->textCursor().position()) + 1) : 1;
+	int totalLines = doc ? doc->lineMgr().lineCount() : 1;
+	if( doc && totalLines > 1 && doc->lineMgr().lineLength(totalLines - 1) == 0 )
+		--totalLines;
+	const int curLine = (doc && edit) ? qBound(1, doc->lineMgr().lineAtPos(edit->textCursor().position()) + 1, totalLines) : 1;
 
 	qsizetype ix = 0;
 	int rangeStart = curLine;
@@ -1903,6 +1949,7 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 		const int l1 = qBound(0, rangeStart - 1, totalLines - 1);
 		const int l2 = qBound(l1, rangeEnd - 1, totalLines - 1);
 		int count = 0;
+		int lastChangedLn = -1;
 		doc->undoMgr().openBlock();
 		for( int ln = l1; ln <= l2; ++ln ) {
 			const QString orig = lineTextWithoutNl(*doc, ln);
@@ -1910,30 +1957,33 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			if( global ) {
 				auto it = re.globalMatch(orig);
 				qsizetype last = 0;
+				bool lineMatched = false;
 				while( it.hasNext() ) {
 					const auto m = it.next();
 					replaced += orig.mid(last, m.capturedStart() - last);
-					replaced += rep;
+					replaced += expandExReplace(rep, m);
 					last = m.capturedEnd();
+					lineMatched = true;
 					++count;
 				}
-				if( last == 0 ) continue;
+				if( !lineMatched ) continue;
 				replaced += orig.mid(last);
 			} else {
 				const auto m = re.match(orig);
 				if( !m.hasMatch() ) continue;
-				replaced = orig.left(m.capturedStart()) + rep + orig.mid(m.capturedEnd());
+				replaced = orig.left(m.capturedStart()) + expandExReplace(rep, m) + orig.mid(m.capturedEnd());
 				++count;
 			}
 			const TextDocument::pos_t ls = doc->lineMgr().lineStartPos(ln);
 			const TextDocument::pos_t le = doc->lineMgr().lineEndPos(ln);
 			doc->erase(ls, le);
 			doc->insert(ls, replaced);
+			lastChangedLn = ln;
 		}
 		doc->undoMgr().closeBlock();
-		if( count > 0 ) {
+		if( count > 0 && lastChangedLn >= 0 ) {
 			TextCursor c = edit->textCursor();
-			c.setPosition(firstNonBlankPos(*doc, qMin(l1, doc->lineMgr().lineCount() - 1)));
+			c.setPosition(firstNonBlankPos(*doc, qMin(lastChangedLn, doc->lineMgr().lineCount() - 1)));
 			edit->setTextCursor(c);
 			edit->notifyTextChanged();
 		}
@@ -1974,10 +2024,12 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 		const int l2 = hasRange ? qBound(l1, rangeEnd - 1, totalLines - 1) : (totalLines - 1);
 		if( subCmd == QStringLiteral("d") || subCmd == QStringLiteral("delete") ) {
 			int delCount = 0;
+			int lastDelOrigLn = -1;
 			doc->undoMgr().openBlock();
 			for( int ln = l2; ln >= l1; --ln ) {
 				const bool matched = re.match(lineTextWithoutNl(*doc, ln)).hasMatch();
 				if( matched != invert ) {
+					if( lastDelOrigLn < 0 ) lastDelOrigLn = ln;
 					TextDocument::pos_t ds = doc->lineMgr().lineStartPos(ln);
 					TextDocument::pos_t de = (ln + 1 < doc->lineMgr().lineCount())
 						? doc->lineMgr().lineStartPos(ln + 1)
@@ -1990,8 +2042,12 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			}
 			doc->undoMgr().closeBlock();
 			if( delCount > 0 ) {
+				int effLines = doc->lineMgr().lineCount();
+				if( effLines > 1 && doc->lineMgr().lineLength(effLines - 1) == 0 )
+					--effLines;
+				const int finalLn = qBound(0, lastDelOrigLn - (delCount - 1), qMax(0, effLines - 1));
 				TextCursor c = edit->textCursor();
-				c.setPosition(firstNonBlankPos(*doc, qMin(l1, doc->lineMgr().lineCount() - 1)));
+				c.setPosition(firstNonBlankPos(*doc, finalLn));
 				edit->setTextCursor(c);
 				edit->notifyTextChanged();
 			}
@@ -2027,12 +2083,13 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			ExCallbacks subCb = cb;
 			subCb.showStatus = nullptr;
 			doc->undoMgr().openBlock();
-			for( int k = static_cast<int>(matchedLines.size()) - 1; k >= 0; --k ) {
+			for( int k = 0; k < static_cast<int>(matchedLines.size()); ++k ) {
 				executeExCommand(edit, QStringLiteral("%1%2").arg(matchedLines[k]).arg(subCmd), subCb);
 			}
 			doc->undoMgr().closeBlock();
+			const int lastLn = qBound(0, matchedLines.last() - 1, doc->lineMgr().lineCount() - 1);
 			TextCursor c = edit->textCursor();
-			c.setPosition(firstNonBlankPos(*doc, qMin(l1, doc->lineMgr().lineCount() - 1)));
+			c.setPosition(firstNonBlankPos(*doc, lastLn));
 			edit->setTextCursor(c);
 			edit->notifyTextChanged();
 		}
@@ -2043,4 +2100,61 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 
 	if( cb.showStatus )
 		cb.showStatus(QStringLiteral("Unknown ex command: :%1").arg(text));
+}
+
+QString ViEngine::cheatSheet()
+{
+	return QStringLiteral(R"(viMarkdown — Vi Cheat Sheet
+ 
+MODE
+  i/a/o/O  insert before/after/below/above   I/A         line start/end
+  s/S/cc   delete char/line and insert       Esc/Ctrl-[  normal mode
+  v/V      visual / visual line mode         R           replace mode
+ 
+MOTION
+  h/j/k/l  left/down/up/right                0/^/$       line start(col0)/nonblank/end
+  w/W/b/B  next/prev word/WORD               gg/G/{n}G   top/bottom/line n
+  e/E      end of word/WORD                  H/M/L       screen top/mid/bottom
+  f/F{c}   find char forward/backward        ]]/[[       next/prev heading
+  t/T{c}   till char forward/backward        ;/,         repeat f/F/t/T fwd/rev
+  +/-      next/prev line (nonblank)         %           matching bracket
+ 
+EDIT
+  x/X      del char at/before                r{c}/R      replace char / mode
+  D/dd     del to EOL / del line             C/cc        change to EOL / change line
+  d{m}     del to motion                     c{m}        change to motion
+  yy/Y     yank line                         y{m}        yank to motion
+  p/P      paste after/before                J           join lines
+  >>/<<    indent/unindent                   ~           toggle case
+  u        undo                              U / Ctrl-r  redo
+  .        repeat last edit                  ZZ / ZQ     save&close / force close
+ 
+SEARCH
+  /{pat}   search forward                    ?{pat}      search backward
+  */#      search word under cursor fwd/bwd  n/N         next/prev match
+ 
+SCROLL / FOLD
+  Ctrl-f/b page down/up                      Ctrl-d/u    half-page down/up
+  z. / zz  center                            zEnter / zt to top
+  z- / zb  to bottom                         h (col0)    toggle heading fold
+  za       toggle fold                       zc / zo     close / open fold
+  zM / zR  close / open all folds
+ 
+EX
+  :w[rite] [file]     save / save as         :q[uit][!]      quit / force quit
+  :wq / :x[it]        save and quit          :e[dit] [file]  open file
+  :new / :enew        new tab                :pwd / :cd dir  print / change dir
+  :{n}                jump to line n         :{r}d[elete]    delete range
+  :{r}y[ank]          yank range             :{r}p           print lines
+  :{r}P / :{r}nu[mber] print with line nums  :noh[lsearch]   clear search highlight
+  :{r}s/pat/rep/[g][i] substitute            :{r}g[!]/pat/cmd / :v/pat/cmd  global
+  Up/Down             command history
+ 
+  Range {r} modifiers:
+    {num}   line num         .  current line     $  last line     %  all lines
+    /pat/   match fwd        ?pat? match bwd     +n/-n  relative offset
+    , / ;   range separator
+ 
+COUNT  {n}{cmd} repeats n times.  {n}op{m}move multiplies (2d3w = 6 words).
+)");
 }

@@ -69,6 +69,8 @@ public:
 	};
 	void executeExCommand(TextEdit *edit, const QString &cmdLine, const ExCallbacks &cb);
 
+	static QString cheatSheet();
+
 private:
 	struct RecordedKey {
 		int key = 0;

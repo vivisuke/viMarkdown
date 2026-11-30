@@ -1,7 +1,6 @@
 #include "GapBufferTest.h"
 #include "MainWindow.h"
 #include "gap_buffer.h"
-#include "PieceTable.h"
 
 #include <random>
 #include <QElapsedTimer>
@@ -167,8 +166,7 @@ static void test_fixed()
 		auto cap0 = buf.capacity();
 		buf.clear();
 		verify(buf.isEmpty() && buf.size() == 0, "clear");
-		if constexpr (std::is_same_v<GBuf, gap_buffer<QChar>>)
-			verify(buf.capacity() == cap0, "clear preserves capacity");
+		verify(buf.capacity() == cap0, "clear preserves capacity");
 		buf.push_back(QChar('x'));
 		checkContent(buf, "x", "reuse after clear");
 	}
@@ -543,11 +541,6 @@ void do_test_gapBuffer(MainWindow *mw)
 	runAllTests< gap_buffer<QChar> >(mw, "gap_buffer");
 }
 
-void do_test_pieceTable(MainWindow *mw)
-{
-	runAllTests< piece_table<QChar> >(mw, "piece_table");
-}
-
 //----------------------------------------------------------------------
 //	gap_buffer<QChar> の性能計測
 //	目標規模：1行約100文字×100,000行＝約1,000万文字
@@ -698,7 +691,6 @@ static void perfReplaceAllQt(MainWindow *mw)
 void do_perf_gapBuffer(MainWindow *mw)
 {
 	runPerf< gap_buffer<QChar> >(mw, "gap_buffer");
-	runPerf< piece_table<QChar> >(mw, "piece_table");
 	perfReplaceAllQt(mw);
 }
 
@@ -735,6 +727,5 @@ void do_perf_replaceAll(MainWindow *mw)
 	g_mw = mw;
 	output(QString("\n# Performance Replace All (1000 lines)\n\n"));
 	perfReplaceAll< gap_buffer<QChar> >(mw, "gap_buffer");
-	perfReplaceAll< piece_table<QChar> >(mw, "piece_table");
 	output(QString("\n"));
 }

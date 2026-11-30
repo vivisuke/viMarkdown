@@ -3,8 +3,12 @@
 #include "TextEdit.h"
 #include "ViEngine.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QKeyEvent>
+#include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
 #include <QVector>
 
@@ -16,13 +20,15 @@ struct ViTestCase {
 };
 
 const QVector<ViTestCase> kViTestCases = {
-	// --- h / j / k / l ---
+	// =========================================================================
+	//  h / j / k / l
+	// =========================================================================
 	{ "Move cursor down (j)",
 		"a┃bc\ndef\nghi\n",
 		{
 			"j", "abc\nd┃ef\nghi\n",
 			"j", "abc\ndef\ng┃hi\n",
-			"j", "abc\ndef\nghi\n┃",
+			"j", "abc\ndef\nghi\n┃"
 		}
 	},
 	{ "Move cursor up (k)",
@@ -30,7 +36,16 @@ const QVector<ViTestCase> kViTestCases = {
 		{
 			"k", "abc\nd┃ef\nghi\n",
 			"k", "a┃bc\ndef\nghi\n",
-			"k", "a┃bc\ndef\nghi\n",
+			"k", "a┃bc\ndef\nghi\n"
+		}
+	},
+	{ "Move vertically through short lines (Column Memory)",
+		"lin┃e1\nab\nline3\n",
+		{
+			"j", "line1\na┃b\nline3\n",
+			"j", "line1\nab\nlin┃e3\n",
+			"k", "line1\na┃b\nline3\n",
+			"k", "lin┃e1\nab\nline3\n"
 		}
 	},
 	{ "h and l boundaries (No wrapping)",
@@ -39,7 +54,7 @@ const QVector<ViTestCase> kViTestCases = {
 			"h", "abc\n┃def\nghi\n",
 			"l", "abc\nd┃ef\nghi\n",
 			"l", "abc\nde┃f\nghi\n",
-			"l", "abc\nde┃f\nghi\n",
+			"l", "abc\nde┃f\nghi\n"
 		}
 	},
 	{ "Move right with count (nl)",
@@ -47,37 +62,57 @@ const QVector<ViTestCase> kViTestCases = {
 		{
 			"3l", "hell┃o world\n",
 			"5l", "hello wor┃ld\n",
-			"5l", "hello worl┃d\n",
+			"5l", "hello worl┃d\n"
 		}
 	},
 	{ "Move left with count (nh)",
 		"hello wor┃ld\n",
 		{
 			"4h", "hello┃ world\n",
-			"10h", "┃hello world\n",
+			"10h", "┃hello world\n"
 		}
 	},
 	{ "Move down with count (nj)",
 		"a┃bc\ndef\nghi\njkl\n",
 		{
 			"2j", "abc\ndef\ng┃hi\njkl\n",
-			"5j", "abc\ndef\nghi\njkl\n┃",
+			"5j", "abc\ndef\nghi\njkl\n┃"
 		}
 	},
 	{ "Move up with count (nk)",
 		"abc\ndef\nghi\nj┃kl\n",
 		{
 			"2k", "abc\nd┃ef\nghi\njkl\n",
-			"5k", "a┃bc\ndef\nghi\njkl\n",
+			"5k", "a┃bc\ndef\nghi\njkl\n"
 		}
 	},
 
-	// --- w / b / e / W / B / E ---
+	// =========================================================================
+	//  w / e / b / W / E / B
+	// =========================================================================
 	{ "Move forward word (w) - Basic spacing",
 		"┃abc def ghi",
 		{
 			"w", "abc ┃def ghi",
 			"w", "abc def ┃ghi",
+			"w", "abc def gh┃i"
+		}
+	},
+	{ "Move forward word (w) - Across lines and empty lines",
+		"┃abc\n  def\n\nghi",
+		{
+			"w", "abc\n  ┃def\n\nghi",
+			"w", "abc\n  def\n┃\nghi",
+			"w", "abc\n  def\n\n┃ghi",
+			"w", "abc\n  def\n\ngh┃i"
+		}
+	},
+	{ "Move forward word (w) - Across lines and empty lines(2)",
+		"┃abc\n\n\ndef\n",
+		{
+			"w", "abc\n┃\n\ndef\n",
+			"w", "abc\n\n┃\ndef\n",
+			"w", "abc\n\n\n┃def\n",
 		}
 	},
 	{ "Move forward word (w) - Punctuation boundaries",
@@ -87,6 +122,23 @@ const QVector<ViTestCase> kViTestCases = {
 			"w", "abc.┃def!ghi",
 			"w", "abc.def┃!ghi",
 			"w", "abc.def!┃ghi",
+			"w", "abc.def!gh┃i"
+		}
+	},
+	{ "Move forward multiple words (num w) - Basic counts",
+		"┃abc def ghi jkl mno",
+		{
+			"2w", "abc def ┃ghi jkl mno",
+			"2w", "abc def ghi jkl ┃mno",
+			"3w", "abc def ghi jkl mn┃o"
+		}
+	},
+	{ "Word motion and gg (2w, gg, 3w)",
+		"┃abc def\nxyz hoge\n",
+		{
+			"2w", "abc def\n┃xyz hoge\n",
+			"gg", "┃abc def\nxyz hoge\n",
+			"3w", "abc def\nxyz ┃hoge\n"
 		}
 	},
 	{ "Move forward word (w) - Japanese word classes",
@@ -96,311 +148,3240 @@ const QVector<ViTestCase> kViTestCases = {
 			"w", "日本語ひらがな┃カタカナ。漢字",
 			"w", "日本語ひらがなカタカナ┃。漢字",
 			"w", "日本語ひらがなカタカナ。┃漢字",
+			"w", "日本語ひらがなカタカナ。漢┃字"
 		}
 	},
-	{ "Word motion and gg (2w, gg, 3w)",
-		"┃abc def\nxyz hoge\n",
+	{ "Move forward word (w) - Japanese mixed with alphanumeric and spaces",
+		"┃日本語 abc カタカナ 123。ひらがな",
 		{
-			"2w", "abc def\n┃xyz hoge\n",
-			"gg", "┃abc def\nxyz hoge\n",
-			"3w", "abc def\nxyz ┃hoge\n",
+			"w", "日本語 ┃abc カタカナ 123。ひらがな",
+			"w", "日本語 abc ┃カタカナ 123。ひらがな",
+			"w", "日本語 abc カタカナ ┃123。ひらがな",
+			"w", "日本語 abc カタカナ 123┃。ひらがな",
+			"w", "日本語 abc カタカナ 123。┃ひらがな",
+			"w", "日本語 abc カタカナ 123。ひらが┃な"
 		}
 	},
-	{ "Move to end of word (e) - Basic",
-		"┃abc def ghi\n",
+	{ "Move right/left (l/h) - Over emoji (surrogate pair)",
+		"┃a😀b\n",
 		{
-			"e", "ab┃c def ghi\n",
-			"e", "abc de┃f ghi\n",
-			"e", "abc def gh┃i\n",
+			"l", "a┃😀b\n",
+			"l", "a😀┃b\n",
+			"h", "a┃😀b\n"
 		}
 	},
-	{ "Move backward word (b) - Basic",
-		"abc def ┃ghi\n",
+	{ "Delete character (x) - Emoji (surrogate pair)",
+		"a┃😀b\n",
 		{
-			"b", "abc ┃def ghi\n",
-			"b", "┃abc def ghi\n",
+			"x", "a┃b\n"
+		}
+	},
+	{ "Move forward word (w) - Across emoji",
+		"┃a😀b c\n",
+		{
+			"w", "a┃😀b c\n",
+			"w", "a😀┃b c\n",
+			"w", "a😀b ┃c\n"
+		}
+	},
+	{ "Move to end of word (e) - Basic spacing",
+		"┃abc def ghi",
+		{
+			"e", "ab┃c def ghi",
+			"e", "abc de┃f ghi",
+			"e", "abc def gh┃i"
+		}
+	},
+	{ "Move to end of word (e) - Across lines and empty lines",
+		"┃abc\n  def\n\nghi",
+		{
+			"e", "ab┃c\n  def\n\nghi",
+			"e", "abc\n  de┃f\n\nghi",
+			"e", "abc\n  def\n\ngh┃i"
+		}
+	},
+	{ "Move to end of word (e) - Punctuation boundaries",
+		"┃abc.def!ghi",
+		{
+			"e", "ab┃c.def!ghi",
+			"e", "abc┃.def!ghi",
+			"e", "abc.de┃f!ghi",
+			"e", "abc.def┃!ghi",
+			"e", "abc.def!gh┃i"
+		}
+	},
+	{ "Move to end of multiple words (num e) - Basic counts",
+		"┃abc def ghi jkl mno",
+		{
+			"2e", "abc de┃f ghi jkl mno",
+			"2e", "abc def ghi jk┃l mno",
+			"3e", "abc def ghi jkl mn┃o"
+		}
+	},
+	{ "Move to end of word (e) - Japanese word classes",
+		"┃日本語ひらがなカタカナ。漢字",
+		{
+			"e", "日本┃語ひらがなカタカナ。漢字",
+			"e", "日本語ひらが┃なカタカナ。漢字",
+			"e", "日本語ひらがなカタカ┃ナ。漢字",
+			"e", "日本語ひらがなカタカナ┃。漢字",
+			"e", "日本語ひらがなカタカナ。漢┃字"
+		}
+	},
+	{ "Move to end of word (e) - Japanese mixed with alphanumeric and spaces",
+		"┃日本語 abc カタカナ 123。ひらがな",
+		{
+			"e", "日本┃語 abc カタカナ 123。ひらがな",
+			"e", "日本語 ab┃c カタカナ 123。ひらがな",
+			"e", "日本語 abc カタカ┃ナ 123。ひらがな",
+			"e", "日本語 abc カタカナ 12┃3。ひらがな",
+			"e", "日本語 abc カタカナ 123┃。ひらがな",
+			"e", "日本語 abc カタカナ 123。ひらが┃な"
+		}
+	},
+	{ "Move backward word (b) - Basic spacing",
+		"abc def gh┃i",
+		{
+			"b", "abc def ┃ghi",
+			"b", "abc ┃def ghi",
+			"b", "┃abc def ghi"
+		}
+	},
+	{ "Move backward word (b) - Across lines and empty lines",
+		"abc\n  def\n\ngh┃i",
+		{
+			"b", "abc\n  def\n\n┃ghi",
+			"b", "abc\n  def\n┃\nghi",
+			"b", "abc\n  ┃def\n\nghi",
+			"b", "┃abc\n  def\n\nghi"
+		}
+	},
+	{ "Move backward word (b) - Punctuation boundaries",
+		"abc.def!gh┃i",
+		{
+			"b", "abc.def!┃ghi",
+			"b", "abc.def┃!ghi",
+			"b", "abc.┃def!ghi",
+			"b", "abc┃.def!ghi",
+			"b", "┃abc.def!ghi"
+		}
+	},
+	{ "Move backward multiple words (num b) - Basic counts",
+		"abc def ghi jkl mn┃o",
+		{
+			"2b", "abc def ghi ┃jkl mno",
+			"2b", "abc ┃def ghi jkl mno",
+			"3b", "┃abc def ghi jkl mno"
+		}
+	},
+	{ "Move backward word (b) - Japanese word classes",
+		"日本語ひらがなカタカナ。漢┃字",
+		{
+			"b", "日本語ひらがなカタカナ。┃漢字",
+			"b", "日本語ひらがなカタカナ┃。漢字",
+			"b", "日本語ひらがな┃カタカナ。漢字",
+			"b", "日本語┃ひらがなカタカナ。漢字",
+			"b", "┃日本語ひらがなカタカナ。漢字"
+		}
+	},
+	{ "Move backward word (b) - Japanese mixed with alphanumeric and spaces",
+		"日本語 abc カタカナ 123。ひらが┃な",
+		{
+			"b", "日本語 abc カタカナ 123。┃ひらがな",
+			"b", "日本語 abc カタカナ 123┃。ひらがな",
+			"b", "日本語 abc カタカナ ┃123。ひらがな",
+			"b", "日本語 abc ┃カタカナ 123。ひらがな",
+			"b", "日本語 ┃abc カタカナ 123。ひらがな",
+			"b", "┃日本語 abc カタカナ 123。ひらがな"
+		}
+	},
+	{ "Move forward WORD (W) - Basic spacing",
+		"┃abc def ghi",
+		{
+			"W", "abc ┃def ghi",
+			"W", "abc def ┃ghi",
+			"W", "abc def gh┃i"
+		}
+	},
+	{ "Move forward WORD (W) - Punctuation handling",
+		"┃foo-bar.baz qux",
+		{
+			"W", "foo-bar.baz ┃qux",
+			"W", "foo-bar.baz qu┃x"
+		}
+	},
+	{ "Move forward WORD (W) - Mixed punctuation and spacing",
+		"┃a.b   c,d.e!  f",
+		{
+			"W", "a.b   ┃c,d.e!  f",
+			"W", "a.b   c,d.e!  ┃f",
+			"W", "a.b   c,d.e!  ┃f"
+		}
+	},
+	{ "Move to end of WORD (E) - Basic spacing",
+		"┃abc def ghi",
+		{
+			"E", "ab┃c def ghi",
+			"E", "abc de┃f ghi",
+			"E", "abc def gh┃i",
+			"E", "abc def gh┃i"
+		}
+	},
+	{ "Move to end of WORD (E) - Punctuation handling",
+		"┃foo-bar.baz qux",
+		{
+			"E", "foo-bar.ba┃z qux",
+			"E", "foo-bar.baz qu┃x"
+		}
+	},
+	{ "Move to end of WORD (E) - Starting inside a WORD",
+		"fo┃o-bar.baz   qux",
+		{
+			"E", "foo-bar.ba┃z   qux",
+			"E", "foo-bar.baz   qu┃x"
+		}
+	},
+	{ "Move backward WORD (B) - Basic spacing",
+		"abc def gh┃i",
+		{
+			"B", "abc def ┃ghi",
+			"B", "abc ┃def ghi",
+			"B", "┃abc def ghi",
+			"B", "┃abc def ghi"
+		}
+	},
+	{ "Move backward WORD (B) - Punctuation handling",
+		"foo-bar.baz qu┃x",
+		{
+			"B", "foo-bar.baz ┃qux",
+			"B", "┃foo-bar.baz qux"
+		}
+	},
+	{ "Move backward WORD (B) - Starting at the start of a WORD",
+		"foo-bar.baz   ┃qux",
+		{
+			"B", "┃foo-bar.baz   qux"
 		}
 	},
 
-	// --- 0 / ^ / $ / + / - / G / gg / f / F / t / T / ; / , / % ---
-	{ "Line start/end (0, ^, $)",
-		"  ab┃cd ef\n",
+	// =========================================================================
+	//  0 / ^ / $ / % / f / F / t / T / ; / , / + / - / G / gg / d+ / d- / x / X
+	// =========================================================================
+	{ "Move to start of line (0)",
+		"abc d┃ef\n  ghi\n\n",
 		{
-			"0", "┃  abcd ef\n",
-			"^", "  ┃abcd ef\n",
-			"$", "  abcd e┃f\n",
+			"0", "┃abc def\n  ghi\n\n",
+			"j", "abc def\n┃  ghi\n\n",
+			"l", "abc def\n ┃ ghi\n\n",
+			"l", "abc def\n  ┃ghi\n\n",
+			"0", "abc def\n┃  ghi\n\n",
+			"j", "abc def\n  ghi\n┃\n",
+			"0", "abc def\n  ghi\n┃\n"
 		}
 	},
-	{ "Basic + and - commands",
-		"  first ┃line\n  second line\n    third line\n",
+	{ "Move to first non-blank character (^)",
+		"abc d┃ef\n  ghi\n\n",
 		{
-			"+", "  first line\n  ┃second line\n    third line\n",
-			"+", "  first line\n  second line\n    ┃third line\n",
-			"2-", "  ┃first line\n  second line\n    third line\n",
+			"^", "┃abc def\n  ghi\n\n",
+			"j", "abc def\n┃  ghi\n\n",
+			"^", "abc def\n  ┃ghi\n\n",
+			"j", "abc def\n  ghi\n┃\n",
+			"^", "abc def\n  ghi\n┃\n"
 		}
 	},
-	{ "G / gg / [num]G / [num]gg",
-		"┃first\n  second\nthird\nfourth\n",
+	{ "Move to end of line ($) and EOL memory",
+		"a┃bc\n  defgh\n\nij\n",
 		{
-			"2G", "first\n  ┃second\nthird\nfourth\n",
-			"3gg", "first\n  second\n┃third\nfourth\n",
-			"gg", "┃first\n  second\nthird\nfourth\n",
-			"1G", "┃first\n  second\nthird\nfourth\n",
+			"$", "ab┃c\n  defgh\n\nij\n",
+			"j", "abc\n  defg┃h\n\nij\n",
+			"j", "abc\n  defgh\n┃\nij\n",
+			"j", "abc\n  defgh\n\ni┃j\n",
+			"0", "abc\n  defgh\n\n┃ij\n",
+			"k", "abc\n  defgh\n┃\nij\n",
+			"k", "abc\n┃  defgh\n\nij\n"
 		}
 	},
-	{ "Find char (f, F, t, T, ;, ,)",
+	{ "Move to end of line with count (<num>$) and EOL memory",
+		"a┃bc\n  defgh\n\nij\n",
+		{
+			"2$", "abc\n  defg┃h\n\nij\n",
+			"k", "ab┃c\n  defgh\n\nij\n",
+			"4$", "abc\n  defgh\n\ni┃j\n",
+			"0", "abc\n  defgh\n\n┃ij\n",
+			"k", "abc\n  defgh\n┃\nij\n",
+			"k", "abc\n┃  defgh\n\nij\n",
+			"1$", "abc\n  defg┃h\n\nij\n",
+			"10$", "abc\n  defgh\n\ni┃j\n",
+		}
+	},
+	{ "Move to end of last line with excessive count (<num>$)",
+		"┃aaa\nbbb\n",
+		{
+			"3$", "aaa\nbb┃b\n",
+			"0", "aaa\n┃bbb\n",
+			"9$", "aaa\nbb┃b\n",
+		}
+	},
+	{ "Move to end of last line with excessive count (<num>$) - three lines",
+		"┃aaa\nbbb\nccc\n",
+		{
+			"2$", "aaa\nbb┃b\nccc\n",
+			"0", "aaa\n┃bbb\nccc\n",
+			"4$", "aaa\nbbb\ncc┃c\n",
+		}
+	},
+	{ "Jump to matching bracket (%) - Basic and Search",
+		"┃(abc [def] {ghi})\n",
+		{
+			"%", "(abc [def] {ghi}┃)\n",
+			"%", "┃(abc [def] {ghi})\n",
+			"l", "(┃abc [def] {ghi})\n",
+			"%", "(abc [def┃] {ghi})\n",
+			"%", "(abc ┃[def] {ghi})\n",
+			"l", "(abc [┃def] {ghi})\n",
+			"%", "(abc ┃[def] {ghi})\n",
+			"%", "(abc [def┃] {ghi})\n"
+		}
+	},
+	{ "Jump to matching bracket (%) - Nested",
+		"┃(abc (def) ghi)\n",
+		{
+			"%", "(abc (def) ghi┃)\n",
+			"%", "┃(abc (def) ghi)\n",
+		}
+	},
+	{ "Jump to matching bracket (%) - Inner Nested",
+		"(abc ┃(def) ghi)\n",
+		{
+			"%", "(abc (def┃) ghi)\n",
+			"%", "(abc ┃(def) ghi)\n"
+		}
+	},
+	{ "Find character (f and F) - Basic and Boundary",
 		"┃abc def abc def\n",
 		{
 			"fa", "abc def ┃abc def\n",
-			"td", "abc def abc┃ def\n",
+			"fd", "abc def abc ┃def\n",
 			"Fa", "abc def ┃abc def\n",
+			"Fb", "a┃bc def abc def\n",
+			"fx", "a┃bc def abc def\n",
+			"Fy", "a┃bc def abc def\n"
+		}
+	},
+	{ "Find character (f and F) - Line limitation",
+		"┃abc\ndef\n",
+		{
+			"fd", "┃abc\ndef\n",
+			"j",  "abc\n┃def\n",
+			"ff", "abc\nde┃f\n",
+			"Fa", "abc\nde┃f\n"
+		}
+	},
+	{ "Find character with count ([num]f and [num]F)",
+		"┃abc abc abc abc\n",
+		{
+			"2fa", "abc abc ┃abc abc\n",
+			"2fa", "abc abc ┃abc abc\n",
+			"1fa", "abc abc abc ┃abc\n",
+			"3Fa", "┃abc abc abc abc\n",
+			"4Fa", "┃abc abc abc abc\n"
+		}
+	},
+	{ "Find till character (t and T) - Basic and Count",
+		"┃abc def abc def\n",
+		{
+			"td",  "abc┃ def abc def\n",
+			"tb",  "abc def ┃abc def\n",
+			"2td", "abc def ┃abc def\n",
+			"1td", "abc def abc┃ def\n",
+			"Ta",  "abc def a┃bc def\n",
+			"2Ta", "a┃bc def abc def\n",
+			"tx",  "a┃bc def abc def\n",
+			"Ty",  "a┃bc def abc def\n"
+		}
+	},
+	{ "Find till character (t and T) - Line limitation",
+		"┃abc\ndef\n",
+		{
+			"td", "┃abc\ndef\n",
+			"j",  "abc\n┃def\n",
+			"tf", "abc\nd┃ef\n",
+			"Ta", "abc\nd┃ef\n"
+		}
+	},
+	{ "Repeat find character (; and ,)",
+		"┃abc def abc def\n",
+		{
+			"fd", "abc ┃def abc def\n",
+			";",  "abc def abc ┃def\n",
+			",",  "abc ┃def abc def\n",
+			";",  "abc def abc ┃def\n",
+			"2,", "abc def abc ┃def\n",
+			"1,", "abc ┃def abc def\n",
+			"Fa", "┃abc def abc def\n",
+			"l",  "a┃bc def abc def\n",
 			";",  "┃abc def abc def\n",
 			",",  "abc def ┃abc def\n",
+			"2;", "abc def ┃abc def\n"
 		}
 	},
-	{ "Matching bracket (%)",
-		"foo┃(a + [b]) bar\n",
+	{ "Basic + command",
+		"first┃ line\n"
+		"second line\n",
 		{
-			"%", "foo(a + [b]┃) bar\n",
-			"%", "foo┃(a + [b]) bar\n",
+			"+", "first line\n"
+			     "┃second line\n",
 		}
 	},
-
-	// --- Insert / x / X / r / ~ / J / >> / << ---
-	{ "Insert mode (i, a, I, A)",
-		"  ┃bc\n",
+	{ "+ command with indentation (skips whitespace)",
+		"first line\n"
+		"  ┃second line\n"
+		"    third line\n",
 		{
-			"ia", "  ┃abc\n",
-			"Ad", "  abc┃d\n",
-			"I0", "  ┃0abcd\n",
+			"+", "first line\n"
+			     "  second line\n"
+			     "    ┃third line\n",
 		}
 	},
-	{ "Open line (o / O)",
-		"first\n┃second\n",
+	{ "+ command with count (2+)",
+		"┃line1\n"
+		"line2\n"
+		"line3\n"
+		"line4\n",
 		{
-			"oX", "first\nsecond\n┃X\n",
-			"OY", "first\nsecond\n┃Y\nX\n",
+			"2+", "line1\n"
+			      "line2\n"
+			      "┃line3\n"
+			      "line4\n",
 		}
 	},
-	{ "Delete char (x / X / count)",
-		"a┃bcdef\n",
+	{ "+ command at the last line",
+		"first line\n"
+		"sec┃ond line",
 		{
-			"x",  "a┃cdef\n",
-			"2x", "a┃ef\n",
-			"X",  "┃ef\n",
-			"X",  "┃ef\n",
+			"+", "first line\n"
+			     "sec┃ond line",
 		}
 	},
-	{ "Replace char (r)",
-		"a┃bcde\n",
+	{ "Basic - command",
+		"first line\n"
+		"sec┃ond line\n",
 		{
-			"rZ",  "a┃Zcde\n",
-			"2rX", "aX┃Xde\n",
+			"-", "┃first line\n"
+			     "second line\n",
 		}
 	},
-	{ "Join lines (J) - Basic and Undo",
-		"┃foo\n  bar\nbaz\n",
+	{ "- command with indentation (skips whitespace)",
+		"    first line\n"
+		"  second line\n"
+		"thi┃rd line\n",
 		{
-			"J", "foo┃ bar\nbaz\n",
-			"J", "foo bar┃ baz\n",
-			"u", "foo ba┃r\nbaz\n",
+			"-", "    first line\n"
+			     "  ┃second line\n"
+			     "third line\n",
 		}
 	},
-	{ "Indent (>>) and Unindent (<<)",
-		"he┃llo\nworld\n",
+	{ "- command with count (2-)",
+		"line1\n"
+		"line2\n"
+		"line3\n"
+		"li┃ne4\n",
 		{
-			">>", "  ┃hello\nworld\n",
-			">>", "    ┃hello\nworld\n",
-			"<<", "  ┃hello\nworld\n",
-			"<<", "┃hello\nworld\n",
+			"2-", "line1\n"
+			      "┃line2\n"
+			      "line3\n"
+			      "line4\n",
 		}
 	},
-
-	// --- Operators: dd / dw / de / db / dW / dE / dB / dh / dl / dj / dk / D / cw / cW / C / yy / p / P ---
-	{ "Basic dd, count, undo, put",
-		"fi┃rst\nsecond\nthird\n",
+	{ "- command at the first line",
+		"fi┃rst line\n"
+		"second line\n",
 		{
-			"dd", "┃second\nthird\n",
-			"p",  "second\n┃first\nthird\n",
-			"u",  "┃second\nthird\n",
-			"u",  "┃first\nsecond\nthird\n",
+			"-", "fi┃rst line\n"
+			     "second line\n",
 		}
 	},
-	{ "dd with count (3dd) and undo",
-		"┃line1\nline2\nline3\nline4\n",
+	{ "Basic G command (jump to last line)",
+		"┃first line\n"
+		"second line\n"
+		"third line\n",
 		{
-			"3dd", "┃line4\n",
-			"u",   "┃line1\nline2\nline3\nline4\n",
+			"G", "first line\n"
+			     "second line\n"
+			     "┃third line\n",
 		}
 	},
-	{ "Delete word (dw, 2dw, de, db)",
-		"┃w1 w2 w3 w4 w5\n",
+	{ "G command with indentation (skips leading whitespace)",
+		"first ┃line\n"
+		"second line\n"
+		"    third indented line\n",
 		{
-			"dw",  "┃w2 w3 w4 w5\n",
-			"2dw", "┃w4 w5\n",
-			"de",  "┃ w5\n",
+			"G", "first line\n"
+			     "second line\n"
+			     "    ┃third indented line\n",
 		}
 	},
-	{ "Delete WORD (dW, dE, dB)",
-		"┃foo-bar.baz qux xyz\n",
+	{ "G command on the last line (stays at last line)",
+		"first line\n"
+		"second ┃line\n",
 		{
-			"dW", "┃qux xyz\n",
-			"w",  "qux ┃xyz\n",
-			"dB", "┃xyz\n",
+			"G", "first line\n"
+			     "┃second line\n",
 		}
 	},
-	{ "Delete word backwards (db)",
-		"abc def ┃ghi\n",
+	{ "Basic gg command (jump to first line)",
+		"first line\n"
+		"second line\n"
+		"thi┃rd line\n",
 		{
-			"db", "abc ┃ghi\n",
-			"db", "┃ghi\n",
+			"gg", "┃first line\n"
+			      "second line\n"
+			      "third line\n",
 		}
 	},
-	{ "Delete char motions (dh, dl, D)",
-		"abcd┃efgh\n",
+	{ "gg command with indentation (skips leading whitespace)",
+		"    first indented line\n"
+		"second line\n"
+		"thi┃rd line\n",
 		{
-			"2dh", "ab┃efgh\n",
-			"2dl", "ab┃gh\n",
-			"D",   "a┃b\n",
+			"gg", "    ┃first indented line\n"
+			      "second line\n"
+			      "third line\n",
 		}
 	},
-	{ "Delete words with multiplied count (2d3w)",
-		"┃one two three four five six seven\n",
+	{ "gg command on the first line (stays at first line)",
+		"first ┃line\n"
+		"second line\n",
 		{
-			"2d3w", "┃seven\n",
+			"gg", "┃first line\n"
+			      "second line\n",
 		}
 	},
-	{ "Delete lines (dj, dk) and undo",
-		"first\nsec┃ond\nthird\nfourth\n",
+	{ "1G command (jump to first line)",
+		"first line\n"
+		"second line\n"
+		"thi┃rd line\n",
 		{
-			"dj", "first\n┃fourth\n",
-			"u",  "first\n┃second\nthird\nfourth\n",
-			"dk", "┃third\nfourth\n",
+			"1G", "┃first line\n"
+			      "second line\n"
+			      "third line\n",
 		}
 	},
-	{ "Change word (cw, cW, C)",
-		"┃abc def ghi\n",
+	{ "G with line number ([num]G)",
+		"first line\n"
+		"second line\n"
+		"third line\n"
+		"fou┃rth line\n",
 		{
-			"cwXY", "X┃Y def ghi\n",
-			"w",    "XY ┃def ghi\n",
-			"CZ",   "XY ┃Z\n",
+			"2G", "first line\n"
+			      "┃second line\n"
+			      "third line\n"
+			      "fourth line\n",
 		}
 	},
-	{ "Yank and put (yy, p, P)",
-		"┃one\ntwo\n",
+	{ "[num]G exceeding line count (clamps to last line)",
+		"┃first line\n"
+		"second line\n"
+		"third line\n",
 		{
-			"yy", "┃one\ntwo\n",
-			"p",  "one\n┃one\ntwo\n",
-			"P",  "one\n┃one\none\ntwo\n",
+			"100G", "first line\n"
+			        "second line\n"
+			        "┃third line\n",
 		}
 	},
-
-	// --- Visual Mode (v / V) ---
-	{ "Visual mode - select and delete (vl, l, d)",
+	{ "[num]gg (jump to specific line with gg)",
+		"┃first line\n"
+		"second line\n"
+		"third line\n"
+		"fourth line\n",
+		{
+			"3gg", "first line\n"
+			       "second line\n"
+			       "┃third line\n"
+			       "fourth line\n",
+		}
+	},
+	{ "[num]gg exceeding line count (clamps to last line)",
+		"┃first line\n"
+		"second line\n"
+		"third line\n",
+		{
+			"50gg", "first line\n"
+			        "second line\n"
+			        "┃third line\n",
+		}
+	},
+	{ "d+ command (deletes current and next line)",
+		"first\n"
+		"sec┃ond\n"
+		"third\n"
+		"fourth\n",
+		{
+			"d+", "first\n"
+			      "┃fourth\n",
+		}
+	},
+	{ "d- command (deletes current and previous line)",
+		"first\n"
+		"second\n"
+		"thi┃rd\n"
+		"fourth\n",
+		{
+			"d-", "first\n"
+			      "┃fourth\n",
+		}
+	},
+	{ "Delete character under cursor (x) - Basic",
+		"a┃bc\n",
+		{
+			"x", "a┃c\n",
+			"x", "┃a\n"
+		}
+	},
+	{ "Delete multiple characters (num x) - With count",
+		"┃abcdef\n",
+		{
+			"3x", "┃def\n",
+			"5x", "┃\n"
+		}
+	},
+	{ "Anchor test",
 		"┃abcdef\n",
 		{
 			"vl", "《a┃b》cdef\n",
-			"l",  "《ab┃c》def\n",
-			"d",  "┃def\n",
+			"x", "┃cdef\n",
+			"u", "┃abcdef\n",
+			"3lvh", "ab《┃cd》ef\n",
+			"x", "ab┃ef\n",
 		}
 	},
-	{ "Visual - word select (ve) and delete",
+	{ "Delete character before cursor (X) - Basic",
+		"abc┃d\n",
+		{
+			"X", "ab┃d\n",
+			"X", "a┃d\n",
+			"X", "┃d\n",
+			"X", "┃d\n"
+		}
+	},
+	{ "Delete character before cursor (X) - Japanese",
+		"あいう┃え\n",
+		{
+			"X", "あい┃え\n",
+			"X", "あ┃え\n",
+			"X", "┃え\n",
+			"X", "┃え\n"
+		}
+	},
+	{ "Delete character before cursor (X) - Count",
+		"abcde┃f\n",
+		{
+			"2X", "abc┃f\n",
+			"5X", "┃f\n"
+		}
+	},
+	{ "Delete character under cursor (x) - Japanese",
+		"あ┃いうえ\n",
+		{
+			"x", "あ┃うえ\n",
+			"2x", "┃あ\n"
+		}
+	},
+	{ "Delete character under cursor (x) - Empty line",
+		"abc\n┃\ndef\n",
+		{
+			"x", "abc\n┃\ndef\n"
+		}
+	},
+
+	// =========================================================================
+	//  D / ~ / i / a / I / A / s / C / o / O / J / >> / <<
+	// =========================================================================
+	{ "Basic D command (delete from cursor to end of line)",
+		"first ┃second third\n"
+		"second line\n",
+		{
+			"D", "first┃ \n"
+			     "second line\n",
+		}
+	},
+	{ "D command in middle of word",
+		"abc┃def ghi\n"
+		"next line\n",
+		{
+			"D", "ab┃c\n"
+			     "next line\n",
+		}
+	},
+	{ "D command at start of line (clears line content, keeps newline)",
+		"┃first line\n"
+		"second line\n",
+		{
+			"D", "┃\n"
+			     "second line\n",
+		}
+	},
+	{ "D command at end of line (deletes last character)",
+		"first lin┃e\n"
+		"second line\n",
+		{
+			"D", "first li┃n\n"
+			     "second line\n",
+		}
+	},
+	{ "D command on empty line (no-op)",
+		"first line\n"
+		"┃\n"
+		"third line\n",
+		{
+			"D", "first line\n"
+			     "┃\n"
+			     "third line\n",
+		}
+	},
+	{ "D command with Japanese multibyte characters",
+		"あいう┃えおかき\n"
+		"二行目\n",
+		{
+			"D", "あい┃う\n"
+			     "二行目\n",
+		}
+	},
+	{ "D command undo",
+		"first ┃second third\n"
+		"second line\n",
+		{
+			"D", "first┃ \n"
+			     "second line\n",
+			"u", "first ┃second third\n"
+			     "second line\n",
+		}
+	},
+	{ "D command repeat with dot",
+		"abc┃def\n"
+		"123456\n",
+		{
+			"D", "ab┃c\n"
+			     "123456\n",
+			"j", "abc\n"
+			     "12┃3456\n",
+			".", "abc\n"
+			     "1┃2\n",
+		}
+	},
+	{ "D command with count (2D: deletes current cursor to next line end)",
+		"first ┃second\n"
+		"third fourth\n"
+		"fifth line\n",
+		{
+			"2D", "first┃ \n"
+			      "fifth line\n",
+		}
+	},
+	{ "Toggle case (~) - Basic",
+		"┃hello\n",
+		{
+			"~", "H┃ello\n",
+			"~", "HE┃llo\n",
+			"~", "HEL┃lo\n"
+		}
+	},
+	{ "Toggle case (~) - Uppercase to lowercase",
+		"┃WORLD\n",
+		{
+			"~", "w┃ORLD\n",
+			"~", "wo┃RLD\n"
+		}
+	},
+	{ "Toggle case (~) - End of line",
+		"a┃b\n",
+		{
+			"~", "a┃B\n",
+			"~", "a┃b\n"
+		}
+	},
+	{ "Toggle case (~) - Non-alphabet characters",
+		"┃1. a\n",
+		{
+			"~", "1┃. a\n",
+			"~", "1.┃ a\n",
+			"~", "1. ┃a\n",
+			"~", "1. ┃A\n"
+		}
+	},
+	{ "Toggle case (~) - Multibyte characters",
+		"┃あa\n",
+		{
+			"~", "あ┃a\n",
+			"~", "あ┃A\n"
+		}
+	},
+	{ "Toggle case (~) - With count",
+		"┃hello world\n",
+		{
+			"3~", "HEL┃lo world\n",
+			"2~", "HELLO┃ world\n"
+		}
+	},
+	{ "Toggle case (~) - Count exceeds line end",
+		"he┃llo\n",
+		{
+			"10~", "heLL┃O\n"
+		}
+	},
+	{ "Toggle case (~) - Empty line",
+		"┃\n",
+		{
+			"~", "┃\n"
+		}
+	},
+	{ "Toggle case (~) - Dot repeat",
+		"┃abc\n",
+		{
+			"~", "A┃bc\n",
+			".", "AB┃c\n",
+			".", "AB┃C\n"
+		}
+	},
+	{ "Toggle case (~) - Undo and Redo",
+		"┃abc\n",
+		{
+			"~", "A┃bc\n",
+			"u", "┃abc\n"
+		}
+	},
+	{ "Basic i command", "┃\n",
+		{
+			"iabc", "ab┃c\n",
+		}
+	},
+	{ "Insert in middle of line", "ab┃c\n",
+		{
+			"ixyz", "abxy┃zc\n",
+		}
+	},
+	{ "Insert with count ([num]i)", "┃\n",
+		{
+			"3ix", "xx┃x\n",
+			"u", "┃\n",
+			"3iabc", "abcabcab┃c\n",
+			"u", "┃\n",
+			"1iabc", "ab┃c\n"
+		}
+	},
+	{ "Insert with count in middle of line", "de┃f\n",
+		{
+			"2ix", "dex┃xf\n",
+		}
+	},
+	{ "Basic a command", "┃\n",
+		{
+			"aabc", "ab┃c\n",
+		}
+	},
+	{ "Append in middle of line", "ab┃c\n",
+		{
+			"axyz", "abcxy┃z\n",
+		}
+	},
+	{ "Append with count ([num]a)", "┃\n",
+		{
+			"3ax", "xx┃x\n",
+			"u", "┃\n",
+			"2axyz", "xyzxy┃z\n"
+		}
+	},
+	{ "Append with count in middle of line", "a┃b\n",
+		{
+			"2axyz", "abxyzxy┃z\n",
+		}
+	},
+	{ "Basic I command", "  abc┃ def\n",
+		{
+			"Ixyz", "  xy┃zabc def\n",
+		}
+	},
+	{ "I command without leading spaces", "abc┃ def\n",
+		{
+			"Ixyz", "xy┃zabc def\n",
+		}
+	},
+	{ "I command with count ([num]I)", "  ab┃c\n",
+		{
+			"3Ix", "  xx┃xabc\n",
+			"u", "  ┃abc\n",
+			"2Ixyz", "  xyzxy┃zabc\n"
+		}
+	},
+	{ "Basic A command", "ab┃c\n",
+		{
+			"Axyz", "abcxy┃z\n",
+		}
+	},
+	{ "A command on empty line", "┃\n",
+		{
+			"Axyz", "xy┃z\n",
+		}
+	},
+	{ "A command with count ([num]A)", "ab┃c\n",
+		{
+			"3Ax", "abcxx┃x\n",
+			"u", "ab┃c\n",
+			"2Axyz", "abcxyzxy┃z\n"
+		}
+	},
+	{ "Basic s command",
+		"a┃bc\n",
+		{
+			"sxyz", "axy┃zc\n",
+		}
+	},
+	{ "s command with count",
+		"a┃bc\n",
+		{
+			"2sxyz", "axy┃z\n",
+		}
+	},
+	{ "s command with large count",
+		"a┃bc\n",
+		{
+			"5sxyz", "axy┃z\n",
+		}
+	},
+	{ "s command at end of line",
+		"ab┃c\n",
+		{
+			"sxyz", "abxy┃z\n",
+		}
+	},
+	{ "s command on empty line",
+		"┃\n",
+		{
+			"sxyz", "xy┃z\n",
+		}
+	},
+	{ "Basic C command",
+		"a┃bc\n",
+		{
+			"Cxyz", "axy┃z\n",
+		}
+	},
+	{ "C command at start of line",
+		"┃abc\n",
+		{
+			"Cxyz", "xy┃z\n",
+		}
+	},
+	{ "C command at end of line",
+		"ab┃c\n",
+		{
+			"Cxyz", "abxy┃z\n",
+		}
+	},
+	{ "C command on empty line",
+		"┃\n",
+		{
+			"Cxyz", "xy┃z\n",
+		}
+	},
+	{ "C command with count",
+		"a┃bc\ndef\nghi\n",
+		{
+			"2Cxyz", "axy┃z\nghi\n",
+		}
+	},
+	{ "Basic o command (open line below)",
+		"first ┃line\n"
+		"second line\n",
+		{
+			"o", "first line\n"
+			     "┃\n"
+			     "second line\n",
+		}
+	},
+	{ "Basic O command (open line above)",
+		"first line\n"
+		"second ┃line\n",
+		{
+			"O", "first line\n"
+			     "┃\n"
+			     "second line\n",
+		}
+	},
+	{ "o command at the last line",
+		"first line\n"
+		"last ┃line\n",
+		{
+			"o", "first line\n"
+			     "last line\n"
+			     "┃\n",
+		}
+	},
+	{ "O command at the first line",
+		"first ┃line\n"
+		"second line\n",
+		{
+			"O", "┃\n"
+			     "first line\n"
+			     "second line\n",
+		}
+	},
+	{ "o command with whitespace autoindent",
+		"    first indented ┃line\n"
+		"second line\n",
+		{
+			"oX", "    first indented line\n"
+			     "    ┃X\n"
+			     "second line\n",
+		}
+	},
+	{ "O command with whitespace autoindent",
+		"first line\n"
+		"    second indented ┃line\n",
+		{
+			"OX", "first line\n"
+			     "    ┃X\n"
+			     "    second indented line\n",
+		}
+	},
+	{ "o command with Markdown list item (- hoge)",
+		"- first ┃item\n"
+		"- second item\n",
+		{
+			"oXXX", "- first item\n"
+			     "- XX┃X\n"
+			     "- second item\n",
+		}
+	},
+	{ "O command with Markdown list item (- hoge)",
+		"- first item\n"
+		"- second ┃item\n",
+		{
+			"OXXX", "- first item\n"
+			     "- XX┃X\n"
+			     "- second item\n",
+		}
+	},
+	{ "o command with nested Markdown list item (  - child)",
+		"  - nested ┃child\n"
+		"next line\n",
+		{
+			"oXYZ", "  - nested child\n"
+			     "  - XY┃Z\n"
+			     "next line\n",
+		}
+	},
+	{ "O command with nested Markdown list item (  - child)",
+		"first line\n"
+		"  - nested ┃child\n",
+		{
+			"OXYZ", "first line\n"
+			     "  - XY┃Z\n"
+			     "  - nested child\n",
+		}
+	},
+	{ "o command undo",
+		"- item ┃one\n"
+		"- item two\n",
+		{
+			"oX", "- item one\n"
+			     "- ┃X\n"
+			     "- item two\n",
+			"u", "- item on┃e\n"
+			     "- item two\n",
+		}
+	},
+	{ "Join lines (J) - Basic",
+		"┃hello\nworld\n",
+		{
+			"J", "hello┃ world\n"
+		}
+	},
+	{ "Join lines (J) - Trim indentation",
+		"┃foo\n    bar\n\tbaz\n",
+		{
+			"J", "foo┃ bar\n\tbaz\n",
+			"J", "foo bar┃ baz\n"
+		}
+	},
+	{ "Join lines (J) - Trailing space on first line",
+		"┃hello \nworld\n",
+		{
+			"J", "hello┃ world\n"
+		}
+	},
+	{ "Join lines (J) - Next line is empty",
+		"┃first\n\nsecond\n",
+		{
+			"J", "first┃\nsecond\n"
+		}
+	},
+	{ "Join lines (J) - Current line is empty",
+		"┃\n  second\n",
+		{
+			"J", "┃second\n"
+		}
+	},
+	{ "Join lines (J) - Consecutive joins",
+		"┃line1\nline2\nline3\n",
+		{
+			"J", "line1┃ line2\nline3\n",
+			"J", "line1 line2┃ line3\n"
+		}
+	},
+	{ "Join lines (J) - With count (3J)",
+		"┃line1\nline2\nline3\nline4\n",
+		{
+			"3J", "line1┃ line2 line3\nline4\n"
+		}
+	},
+	{ "Join lines (J) - Count exceeds buffer lines",
+		"┃line1\nline2\nline3\n",
+		{
+			"10J", "line1┃ line2 line3"
+		}
+	},
+	{ "Join lines (J) - Last line (No-op)",
+		"line1\n┃line2",
+		{
+			"J", "line1\n┃line2"
+		}
+	},
+	{ "Join lines (J) - Single line buffer (No-op)",
+		"┃single line",
+		{
+			"J", "┃single line"
+		}
+	},
+	{ "Join lines (J) - Dot repeat",
+		"┃1\n2\n3\n4\n",
+		{
+			"J", "1┃ 2\n3\n4\n",
+			".", "1 2┃ 3\n4\n"
+		}
+	},
+	{ "Join lines (J) - Undo",
+		"┃foo\nbar\n",
+		{
+			"J", "foo┃ bar\n",
+			"u", "fo┃o\nbar\n"
+		}
+	},
+	{ "Indent line (>>) - Basic",
+		"┃hello\n",
+		{
+			">>", "  ┃hello\n"
+		}
+	},
+	{ "Indent line (>>) - Cursor in middle of line",
+		"he┃llo\n",
+		{
+			">>", "  ┃hello\n"
+		}
+	},
+	{ "Indent line (>>) - Preserve existing indent",
+		"  ┃hello\n",
+		{
+			">>", "    ┃hello\n"
+		}
+	},
+	{ "Indent line with count (2>>)",
+		"┃aaa\nbbb\nccc\n",
+		{
+			"2>>", "  ┃aaa\n  bbb\nccc\n"
+		}
+	},
+	{ "Indent line with count (3>>)",
+		"aaa\n┃bbb\nccc\nddd\n",
+		{
+			"3>>", "aaa\n  ┃bbb\n  ccc\n  ddd\n"
+		}
+	},
+	{ "Indent line (>>) - Undo and Redo",
+		"┃hello\n",
+		{
+			">>", "  ┃hello\n",
+			"u",  "┃hello\n",
+			"U",  "  ┃hello\n"
+		}
+	},
+	{ "Indent line with count (2>>) - Undo and Redo",
+		"┃aaa\nbbb\n",
+		{
+			"2>>", "  ┃aaa\n  bbb\n",
+			"u",   "┃aaa\nbbb\n",
+			"U",   "  ┃aaa\n  bbb\n"
+		}
+	},
+	{ "Indent line (>>) - Dot repeat",
+		"┃hello\n",
+		{
+			">>", "  ┃hello\n",
+			".",  "    ┃hello\n"
+		}
+	},
+	{ "Unindent line (<<) - Basic",
+		"  ┃hello\n",
+		{
+			"<<", "┃hello\n"
+		}
+	},
+	{ "Unindent line (<<) - Already at column 0 (No-op)",
+		"┃hello\n",
+		{
+			"<<", "┃hello\n"
+		}
+	},
+	{ "Unindent line (<<) - Odd spaces (1 space left)",
+		" ┃hello\n",
+		{
+			"<<", "┃hello\n"
+		}
+	},
+	{ "Unindent line (<<) - Deep indent",
+		"    ┃hello\n",
+		{
+			"<<", "  ┃hello\n"
+		}
+	},
+	{ "Unindent line with count (2<<)",
+		"    ┃aaa\n  bbb\nccc\n",
+		{
+			"2<<", "  ┃aaa\nbbb\nccc\n"
+		}
+	},
+	{ "Unindent line (<<) - Undo and Redo",
+		"  ┃hello\n",
+		{
+			"<<", "┃hello\n",
+			"u",  "  ┃hello\n",
+			"U",  "┃hello\n"
+		}
+	},
+	{ "Unindent line with count (2<<) - Undo and Redo",
+		"  ┃aaa\n  bbb\n",
+		{
+			"2<<", "┃aaa\nbbb\n",
+			"u",   "  ┃aaa\n  bbb\n",
+			"U",   "┃aaa\nbbb\n"
+		}
+	},
+
+	// =========================================================================
+	//  dw / dd / dh / dl / dj / dk
+	// =========================================================================
+	{ "Delete word (dw) - Basic",
+		"┃abc def ghi\n",
+		{
+			"dw", "┃def ghi\n",
+			"dw", "┃ghi\n"
+		}
+	},
+	{ "Delete word with counts (2dw, d2w, 2d2w)",
+		"┃w1 w2 w3 w4 w5 w6 w7 w8 w9\n",
+		{
+			"2dw",  "┃w3 w4 w5 w6 w7 w8 w9\n",
+			"d2w",  "┃w5 w6 w7 w8 w9\n",
+			"2d2w", "┃w9\n"
+		}
+	},
+	{ "Delete word at end of line (dw)",
+		"hello ┃world\n",
+		{
+			"dw", "hello┃ \n"
+		}
+	},
+	{ "Delete word on newline (dw)",
+		"first\n┃\nsecond\n",
+		{
+			"dw", "first\n┃second\n"
+		}
+	},
+	{ "Delete words across lines (<num>dw)",
+		"┃foo bar\nbaz qux\n",
+		{
+			"3dw", "┃qux\n"
+		}
+	},
+	{ "Basic dd command",
+		"first\n"
+		"sec┃ond\n"
+		"third\n",
+		{
+			"dd", "first\n"
+			      "┃third\n",
+		}
+	},
+	{ "dd at the last line",
+		"first\n"
+		"second\n"
+		"thi┃rd\n",
+		{
+			"dd", "first\n"
+			      "┃second\n",
+		}
+	},
+	{ "dd at the last line without trailing newline",
+		"first\n"
+		"second\n"
+		"thi┃rd",
+		{
+			"dd", "first\n"
+			      "┃second\n",
+		}
+	},
+	{ "dd on single line document",
+		"hel┃lo\n",
+		{
+			"dd", "┃",
+		}
+	},
+	{ "dd with count (3dd)",
+		"┃line1\n"
+		"line2\n"
+		"line3\n"
+		"line4\n",
+		{
+			"3dd", "┃line4\n",
+		}
+	},
+	{ "dd with count exceeding remaining lines",
+		"line1\n"
+		"li┃ne2\n"
+		"line3\n",
+		{
+			"5dd", "┃line1\n",
+		}
+	},
+	{ "dd repeat with dot",
+		"┃line1\n"
+		"line2\n"
+		"line3\n",
+		{
+			"dd", "┃line2\n"
+			      "line3\n",
+			".",  "┃line3\n",
+		}
+	},
+	{ "dd undo",
+		"first\n"
+		"sec┃ond\n"
+		"third\n",
+		{
+			"dd", "first\n"
+			      "┃third\n",
+			"u",  "first\n"
+			      "┃second\n"
+			      "third\n",
+		}
+	},
+	{ "dd with count undo",
+		"┃line1\n"
+		"line2\n"
+		"line3\n"
+		"line4\n",
+		{
+			"3dd", "┃line4\n",
+			"u",   "┃line1\n"
+			       "line2\n"
+			       "line3\n"
+			       "line4\n",
+		}
+	},
+	{ "dd and put (paste linewise)",
+		"fi┃rst\n"
+		"second\n"
+		"third\n",
+		{
+			"dd", "┃second\n"
+			      "third\n",
+			"p",  "second\n"
+			      "┃first\n"
+			      "third\n",
+		}
+	},
+	{ "dw and put (characterwise p)",
+		"a ┃word in line\n",
+		{
+			"dw", "a ┃in line\n",
+			"p",  "a iword┃ n line\n",
+		}
+	},
+	{ "dw and Put (characterwise P)",
+		"a ┃word in line\n",
+		{
+			"dw", "a ┃in line\n",
+			"P",  "a word┃ in line\n",
+		}
+	},
+	{ "de and put (characterwise p)",
+		"┃abc def\n",
+		{
+			"de", "┃ def\n",
+			"l",  " ┃def\n",
+			"p",  " dab┃cef\n",
+		}
+	},
+	{ "Basic dh command",
+		"a┃bc\n",
+		{
+			"dh", "┃bc\n",
+		}
+	},
+	{ "dh at the beginning of line",
+		"┃abc\n",
+		{
+			"dh", "┃abc\n",
+		}
+	},
+	{ "dh with count (3dh)",
+		"abcd┃efg\n",
+		{
+			"3dh", "a┃efg\n",
+		}
+	},
+	{ "dh with double count (2d2h = 4 characters)",
+		"abcdef┃g\n",
+		{
+			"2d2h", "ab┃g\n",
+		}
+	},
+	{ "Basic dl command",
+		"a┃bc\n",
+		{
+			"dl", "a┃c\n",
+		}
+	},
+	{ "dl with count (3dl)",
+		"a┃bcdefg\n",
+		{
+			"3dl", "a┃efg\n",
+		}
+	},
+	{ "dl with double count (3d2l = 6 characters)",
+		"a┃bcdefghijk\n",
+		{
+			"3d2l", "a┃hijk\n",
+		}
+	},
+	{ "dl at the end of line",
+		"ab┃c\n",
+		{
+			"dl", "a┃b\n",
+		}
+	},
+	{ "Basic dj command (deletes 2 lines: current and below)",
+		"first\n"
+		"sec┃ond\n"
+		"third\n"
+		"fourth\n",
+		{
+			"dj", "first\n"
+			      "┃fourth\n",
+		}
+	},
+	{ "dj with count (d2j = deletes 3 lines)",
+		"first\n"
+		"sec┃ond\n"
+		"third\n"
+		"fourth\n"
+		"fifth\n",
+		{
+			"d2j", "first\n"
+			       "┃fifth\n",
+		}
+	},
+	{ "dj with double count (2d2j = 4 lines down, deletes 5 lines)",
+		"line1\n"
+		"li┃ne2\n"
+		"line3\n"
+		"line4\n"
+		"line5\n"
+		"line6\n"
+		"line7\n",
+		{
+			"2d2j", "line1\n"
+			        "┃line7\n",
+		}
+	},
+	{ "dj at the last line",
+		"first\n"
+		"sec┃ond",
+		{
+			"dj", "first\n"
+			      "sec┃ond",
+		}
+	},
+	{ "Basic dk command (deletes 2 lines: current and above)",
+		"first\n"
+		"second\n"
+		"thi┃rd\n"
+		"fourth\n",
+		{
+			"dk", "first\n"
+			      "┃fourth\n",
+		}
+	},
+	{ "dk with count (d2k = deletes 3 lines)",
+		"first\n"
+		"second\n"
+		"third\n"
+		"fou┃rth\n"
+		"fifth\n",
+		{
+			"d2k", "first\n"
+			       "┃fifth\n",
+		}
+	},
+	{ "dk at the first line",
+		"fi┃rst\n"
+		"second\n",
+		{
+			"dk", "fi┃rst\n"
+			      "second\n",
+		}
+	},
+
+	// =========================================================================
+	//  d{h,j,k,l} undo / p / P / cw / cc / S / yy / Y / r / u / U / Search / Visual / dG
+	// =========================================================================
+	{ "dj undo",
+		"first\n"
+		"sec┃ond\n"
+		"third\n"
+		"fourth\n",
+		{
+			"dj", "first\n"
+			      "┃fourth\n",
+			"u",  "first\n"
+			      "┃second\n"
+			      "third\n"
+			      "fourth\n",
+		}
+	},
+	{ "3d2l undo",
+		"a┃bcdefghijk\n",
+		{
+			"3d2l", "a┃hijk\n",
+			"u",    "a┃bcdefghijk\n",
+		}
+	},
+	{ "dd and Put (paste linewise above)",
+		"first\n"
+		"sec┃ond\n"
+		"third\n",
+		{
+			"dd", "first\n"
+			      "┃third\n",
+			"P",  "first\n"
+			      "┃second\n"
+			      "third\n",
+		}
+	},
+	{ "2dd and Put (paste linewise above)",
+		"first\n"
+		"sec┃ond\n"
+		"third\n"
+		"fourth\n",
+		{
+			"2dd", "first\n"
+			       "┃fourth\n",
+			"P",   "first\n"
+			       "┃second\n"
+			       "third\n"
+			       "fourth\n",
+		}
+	},
+	{ "2dd and put (paste linewise below)",
+		"first\n"
+		"sec┃ond\n"
+		"third\n"
+		"fourth\n",
+		{
+			"2dd", "first\n"
+			       "┃fourth\n",
+			"p",   "first\n"
+			       "fourth\n"
+			       "┃second\n"
+			       "third\n",
+		}
+	},
+	{ "Delete and .(x <move> .)",
+		"a┃bc def\n",
+		{
+			"x", "a┃c def\n",
+			"w", "ac ┃def\n",
+			".", "ac ┃ef\n",
+		}
+	},
+	{ "Delete word and .(dw <move> .)",
+		"┃abc def ghi j\n",
+		{
+			"dw", "┃def ghi j\n",
+			"w",  "def ┃ghi j\n",
+			".",  "def ┃j\n",
+		}
+	},
+	{ "Change word (cw) - Basic",
+		"┃abc def ghi\n",
+		{
+			"cwxyz", "xy┃z def ghi\n",
+			"w",     "xyz ┃def ghi\n",
+			".",     "xyz xy┃z ghi\n",
+		}
+	},
+	{ "Change word (cw) - Undo",
+		"┃abc def\n",
+		{
+			"cwxyz", "xy┃z def\n",
+			"u",     "┃abc def\n",
+		}
+	},
+	{ "Change word (cw) - Basic (delete only)",
+		"┃abc def ghi\n",
+		{
+			"cw", "┃ def ghi\n"
+		}
+	},
+	{ "Change word (cw) - From middle of word",
+		"he┃llo world\n",
+		{
+			"cw", "h┃e world\n"
+		}
+	},
+	{ "Change word (cw) - Single character word",
+		"┃a b c\n",
+		{
+			"cw", "┃ b c\n"
+		}
+	},
+	{ "Change word (cw) - On whitespace",
+		"abc  ┃  def\n",
+		{
+			"cw", "abc ┃ def\n"
+		}
+	},
+	{ "Change word (cw) - Punctuation and symbols",
+		"┃foo->bar = 1;\n",
+		{
+			"cw", "┃->bar = 1;\n"
+		}
+	},
+	{ "Change word (cw) - On symbols",
+		"foo┃->bar = 1;\n",
+		{
+			"cw", "fo┃obar = 1;\n"
+		}
+	},
+	{ "Change word (cw) - Word followed by punctuation",
+		"┃hello, world\n",
+		{
+			"cw", "┃, world\n"
+		}
+	},
+	{ "Change word (cw) - End of line word",
+		"foo ┃bar\nnext\n",
+		{
+			"cw", "foo┃ \nnext\n"
+		}
+	},
+	{ "Change word (cw) and repeat with dot (.)",
+		"┃foo bar baz\n",
+		{
+			"cwnew", "ne┃w bar baz\n",
+			"w",     "new ┃bar baz\n",
+			".",     "new ne┃w baz\n"
+		}
+	},
+	{ "Change word (cw) - Repeat on different length word",
+		"┃a very_long_word end\n",
+		{
+			"cwtarget", "targe┃t very_long_word end\n",
+			"w",        "target ┃very_long_word end\n",
+			".",        "target targe┃t end\n"
+		}
+	},
+	{ "Change word (cw) - Repeat from middle of word",
+		"he┃llo world\n",
+		{
+			"cwy", "he┃y world\n",
+			"w",   "hey ┃world\n",
+			"l",   "hey w┃orld\n",
+			".",   "hey w┃y\n"
+		}
+	},
+	{ "Change word (cw) - Empty change repeated",
+		"┃abc def ghi\n",
+		{
+			"cw", "┃ def ghi\n",
+			"w",  " ┃def ghi\n",
+			".",  "┃  ghi\n"
+		}
+	},
+	{ "Change line (cc) - Basic",
+		"┃old line\n",
+		{
+			"ccnew line", "new lin┃e\n"
+		}
+	},
+	{ "Substitute line (S) - Basic",
+		"┃old line\n",
+		{
+			"Snew line", "new lin┃e\n"
+		}
+	},
+	{ "Change line (cc) - Cursor in middle of line",
+		"foo ┃bar baz\n",
+		{
+			"cctest", "tes┃t\n"
+		}
+	},
+	{ "Change line (cc) - Preserve leading whitespace",
+		"    ┃indented text\n",
+		{
+			"cchello", "    hell┃o\n"
+		}
+	},
+	{ "Substitute line (S) - Preserve tab indentation",
+		"\t┃tab indented\n",
+		{
+			"Shello", "\thell┃o\n"
+		}
+	},
+	{ "Change line (cc) - On empty line",
+		"line1\n┃\nline3\n",
+		{
+			"ccinserted", "line1\ninserte┃d\nline3\n"
+		}
+	},
+	{ "Change line (cc) - With count (2cc)",
+		"┃line1\nline2\nline3\n",
+		{
+			"2ccreplaced", "replace┃d\nline3\n"
+		}
+	},
+	{ "Substitute line (S) - With count (3S)",
+		"┃line1\nline2\nline3\nline4\n",
+		{
+			"3Snew", "ne┃w\nline4\n"
+		}
+	},
+	{ "Change line (cc) - Dot repeat",
+		"┃first\nsecond\nthird\n",
+		{
+			"ccchanged", "change┃d\nsecond\nthird\n"
+		}
+	},
+	{ "Change line (cc) - Undo and Redo",
+		"┃original text\n",
+		{
+			"ccupdated", "update┃d\n",
+			"u",         "┃original text\n",
+			"U",         "update┃d\n"
+		}
+	},
+	{ "Yank line (yy) - Basic and put below (p)",
+		"┃first\nsecond\n",
+		{
+			"yy", "┃first\nsecond\n",
+			"p",  "first\n┃first\nsecond\n"
+		}
+	},
+	{ "Yank line (yy) - Put above (P)",
+		"first\n┃second\n",
+		{
+			"yy", "first\n┃second\n",
+			"P",  "first\n┃second\nsecond\n"
+		}
+	},
+	{ "Yank line (yy) - Cursor in middle of line",
+		"he┃llo\nworld\n",
+		{
+			"yy", "he┃llo\nworld\n",
+			"p",  "hello\n┃hello\nworld\n"
+		}
+	},
+	{ "Yank line (yy) - At last line",
+		"first\n┃last\n",
+		{
+			"yy", "first\n┃last\n",
+			"p",  "first\nlast\n┃last\n"
+		}
+	},
+	{ "Yank line (yy) - With count (2yy)",
+		"┃line1\nline2\nline3\n",
+		{
+			"2yy", "┃line1\nline2\nline3\n",
+			"p",   "line1\n┃line1\nline2\nline2\nline3\n"
+		}
+	},
+	{ "Yank line (yy) - Empty line",
+		"first\n┃\nthird\n",
+		{
+			"yy", "first\n┃\nthird\n",
+			"p",  "first\n\n┃\nthird\n"
+		}
+	},
+	{ "Yank line (yy) - Preserve indentation",
+		"┃  indented\nnext\n",
+		{
+			"yy", "┃  indented\nnext\n",
+			"p",  "  indented\n  ┃indented\nnext\n"
+		}
+	},
+	{ "Yank line (yy) - Does not overwrite dot repeat",
+		"┃line1\nline2\nline3\nline4\n",
+		{
+			"dd", "┃line2\nline3\nline4\n",
+			"yy", "┃line2\nline3\nline4\n",
+			".",  "┃line3\nline4\n"
+		}
+	},
+	{ "Yank line (Y) - Basic",
+		"┃alpha\nbeta\n",
+		{
+			"Y", "┃alpha\nbeta\n",
+			"p", "alpha\n┃alpha\nbeta\n"
+		}
+	},
+	{ "Yank line (Y) - With count (2Y)",
+		"┃one\ntwo\nthree\n",
+		{
+			"2Y", "┃one\ntwo\nthree\n",
+			"p",  "one\n┃one\ntwo\ntwo\nthree\n"
+		}
+	},
+	{ "Yank line (Y) - At EOF line without trailing newline",
+		"alpha\n┃beta",
+		{
+			"Y", "alpha\n┃beta",
+			"p", "alpha\nbeta\n┃beta\n"
+		}
+	},
+	{ "Yank line (Y) - Empty EOF line",
+		"alpha\n┃",
+		{
+			"Y", "alpha\n┃",
+			"p", "alpha\n\n┃\n"
+		}
+	},
+	{ "Yank line (Y) - Completely empty document",
+		"┃",
+		{
+			"Y", "┃",
+			"p", "\n┃\n"
+		}
+	},
+	{ "Linewise put (p) - At EOF line without trailing newline",
+		"┃abc\nxyz",
+		{
+			"Y", "┃abc\nxyz",
+			"j", "abc\n┃xyz",
+			"p", "abc\nxyz\n┃abc\n"
+		}
+	},
+	{ "Yank word (yw) - Paste after cursor",
+		"┃foo bar\n",
+		{
+			"yw", "┃foo bar\n",
+			"w",  "foo ┃bar\n",
+			"p",  "foo bfoo┃ ar\n"
+		}
+	},
+	{ "Yank to end of word (ye) - Paste after cursor",
+		"┃foo bar\n",
+		{
+			"ye", "┃foo bar\n",
+			"w",  "foo ┃bar\n",
+			"p",  "foo bfo┃oar\n"
+		}
+	},
+	{ "Yank to end of line (y$) - Paste after cursor",
+		"foo ┃bar\n",
+		{
+			"y$", "foo ┃bar\n",
+			"0",  "┃foo bar\n",
+			"p",  "fba┃roo bar\n"
+		}
+	},
+	{ "Substitute newline and dot repeat (s <CR> .)",
+		"┃abc\ndef\n",
+		{
+			"s\n", "\n┃bc\ndef\n",
+			".",   "\n\n┃c\ndef\n",
+			"j",   "\n\nc\n┃def\n",
+			".",   "\n\nc\n\n┃ef\n",
+		}
+	},
+	{ "Substitute text+newline and dot repeat (s X<CR> .)",
+		"┃abc\ndef\n",
+		{
+			"sX\n", "X\n┃bc\ndef\n",
+			"j",    "X\nbc\n┃def\n",
+			".",    "X\nbc\nX\n┃ef\n",
+		}
+	},
+	{ "characterwise put with count (3p)",
+		"a┃bc\n",
+		{
+			"x",  "a┃c\n",
+			"3p", "acbb┃b\n",
+		}
+	},
+	{ "characterwise Put with count (3P)",
+		"a┃bc\n",
+		{
+			"x",  "a┃c\n",
+			"3P", "abb┃bc\n",
+		}
+	},
+	{ "linewise put with count (3p)",
+		"fi┃rst\n"
+		"second\n",
+		{
+			"dd", "┃second\n",
+			"3p", "second\n"
+			      "┃first\n"
+			      "first\n"
+			      "first\n",
+		}
+	},
+	{ "linewise Put with count (3P)",
+		"first\n"
+		"sec┃ond\n",
+		{
+			"dd", "┃first\n",
+			"3P", "┃second\n"
+			      "second\n"
+			      "second\n"
+			      "first\n",
+		}
+	},
+	{ "Basic r command",
+		"a┃bc\n",
+		{
+			"rx", "a┃xc\n",
+		}
+	},
+	{ "r command at the end of line",
+		"ab┃c\n",
+		{
+			"rx", "ab┃x\n",
+		}
+	},
+	{ "r command with count",
+		"a┃bcde\n",
+		{
+			"3rx", "axx┃xe\n",
+		}
+	},
+	{ "r command with Enter (replace with newline)",
+		"a┃bc\n",
+		{
+			"r\n", "a\n┃c\n",
+		}
+	},
+	{ "r command repeat with dot",
+		"┃abc\n",
+		{
+			"rx",  "┃xbc\n",
+			"l.",  "x┃xc\n",
+		}
+	},
+	{ "r command undo",
+		"a┃bc\n",
+		{
+			"rx", "a┃xc\n",
+			"u",  "a┃bc\n",
+		}
+	},
+	{ "r command with count undo",
+		"a┃bcde\n",
+		{
+			"3rx", "axx┃xe\n",
+			"u",   "a┃bcde\n",
+		}
+	},
+	{ "r command multibyte character",
+		"あ┃いう\n",
+		{
+			"rえ", "あ┃えう\n",
+		}
+	},
+	{ "Undo/Redo - Character delete (x)",
+		"┃abc\n",
+		{
+			"x", "┃bc\n",
+			"u", "┃abc\n",
+			"U", "┃bc\n"
+		}
+	},
+	{ "Undo/Redo - Delete word (dw)",
+		"┃foo bar baz\n",
+		{
+			"dw", "┃bar baz\n",
+			"u",  "┃foo bar baz\n",
+			"U",  "┃bar baz\n"
+		}
+	},
+	{ "Undo/Redo - Delete line (dd)",
+		"line1\n┃line2\nline3\n",
+		{
+			"dd", "line1\n┃line3\n",
+			"u",  "line1\n┃line2\nline3\n",
+			"U",  "line1\n┃line3\n"
+		}
+	},
+	{ "Undo/Redo - Multiple steps",
+		"┃abcde\n",
+		{
+			"x", "┃bcde\n",
+			"x", "┃cde\n",
+			"x", "┃de\n",
+			"u", "┃cde\n",
+			"u", "┃bcde\n",
+			"u", "┃abcde\n",
+			"U", "┃bcde\n",
+			"U", "┃cde\n",
+			"U", "┃de\n"
+		}
+	},
+	{ "Undo/Redo - Branching history",
+		"┃abcdef\n",
+		{
+			"x", "┃bcdef\n",
+			"u", "┃abcdef\n",
+			"dw", "┃\n",
+			"U", "┃\n"
+		}
+	},
+	{ "Undo/Redo - Initial state undo (No-op)",
+		"┃initial text\n",
+		{
+			"u", "┃initial text\n"
+		}
+	},
+	{ "Undo/Redo - Latest state redo (No-op)",
+		"┃abc\n",
+		{
+			"x", "┃bc\n",
+			"U", "┃bc\n"
+		}
+	},
+	{ "Undo/Redo - With count (2u, 2U)",
+		"┃12345\n",
+		{
+			"x",  "┃2345\n",
+			"x",  "┃345\n",
+			"2u", "┃12345\n",
+			"2U", "┃345\n"
+		}
+	},
+	{ "Search forward (/) - Basic",
+		"c┃at dog cat\n"
+		"bird cat fish\n"
+		"dog bird\n",
+		{
+			"/cat", "cat dog ┃cat\nbird cat fish\ndog bird\n",
+			"/fish", "cat dog cat\nbird cat ┃fish\ndog bird\n",
+		}
+	},
+	{ "Search forward (/) - Wrap around",
+		"cat dog bird\n"
+		"fish c┃at\n",
+		{
+			"/cat", "┃cat dog bird\nfish cat\n",
+		}
+	},
+	{ "Search forward (/) - Not found",
+		"abc┃ def\n"
+		"ghi\n",
+		{
+			"/xyz", "abc┃ def\nghi\n",
+		}
+	},
+	{ "Search backward (?) - Basic",
+		"cat dog cat\n"
+		"bird cat ┃fish\n",
+		{
+			"?cat", "cat dog cat\nbird ┃cat fish\n",
+		}
+	},
+	{ "Search backward (?) - Wrap around",
+		"┃cat dog\n"
+		"bird fish\n",
+		{
+			"?fish", "cat dog\nbird ┃fish\n",
+		}
+	},
+	{ "Search (/) - Case insensitive",
+		"d┃og\n"
+		"Cat bird\n",
+		{
+			"/cat", "dog\n┃Cat bird\n",
+		}
+	},
+	{ "Search (/) - Regular expression",
+		"d┃og\n"
+		"c4t bird\n",
+		{
+			"/c.t", "dog\n┃c4t bird\n",
+		}
+	},
+	{ "Search (/) - Empty pattern reuses last pattern",
+		"c┃at dog cat\n"
+		"bird cat fish\n",
+		{
+			"/cat", "cat dog ┃cat\nbird cat fish\n",
+			"l", "cat dog c┃at\nbird cat fish\n",
+			"/", "cat dog cat\nbird ┃cat fish\n",
+		}
+	},
+	{ "Search with count (2/) - Second match",
+		"c┃at dog cat\n"
+		"bird cat fish\n",
+		{
+			"2/cat", "cat dog cat\nbird ┃cat fish\n",
+		}
+	},
+	{ "Search (/) - Japanese text",
+		"あ┃いう\n"
+		"かきく あい\n",
+		{
+			"/あい", "あいう\nかきく ┃あい\n",
+		}
+	},
+	{ "Repeat search (n/N) - After forward search",
+		"c┃at dog cat\n"
+		"bird cat fish\n",
+		{
+			"/cat", "cat dog ┃cat\nbird cat fish\n",
+			"n", "cat dog cat\nbird ┃cat fish\n",
+			"N", "cat dog ┃cat\nbird cat fish\n",
+		}
+	},
+	{ "Repeat search (n/N) - After backward search",
+		"cat dog cat\n"
+		"bird cat ┃fish\n",
+		{
+			"?cat", "cat dog cat\nbird ┃cat fish\n",
+			"n", "cat dog ┃cat\nbird cat fish\n",
+			"N", "cat dog cat\nbird ┃cat fish\n",
+		}
+	},
+	{ "Repeat search (n) - Wrap around",
+		"c┃at dog cat\n"
+		"bird\n",
+		{
+			"/cat", "cat dog ┃cat\nbird\n",
+			"n", "┃cat dog cat\nbird\n",
+		}
+	},
+	{ "Visual mode",
+		"h┃ello\n",
+		{
+			"v", "h《┃e》llo\n",
+			"l", "h《e┃l》lo\n",
+		}
+	},
+	{ "Visual - select and delete (d)",
+		"┃abcdef\n",
+		{
+			"vl", "《a┃b》cdef\n",
+			"l", "《ab┃c》def\n",
+			"d", "┃def\n",
+		}
+	},
+	{ "Visual - word select (e) and delete",
 		"┃foo bar baz\n",
 		{
 			"ve", "《fo┃o》 bar baz\n",
-			"d",  "┃ bar baz\n",
+			"d", "┃ bar baz\n",
 		}
 	},
-	{ "Visual - backward char (vh) and delete",
+	{ "Visual - count and delete (x)",
+		"┃abcdef\n",
+		{
+			"v3l", "《abc┃d》ef\n",
+			"x", "┃ef\n",
+		}
+	},
+	{ "Visual - across lines (j) and delete",
+		"┃ab\ncd\n",
+		{
+			"vj", "《ab\n┃c》d\n",
+			"d", "┃d\n",
+		}
+	},
+	{ "Visual - $ and 0",
 		"abc┃def\n",
 		{
-			"vh", "ab《┃cd》ef\n",
-			"d",  "ab┃ef\n",
+			"v$", "abc《de┃f》\n",
+			"0", "《┃abcd》ef\n",
+			"d", "┃ef\n",
 		}
 	},
-	{ "Visual - backward word (vb) and delete",
-		"foo bar ┃baz\n",
+	{ "Visual - yank and paste",
+		"┃abc def\n",
 		{
-			"vb", "foo 《┃bar b》az\n",
-			"d",  "foo ┃az\n",
+			"vey", "┃abc def\n",
+			"w", "abc ┃def\n",
+			"p", "abc dab┃cef\n",
 		}
 	},
 	{ "Visual - change (c) and undo",
 		"┃abcdef\n",
 		{
-			"v2lcXY", "X┃Ydef\n",
-			"u",      "┃abcdef\n",
+			"vl", "《a┃b》cdef\n",
+			"l", "《ab┃c》def\n",
+			"cXY", "X┃Ydef\n",
+			"u", "┃abcdef\n",
+			"U", "XY┃def\n",
+		}
+	},
+	{ "Visual - backward char (h) and delete",
+		"abc┃def\n",
+		{
+			"vh", "ab《┃cd》ef\n",
+			"d", "ab┃ef\n",
+		}
+	},
+	{ "Visual - backward word (b) and delete",
+		"foo bar ┃baz\n",
+		{
+			"vb", "foo 《┃bar b》az\n",
+			"d", "foo ┃az\n",
+		}
+	},
+	{ "Visual - backward WORD (B) and delete",
+		"aaa bbb.┃ccc\n",
+		{
+			"vB", "aaa 《┃bbb.c》cc\n",
+			"d", "aaa ┃cc\n",
+		}
+	},
+	{ "Visual - backward to line start (0) and delete",
+		"abc┃def\n",
+		{
+			"v0", "《┃abcd》ef\n",
+			"d", "┃ef\n",
+		}
+	},
+	{ "Visual - backward to first non-blank (^) and delete",
+		"  ab┃cd\n",
+		{
+			"v^", "  《┃abc》d\n",
+			"d", "  ┃d\n",
+		}
+	},
+	{ "Visual - backward yank and paste",
+		"abc┃def\n",
+		{
+			"vh", "ab《┃cd》ef\n",
+			"y", "ab┃cdef\n",
+			"p", "abcc┃ddef\n",
+		}
+	},
+	{ "Visual - backward change (c) with typing",
+		"abc┃def\n",
+		{
+			"vh", "ab《┃cd》ef\n",
+			"cXY", "abX┃Yef\n",
+		}
+	},
+	{ "Visual - backward across lines (k) and delete",
+		"one\n"
+		"t┃wo\n"
+		"three\n",
+		{
+			"vk", "o《┃ne\ntw》o\nthree\n",
+			"d", "o┃o\nthree\n",
+		}
+	},
+	{ "Visual - backward count (2h) and delete (x)",
+		"abcde┃f\n",
+		{
+			"v2h", "abc《┃def》\n",
+			"x", "ab┃c\n",
+		}
+	},
+	{ "Visual - backward find (F) and delete",
+		"a.b.┃c\n",
+		{
+			"vF.", "a.b《┃.c》\n",
+			"d", "a.┃b\n",
+		}
+	},
+	{ "Visual - shrink selection (h) and delete",
+		"┃abcdef\n",
+		{
+			"v2l", "《ab┃c》def\n",
+			"h", "《a┃b》cdef\n",
+			"d", "┃cdef\n",
+		}
+	},
+	{ "Visual - backward till (T) single char and delete",
+		"a.b.┃c\n",
+		{
+			"vT.", "a.b.《┃c》\n",
+			"d", "a.b┃.\n",
+		}
+	},
+	{ "dG with trailing newline (empty EOF line)",
+		"one\n"
+		"t┃wo\n"
+		"three\n",
+		{
+			"dG", "┃one\n"
+		}
+	},
+	{ "dG on last line with trailing newline (empty EOF line)",
+		"one\n"
+		"two\n"
+		"th┃ree\n",
+		{
+			"dG", "one\n"
+			      "┃two\n"
+		}
+	},
+	{ "dG on last line from line head with trailing newline (empty EOF line)",
+		"one\n"
+		"two\n"
+		"┃three\n",
+		{
+			"dG", "one\n"
+			      "┃two\n"
+		}
+	},
+	{ "dG on last indented line from first non-blank with trailing newline (empty EOF line)",
+		"one\n"
+		"two\n"
+		"  ┃three\n",
+		{
+			"dG", "one\n"
+			      "┃two\n"
 		}
 	},
 
-	// --- Search (/, ?, n, N, *, #) ---
-	{ "Search forward/backward (/, ?, n, N)",
-		"┃alpha beta alpha gamma alpha\n",
+	// =========================================================================
+	//  末尾改行なし文書 × オペレータ / 演算子＋大文字モーション / f/t / 挿入リピート / Fold / Ex
+	// =========================================================================
+	{ "No trailing newline - dd on middle line",
+		"one\n"
+		"t┃wo\n"
+		"three",
 		{
-			"/alpha", "alpha beta ┃alpha gamma alpha\n",
-			"n",      "alpha beta alpha gamma ┃alpha\n",
-			"N",      "alpha beta ┃alpha gamma alpha\n",
-			"?beta",  "alpha ┃beta alpha gamma alpha\n",
+			"dd", "one\n"
+			      "┃three"
+		}
+	},
+	{ "No trailing newline - D on last line",
+		"first\n"
+		"sec┃ond",
+		{
+			"D", "first\n"
+			     "se┃c"
+		}
+	},
+	{ "No trailing newline - dw on last word",
+		"first\n"
+		"foo ┃bar",
+		{
+			"dw", "first\n"
+			      "foo┃ "
+		}
+	},
+	{ "No trailing newline - dw across newline into last line",
+		"ab┃c\n"
+		"def",
+		{
+			"dw", "a┃b\ndef"
+		}
+	},
+	{ "Delete WORD (dW) - Basic",
+		"┃abc def ghi\n",
+		{
+			"dW", "┃def ghi\n",
+			"dW", "┃ghi\n"
+		}
+	},
+	{ "Delete WORD (dW) - WORD with symbols",
+		"┃foo-bar.baz qux xyz\n",
+		{
+			"dW", "┃qux xyz\n",
+			"dW", "┃xyz\n"
+		}
+	},
+	{ "Delete to end of WORD (dE) - Basic",
+		"┃abc def ghi\n",
+		{
+			"dE", "┃ def ghi\n",
+			"dE", "┃ ghi\n"
+		}
+	},
+	{ "Delete to end of WORD (dE) - WORD with symbols",
+		"┃foo-bar.baz qux\n",
+		{
+			"dE", "┃ qux\n"
+		}
+	},
+	{ "Delete WORD backwards (dB) - Basic",
+		"abc def ┃ghi\n",
+		{
+			"dB", "abc ┃ghi\n",
+			"dB", "┃ghi\n"
+		}
+	},
+	{ "Delete WORD backwards (dB) - WORD with symbols",
+		"foo-bar.baz ┃qux\n",
+		{
+			"dB", "┃qux\n"
+		}
+	},
+	{ "Change WORD (cW) - Basic",
+		"┃abc def ghi\n",
+		{
+			"cW", "┃ def ghi\n"
+		}
+	},
+	{ "Delete word backwards (db) - Basic",
+		"abc def ┃ghi\n",
+		{
+			"db", "abc ┃ghi\n",
+			"db", "┃ghi\n"
+		}
+	},
+	{ "Delete word backwards (db) - From middle of word",
+		"abc de┃f ghi\n",
+		{
+			"db", "abc ┃f ghi\n"
+		}
+	},
+	{ "Delete word backwards (db) - Punctuation and symbols",
+		"foo.bar ┃baz\n",
+		{
+			"db", "foo.┃baz\n"
+		}
+	},
+	{ "Change word backwards (cb) - Basic",
+		"abc def ┃ghi\n",
+		{
+			"cb", "abc┃ ghi\n"
+		}
+	},
+	{ "Change word backwards (cb) - With typing",
+		"abc def ┃ghi\n",
+		{
+			"cbxyz", "abc xy┃zghi\n"
+		}
+	},
+	{ "Change to end of word (ce) - Basic",
+		"┃abc def ghi\n",
+		{
+			"ce", "┃ def ghi\n"
+		}
+	},
+	{ "Change to end of word (ce) - From middle of word",
+		"he┃llo world\n",
+		{
+			"ce", "h┃e world\n"
+		}
+	},
+	{ "Change to end of word (ce) - Punctuation and symbols",
+		"┃foo->bar = 1;\n",
+		{
+			"ce", "┃->bar = 1;\n"
+		}
+	},
+	{ "Yank word backwards (yb) - Paste after cursor",
+		"abc def ┃ghi\n",
+		{
+			"yb", "abc ┃def ghi\n",
+			"p",  "abc ddef┃ ef ghi\n"
+		}
+	},
+	{ "Yank word backwards (yb) - Punctuation and symbols",
+		"foo.bar ┃baz\n",
+		{
+			"yb", "foo.┃bar baz\n",
+			"p",  "foo.bbar┃ ar baz\n"
+		}
+	},
+	{ "Delete to line start (d0) - Basic",
+		"abc def ┃ghi\n",
+		{
+			"d0", "┃ghi\n"
+		}
+	},
+	{ "Change to line start (c0) - With typing",
+		"abc def ┃ghi\n",
+		{
+			"c0xyz", "xy┃zghi\n"
+		}
+	},
+	{ "Yank to line start (y0) - Paste after cursor",
+		"abc ┃def ghi\n",
+		{
+			"y0", "┃abc def ghi\n",
+			"p",  "aabc┃ bc def ghi\n"
+		}
+	},
+	{ "Delete to first line (dgg) - From middle line",
+		"one\n"
+		"tw┃o\n"
+		"three\n"
+		"four\n",
+		{
+			"dgg", "┃three\n"
+			       "four\n"
+		}
+	},
+	{ "Delete to first line (dgg) - From third line",
+		"one\n"
+		"two\n"
+		"thr┃ee\n"
+		"four\n",
+		{
+			"dgg", "┃four\n"
+		}
+	},
+	{ "Yank to last line (yG) - Paste below",
+		"┃one\n"
+		"two\n"
+		"three\n",
+		{
+			"yG", "┃one\n"
+			      "two\n"
+			      "three\n",
+			"G",  "one\n"
+			      "two\n"
+			      "┃three\n",
+			"p",  "one\n"
+			      "two\n"
+			      "three\n"
+			      "┃one\n"
+			      "two\n"
+			      "three\n"
+		}
+	},
+	{ "Delete to end of word (de) - Repeated",
+		"┃abc def ghi\n",
+		{
+			"de", "┃ def ghi\n",
+			"de", "┃ ghi\n"
+		}
+	},
+	{ "Change WORD (cW) - WORD with symbols",
+		"┃foo-bar.baz qux\n",
+		{
+			"cWxyz", "xy┃z qux\n"
+		}
+	},
+	{ "Change to end of WORD (cE) - Basic",
+		"┃abc def ghi\n",
+		{
+			"cE", "┃ def ghi\n"
+		}
+	},
+	{ "Change to end of WORD (cE) - WORD with symbols",
+		"┃foo-bar.baz qux\n",
+		{
+			"cExyz", "xy┃z qux\n"
+		}
+	},
+	{ "Change WORD backwards (cB) - Basic",
+		"abc def ┃ghi\n",
+		{
+			"cB", "abc┃ ghi\n"
+		}
+	},
+	{ "Change WORD backwards (cB) - With typing",
+		"abc def ┃ghi\n",
+		{
+			"cBxyz", "abc xy┃zghi\n"
+		}
+	},
+	{ "Yank WORD (yW) - Paste after cursor",
+		"┃foo bar\n",
+		{
+			"yW", "┃foo bar\n",
+			"W",  "foo ┃bar\n",
+			"p",  "foo bfoo┃ ar\n"
+		}
+	},
+	{ "Yank WORD (yW) - WORD with symbols",
+		"┃foo-bar baz\n",
+		{
+			"yW", "┃foo-bar baz\n",
+			"W",  "foo-bar ┃baz\n",
+			"p",  "foo-bar bfoo-bar┃ az\n"
+		}
+	},
+	{ "Yank to end of WORD (yE) - Paste after cursor",
+		"┃foo bar\n",
+		{
+			"yE", "┃foo bar\n",
+			"W",  "foo ┃bar\n",
+			"p",  "foo bfo┃oar\n"
+		}
+	},
+	{ "Yank to end of WORD (yE) - WORD with symbols",
+		"┃foo-bar baz\n",
+		{
+			"yE", "┃foo-bar baz\n",
+			"W",  "foo-bar ┃baz\n",
+			"p",  "foo-bar bfoo-ba┃raz\n"
+		}
+	},
+	{ "Yank WORD backwards (yB) - Paste after cursor",
+		"abc def ┃ghi\n",
+		{
+			"yB", "abc ┃def ghi\n",
+			"p",  "abc ddef┃ ef ghi\n"
+		}
+	},
+	{ "Yank WORD backwards (yB) - WORD with symbols",
+		"foo-bar.baz ┃qux\n",
+		{
+			"yB", "┃foo-bar.baz qux\n",
+			"p",  "ffoo-bar.baz┃ oo-bar.baz qux\n"
+		}
+	},
+	{ "No trailing newline - x on last character",
+		"first\n"
+		"secon┃d",
+		{
+			"x", "first\n"
+			     "seco┃n"
+		}
+	},
+	{ "No trailing newline - dd last line and p",
+		"first\n"
+		"sec┃ond",
+		{
+			"dd", "┃first\n",
+			"p", "first\n"
+			     "┃second\n"
+		}
+	},
+	{ "No trailing newline - undo after dd on last line",
+		"first\n"
+		"sec┃ond",
+		{
+			"dd", "┃first\n",
+			"u", "first\n"
+			     "┃second"
+		}
+	},
+	{ "No trailing newline - undo after dd on last line (indented)",
+		"first\n"
+		"  sec┃ond",
+		{
+			"dd", "┃first\n",
+			"u", "first\n"
+			     "  ┃second"
+		}
+	},
+	{ "No trailing newline - dG to end of document",
+		"one\n"
+		"t┃wo\n"
+		"three",
+		{
+			"dG", "┃one\n"
+		}
+	},
+	{ "No trailing newline - cw on last word",
+		"first\n"
+		"foo ┃bar",
+		{
+			"cwxyz", "first\n"
+			         "foo xy┃z"
+		}
+	},
+	{ "No trailing newline - >> on last line",
+		"first\n"
+		"sec┃ond",
+		{
+			">>", "first\n"
+			      "  ┃second"
+		}
+	},
+	{ "No trailing newline - yy on last line and p on first line",
+		"first\n"
+		"sec┃ond",
+		{
+			"yy", "first\n"
+			      "sec┃ond",
+			"k", "fir┃st\n"
+			     "second",
+			"p", "first\n"
+			     "┃second\n"
+			     "second"
+		}
+	},
+	{ "No trailing newline - G and gg",
+		"┃one\n"
+		"two\n"
+		"three",
+		{
+			"G", "one\n"
+			     "two\n"
+			     "┃three",
+			"gg", "┃one\n"
+			      "two\n"
+			      "three"
+		}
+	},
+	{ "Delete by find (df) - Basic",
+		"┃abc.def.ghi\n",
+		{
+			"df.", "┃def.ghi\n"
+		}
+	},
+	{ "Delete till (dt) - Basic",
+		"┃abc.def.ghi\n",
+		{
+			"dt.", "┃.def.ghi\n"
+		}
+	},
+	{ "Delete by find (df) - With count",
+		"┃a.b.c.d\n",
+		{
+			"d2f.", "┃c.d\n"
+		}
+	},
+	{ "Delete by find (df) - From middle of line",
+		"abc.┃def.ghi\n",
+		{
+			"df.", "abc.┃ghi\n"
+		}
+	},
+	{ "Change by find (cf) - With typing",
+		"┃abc.def\n",
+		{
+			"cf.X", "┃Xdef\n"
+		}
+	},
+	{ "Change till (ct) - With typing",
+		"┃abc.def\n",
+		{
+			"ct.XY", "X┃Y.def\n"
+		}
+	},
+	{ "Yank by find (yf) - Paste after cursor char",
+		"┃abc.def\n",
+		{
+			"yf.", "┃abc.def\n",
+			"p",  "aabc┃.bc.def\n"
+		}
+	},
+	{ "Delete by find backwards (dF) - Basic",
+		"abc.de┃f\n",
+		{
+			"dF.", "abc┃f\n"
+		}
+	},
+	{ "Delete by find backwards (dF) - Adjacent target",
+		"abc.┃def\n",
+		{
+			"dF.", "abc┃def\n"
+		}
+	},
+	{ "Delete till backwards (dT) - Basic",
+		"abc.de┃f\n",
+		{
+			"dT.", "abc.┃f\n"
+		}
+	},
+	{ "Change by find backwards (cF) - No typing",
+		"abc.de┃f\n",
+		{
+			"cF.", "ab┃cf\n"
+		}
+	},
+	{ "Yank till backwards (yT) - Paste",
+		"abc.de┃f\n",
+		{
+			"yT.", "abc.┃def\n",
+			"p",   "abc.dd┃eef\n"
+		}
+	},
+	{ "Change by find (cf) - Failed find is no-op",
+		"┃abc def\n",
+		{
+			"cfz", "┃abc def\n",
+			"x",   "┃bc def\n"
+		}
+	},
+	{ "Delete by find backwards (dF) - Failed find is no-op",
+		"abc de┃f\n",
+		{
+			"dFz", "abc de┃f\n",
+			"x",   "abc d┃e\n"
+		}
+	},
+	{ "Delete till (dt) - Adjacent target",
+		"┃a.c\n",
+		{
+			"dt.", "┃.c\n"
+		}
+	},
+	{ "Delete by repeat find (d;) - Repeat twice",
+		"┃a.b.c\n",
+		{
+			"f.", "a┃.b.c\n",
+			"0",  "┃a.b.c\n",
+			"d;", "┃b.c\n",
+			"d;", "┃c\n"
+		}
+	},
+	{ "Delete by find (df) - Target on other line is no-op",
+		"┃abc\n"
+		"def\n",
+		{
+			"dff", "┃abc\n"
+			       "def\n"
+		}
+	},
+	{ "Yank by find backwards (yF) - Paste",
+		"abc.de┃f\n",
+		{
+			"yF.", "abc┃.def\n",
+			"p",   "abc..d┃edef\n"
+		}
+	},
+	{ "Change till backwards (cT) - With typing",
+		"abc.de┃f\n",
+		{
+			"cT.X", "abc.┃Xf\n"
+		}
+	},
+	{ "Delete by find backwards (dF) - With count",
+		"a.b.┃c\n",
+		{
+			"d2F.", "a┃c\n"
+		}
+	},
+	{ "Insert repeat (.) - Basic",
+		"┃ab\n"
+		"cd\n",
+		{
+			"ix", "┃xab\ncd\n",
+			"j", "xab\n┃cd\n",
+			".", "xab\n┃xcd\n",
+		}
+	},
+	{ "Insert repeat (.) - Count insert (3i)",
+		"┃\n",
+		{
+			"3ia", "aa┃a\n",
+			".", "aaaa┃aa\n",
+		}
+	},
+	{ "Insert repeat (.) - Count override (2.)",
+		"┃ab\n",
+		{
+			"ix", "┃xab\n",
+			"2.", "x┃xxab\n",
+		}
+	},
+	{ "Insert repeat (.) - Append (a)",
+		"┃ab\n"
+		"cd\n",
+		{
+			"ax", "a┃xb\ncd\n",
+			"j", "axb\nc┃d\n",
+			".", "axb\ncd┃x\n",
+		}
+	},
+	{ "Insert repeat (.) - Change with typing (ce)",
+		"┃foo bar\n"
+		"baz qux\n",
+		{
+			"ceXY", "X┃Y bar\nbaz qux\n",
+			"j", "XY bar\nb┃az qux\n",
+			".", "XY bar\nbX┃Y qux\n",
+		}
+	},
+	{ "Insert with newline - Single undo unit",
+		"┃\n",
+		{
+			"iab\ncd", "ab\nc┃d\n",
+			"u", "┃\n",
+			"U", "ab\nc┃d\n",
+		}
+	},
+	{ "Undo units - Two insert sessions (different lines)",
+		"┃ab\n"
+		"cd\n",
+		{
+			"ix", "┃xab\ncd\n",
+			"j", "xab\n┃cd\n",
+			"iy", "xab\n┃ycd\n",
+			"u", "xab\n┃cd\n",
+			"u", "┃ab\ncd\n",
+		}
+	},
+	{ "Undo units - Two insert sessions (same line)",
+		"┃\n",
+		{
+			"ia", "┃a\n",
+			"Ab", "a┃b\n",
+			"u", "┃a\n",
+			"u", "┃\n",
+		}
+	},
+	{ "Empty insert - Overwrites dot repeat",
+		"┃ab\n",
+		{
+			"ix", "┃xab\n",
+			"i", "┃xab\n",
+			".", "┃xab\n",
+		}
+	},
+	{ "Empty insert - No undo step",
+		"┃ab\n",
+		{
+			"ix", "┃xab\n",
+			"i", "┃xab\n",
+			"u", "┃ab\n",
+		}
+	},
+	{ "Insert repeat (.) - Open line (o)",
+		"┃one\n"
+		"two\n",
+		{
+			"oabc", "one\nab┃c\ntwo\n",
+			".", "one\nabc\nab┃c\ntwo\n",
+		}
+	},
+	{ "Fold (za) - Fold and unfold a section (v0.3 #1419)",
+		"┃# Sec\n"
+		"body1\n"
+		"body2\n"
+		"# Sec2\n"
+		"tail\n",
+		{
+			"za", "┃# Sec\n# Sec2\ntail\n",
+			"za", "┃# Sec\nbody1\nbody2\n# Sec2\ntail\n",
+		}
+	},
+	{ "Fold (za) - Nested headings fold together (v0.3 #1419)",
+		"┃# H1\n"
+		"body1\n"
+		"## H2\n"
+		"body2\n"
+		"# H1b\n"
+		"tail\n",
+		{
+			"za", "┃# H1\n# H1b\ntail\n",
+			"za", "┃# H1\nbody1\n## H2\nbody2\n# H1b\ntail\n",
+		}
+	},
+	{ "Fold (za) - Inner fold survives outer unfold (v0.3 #1419)",
+		"# H1\n"
+		"body1\n"
+		"┃## H2\n"
+		"body2\n"
+		"# H1b\n"
+		"tail\n",
+		{
+			"za", "# H1\nbody1\n┃## H2\n# H1b\ntail\n",
+			"gg", "┃# H1\nbody1\n## H2\n# H1b\ntail\n",
+			"za", "┃# H1\n# H1b\ntail\n",
+			"za", "┃# H1\nbody1\n## H2\n# H1b\ntail\n",
+		}
+	},
+	{ "Fold (zc/zo) - Close and open (v0.3 #1419)",
+		"┃# Sec\n"
+		"body1\n"
+		"# Sec2\n"
+		"tail\n",
+		{
+			"zc", "┃# Sec\n# Sec2\ntail\n",
+			"zc", "┃# Sec\n# Sec2\ntail\n",
+			"zo", "┃# Sec\nbody1\n# Sec2\ntail\n",
+			"zo", "┃# Sec\nbody1\n# Sec2\ntail\n",
+		}
+	},
+	{ "Fold (za) - On a body line does nothing (v0.3 #1419)",
+		"# Sec\n"
+		"bo┃dy1\n"
+		"# Sec2\n"
+		"tail\n",
+		{
+			"za", "# Sec\nbo┃dy1\n# Sec2\ntail\n",
+		}
+	},
+	{ "Fold (za) - Heading without a section does nothing (v0.3 #1419)",
+		"┃# H1\n"
+		"# H2\n"
+		"body\n",
+		{
+			"za", "┃# H1\n# H2\nbody\n",
+		}
+	},
+	{ "Fold (zM/zR) - Fold all and unfold all (v0.3 #1419)",
+		"┃# H1\n"
+		"body1\n"
+		"# H2\n"
+		"body2",
+		{
+			"zM", "┃# H1\n# H2",
+			"zR", "┃# H1\nbody1\n# H2\nbody2",
+		}
+	},
+	{ "Search (/) - Match in folded region unfolds (v0.3 #1416)",
+		"┃# Sec\n"
+		"needle line\n"
+		"body\n"
+		"# Sec2\n"
+		"tail\n",
+		{
+			"za", "┃# Sec\n# Sec2\ntail\n",
+			"/needle", "# Sec\n┃needle line\nbody\n# Sec2\ntail\n",
 		}
 	},
 
-	// --- Ex commands ---
-	{ "Ex Range - Absolute / Current / Relative (:num, :., :+2, :-)",
-		"line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
-		{
-			":3",  "line 1\nline 2\n┃line 3\nline 4\nline 5\n",
-			":+2", "line 1\nline 2\nline 3\nline 4\n┃line 5\n",
-			":-3", "line 1\n┃line 2\nline 3\nline 4\nline 5\n",
-			":1",  "┃line 1\nline 2\nline 3\nline 4\nline 5\n",
-		}
-	},
-	{ "Ex Range - Semicolon (:1;+2)",
+	// =========================================================================
+	//  Ex commands
+	// =========================================================================
+	{ "Ex Range - Absolute Line Number (:num)",
 		"line 1\nli┃ne 2\nline 3\nline 4\n",
 		{
-			":1;+2", "line 1\nline 2\n┃line 3\nline 4\n",
+			":3", "line 1\nline 2\n┃line 3\nline 4\n",
+			":1", "┃line 1\nline 2\nline 3\nline 4\n"
 		}
 	},
-	{ "Ex Delete (:d, :1d, :1,2d)",
-		"line 1\nli┃ne 2\nline 3\nline 4\n",
-		{
-			":d",    "line 1\n┃line 3\nline 4\n",
-			":1,2d", "┃line 4\n",
-		}
-	},
-	{ "Ex Substitute (:s, :s/g, :%s, :s#/#_#)",
-		"┃foo foo\nfoo a/b\n",
-		{
-			":s/foo/baz/",   "┃baz foo\nfoo a/b\n",
-			":%s/foo/bar/g", "┃baz bar\nbar a/b\n",
-			":2s#/#_#",      "baz bar\n┃bar a_b\n",
-		}
-	},
-	{ "Ex Global Delete (:g/pat/d, :2,3g/pat/d)",
-		"┃keep\nTODO a\nkeep2\nTODO b\n",
-		{
-			":g/TODO/d", "┃keep\nkeep2\n",
-		}
-	},
-	{ "Ex Range - Trailing backslash / not found (#1449, #1450)",
+	{ "Ex Range - Current Line (:.)",
 		"line 1\nli┃ne 2\nline 3\n",
 		{
-			":/\\",            "line 1\nli┃ne 2\nline 3\n",
-			":/NO_SUCH_PAT/d", "line 1\nli┃ne 2\nline 3\n",
+			":.", "line 1\n┃line 2\nline 3\n"
+		}
+	},
+	{ "Ex Range - End of File (:$ and :%)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":$", "line 1\nline 2\n┃line 3\n",
+			":%", "line 1\nline 2\n┃line 3\n"
+		}
+	},
+	{ "Ex Range - Relative Offsets (:+-)",
+		"line 1\nline 2\nli┃ne 3\nline 4\nline 5\n",
+		{
+			":+2", "line 1\nline 2\nline 3\nline 4\n┃line 5\n",
+			":-3", "line 1\n┃line 2\nline 3\nline 4\nline 5\n",
+			":-",  "┃line 1\nline 2\nline 3\nline 4\nline 5\n"
+		}
+	},
+	{ "Ex Range - Forward Pattern Search (:/pat/)",
+		"line 1\nline 2 (TODO)\nli┃ne 3\nline 4 (TODO)\nline 5\n",
+		{
+			":/TODO/", "line 1\nline 2 (TODO)\nline 3\n┃line 4 (TODO)\nline 5\n"
+		}
+	},
+	{ "Ex Range - Backward Pattern Search (:?pat?)",
+		"line 1\nline 2 (TODO)\nline 3\nli┃ne 4 (TODO)\nline 5\n",
+		{
+			":?TODO?", "line 1\n┃line 2 (TODO)\nline 3\nline 4 (TODO)\nline 5\n"
+		}
+	},
+	{ "Ex Range - Semicolon Separator (:;)",
+		"line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
+		{
+			":1;+2", "line 1\nline 2\n┃line 3\nline 4\nline 5\n"
+		}
+	},
+	{ "Ex Delete - Current Line (:d)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":d", "line 1\n┃line 3\n"
+		}
+	},
+	{ "Ex Delete - Specific Line (:1d)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":1d", "┃line 2\nline 3\n"
+		}
+	},
+	{ "Ex Delete - Range (:1,2d)",
+		"line 1\nline 2\nli┃ne 3\n",
+		{
+			":1,2d", "┃line 3\n"
+		}
+	},
+	{ "Ex Delete - Whole Document (:%d)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":%d", "┃"
+		}
+	},
+	{ "Ex Delete - To EOF (:.,$d)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":.,$d", "┃line 1\n"
+		}
+	},
+	{ "Ex Substitute - Current Line (:s)",
+		"┃foo foo\nbar\n",
+		{
+			":s/foo/baz/", "┃baz foo\nbar\n"
+		}
+	},
+	{ "Ex Substitute - Global Flag (:s/g)",
+		"┃foo foo foo\nbar\n",
+		{
+			":s/foo/baz/g", "┃baz baz baz\nbar\n"
+		}
+	},
+	{ "Ex Substitute - Range (:1,2s)",
+		"apple\napple\n┃apple\n",
+		{
+			":1,2s/apple/orange/", "orange\n┃orange\napple\n"
+		}
+	},
+	{ "Ex Substitute - Whole Document (:%s)",
+		"┃x x\nx x\n",
+		{
+			":%s/x/y/g", "y y\n┃y y\n"
+		}
+	},
+	{ "Ex Substitute - Whole Match (&)",
+		"┃hello world\n",
+		{
+			":s/world/[&]/", "┃hello [world]\n"
+		}
+	},
+	{ "Ex Substitute - Capture Groups",
+		"┃ab cd\n",
+		{
+			":s/(a)(b)/\\2\\1/", "┃ba cd\n"
+		}
+	},
+	{ "Ex Substitute - No Match",
+		"abc\nd┃ef\n",
+		{
+			":s/zzz/yyy/", "abc\nd┃ef\n"
+		}
+	},
+	{ "Ex Substitute - Alternate Delimiter (#)",
+		"┃a/b\n",
+		{
+			":s#/#_#", "┃a_b\n"
+		}
+	},
+	{ "Ex Global - Delete (:g/pat/d)",
+		"┃keep\nTODO a\nkeep2\nTODO b\n",
+		{
+			":g/TODO/d", "keep\n┃keep2\n"
+		}
+	},
+	{ "Ex Global - Range (:2,3g/pat/d)",
+		"┃a x\nb x\nc x\nd x\n",
+		{
+			":2,3g/x/d", "a x\n┃d x\n"
+		}
+	},
+	{ "Ex Global - Substitute (:g/pat/s)",
+		"┃foo a\nbar\nfoo b\n",
+		{
+			":g/foo/s/foo/baz/", "baz a\nbar\n┃baz b\n"
+		}
+	},
+	{ "Ex Global - No Match",
+		"┃abc\ndef\n",
+		{
+			":g/zzz/d", "┃abc\ndef\n"
+		}
+	},
+	{ "Ex Range - Trailing backslash does not crash (#1449)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":/\\", "line 1\nli┃ne 2\nline 3\n",
+			":?a\\", "line 1\nli┃ne 2\nline 3\n"
+		}
+	},
+	{ "Ex Range - Pattern not found aborts command (#1450)",
+		"line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
+		{
+			":/NO_SUCH_PAT/d", "line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
+			":/NO_SUCH_PAT/+2d", "line 1\nli┃ne 2\nline 3\nline 4\nline 5\n"
 		}
 	},
 	{ "Ex Substitute - Undo via UndoMgr (#1451)",
 		"┃hello world\nhello again\n",
 		{
-			"iX",                    "┃Xhello world\nhello again\n",
-			":%s/hello/goodbye/",    "┃Xgoodbye world\ngoodbye again\n",
-			"u",                     "┃Xhello world\nhello again\n",
-			"u",                     "┃hello world\nhello again\n",
+			"iX", "┃Xhello world\nhello again\n",
+			":%s/hello/goodbye_cruel/", "Xgoodbye_cruel world\n┃goodbye_cruel again\n",
+			"u", "┃Xhello world\nhello again\n",
+			"u", "┃hello world\nhello again\n"
+		}
+	},
+	{ "Empty document - Motions are safe no-ops",
+		"┃",
+		{
+			"h", "┃", "l", "┃", "j", "┃", "k", "┃",
+			"w", "┃", "b", "┃", "e", "┃",
+			"0", "┃", "^", "┃", "$", "┃", "G", "┃", "gg", "┃"
+		}
+	},
+	{ "Empty document - Edits and Ex are safe no-ops",
+		"┃",
+		{
+			"x", "┃", "X", "┃", "dd", "┃", "D", "┃", "dw", "┃",
+			"J", "┃", "~", "┃", "<<", "┃", "rx", "┃", "u", "┃",
+			"p", "┃", "P", "┃", "/a", "┃", ":d", "┃", ":s/a/b/", "┃", ":%s/a/b/g", "┃"
+		}
+	},
+	{ "Repeat till (t/T with ; and ,) - Adjacent target advances",
+		"┃a.b.c.d\n",
+		{
+			"t.", "┃a.b.c.d\n",
+			";",  "a.┃b.c.d\n",
+			";",  "a.b.┃c.d\n",
+			",",  "a.┃b.c.d\n",
+			",",  "a.┃b.c.d\n"
+		}
+	},
+	{ "Repeat till backwards (T with ; and ,)",
+		"a.b.c.┃d\n",
+		{
+			"T.", "a.b.c.┃d\n",
+			";",  "a.b.┃c.d\n",
+			";",  "a.┃b.c.d\n",
+			",",  "a.b.┃c.d\n"
+		}
+	},
+	{ "Ex Substitute - Zero-width anchors (^ and $) and empty replacement",
+		"┃foo\nbar\n",
+		{
+			":s/^/pre_/",   "┃pre_foo\nbar\n",
+			":s/$/_suf/",   "┃pre_foo_suf\nbar\n",
+			":%s/^/  /g",   "  pre_foo_suf\n  ┃bar\n",
+			":1s/pre_//g",  "  ┃foo_suf\n  bar\n"
+		}
+	},
+	{ "Ex Global - Undo (:g/pat/s and :g/pat/d)",
+		"┃foo 1\nkeep\nfoo 2\n",
+		{
+			":g/foo/s/foo/bar/", "bar 1\nkeep\n┃bar 2\n",
+			"u",                 "┃foo 1\nkeep\nfoo 2\n",
+			":g/foo/d",          "┃keep\n",
+			"u",                 "foo 1\nkeep\n┃foo 2\n"
+		}
+	},
+	{ "Ex Range - Out-of-bounds line numbers (:0, :999, :1,999d)",
+		"line 1\nli┃ne 2\nline 3\n",
+		{
+			":0",      "┃line 1\nline 2\nline 3\n",
+			":999",    "line 1\nline 2\n┃line 3\n",
+			":2,999d", "┃line 1\n"
 		}
 	},
 	{ "Ex Global Substitute (:g/pat/s/.../)",
 		"┃keep foo\nTODO foo foo\nkeep2 foo\nTODO foo\n",
 		{
-			":g/TODO/s/foo/bar/g",   "┃keep foo\nTODO bar bar\nkeep2 foo\nTODO bar\n",
+			":g/TODO/s/foo/bar/g",   "keep foo\nTODO bar bar\nkeep2 foo\n┃TODO bar\n",
 			":2,3g/TODO/s/bar/baz/", "keep foo\n┃TODO baz bar\nkeep2 foo\nTODO bar\n",
 		}
 	},
@@ -437,23 +3418,68 @@ QString removeCursor(const QString &src, int &pos, int &anchor)
 	return dst;
 }
 
+QString visiblePlainText(const TextDocument *doc)
+{
+	const ViewLineMgr &mgr = doc->lineMgr();
+	const int nLines = mgr.lineCount();
+	QString text;
+	bool first = true;
+	for( int ln = 0; ln < nLines; ++ln ) {
+		if( mgr.isLineHidden(ln) ) continue;
+		if( !first ) text += u'\n';
+		first = false;
+		const auto s = mgr.lineStartPos(ln);
+		const auto len = mgr.lineLength(ln);
+		for( TextDocument::pos_t i = 0; i < len; ++i )
+			text += mgr[s + i];
+	}
+	return text;
+}
+
+int toVisiblePos(const TextDocument *doc, int pos)
+{
+	const ViewLineMgr &mgr = doc->lineMgr();
+	const int nLines = mgr.lineCount();
+	int vpos = 0;
+	bool first = true;
+	for( int ln = 0; ln < nLines; ++ln ) {
+		const int s = static_cast<int>(mgr.lineStartPos(ln));
+		const int len = static_cast<int>(mgr.lineLength(ln));
+		if( !mgr.isLineHidden(ln) ) {
+			if( !first ) vpos += 1;
+			first = false;
+			if( pos <= s + len )
+				return vpos + qMax(0, pos - s);
+			vpos += len;
+		} else if( pos >= s && pos <= s + len ) {
+			return vpos;
+		}
+	}
+	return vpos;
+}
+
 QString formatActual(TextEdit *edit)
 {
-	QString act = edit->toPlainText();
+	const TextDocument *doc = edit->document();
+	QString act = visiblePlainText(doc);
 	const ViEngine *vi = edit->viEngine();
-	const int pos = (vi && (vi->mode() == ViMode::Visual || vi->mode() == ViMode::VisualLine))
+	const int rawPos = (vi && (vi->mode() == ViMode::Visual || vi->mode() == ViMode::VisualLine))
 		? static_cast<int>(vi->visualCursor())
 		: static_cast<int>(edit->textCursor().position());
-	act.insert(qBound(0, pos, static_cast<int>(act.size())), u'┃');
+	const int vpos = qBound(0, toVisiblePos(doc, rawPos), static_cast<int>(act.size()));
 	if( vi && vi->mode() == ViMode::Visual ) {
-		const int anchor = static_cast<int>(vi->visualAnchor());
-		if( anchor <= pos ) {
-			act.insert(qBound(0, anchor, static_cast<int>(act.size())), u'《');
-			act.insert(qBound(0, pos + 3, static_cast<int>(act.size())), u'》');
-		} else {
-			act.insert(qBound(0, pos, static_cast<int>(act.size())), u'《');
-			act.insert(qBound(0, anchor + 3, static_cast<int>(act.size())), u'》');
+		const int vanchor = qBound(0, toVisiblePos(doc, static_cast<int>(vi->visualAnchor())), static_cast<int>(act.size()));
+		const int lo = qMin(vanchor, vpos);
+		const int hi = qMax(vanchor, vpos);
+		int hiEnd = hi;
+		if( hi < act.size() ) {
+			hiEnd += (hi + 1 < act.size() && act[hi].isHighSurrogate() && act[hi + 1].isLowSurrogate()) ? 2 : 1;
 		}
+		act.insert(hiEnd, u'》');
+		act.insert(vpos, u'┃');
+		act.insert(lo, u'《');
+	} else {
+		act.insert(vpos, u'┃');
 	}
 	act.replace(QChar('\n'), QStringLiteral("\\n"));
 	return act;
@@ -463,28 +3489,34 @@ void sendViKey(TextEdit *edit, QChar ch)
 {
 	const int key = (ch == QChar('\n')) ? Qt::Key_Return : ch.toUpper().unicode();
 	QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier, QString(ch));
-	edit->viEngine()->handleKeyPress(edit, &ev);
+	edit->replayKeyEvent(&ev);
 }
 
 void sendEsc(TextEdit *edit)
 {
 	QKeyEvent ev(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-	edit->viEngine()->handleKeyPress(edit, &ev);
+	edit->replayKeyEvent(&ev);
 }
 }
 
 void do_test_vi(MainWindow *mw)
 {
 	if( !mw ) return;
-	TextEdit edit;
-	edit.resize(600, 400);
-	edit.setViEnabled(true);
 
 	int totalTested = 0;
 	int totalFailed = 0;
 	mw->do_output(QStringLiteral("\nTest vi commands...\n\n"));
 
+	const QString savedClipboard = QApplication::clipboard()->text();
+	static const QRegularExpression reSearchCmd(QStringLiteral(R"(^(\d*)([/?])(.*)$)"));
+
 	for( const ViTestCase &tc : kViTestCases ) {
+		QApplication::clipboard()->clear();
+		TextEdit edit;
+		edit.resize(600, 400);
+		edit.setMarkdownHighlight(true);
+		edit.setViEnabled(true);
+
 		mw->do_output(tc.m_name + QStringLiteral(": "));
 		int pos = 0, anchor = -1;
 		const QString initText = removeCursor(tc.m_initialText, pos, anchor);
@@ -503,6 +3535,16 @@ void do_test_vi(MainWindow *mw)
 			const QString before = formatActual(&edit);
 			const QString &cmd = tc.m_steps[k];
 
+			if( edit.viEngine()->mode() == ViMode::Normal ) {
+				const QRegularExpressionMatch sm = reSearchCmd.match(cmd);
+				if( sm.hasMatch() ) {
+					const int cnt = sm.captured(1).isEmpty() ? 1 : qMax(1, sm.captured(1).toInt());
+					const bool forward = (sm.captured(2) == QStringLiteral("/"));
+					edit.viEngine()->search(&edit, sm.captured(3), forward, cnt);
+					goto verify_step;
+				}
+			}
+
 			for( qsizetype i = 0; i < cmd.size(); ++i ) {
 				const QChar ch = cmd[i];
 				if( edit.viEngine()->mode() == ViMode::Normal && (ch == QChar(':') || ch == QChar('/') || ch == QChar('?')) ) {
@@ -518,30 +3560,33 @@ void do_test_vi(MainWindow *mw)
 				sendViKey(&edit, ch);
 				if( edit.viEngine()->mode() == ViMode::Insert ) {
 					const QString ins = cmd.mid(i + 1);
-					if( !ins.isEmpty() ) {
-						const int p = static_cast<int>(edit.textCursor().position());
-						edit.applyPreviewEdit(p, p, ins);
-					}
+					for( const QChar ic : ins )
+						sendViKey(&edit, ic);
 					sendEsc(&edit);
 					break;
 				}
 			}
 
+		verify_step:
 			int expPos = 0, expAnchor = -1;
 			const QString expText = removeCursor(tc.m_steps[k + 1], expPos, expAnchor);
 			QString expDisp = tc.m_steps[k + 1];
 			expDisp.replace(QChar('\n'), QStringLiteral("\\n"));
 			const QString actDisp = formatActual(&edit);
 
-			const int actPos = (edit.viEngine()->mode() == ViMode::Visual || edit.viEngine()->mode() == ViMode::VisualLine)
+			const TextDocument *doc = edit.document();
+			const int rawPos = (edit.viEngine()->mode() == ViMode::Visual || edit.viEngine()->mode() == ViMode::VisualLine)
 				? static_cast<int>(edit.viEngine()->visualCursor())
 				: static_cast<int>(edit.textCursor().position());
-			const bool textOk = (edit.toPlainText() == expText);
+			const int actPos = toVisiblePos(doc, rawPos);
+			const bool textOk = (visiblePlainText(doc) == expText);
 			const bool posOk = (actPos == expPos);
 			bool anchorOk = true;
 			if( expAnchor >= 0 ) {
 				anchorOk = (edit.viEngine()->mode() == ViMode::Visual
-					&& static_cast<int>(edit.viEngine()->visualAnchor()) == expAnchor);
+					&& toVisiblePos(doc, static_cast<int>(edit.viEngine()->visualAnchor())) == expAnchor);
+			} else if( edit.viEngine()->mode() == ViMode::Visual ) {
+				anchorOk = false;
 			}
 
 			if( !textOk || !posOk || !anchorOk ) {
@@ -557,6 +3602,8 @@ void do_test_vi(MainWindow *mw)
 		}
 		mw->do_output(QStringLiteral("\n"));
 	}
+
+	QApplication::clipboard()->setText(savedClipboard);
 
 	const int passed = totalTested - totalFailed;
 	const double pct = (totalTested > 0) ? (100.0 * passed / totalTested) : 100.0;

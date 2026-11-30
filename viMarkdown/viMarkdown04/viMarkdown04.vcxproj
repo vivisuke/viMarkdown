@@ -129,9 +129,11 @@
     <QtRcc Include="src\MainWindow.qrc" />
     <QtUic Include="src\MainWindow.ui" />
     <QtMoc Include="src\MainWindow.h" />
+    <ClCompile Include="src\AutoTest.cpp" />
     <ClCompile Include="src\GapBufferTest.cpp" />
     <ClCompile Include="src\LineMgrTest.cpp" />
     <ClCompile Include="src\MainWindow.cpp" />
+    <ClCompile Include="src\MainWindow_search.cpp" />
     <ClCompile Include="src\MarkdownPreview.cpp" />
     <ClCompile Include="src\diff.cpp" />
     <ClCompile Include="src\main.cpp" />
