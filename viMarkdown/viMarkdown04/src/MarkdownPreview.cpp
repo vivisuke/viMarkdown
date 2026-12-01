@@ -441,41 +441,24 @@ void insertInlineFormatted(
 			}
 		}
 
-		//	下付き文字（_{...} / _2）
-		if( ch == QChar('_') && i + 1 < len ) {
-			if( text[i + 1] == QChar('{') ) {
-				int bdepth = 1;
-				qsizetype closeBrace = -1;
-				for( qsizetype pos = i + 2; pos < len; ++pos ) {
-					if( text[pos] == QChar('\\') ) { ++pos; continue; }
-					if( text[pos] == QChar('{') ) ++bdepth;
-					else if( text[pos] == QChar('}') ) {
-						if( --bdepth == 0 ) { closeBrace = pos; break; }
-					}
-				}
-				if( closeBrace > i + 2 ) {
-					flushPlain();
-					QTextCharFormat cf = baseFmt;
-					cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
-					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
-					i = closeBrace + 1;
-					continue;
+		//	下付き文字（_{...}）
+		if( ch == QChar('_') && i + 1 < len && text[i + 1] == QChar('{') ) {
+			int bdepth = 1;
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') ) { ++pos; continue; }
+				if( text[pos] == QChar('{') ) ++bdepth;
+				else if( text[pos] == QChar('}') ) {
+					if( --bdepth == 0 ) { closeBrace = pos; break; }
 				}
 			}
-			if( i > 0 && !text[i - 1].isSpace() && text[i + 1].isDigit() ) {
-				qsizetype numEnd = i + 1;
-				while( numEnd < len && text[numEnd].isDigit() )
-					++numEnd;
+			if( closeBrace > i + 2 ) {
 				flushPlain();
 				QTextCharFormat cf = baseFmt;
 				cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
-				const int prvPos = cursor.position();
-				const QString numStr = text.mid(i + 1, numEnd - (i + 1));
-				cursor.insertText(numStr, cf);
-				if( spans && srcBasePos >= 0 )
-					spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, static_cast<int>(numStr.size())});
-				i = numEnd;
+				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
+				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+				i = closeBrace + 1;
 				continue;
 			}
 		}

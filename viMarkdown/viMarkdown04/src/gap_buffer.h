@@ -27,7 +27,9 @@
 //#define		Q_OS_WIN32		1
 //#endif
 
+#ifdef _WIN32
 #define		OS_WIN32		1
+#endif
 
 #ifdef OS_WIN32
 #include <windows.h>
