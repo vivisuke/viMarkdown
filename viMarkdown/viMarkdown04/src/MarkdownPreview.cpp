@@ -18,7 +18,9 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPagedPaintDevice>
 #include <QPainter>
+#include <QPrinter>
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScrollBar>
@@ -29,6 +31,7 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextFragment>
+#include <QTextFrame>
 #include <QTextImageFormat>
 #include <QTextList>
 #include <QTextListFormat>
@@ -52,6 +55,9 @@ constexpr int kBlockQuote = 1;
 constexpr int kBlockCode = 2;
 constexpr int kBlockCheckbox = 3;
 constexpr int kMaxInlineDepth = 64;
+constexpr int kPropBoxRounded = QTextFormat::UserProperty + 101;
+constexpr qreal kBoxBorderWidth = 1.5;
+constexpr qreal kBoxRoundRadius = 8.0;
 
 QFont codeBlockFont(qreal basePt)
 {
@@ -850,11 +856,12 @@ QString stripIndentWidth(const QString &line, int maxIndent, int *outStrippedCha
 struct BoxOptions {
 	bool horizontal = false;
 	bool arrow = false;
+	bool rounded = false;
 	Qt::Alignment align = Qt::AlignLeft;
 };
 
 //	枠ブロック行（[空白]* "[オプション...] テキスト" または単独の "[オプション...]"）を判定
-//	オプションは空白区切り: > (横並び), -> (矢印付き横並び), left, center, right
+//	オプションは空白区切り: > (横並び), -> (矢印付き横並び), round (角丸), left, center, right
 bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QString &outText, int *outTextCol = nullptr)
 {
 	qsizetype i = 0;
@@ -895,6 +902,8 @@ bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QStri
 		} else if( tok == u"->" ) {
 			opt.horizontal = true;
 			opt.arrow = true;
+		} else if( tok.compare(u"round", Qt::CaseInsensitive) == 0 ) {
+			opt.rounded = true;
 		} else if( tok.compare(u"left", Qt::CaseInsensitive) == 0 ) {
 			opt.align = Qt::AlignLeft;
 		} else if( tok.compare(u"center", Qt::CaseInsensitive) == 0 ) {
@@ -2398,77 +2407,149 @@ void MarkdownPreview::updateImageSizes()
 	}
 }
 
-void MarkdownPreview::paintEvent(QPaintEvent *event)
+namespace {
+QRectF drawRoundedBoxFrames(
+	QPainter &p,
+	QTextFrame *frame,
+	QAbstractTextDocumentLayout *layout,
+	const QPointF &offset,
+	const QRectF &clipRect)
 {
-	//	引用ブロックの背景矩形と左縦線をパディング付きで先描きする
-	if( QTextDocument *doc = document() ) {
-		if( QAbstractTextDocumentLayout *layout = doc->documentLayout() ) {
-			QPainter p(viewport());
-			const QPointF offset(
-				horizontalScrollBar() ? -horizontalScrollBar()->value() : 0.0,
-				verticalScrollBar() ? -verticalScrollBar()->value() : 0.0
-			);
-			const QRectF viewRect(viewport()->rect());
-			constexpr qreal kPadRight = 10.0;
-			constexpr qreal kPadY = 5.0;
-			constexpr qreal kBarWidth = 3.0;
-			constexpr qreal kPadLeft = kPadY + kBarWidth;	//	縦線の内側に上下と同じ余白を確保
-			const QColor quoteBg = m_quoteBgColor;
-			const QColor quoteBar(0x90, 0xB8, 0xDC);
-			const QColor codeBg = m_codeBlockBgColor;
-			const QColor codeBorder(0xDC, 0xDC, 0xDC);
-			constexpr qreal kCodePadX = 8.0;
+	if( !frame )
+		return QRectF();
 
-			QTextBlock b = cursorForPosition(QPoint(0, 0)).block();
-			if( !b.isValid() )
-				b = doc->begin();
-			const int startState = b.userState();
-			if( startState == kBlockQuote || startState == kBlockCode ) {
-				while( b.previous().isValid() && b.previous().userState() == startState )
-					b = b.previous();
-			}
-			while( b.isValid() ) {
-				const QRectF bRect = layout->blockBoundingRect(b).translated(offset);
-				if( bRect.top() > viewRect.bottom() + 20.0 )
-					break;
-				const int state = b.userState();
-				if( state != kBlockQuote && state != kBlockCode ) {
-					b = b.next();
-					continue;
+	QRectF contentRect;
+	auto uniteRect = [&](const QRectF &r) {
+		if( !r.isValid() || r.isNull() )
+			return;
+		contentRect = contentRect.isValid() ? contentRect.united(r) : r;
+	};
+
+	for( QTextFrame::iterator it = frame->begin(); !it.atEnd(); ++it ) {
+		if( QTextFrame *child = it.currentFrame() ) {
+			uniteRect(drawRoundedBoxFrames(p, child, layout, offset, clipRect));
+		} else {
+			const QTextBlock blk = it.currentBlock();
+			if( blk.isValid() )
+				uniteRect(layout->blockBoundingRect(blk));
+		}
+	}
+
+	QRectF outerRect = contentRect;
+	if( auto *table = dynamic_cast<QTextTable *>(frame) ) {
+		const QTextTableFormat tf = table->format();
+		const qreal pad = tf.cellPadding();
+		const qreal border = tf.border();
+		const bool isRoundedBox = tf.boolProperty(kPropBoxRounded);
+		if( outerRect.isValid() ) {
+			if( isRoundedBox ) {
+				const qreal halfPen = kBoxBorderWidth * 0.5;
+				const QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen).translated(offset);
+				if( drawRect.intersects(clipRect) ) {
+					const qreal radius = qMin(kBoxRoundRadius, qMin(drawRect.width(), drawRect.height()) * 0.5);
+					p.save();
+					p.setRenderHint(QPainter::Antialiasing, true);
+					p.setBrush(Qt::NoBrush);
+					p.setPen(QPen(QColor(0x66, 0x77, 0x88), kBoxBorderWidth));
+					p.drawRoundedRect(drawRect, radius, radius);
+					p.restore();
 				}
-				const qreal leftMargin = b.blockFormat().leftMargin();
-				QRectF groupRect = bRect;
-				b = b.next();
-				while( b.isValid() && b.userState() == state ) {
-					groupRect = groupRect.united(layout->blockBoundingRect(b).translated(offset));
-					b = b.next();
-				}
-				if( state == kBlockQuote ) {
-					QRectF bgRect(
-						groupRect.left() + leftMargin - kPadLeft,
-						groupRect.top() - kPadY,
-						groupRect.width() - leftMargin + kPadLeft + kPadRight,
-						groupRect.height() + kPadY * 2.0
-					);
-					if( bgRect.intersects(viewRect) ) {
-						p.fillRect(bgRect, quoteBg);
-						p.fillRect(QRectF(bgRect.left(), bgRect.top(), kBarWidth, bgRect.height()), quoteBar);
-					}
-				} else {
-					QRectF bgRect(
-						groupRect.left() + leftMargin - kCodePadX,
-						groupRect.top() - kPadY,
-						groupRect.width() - leftMargin + kCodePadX + kPadRight,
-						groupRect.height() + kPadY * 2.0
-					);
-					if( bgRect.intersects(viewRect) ) {
-						p.fillRect(bgRect, codeBg);
-						p.setPen(codeBorder);
-						p.drawRect(bgRect);
-					}
-				}
+				outerRect = outerRect.adjusted(-pad - kBoxBorderWidth, -pad - kBoxBorderWidth, pad + kBoxBorderWidth, pad + kBoxBorderWidth);
+			} else if( pad > 0.0 || border > 0.0 ) {
+				outerRect = outerRect.adjusted(-pad - border, -pad - border, pad + border, pad + border);
 			}
 		}
+	}
+	return outerRect;
+}
+
+void drawCustomBlockDecorations(
+	QPainter &p,
+	QTextDocument *doc,
+	const QPointF &offset,
+	const QRectF &clipRect,
+	const QColor &quoteBg,
+	const QColor &codeBg,
+	QTextBlock startBlock = QTextBlock())
+{
+	if( !doc )
+		return;
+	QAbstractTextDocumentLayout *layout = doc->documentLayout();
+	if( !layout )
+		return;
+
+	constexpr qreal kPadRight = 10.0;
+	constexpr qreal kPadY = 5.0;
+	constexpr qreal kBarWidth = 3.0;
+	constexpr qreal kPadLeft = kPadY + kBarWidth;	//	縦線の内側に上下と同じ余白を確保
+	const QColor quoteBar(0x90, 0xB8, 0xDC);
+	const QColor codeBorder(0xDC, 0xDC, 0xDC);
+	constexpr qreal kCodePadX = 8.0;
+
+	QTextBlock b = startBlock.isValid() ? startBlock : doc->begin();
+	const int startState = b.userState();
+	if( startState == kBlockQuote || startState == kBlockCode ) {
+		while( b.previous().isValid() && b.previous().userState() == startState )
+			b = b.previous();
+	}
+	while( b.isValid() ) {
+		const QRectF bRect = layout->blockBoundingRect(b).translated(offset);
+		if( bRect.top() > clipRect.bottom() + 20.0 )
+			break;
+		const int state = b.userState();
+		if( state != kBlockQuote && state != kBlockCode ) {
+			b = b.next();
+			continue;
+		}
+		const qreal leftMargin = b.blockFormat().leftMargin();
+		QRectF groupRect = bRect;
+		b = b.next();
+		while( b.isValid() && b.userState() == state ) {
+			groupRect = groupRect.united(layout->blockBoundingRect(b).translated(offset));
+			b = b.next();
+		}
+		if( state == kBlockQuote ) {
+			QRectF bgRect(
+				groupRect.left() + leftMargin - kPadLeft,
+				groupRect.top() - kPadY,
+				groupRect.width() - leftMargin + kPadLeft + kPadRight,
+				groupRect.height() + kPadY * 2.0
+			);
+			if( bgRect.intersects(clipRect) ) {
+				p.fillRect(bgRect, quoteBg);
+				p.fillRect(QRectF(bgRect.left(), bgRect.top(), kBarWidth, bgRect.height()), quoteBar);
+			}
+		} else {
+			QRectF bgRect(
+				groupRect.left() + leftMargin - kCodePadX,
+				groupRect.top() - kPadY,
+				groupRect.width() - leftMargin + kCodePadX + kPadRight,
+				groupRect.height() + kPadY * 2.0
+			);
+			if( bgRect.intersects(clipRect) ) {
+				p.fillRect(bgRect, codeBg);
+				p.setPen(codeBorder);
+				p.drawRect(bgRect);
+			}
+		}
+	}
+
+	drawRoundedBoxFrames(p, doc->rootFrame(), layout, offset, clipRect);
+}
+}
+
+void MarkdownPreview::paintEvent(QPaintEvent *event)
+{
+	//	引用・コードブロック背景と [round] 角丸BOX枠を先描きする
+	if( QTextDocument *doc = document() ) {
+		QPainter p(viewport());
+		const QPointF offset(
+			horizontalScrollBar() ? -horizontalScrollBar()->value() : 0.0,
+			verticalScrollBar() ? -verticalScrollBar()->value() : 0.0
+		);
+		const QRectF viewRect(viewport()->rect());
+		const QTextBlock firstBlock = cursorForPosition(QPoint(0, 0)).block();
+		drawCustomBlockDecorations(p, doc, offset, viewRect, m_quoteBgColor, m_codeBlockBgColor, firstBlock);
 	}
 	QTextEdit::paintEvent(event);
 	//	カーソル（フォーカス時は赤 2px 点滅、非フォーカス時は黒 2px 幅 I ビーム）
@@ -2489,6 +2570,63 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 				p.fillRect(x - 2, y0 + h - 2, 6, 2, Qt::black);
 			}
 		}
+	}
+}
+
+void MarkdownPreview::print(QPagedPaintDevice *printer) const
+{
+	if( !printer )
+		return;
+	QTextDocument *srcDoc = document();
+	if( !srcDoc )
+		return;
+
+	QPainter p(printer);
+	if( !p.isActive() )
+		return;
+
+	std::unique_ptr<QTextDocument> printDoc(srcDoc->clone());
+	if( !printDoc )
+		return;
+
+	const qreal devDpiX = (p.device()->logicalDpiX() > 0) ? p.device()->logicalDpiX() : 96.0;
+	const qreal devDpiY = (p.device()->logicalDpiY() > 0) ? p.device()->logicalDpiY() : 96.0;
+	const qreal screenDpiX = (logicalDpiX() > 0) ? logicalDpiX() : 96.0;
+	const qreal screenDpiY = (logicalDpiY() > 0) ? logicalDpiY() : 96.0;
+	const qreal scaleX = devDpiX / screenDpiX;
+	const qreal scaleY = devDpiY / screenDpiY;
+
+	const QSizeF pageSize(p.viewport().width() / scaleX, p.viewport().height() / scaleY);
+	if( pageSize.width() <= 0.0 || pageSize.height() <= 0.0 )
+		return;
+	printDoc->setPageSize(pageSize);
+
+	const int pageCount = qMax(1, printDoc->pageCount());
+	int fromPage = 1;
+	int toPage = pageCount;
+	if( auto *qp = dynamic_cast<QPrinter *>(printer) ) {
+		if( qp->fromPage() > 0 )
+			fromPage = qBound(1, qp->fromPage(), pageCount);
+		if( qp->toPage() > 0 )
+			toPage = qBound(fromPage, qp->toPage(), pageCount);
+	}
+
+	QAbstractTextDocumentLayout *layout = printDoc->documentLayout();
+	for( int page = fromPage; page <= toPage; ++page ) {
+		if( page > fromPage )
+			printer->newPage();
+		p.save();
+		p.scale(scaleX, scaleY);
+		const qreal pageTop = (page - 1) * pageSize.height();
+		const QRectF pageClip(0.0, pageTop, pageSize.width(), pageSize.height());
+		p.translate(0.0, -pageTop);
+		p.setClipRect(pageClip);
+		drawCustomBlockDecorations(p, printDoc.get(), QPointF(0.0, 0.0), pageClip, m_quoteBgColor, m_codeBlockBgColor);
+		QAbstractTextDocumentLayout::PaintContext ctx;
+		ctx.clip = pageClip;
+		if( layout )
+			layout->draw(&p, ctx);
+		p.restore();
 	}
 }
 
@@ -2814,9 +2952,15 @@ void renderBoxNode(
 	}
 
 	QTextTableFormat tableFmt;
-	tableFmt.setBorder(1.5);
-	tableFmt.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-	tableFmt.setBorderBrush(QColor(0x66, 0x77, 0x88));
+	tableFmt.setBorder(kBoxBorderWidth);
+	if( node.opt.rounded ) {
+		tableFmt.setBorderStyle(QTextFrameFormat::BorderStyle_None);
+		tableFmt.setBorderBrush(Qt::transparent);
+		tableFmt.setProperty(kPropBoxRounded, true);
+	} else {
+		tableFmt.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+		tableFmt.setBorderBrush(QColor(0x66, 0x77, 0x88));
+	}
 	tableFmt.setBorderCollapse(true);
 	tableFmt.setCellPadding(8.0);
 	tableFmt.setCellSpacing(0.0);

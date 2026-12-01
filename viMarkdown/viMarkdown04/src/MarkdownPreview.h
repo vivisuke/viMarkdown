@@ -9,6 +9,7 @@
 class QContextMenuEvent;
 class QDropEvent;
 class QMimeData;
+class QPagedPaintDevice;
 class QTimer;
 class TextDocument;
 
@@ -48,6 +49,7 @@ public:
 
 	void cutToSource();
 	void pasteToSource();
+	void print(QPagedPaintDevice *printer) const;
 
 protected:
 	void paintEvent(QPaintEvent *event) override;

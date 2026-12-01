@@ -9,16 +9,23 @@
 
 #include <QTextDocument>
 #include <QTextBlock>
+#include <QTextStream>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QLabel>
 #include <QTimer>
 #include <QPushButton>
 #include <QClipboard>
+#include <QRegularExpression>
+#include <QScrollBar>
 #include <QStringDecoder>
 #include <QPointer>
 #include <QSaveFile>
 #include <QScopeGuard>
+#include <climits>
 #include <vector>
 #include <utility>
 #include <algorithm>
@@ -174,7 +181,6 @@ void MarkdownEditor::removeAllDummyLines() {
         m_docWidget->m_savedDiffScroll2 = m_docWidget->m_diffview->verticalScrollBar()->value();
         m_docWidget->m_hasSavedDiffScroll = true;
     }
-    qDebug() << "removeAllDummyLines()";
     // シグナルを一時的に止めて、途中で do_diff が呼ばれないようにする
     QSignalBlocker blocker(this); 
     bool isModified = doc->isModified();
@@ -196,7 +202,6 @@ void MarkdownEditor::removeAllDummyLines() {
         	//	ダミー行は常に空行。テキストがある場合は diffBlockNumbers がずれている（#1255）ので、
         	//	実テキストを誤って削除しないためのガード
         {
-        	qDebug() << "bn = " << block.blockNumber() << " will be deleted";
             cursor.setPosition(block.position());
 
             if (block.next().isValid()) {
@@ -455,6 +460,17 @@ static bool readDiffPeerFile(const QString &fullPath, QString &content, QStringC
 	content.replace('\r', '\n');
 	return true;
 }
+static QString extractPlainTextWithoutDummies(MarkdownEditor *editor) {
+	if( editor == nullptr || editor->document() == nullptr )
+		return QString();
+	const bool skipDummies = editor->dummyInserted();
+	QStringList lines;
+	for( QTextBlock block = editor->document()->firstBlock(); block.isValid(); block = block.next() ) {
+		if( skipDummies && isDummyLine(editor, block) && block.text().isEmpty() ) continue;
+		lines << block.text();
+	}
+	return lines.join(u'\n');
+}
 bool MainWindow::saveDiffPeer(DocWidget *docWidget) {
 	if( docWidget == nullptr || docWidget->m_diffview == nullptr )
 		return false;
@@ -486,16 +502,7 @@ bool MainWindow::saveDiffPeer(DocWidget *docWidget) {
 	out.setEncoding(docWidget->m_diffPeerEncoding);
 	out.setGenerateByteOrderMark(docWidget->m_diffPeerWithBOM);
 	MarkdownEditor *diffView = docWidget->m_diffview;
-	if( diffView->dummyInserted() ) {
-		QStringList lines;
-		for( QTextBlock block = diffView->document()->firstBlock(); block.isValid(); block = block.next() ) {
-			if( isDummyLine(diffView, block) && block.text().isEmpty() ) continue;
-			lines << block.text();
-		}
-		out << lines.join(u'\n');
-	} else {
-		out << diffView->toPlainText();
-	}
+	out << extractPlainTextWithoutDummies(diffView);
 	out.flush();
 	if( out.status() != QTextStream::Ok || !file.commit() ) {
 		QMessageBox::warning(this, tr("Error"), tr("Cannot write file:\n%1").arg(path));
@@ -583,7 +590,6 @@ void MainWindow::onAction_DiffWithFile() {
 	if( base == nullptr ) return;
 	int ix = tabIndexOf("", fullPath);
 	if( ix >= 0 ) {
-		qDebug() << fullPath << " is already open.";
 		if( ui->tabWidget->widget(ix) == base ) {
 			QMessageBox::warning(this, tr("diff with file"),
 				tr("Cannot diff a file with itself:\n%1").arg(fullPath));
@@ -862,27 +868,25 @@ void calculateAndSetWordDiff(QTextBlock block1, QTextBlock block2, const QString
     auto locatePos = [](const std::vector<BlockSpan> &spans, int pos, int &outBn, int &outCol) {
         outBn = -1;
         outCol = -1;
-        for (const auto &sp : spans) {
-            if (pos <= sp.textStart + sp.textLen) {
-                outBn = sp.block.blockNumber();
-                outCol = qBound(0, pos - sp.textStart, sp.textLen);
-                return;
-            }
+        auto it = std::lower_bound(spans.begin(), spans.end(), pos,
+            [](const BlockSpan &sp, int p) { return sp.textStart + sp.textLen < p; });
+        if (it != spans.end()) {
+            outBn = it->block.blockNumber();
+            outCol = qBound(0, pos - it->textStart, it->textLen);
         }
         // pos が相手側最終行の改行より後ろ（パディング対向の余剰行など）にある場合は未設定（-1）のまま返し、
         // reflectWordToPeer 側の既存フォールバック（#1447）に委ねる
     };
     auto appendRange = [](std::vector<BlockSpan> &spans, int pos, int len, int peerBn, int peerCol, int peerLen) {
-        for (auto &sp : spans) {
-            if (pos <= sp.textStart + sp.textLen) {
-                auto *ud = dynamic_cast<DiffBlockUserData*>(sp.block.userData());
-                if (!ud) {
-                    ud = new DiffBlockUserData();
-                    sp.block.setUserData(ud);
-                }
-                ud->ranges.append(DiffRange(pos - sp.textStart, len, peerBn, peerCol, peerLen));
-                return;
+        auto it = std::lower_bound(spans.begin(), spans.end(), pos,
+            [](const BlockSpan &sp, int p) { return sp.textStart + sp.textLen < p; });
+        if (it != spans.end()) {
+            auto *ud = dynamic_cast<DiffBlockUserData*>(it->block.userData());
+            if (!ud) {
+                ud = new DiffBlockUserData();
+                it->block.setUserData(ud);
             }
+            ud->ranges.append(DiffRange(pos - it->textStart, len, peerBn, peerCol, peerLen));
         }
     };
 
@@ -1135,7 +1139,6 @@ void MainWindow::applyModifyHunk(DocWidget* docWidget,
         totalVc2 += qMax(1, visualLineCount(block2, docWidget->m_diffview));
         block2 = block2.next();
     }
-	qDebug() << "totalVc1 = " << totalVc1 << ", totalVc2 = " << totalVc2;
     // 高さの差をダミー行で埋める
     int d = totalVc1 - totalVc2;
     if (d > 0) {
@@ -1296,10 +1299,10 @@ void MainWindow::do_diff() {
     doc1->setModified(modified1);
     doc2->setModified(modified2);
 
-    const auto vbn1 = docWidget->m_editor->diffBlockNumbers();
-    const auto flg1 = docWidget->m_editor->diffFlags();
-    const auto vbn2 = docWidget->m_diffview->diffBlockNumbers();
-    const auto flg2 = docWidget->m_diffview->diffFlags();
+    const auto &vbn1 = docWidget->m_editor->diffBlockNumbers();
+    const auto &flg1 = docWidget->m_editor->diffFlags();
+    const auto &vbn2 = docWidget->m_diffview->diffBlockNumbers();
+    const auto &flg2 = docWidget->m_diffview->diffFlags();
     if( vbn1.size() != flg1.size() ) {
     	qDebug() << "vbn1.size(): " << vbn1.size() << ", flg1.size(): " << flg1.size();
     }
@@ -1439,14 +1442,12 @@ bool parseUnifiedDiff(const QString &text, QVector<DiffFile> &files, QString *er
 			int tab = p.indexOf(u'\t');		//	古典形式のタイムスタンプを除く
 			if( tab >= 0 ) p = p.left(tab);
 			files[fi].m_oldPath = stripDiffPrefix(p.trimmed());
-			qDebug() << "oldPath = " << files[fi].m_oldPath;
 		} else if( line.startsWith("+++ ") ) {
 			if( fi < 0 ) return fail(ln, "+++ without ---");
 			QString p = line.mid(4);
 			int tab = p.indexOf(u'\t');
 			if( tab >= 0 ) p = p.left(tab);
 			files[fi].m_newPath = stripDiffPrefix(p.trimmed());
-			qDebug() << "newPath = " << files[fi].m_newPath;
 		} else if( line.startsWith("@@ ") ) {
 			if( fi < 0 ) return fail(ln, "@@ without file header");
 			auto m = reHunk.match(line);
@@ -1549,7 +1550,6 @@ void MainWindow::do_merge(const QString &arg) {
 		}
 	}
 	QString text = QGuiApplication::clipboard()->text();
-	do_output("clipboard text:\n" + text + "\n");
 	QVector<DiffFile> files;
 	QString error;
 	if( !parseUnifiedDiff(text, files, &error) ) {
@@ -1592,8 +1592,7 @@ void MainWindow::do_merge_file(const DiffFile &file, bool wrapRight) {
 	//	対象ファイルが既に開いているか（開く前に調べる。無題タブが置き換わる場合があるため）
 	bool alreadyOpen = false;
 	for( int i = 0; i < ui->tabWidget->count(); ++i ) {
-		//DocWidget *w = qobject_cast<DocWidget*>(ui->tabWidget->widget(i));
-		DocWidget *w = static_cast<DocWidget*>(ui->tabWidget->widget(i));
+		DocWidget *w = dynamic_cast<DocWidget*>(ui->tabWidget->widget(i));
 		if( w != nullptr && w->m_fullPath == fullPath ) { alreadyOpen = true; break; }
 	}
 
@@ -1607,15 +1606,18 @@ void MainWindow::do_merge_file(const DiffFile &file, bool wrapRight) {
 		do_output(msg + "\n");
 		return;
 	}
-	QString oldText = srcWidget->m_editor->document()->toPlainText();
+	QString oldText = extractPlainTextWithoutDummies(srcWidget->m_editor);
 	auto srcEncoding = srcWidget->m_encoding;
 	bool srcWithBOM = srcWidget->m_withBOM;
 	if( !alreadyOpen ) do_close();	//	:merge が開いたタブは取り込み後に閉じる
 
 
 	//	タブ作成前にパッチ適用を検証・実行する（失敗時にゴミタブを残さない）
-	QStringList oldLines = oldText.split('\n');
-	if( oldText.endsWith('\n') ) oldLines.removeLast();
+	QStringList oldLines;
+	if( !oldText.isEmpty() ) {
+		oldLines = oldText.split('\n');
+		if( oldText.endsWith('\n') ) oldLines.removeLast();
+	}
 	QStringList newLines;
 	QString detail;
 	if( !applyDiffFile(oldLines, file, newLines, &error, &detail) ) {
@@ -1637,7 +1639,8 @@ void MainWindow::do_merge_file(const DiffFile &file, bool wrapRight) {
 
 	//	新規タブを開き、左＝適用結果、右＝元のソースで diff 表示にする
 	QString title = QFileInfo(fullPath).fileName();
-	title.remove(QRegularExpression("\\.md$"));
+	static const QRegularExpression reMdExt("\\.md$");
+	title.remove(reMdExt);
 	//addTab(title + " (merge)", fullPath, oldText, srcWidget->m_withBOM, srcWidget->m_encoding);
 	addTab(title  /*+ " (merge)"*/, fullPath, oldText, srcWithBOM, srcEncoding);
 	DocWidget *docWidget = getCurDocWidget();
