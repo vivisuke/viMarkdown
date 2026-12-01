@@ -144,7 +144,10 @@ void insertInlineFormatted(
 	};
 
 	qsizetype i = 0;
+	bool prevWasSuper = false;
 	while( i < len ) {
+		const bool afterSuper = prevWasSuper;
+		prevWasSuper = false;
 		const QChar ch = text[i];
 
 		//	バックスラッシュエスケープ（2文字→1文字なので境界でフラッシュして1:1対応を維持）
@@ -382,8 +385,8 @@ void insertInlineFormatted(
 			}
 		}
 
-		//	上付き文字（^{...} / ^2 / ^-3 / ^...^）
-		if( ch == QChar('^') && i + 1 < len ) {
+		//	上付き文字（^{...} / ^[+-]?[0-9]+）※連続上付き禁止・行頭/空白/[ 直後の数値上付きは無効
+		if( !afterSuper && ch == QChar('^') && i + 1 < len ) {
 			if( text[i + 1] == QChar('{') ) {
 				int bdepth = 1;
 				qsizetype closeBrace = -1;
@@ -401,41 +404,28 @@ void insertInlineFormatted(
 					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
 					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
 					i = closeBrace + 1;
+					prevWasSuper = true;
 					continue;
 				}
 			}
-			qsizetype numStart = i + 1;
-			if( (text[numStart] == QChar('-') || text[numStart] == QChar('+')) && numStart + 1 < len && text[numStart + 1].isDigit() )
-				++numStart;
-			if( numStart < len && text[numStart].isDigit() ) {
-				qsizetype numEnd = numStart;
-				while( numEnd < len && text[numEnd].isDigit() )
-					++numEnd;
-				flushPlain();
-				QTextCharFormat cf = baseFmt;
-				cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
-				const int prvPos = cursor.position();
-				const QString numStr = text.mid(i + 1, numEnd - (i + 1));
-				cursor.insertText(numStr, cf);
-				if( spans && srcBasePos >= 0 )
-					spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, static_cast<int>(numStr.size())});
-				i = numEnd;
-				continue;
-			}
-			if( !text[i + 1].isSpace() && text[i + 1] != QChar('^') ) {
-				qsizetype closePos = -1;
-				for( qsizetype pos = i + 1; pos < len; ++pos ) {
-					if( text[pos].isSpace() ) break;
-					if( text[pos] == QChar('\\') ) { ++pos; continue; }
-					if( text[pos] == QChar('^') ) { closePos = pos; break; }
-				}
-				if( closePos > i + 1 ) {
+			if( i > 0 && !text[i - 1].isSpace() && text[i - 1] != QChar('[') ) {
+				qsizetype numStart = i + 1;
+				if( (text[numStart] == QChar('-') || text[numStart] == QChar('+')) && numStart + 1 < len && text[numStart + 1].isDigit() )
+					++numStart;
+				if( numStart < len && text[numStart].isDigit() ) {
+					qsizetype numEnd = numStart;
+					while( numEnd < len && text[numEnd].isDigit() )
+						++numEnd;
 					flushPlain();
 					QTextCharFormat cf = baseFmt;
 					cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
-					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 1)) : -1;
-					insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
-					i = closePos + 1;
+					const int prvPos = cursor.position();
+					const QString numStr = text.mid(i + 1, numEnd - (i + 1));
+					cursor.insertText(numStr, cf);
+					if( spans && srcBasePos >= 0 )
+						spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, static_cast<int>(numStr.size())});
+					i = numEnd;
+					prevWasSuper = true;
 					continue;
 				}
 			}
