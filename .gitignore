@@ -422,6 +422,7 @@ FodyWeavers.xsd
 *.user.*
 
 # ビルドディレクトリ (Qt Creator のデフォルト形式)
+build/
 build-*/
 
 # CMake のキャッシュ

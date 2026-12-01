@@ -171,7 +171,7 @@ SPR# 状 P Open Close ver     Type  概要
 0167 ◎ C 11/30 11/30 04001│問題│ViEngine：<num>$ で末尾改行による空行を実効最終行から除外する
 0168 ◎ C 11/30 11/30 04001│問題│ViEngine：h/l/x で絵文字サロゲートペアを 1 文字として扱うよう修正
 0169 ◎ C 11/30 11/30 04001│問題│ViEngine：最終行の +・先頭行の - でカーソルが動かないよう修正
-0170 ● C 11/30            │ToDo│Windows > QtCreator でビルド可能に（CMakeList.txt作成）
+0170 ◎ C 11/30 12/01 04001│ToDo│Windows > QtCreator でビルド可能に（CMakeList.txt作成）
 0171 ● C 11/30            │ToDo│Qt 6.12 LTS にアップデート（12月中旬頃目安）
 0172 ◎ C 11/30 11/30 04001│ToDo│ユーザ認証ダイアログ
 0173 ● C 11/30            │ToDo│MacOS > QtCreator でビルド可能に
@@ -196,9 +196,9 @@ SPR# 状 P Open Close ver     Type  概要
 0192 ◎ C 12/01 12/01 04001│問題│diff.cpp：syncDiffPeerCursor() の表示行検索を m_viewLineToDisplayRow による O(1) 参照に改善する（Sonnet）
 0193 ◎ C 12/01 12/01 04001│問題│diff.cpp：applyDiffHunk()・reflectDiffWord() でデバウンス待ち中（m_diffTimer稼働中）は先に再計算して古いインデックス適用を防ぐ（Sonnet）
 0194 ◎ C 12/01 12/01 04001│問題│diff.cpp：DiffMiniMap::paintEvent() の矩形描画を mapH 内にクランプし、<QStringConverter>・<algorithm> を明示インクルードする（Sonnet）
-0195 ● C 12/01            │ToDo│
-0196 ● C 12/01            │ToDo│
-0197 ● C 12/01            │ToDo│
+0195 ● C 12/01            │問題│プレビュー > チェックボックスクリック：チャタリング？で、エディタ側は - [x] に変わるのに、プレビューでは非チェック状態になることがある
+0196 ● C 12/01            │ToDo│下付き文字は _{text} だけとする。H_2O はそのまま出力
+0197 ● C 12/01            │問題│IME状態表示位置不正
 0198 ● C 12/01            │ToDo│
 0199 ● C 12/01            │ToDo│
 0200 ● C 12/01            │ToDo│
