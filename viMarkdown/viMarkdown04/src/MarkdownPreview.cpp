@@ -44,6 +44,7 @@
 #include <QWheelEvent>
 #include <QXmlStreamReader>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include "lunasvg.h"
 
@@ -1181,9 +1182,12 @@ struct ParseState {
 	bool hasImages = false;
 	qreal basePt = 10.0;
 	qreal maxImgWidth = 0.0;
+	qreal devicePixelRatio = 1.0;
 	QColor tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
 	QColor tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
+	QColor codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
+	QColor quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
 };
 
 //	HTML コメント（<!-- ... -->、複数行またぎ対応）を除去する。インラインコード内の `<!--` は保持する。
@@ -2430,7 +2434,7 @@ QRectF drawRoundedBoxFrames(
 			if( isRoundedBox ) {
 				const qreal halfPen = kBoxBorderWidth * 0.5;
 				const QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen).translated(offset);
-				if( drawRect.intersects(clipRect) ) {
+				if( p.isActive() && drawRect.intersects(clipRect) ) {
 					const qreal radius = qMin(kBoxRoundRadius, qMin(drawRect.width(), drawRect.height()) * 0.5);
 					p.save();
 					p.setRenderHint(QPainter::Antialiasing, true);
@@ -3272,7 +3276,123 @@ int parseAndInsertBoxBlock(
 		++ln;
 	}
 
-	renderBoxNode(cursor, *root, st, srcLineToBlock, blockToSrcLine, spans, 0);
+	//	一時 QTextDocument に BOX ツリーをレンダリングし、高解像度 QImage に焼き込んで埋め込む
+	//	（プレビュー・印刷・PDF・HTML・ODT の全媒体で同一の見た目を保証する）
+	QTextDocument *doc = cursor.document();
+	if( !doc )
+		return lastConsumedLn;
+
+	QTextDocument boxDoc;
+	boxDoc.setDefaultFont(doc->defaultFont());
+	boxDoc.setBaseUrl(doc->baseUrl());
+	boxDoc.setDocumentMargin(4.0);
+	const qreal renderWidth = (st.maxImgWidth > 0.0) ? qBound(320.0, st.maxImgWidth, 960.0) : 640.0;
+	boxDoc.setTextWidth(renderWidth);
+
+	QTextCursor boxCur(&boxDoc);
+	ParseState boxSt = st;
+	boxSt.activeListIndent = 0;
+	boxSt.listNum = 0;
+	boxSt.inQuote = false;
+	boxSt.inCodeBlock = false;
+	boxSt.codeHasLines = false;
+	boxSt.inHtmlComment = false;
+	boxSt.hasEmittedBlock = false;
+	boxSt.lastLineEmitted = false;
+	boxSt.hasImages = false;
+	boxSt.maxImgWidth = qMax(120.0, renderWidth - 32.0);
+	QVector<int> dummyS2B;
+	QVector<int> dummyB2S;
+	renderBoxNode(boxCur, *root, boxSt, dummyS2B, dummyB2S, nullptr, 0);
+	{
+		//	テーブル直後の末尾空ブロックによる余分な縦余白を極小化
+		QTextCharFormat tinyCf;
+		tinyCf.setFontPointSize(0.1);
+		boxCur.setBlockCharFormat(tinyCf);
+	}
+
+	QAbstractTextDocumentLayout *boxLayout = boxDoc.documentLayout();
+	const QSizeF docSz = boxLayout ? boxLayout->documentSize() : boxDoc.size();
+	const QRectF cropRect(0.0, 0.0, qMax(1.0, docSz.width()), qMax(1.0, docSz.height()));
+	const qreal logW = qBound(1.0, std::ceil(cropRect.width()), 4096.0);
+	const qreal logH = qBound(1.0, std::ceil(cropRect.height()), 4096.0);
+	//	QTextEdit は縮小画像に SmoothPixmapTransform を適用しないため、
+	//	画面のネイティブ DPR に合わせて 1:1 ピクセル等倍で描画する
+	const qreal dpr = (logW <= 2048.0 && logH <= 2048.0) ? qBound(1.0, st.devicePixelRatio, 3.0) : 1.0;
+	const int pxW = qMax(1, qRound(logW * dpr));
+	const int pxH = qMax(1, qRound(logH * dpr));
+
+	QImage img(pxW, pxH, QImage::Format_ARGB32_Premultiplied);
+	if( !img.isNull() ) {
+		img.fill(Qt::white);
+		QPainter p(&img);
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setRenderHint(QPainter::TextAntialiasing, true);
+		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		if( dpr != 1.0 )
+			p.scale(dpr, dpr);
+		drawCustomBlockDecorations(p, &boxDoc, QPointF(0.0, 0.0), cropRect, st.quoteBgColor, st.codeBlockBgColor);
+		QAbstractTextDocumentLayout::PaintContext ctx;
+		ctx.clip = cropRect;
+		if( boxLayout )
+			boxLayout->draw(&p, ctx);
+		p.end();
+		img.setDevicePixelRatio(dpr);
+	}
+
+	if( st.inQuote ) {
+		st.inQuote = false;
+		finishBlockMarginIfNeeded(cursor, kBlockQuote);
+	}
+	st.activeListIndent = 0;
+	st.listNum = 0;
+
+	if( st.hasEmittedBlock )
+		cursor.insertBlock();
+	st.hasEmittedBlock = true;
+	st.lastLineEmitted = true;
+	if( QTextList *curList = cursor.currentList() )
+		curList->remove(cursor.block());
+
+	QTextBlockFormat bf;
+	bf.setTopMargin(4.0);
+	bf.setBottomMargin(4.0);
+	cursor.setBlockFormat(bf);
+	cursor.setBlockCharFormat(QTextCharFormat());
+	cursor.block().setUserState(kBlockNormal);
+	const int prvBefore = cursor.position();
+
+	if( !img.isNull() ) {
+		const QUrl resUrl(QStringLiteral("box://block_%1").arg(startLn));
+		doc->addResource(QTextDocument::ImageResource, resUrl, img);
+		QTextImageFormat imgFmt;
+		imgFmt.setName(resUrl.toString());
+		if( st.maxImgWidth > 0.0 && logW > st.maxImgWidth ) {
+			imgFmt.setWidth(st.maxImgWidth);
+			imgFmt.setHeight(logH * st.maxImgWidth / logW);
+		} else {
+			imgFmt.setWidth(logW);
+			imgFmt.setHeight(logH);
+		}
+		cursor.insertImage(imgFmt);
+		st.hasImages = true;
+	}
+
+	const int bn = cursor.block().blockNumber();
+	if( spans && startLn >= 0 && startLn < lineStarts.size() ) {
+		const int startSrcPos = lineStarts[startLn];
+		const int endSrcPos = (lastConsumedLn >= 0 && lastConsumedLn < lineStarts.size())
+			? (lineStarts[lastConsumedLn] + static_cast<int>(lines[lastConsumedLn].size()))
+			: startSrcPos;
+		spans->push_back({startSrcPos, prvBefore, 0});
+		if( endSrcPos >= startSrcPos )
+			spans->push_back({endSrcPos, cursor.position(), 0});
+	}
+	if( blockToSrcLine.size() <= bn )
+		blockToSrcLine.resize(bn + 1, startLn);
+	blockToSrcLine[bn] = startLn;
+	for( int k = startLn; k <= lastConsumedLn && k < srcLineToBlock.size(); ++k )
+		srcLineToBlock[k] = bn;
 	return lastConsumedLn;
 }
 
@@ -3306,9 +3426,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
 	const int maxWInt = qMax(0, viewport()->width() - 24);
 	st.maxImgWidth = static_cast<qreal>(maxWInt);
+	st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
 	st.tableHeaderColor = m_tableHeaderColor;
 	st.tableZebraColor1 = m_tableZebraColor1;
 	st.tableZebraColor2 = m_tableZebraColor2;
+	st.codeBlockBgColor = m_codeBlockBgColor;
+	st.quoteBgColor = m_quoteBgColor;
 	const QStringList rawLines = markdown.split(QChar('\n'));
 	const int nLines = static_cast<int>(rawLines.size());
 	QStringList lines;
@@ -3694,9 +3817,12 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
 	const int maxWInt = qMax(0, viewport()->width() - 24);
 	st.maxImgWidth = static_cast<qreal>(maxWInt);
+	st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
 	st.tableHeaderColor = m_tableHeaderColor;
 	st.tableZebraColor1 = m_tableZebraColor1;
 	st.tableZebraColor2 = m_tableZebraColor2;
+	st.codeBlockBgColor = m_codeBlockBgColor;
+	st.quoteBgColor = m_quoteBgColor;
 	ViewLineMgr &mgr = srcDoc->lineMgr();
 	const int nLines = mgr.lineCount();
 	QStringList lines;

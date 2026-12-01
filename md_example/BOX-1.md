@@ -2,4 +2,7 @@
 [center round] text
 
 
+[->] text
+  [] h**og**e
+  [] - fuga
 
