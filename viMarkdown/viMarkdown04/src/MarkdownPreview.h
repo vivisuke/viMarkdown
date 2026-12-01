@@ -20,6 +20,7 @@ public:
 		int srcPos = 0;	//	TextDocument 側の文字位置
 		int prvPos = 0;	//	MarkdownPreview 側の文字位置
 		int len = 0;	//	1対1対応する文字数（空行・空項目アンカーは 0）
+		int depth = 0;	//	インライン装飾のネスト深さ（境界の PtoE 解決で装飾内側を優先）
 	};
 
 	explicit MarkdownPreview(QWidget *parent = nullptr);

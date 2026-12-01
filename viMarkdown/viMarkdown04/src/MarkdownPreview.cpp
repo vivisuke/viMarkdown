@@ -125,7 +125,7 @@ void insertInlineFormatted(
 			const int prvPos = cursor.position();
 			cursor.insertText(text, baseFmt);
 			if( spans && srcBasePos >= 0 )
-				spans->push_back({srcBasePos, prvPos, static_cast<int>(text.size())});
+				spans->push_back({srcBasePos, prvPos, static_cast<int>(text.size()), depth});
 		}
 		return;
 	}
@@ -137,7 +137,7 @@ void insertInlineFormatted(
 			const int prvPos = cursor.position();
 			cursor.insertText(plainBuf, baseFmt);
 			if( spans && srcBasePos >= 0 && plainSrcStart >= 0 )
-				spans->push_back({plainSrcStart, prvPos, static_cast<int>(plainBuf.size())});
+				spans->push_back({plainSrcStart, prvPos, static_cast<int>(plainBuf.size()), depth});
 			plainBuf.clear();
 			plainSrcStart = -1;
 		}
@@ -156,7 +156,7 @@ void insertInlineFormatted(
 			const int prvPos = cursor.position();
 			cursor.insertText(QString(text[i + 1]), baseFmt);
 			if( spans && srcBasePos >= 0 )
-				spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, 1});
+				spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, 1, depth});
 			i += 2;
 			continue;
 		}
@@ -196,7 +196,7 @@ void insertInlineFormatted(
 				const int prvPos = cursor.position();
 				cursor.insertText(code, cf);
 				if( spans && srcBasePos >= 0 )
-					spans->push_back({srcBasePos + static_cast<int>(codeStart), prvPos, static_cast<int>(code.size())});
+					spans->push_back({srcBasePos + static_cast<int>(codeStart), prvPos, static_cast<int>(code.size()), depth + 1});
 				i = closePos + tickCount;
 				continue;
 			}
@@ -209,13 +209,13 @@ void insertInlineFormatted(
 
 		//	画像（![alt](src)）
 		if( ch == QChar('!') && i + 1 < len && text[i + 1] == QChar('[') ) {
-			int depth = 1;
+			int bdepth = 1;
 			qsizetype closeBracket = -1;
 			for( qsizetype pos = i + 2; pos < len; ++pos ) {
 				if( text[pos] == QChar('\\') ) { ++pos; continue; }
-				if( text[pos] == QChar('[') ) ++depth;
+				if( text[pos] == QChar('[') ) ++bdepth;
 				else if( text[pos] == QChar(']') ) {
-					if( --depth == 0 ) { closeBracket = pos; break; }
+					if( --bdepth == 0 ) { closeBracket = pos; break; }
 				}
 			}
 			if( closeBracket >= 0 && closeBracket + 1 < len && text[closeBracket + 1] == QChar('(') ) {
@@ -277,13 +277,13 @@ void insertInlineFormatted(
 
 		//	リンク（[label](url)）
 		if( ch == QChar('[') ) {
-			int depth = 1;
+			int bdepth = 1;
 			qsizetype closeBracket = -1;
 			for( qsizetype pos = i + 1; pos < len; ++pos ) {
 				if( text[pos] == QChar('\\') ) { ++pos; continue; }
-				if( text[pos] == QChar('[') ) ++depth;
+				if( text[pos] == QChar('[') ) ++bdepth;
 				else if( text[pos] == QChar(']') ) {
-					if( --depth == 0 ) { closeBracket = pos; break; }
+					if( --bdepth == 0 ) { closeBracket = pos; break; }
 				}
 			}
 			if( closeBracket >= 0 && closeBracket + 1 < len && text[closeBracket + 1] == QChar('(') ) {
@@ -423,7 +423,7 @@ void insertInlineFormatted(
 					const QString numStr = text.mid(i + 1, numEnd - (i + 1));
 					cursor.insertText(numStr, cf);
 					if( spans && srcBasePos >= 0 )
-						spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, static_cast<int>(numStr.size())});
+						spans->push_back({srcBasePos + static_cast<int>(i + 1), prvPos, static_cast<int>(numStr.size()), depth + 1});
 					i = numEnd;
 					prevWasSuper = true;
 					continue;
@@ -2703,6 +2703,11 @@ int MarkdownPreview::prvToSrcPos(int prvPos) const
 	if( it == m_syncSpans.begin() )
 		return m_syncSpans.front().srcPos;
 	const SyncSpan &prev = *(it - 1);
+	if( prev.prvPos == prvPos && (it - 1) != m_syncSpans.begin() ) {
+		const SyncSpan &before = *(it - 2);
+		if( before.len > 0 && before.prvPos + before.len == prvPos && before.depth > prev.depth )
+			return before.srcPos + before.len;
+	}
 	if( prvPos <= prev.prvPos + prev.len )
 		return prev.srcPos + (prvPos - prev.prvPos);
 	if( it != m_syncSpans.end() )
