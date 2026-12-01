@@ -115,6 +115,7 @@ public:
 	void toggleCheckboxAtLine(int line, bool checked);
 	bool toggleCheckboxAtLine(int line);
 	bool toggleCheckboxAtCursor();
+	int editedLineHint() const { return m_hintEditedLine; }
 	bool convertCsvToGfmTable();
 	bool convertGfmTableToCsv();
 	void setLineAlignment(Qt::Alignment align);
@@ -206,6 +207,7 @@ private:
 	TextDocument m_doc;
 	TextCursor m_cursor;
 	int m_lineSpacing = 0;
+	int m_hintEditedLine = -1;
 	bool m_markdownHighlight = true;
 	QColor m_headingColor = QColor(0x80, 0x00, 0x00);
 	QColor m_emphasisColor = QColor(0x00, 0x33, 0xAA);

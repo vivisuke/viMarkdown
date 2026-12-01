@@ -1278,9 +1278,11 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             bool headingsChanged = false;
             if (edit->markdownHighlight()) {
                 const TextCursor tc = edit->textCursor();
-                const int curLine = edit->document()->lineMgr().lineAtPos(tc.position());
+                const int hintLine = (edit->editedLineHint() >= 0)
+                    ? edit->editedLineHint()
+                    : edit->document()->lineMgr().lineAtPos(tc.position());
                 headingsChanged = true;
-                preview->updateMarkdown(edit->document(), curLine, &headingsChanged);
+                preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 if (!*syncingCursor) {
                     *syncingCursor = true;
                     preview->setCursorFromSrcPos(

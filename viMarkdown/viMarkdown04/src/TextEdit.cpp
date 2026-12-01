@@ -835,6 +835,7 @@ void TextEdit::toggleCheckboxAtLine(int line, bool checked)
 		return;
 	m_doc.replace(chkPos, chkPos + 1, QString(target));
 	m_doc.undoMgr().prohibitMergeUndo();
+	m_hintEditedLine = line;
 	afterChange(true);
 }
 
@@ -2071,6 +2072,7 @@ void TextEdit::afterChange(bool textChanged)
 {
 	if( textChanged && m_onTextChanged )
 		m_onTextChanged();
+	m_hintEditedLine = -1;
 	if( textChanged ) {
 		if( m_searchMarkerTimer )
 			m_searchMarkerTimer->start();
