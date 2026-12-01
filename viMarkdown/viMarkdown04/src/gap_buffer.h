@@ -28,10 +28,6 @@
 //#endif
 
 #ifdef _WIN32
-#define		OS_WIN32		1
-#endif
-
-#ifdef OS_WIN32
 #include <windows.h>
 #endif
 
@@ -77,7 +73,7 @@ public:
 			m_gapIndex = m_gapSize = m_size = 0;
 		} else {
 			size_t cp = x.capacity();
-#ifdef	OS_WIN32
+#ifdef _WIN32
 			m_data = (pointer)VirtualAlloc(0, cp*sizeof(Type), MEM_COMMIT, PAGE_READWRITE);
 #else
 			m_data = new value_type[cp];
@@ -89,7 +85,7 @@ public:
 		}
 	}
 	~gap_buffer() {
-#ifdef OS_WIN32
+#ifdef _WIN32
 		VirtualFree((void *)m_data, 0, MEM_RELEASE);
 #else
 		delete[] m_data;
@@ -310,7 +306,7 @@ public:
 		while( sz > cp )
 			cp += cp;
 		//cout << "cp = " << cp << "\n";
-#ifdef	OS_WIN32
+#ifdef _WIN32
 		pointer data = (pointer)VirtualAlloc(0, cp*sizeof(Type), MEM_COMMIT, PAGE_READWRITE);
 #else
 		pointer data = new value_type[cp];
@@ -342,7 +338,7 @@ public:
 			memcpy((void *)(data + m_gapIndex + m_gapSize),
 					(void *)(m_data + m_gapIndex + oldGS),
 					n*sizeof(value_type));
-#ifdef OS_WIN32
+#ifdef _WIN32
 		VirtualFree((LPVOID)m_data, 0, MEM_RELEASE);
 #else
 		delete[] m_data;

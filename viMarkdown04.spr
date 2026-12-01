@@ -203,7 +203,7 @@ SPR# 状 P Open Close ver     Type  概要
 0199 ● C 12/02            │ToDo│Muse VM (Ubunts Linux) 上でビルド可能か確認
 0200 ● C 12/02            │問題│BOX書式：HTML エクスポートはうまくいってない
 0201 ● C 12/02            │問題│BOX書式：ODT エクスポートはうまくいってない
-0202 ● C 12/02            │問題│gap_buffer.h：#define OS_WIN32 1 を #ifdef _WIN32 で囲み Linux・macOS ビルドエラーを防ぐ（Muse）
+0202 ◎ C 12/02 12/02 04001│問題│gap_buffer.h：独自マクロ OS_WIN32 を廃止し #ifdef _WIN32 に統一して Linux・macOS ビルドエラーを防ぐ
 0203 ● C 12/02            │ToDo│
 0204 ● C 12/02            │ToDo│
 0205 ● C 12/02            │ToDo│
