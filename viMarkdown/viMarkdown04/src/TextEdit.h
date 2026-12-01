@@ -148,6 +148,7 @@ public:
 	bool isDiffHunkStartRow(int r) const;
 	void setApplyDiffHunkCallback(std::function<void(int)> cb) { m_onApplyDiffHunk = std::move(cb); }
 	void setReflectDiffWordCallback(std::function<void(int, int)> cb) { m_onReflectDiffWord = std::move(cb); }
+	int diffDisplayRowForLine(int line) const;
 	int visibleLineCount() const { return pageLines(); }
 	void syncImeToViMode();
 	void enterInsertModeFromIme();

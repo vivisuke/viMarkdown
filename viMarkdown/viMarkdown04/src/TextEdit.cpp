@@ -1913,6 +1913,22 @@ int TextEdit::displayRowForViewLine(int viewLine) const
 	return viewLine;
 }
 
+int TextEdit::diffDisplayRowForLine(int line) const
+{
+	if( !m_diffMode || m_diffRows.isEmpty() )
+		return -1;
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	if( line < 0 || line >= mgr.lineCount() )
+		return -1;
+	const int vl = mgr.lineToViewLine(line);
+	if( vl < 0 || vl >= m_viewLineToDisplayRow.size() )
+		return -1;
+	const int r = m_viewLineToDisplayRow[vl];
+	if( r >= 0 && r < m_diffRows.size() && m_diffRows[r].line == line && m_diffRows[r].seg == 0 )
+		return r;
+	return -1;
+}
+
 int TextEdit::viewLineForDisplayRow(int displayRow) const
 {
 	const ViewLineMgr &mgr = m_doc.lineMgr();

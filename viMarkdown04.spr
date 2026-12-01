@@ -191,11 +191,11 @@ SPR# 状 P Open Close ver     Type  概要
 0187 ◎ C 12/01 12/01 04001│問題│diff：単語diffで空白と改行が対になる場合に欠落ギャップ（《》）を正しく設定する
 0188 ◎ C 12/01 12/01 04001│問題│diff：複数行変更ハンクの余剰行（パディング対向行）からも単語反映できるようにする
 0189 ◎ C 12/01 12/01 04001│問題│AutoTest：Ex置換diffテスト（#1451）をv0.4の仮想表示行（実文書行番号）仕様に合わせる
-0190 ● C 12/01            │ToDo│
-0191 ● C 12/01            │ToDo│
-0192 ● C 12/01            │ToDo│
-0193 ● C 12/01            │ToDo│
-0194 ● C 12/01            │ToDo│
+0190 ◎ C 12/01 12/01 04001│問題│diff.cpp：大きな変更ハンクで単語diffの上限（行数・文字数）を設けUIフリーズを防ぐ（Sonnet）
+0191 ◎ C 12/01 12/01 04001│問題│diff.cpp：computeWordDiff() の appendRange・mapOffsetToLineCol を二分探索化し O(H²) を回避する（Sonnet）
+0192 ◎ C 12/01 12/01 04001│問題│diff.cpp：syncDiffPeerCursor() の表示行検索を m_viewLineToDisplayRow による O(1) 参照に改善する（Sonnet）
+0193 ◎ C 12/01 12/01 04001│問題│diff.cpp：applyDiffHunk()・reflectDiffWord() でデバウンス待ち中（m_diffTimer稼働中）は先に再計算して古いインデックス適用を防ぐ（Sonnet）
+0194 ◎ C 12/01 12/01 04001│問題│diff.cpp：DiffMiniMap::paintEvent() の矩形描画を mapH 内にクランプし、<QStringConverter>・<algorithm> を明示インクルードする（Sonnet）
 0195 ● C 12/01            │ToDo│
 0196 ● C 12/01            │ToDo│
 0197 ● C 12/01            │ToDo│

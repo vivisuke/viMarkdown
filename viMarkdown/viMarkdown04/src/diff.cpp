@@ -16,8 +16,10 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QStringConverter>
 #include <QTabWidget>
 #include <QTimer>
+#include <algorithm>
 #include <vector>
 
 namespace {
@@ -89,6 +91,11 @@ void computeWordDiff(
     QVector<DiffLineInfo> &info1,
     QVector<DiffLineInfo> &info2)
 {
+    constexpr int kMaxWordDiffLines = 200;
+    constexpr int kMaxWordDiffChars = 20000;
+    if (n1 + n2 > kMaxWordDiffLines)
+        return;
+
     struct LineSpan {
         int lineIdx;
         int textStart;
@@ -118,6 +125,8 @@ void computeWordDiff(
         text2 += ln;
         off2 += static_cast<int>(ln.size());
     }
+    if (static_cast<int>(text1.size()) + static_cast<int>(text2.size()) > kMaxWordDiffChars)
+        return;
 
     const std::vector<DiffWordToken> tokens1 = tokenizeDiffWords(text1);
     const std::vector<DiffWordToken> tokens2 = tokenizeDiffWords(text2);
@@ -127,26 +136,25 @@ void computeWordDiff(
 
     auto appendRange = [](const std::vector<LineSpan> &spans, QVector<DiffLineInfo> &infos, int pos, int len,
                           int peerLine = -1, int peerStart = -1, int peerLength = 0) {
-        if (len <= 0) return;
-        for (const auto &sp : spans) {
-            if (pos <= sp.textStart + sp.textLen) {
-                const int col = pos - sp.textStart;
-                const int clampedLen = qMin(len, sp.textLen - col);
-                if (clampedLen > 0 && sp.lineIdx >= 0 && sp.lineIdx < infos.size())
-                    infos[sp.lineIdx].ranges.append({col, clampedLen, peerLine, peerStart, peerLength});
-                return;
-            }
+        if (len <= 0 || spans.empty()) return;
+        auto it = std::lower_bound(spans.begin(), spans.end(), pos,
+            [](const LineSpan &sp, int p) { return sp.textStart + sp.textLen < p; });
+        if (it != spans.end()) {
+            const int col = pos - it->textStart;
+            const int clampedLen = qMin(len, it->textLen - col);
+            if (clampedLen > 0 && it->lineIdx >= 0 && it->lineIdx < infos.size())
+                infos[it->lineIdx].ranges.append({col, clampedLen, peerLine, peerStart, peerLength});
         }
     };
 
     auto mapOffsetToLineCol = [](const std::vector<LineSpan> &spans, int pos, int &outLine, int &outCol) -> bool {
         if (spans.empty()) return false;
-        for (const auto &sp : spans) {
-            if (pos <= sp.textStart + sp.textLen) {
-                outLine = sp.lineIdx;
-                outCol = qBound(0, pos - sp.textStart, sp.textLen);
-                return true;
-            }
+        auto it = std::lower_bound(spans.begin(), spans.end(), pos,
+            [](const LineSpan &sp, int p) { return sp.textStart + sp.textLen < p; });
+        if (it != spans.end()) {
+            outLine = it->lineIdx;
+            outCol = qBound(0, pos - it->textStart, it->textLen);
+            return true;
         }
         const auto &last = spans.back();
         outLine = last.lineIdx;
@@ -419,7 +427,9 @@ void DiffMiniMap::paintEvent(QPaintEvent *event)
             y = qMax(0, mapH - h);
         p.drawRect(0, y, w, h);
     } else {
-        p.drawRect(0, m_firstVisibleLine, w, m_visibleLines);
+        const int y = qBound(0, m_firstVisibleLine, qMax(0, mapH - 1));
+        const int h = qBound(1, m_visibleLines, mapH - y);
+        p.drawRect(0, y, w, h);
     }
 }
 
@@ -544,6 +554,10 @@ void MainWindow::scheduleDiffUpdate(QWidget *tab)
 
 void MainWindow::recomputeDiffForTab(QWidget *tab)
 {
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == tab) {
+        m_diffTimer->stop();
+        m_pendingDiffTab = nullptr;
+    }
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
@@ -584,6 +598,10 @@ void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
+        recomputeDiffForTab(splitter);
+        return;
+    }
     auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(0));
     auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
     if (!leftEdit || !rightEdit || !leftEdit->isDiffMode() || !rightEdit->isDiffMode())
@@ -709,6 +727,10 @@ void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int 
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
+        recomputeDiffForTab(splitter);
+        return;
+    }
     auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(0));
     auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
     if (!leftEdit || !rightEdit || !leftEdit->isDiffMode() || !rightEdit->isDiffMode())
@@ -778,14 +800,8 @@ void MainWindow::syncDiffPeerCursor(TextEdit *srcEdit, TextEdit *dstEdit)
     const int srcLn = srcMgr.lineAtPos(srcPos);
     const int srcCol = static_cast<int>(srcPos - srcMgr.lineStartPos(srcLn));
 
-    int rowIdx = -1;
-    for (int r = 0; r < nRows; ++r) {
-        if (srcRows[r].line == srcLn && srcRows[r].seg == 0) {
-            rowIdx = r;
-            break;
-        }
-    }
-    if (rowIdx < 0)
+    const int rowIdx = srcEdit->diffDisplayRowForLine(srcLn);
+    if (rowIdx < 0 || rowIdx >= nRows)
         return;
 
     int dstLn = dstRows[rowIdx].line;
