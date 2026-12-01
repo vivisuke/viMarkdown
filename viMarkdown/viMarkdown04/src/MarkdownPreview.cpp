@@ -1404,6 +1404,7 @@ LineMgr::LineType parseAndAppendLine(
 		if( QTextList *curList = cursor.currentList() )
 			curList->remove(cursor.block());
 		QTextBlockFormat bf;
+		bf.setMarker(QTextBlockFormat::MarkerType::NoMarker);
 		bf.setHeadingLevel(level);
 		if( level == 1 )
 			bf.setAlignment(Qt::AlignCenter);
@@ -2003,6 +2004,7 @@ void MarkdownPreview::mouseMoveEvent(QMouseEvent *event)
 void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 {
 	m_pressedAnchor.clear();
+	m_pressedCheckbox = false;
 	if( event->button() == Qt::LeftButton ) {
 		QTextCursor cur = cursorForPosition(event->pos());
 		QTextBlock block = cur.block();
@@ -2016,6 +2018,7 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 				const int bn = block.blockNumber();
 				const int srcLine = (bn >= 0 && bn < m_blockToSrcLine.size()) ? m_blockToSrcLine[bn] : -1;
 				const bool newChecked = (block.blockFormat().marker() != QTextBlockFormat::MarkerType::Checked);
+				m_pressedCheckbox = true;
 				if( srcLine >= 0 && m_onCheckboxToggled )
 					m_onCheckboxToggled(srcLine, newChecked);
 				event->accept();
@@ -2030,6 +2033,11 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 
 void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
 {
+	if( m_pressedCheckbox && event->button() == Qt::LeftButton ) {
+		m_pressedCheckbox = false;
+		event->accept();
+		return;
+	}
 	QTextEdit::mouseReleaseEvent(event);
 	if( event->button() == Qt::LeftButton && !m_pressedAnchor.isEmpty() ) {
 		const QString href = m_pressedAnchor;
@@ -3809,6 +3817,46 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	ViewLineMgr &mgr = srcDoc->lineMgr();
 	const int nLines = mgr.lineCount();
 	const int newTotalSrcChars = static_cast<int>(srcDoc->characterCount());
+
+	//	Fast Path (Checkbox): チェックボックスの ON/OFF 切替のみをインプレース更新（全文再構築や他ブロックへの影響を防ぐ）
+	if( !m_async
+		&& nLines == m_prevSrcLineCount
+		&& newTotalSrcChars == m_prevSrcCharCount
+		&& hintSrcLine >= 0 && hintSrcLine < nLines
+		&& m_srcLineToBlock.size() == nLines
+		&& mgr.lineType(hintSrcLine) == LineMgr::LT_CHECKBOX )
+	{
+		const int bn = m_srcLineToBlock[hintSrcLine];
+		QTextBlock block = (bn >= 0 && bn < doc->blockCount()) ? doc->findBlockByNumber(bn) : QTextBlock();
+		if( block.isValid() && block.userState() == kBlockCheckbox ) {
+			QString line = srcDoc->findBlockByNumber(hintSrcLine).text();
+			if( line.endsWith(QChar('\n')) ) line.chop(1);
+			if( line.endsWith(QChar('\r')) ) line.chop(1);
+			int indent = 0;
+			bool checked = false;
+			QString parsedText;
+			if( parseCheckbox(line, indent, checked, parsedText) ) {
+				QTextCursor cur(block);
+				QTextList *curList = cur.currentList();
+				const auto targetMarker = checked
+					? QTextBlockFormat::MarkerType::Checked
+					: QTextBlockFormat::MarkerType::Unchecked;
+				if( curList && curList->format().indent() == indent + 1 && block.blockFormat().marker() != targetMarker ) {
+					const QSignalBlocker blocker(verticalScrollBar());
+					const QSignalBlocker selfBlocker(this);
+					QTextBlockFormat bf = cur.blockFormat();
+					bf.setMarker(targetMarker);
+					cur.setBlockFormat(bf);
+					doc->setModified(false);
+					if( outHeadingsChanged )
+						*outHeadingsChanged = false;
+					viewport()->update();
+					++m_diffLineCount;
+					return;
+				}
+			}
+		}
+	}
 
 	//	Fast Path A: 単一行インプレース編集（本文・見出しの1文字入力/削除等）
 	if( !m_async && !m_prevHasMultiLineState

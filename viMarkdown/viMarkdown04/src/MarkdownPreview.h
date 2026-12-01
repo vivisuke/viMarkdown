@@ -95,6 +95,7 @@ private:
 	bool m_caretVisible = true;
 	QString m_pressedAnchor;
 	QPoint m_pressPos;
+	bool m_pressedCheckbox = false;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void(int, bool)> m_onCheckboxToggled;
 	std::function<void(int, int, const QString &)> m_onEdit;
