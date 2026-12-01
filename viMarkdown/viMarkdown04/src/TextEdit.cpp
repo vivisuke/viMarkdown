@@ -570,7 +570,12 @@ TextEdit::TextEdit(QWidget *parent)
 	setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
 	updateLineNumberAreaGeometry();
 	connect(verticalScrollBar(), &QScrollBar::valueChanged, this,
-			[this](int) { viewport()->update(); m_lineNumberArea->update(); });
+			[this](int) {
+				viewport()->update();
+				m_lineNumberArea->update();
+				if( hasFocus() )
+					updateImeCursorPos();
+			});
 	m_blinkTimer = new QTimer(this);
 	m_blinkTimer->setInterval(500);
 	connect(m_blinkTimer, &QTimer::timeout, this, [this]() {
@@ -1732,6 +1737,8 @@ void TextEdit::setCursorPosition(int pos, int anchor)
 		m_cursor.setPosition(pos);
 	}
 	viewport()->update();
+	if( hasFocus() )
+		updateImeCursorPos();
 }
 
 void TextEdit::applyPreviewEdit(int srcStart, int srcEnd, const QString &text)
@@ -2020,6 +2027,46 @@ void TextEdit::ensureCursorVisible()
 		bar->setValue(cv - pageLines() + 1);
 }
 
+void TextEdit::updateImeCursorPos() const
+{
+	QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+#ifdef Q_OS_WIN
+	if( !hasFocus() )
+		return;
+	QWidget *nativeW = nativeParentWidget();
+	if( !nativeW )
+		nativeW = window();
+	if( !nativeW )
+		return;
+	HWND hwnd = reinterpret_cast<HWND>(effectiveWinId());
+	if( !hwnd )
+		return;
+	HIMC himc = ImmGetContext(hwnd);
+	if( !himc )
+		return;
+
+	const QRect r = inputMethodQuery(Qt::ImCursorRectangle).toRect();
+	const QPoint topLeft = mapTo(nativeW, r.topLeft());
+	const qreal dpr = nativeW->devicePixelRatioF();
+	const LONG px = qRound(topLeft.x() * dpr);
+	const LONG pyTop = qRound(topLeft.y() * dpr);
+	const LONG pyBot = qRound((topLeft.y() + r.height()) * dpr);
+
+	CANDIDATEFORM cf = {};
+	cf.dwIndex = 0;
+	cf.dwStyle = CFS_CANDIDATEPOS;
+	cf.ptCurrentPos = { px, pyBot };
+	ImmSetCandidateWindow(himc, &cf);
+
+	COMPOSITIONFORM compForm = {};
+	compForm.dwStyle = CFS_POINT;
+	compForm.ptCurrentPos = { px, pyTop };
+	ImmSetCompositionWindow(himc, &compForm);
+
+	ImmReleaseContext(hwnd, himc);
+#endif
+}
+
 void TextEdit::afterChange(bool textChanged)
 {
 	if( textChanged && m_onTextChanged )
@@ -2038,7 +2085,7 @@ void TextEdit::afterChange(bool textChanged)
 	ensureCursorVisible();
 	viewport()->update();
 	m_lineNumberArea->update();
-	QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+	updateImeCursorPos();
 	if( m_onCursorChanged )
 		m_onCursorChanged();
 }
@@ -2593,6 +2640,7 @@ void TextEdit::paintEvent(QPaintEvent *event)
 
 void TextEdit::enterInsertModeFromIme()
 {
+	updateImeCursorPos();
 	if( !m_vi.isEnabled() || m_vi.mode() == ViMode::Insert )
 		return;
 	m_vi.setMode(ViMode::Insert, this);
@@ -2604,6 +2652,7 @@ void TextEdit::enterInsertModeFromIme()
 
 void TextEdit::syncImeToViMode()
 {
+	updateImeCursorPos();
 	if( !m_vi.isEnabled() || m_vi.mode() == ViMode::Insert )
 		return;
 	if( isImeOpen(this) )
@@ -3285,7 +3334,7 @@ void TextEdit::focusInEvent(QFocusEvent *event)
 	if( m_blinkTimer )
 		m_blinkTimer->start();
 	viewport()->update();
-	QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+	updateImeCursorPos();
 }
 
 void TextEdit::focusOutEvent(QFocusEvent *event)

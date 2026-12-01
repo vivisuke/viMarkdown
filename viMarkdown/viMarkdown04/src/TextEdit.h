@@ -197,6 +197,7 @@ private:
 	void updateWrapWidth();
 	void ensureCursorVisible();
 	void updateLineNumberAreaGeometry();
+	void updateImeCursorPos() const;
 	void afterChange(bool textChanged = false);	//	編集・移動後のスクロール追随と再描画
 	int totalDisplayRows() const;
 	int displayRowForViewLine(int viewLine) const;
