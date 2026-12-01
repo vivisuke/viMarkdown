@@ -665,13 +665,17 @@ bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, Q
 		curFieldCols->append(static_cast<int>(recordedCol ? fieldStartCol : (lineOffset + len)));
 	return true;
 }
-//	見出し行（#〜###### + 空白または行末）を判定し、レベル [1..6] と見出し本文を返す
+//	見出し行（先頭 0〜3 個の空白 + #〜###### + 空白または行末）を判定し、レベル [1..6] と見出し本文を返す
 int parseHeading(const QString &line, QString &outText)
 {
-	qsizetype i = 0;
-	while( i < line.size() && i < 6 && line[i] == QChar('#') )
+	qsizetype lead = 0;
+	while( lead < line.size() && lead < 3 && line[lead] == QChar(' ') )
+		++lead;
+	qsizetype i = lead;
+	while( i < line.size() && (i - lead) < 6 && line[i] == QChar('#') )
 		++i;
-	if( i == 0 )
+	const qsizetype level = i - lead;
+	if( level == 0 )
 		return 0;
 	if( i < line.size() && line[i] != QChar(' ') && line[i] != QChar('\t') )
 		return 0;
@@ -679,7 +683,7 @@ int parseHeading(const QString &line, QString &outText)
 	while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
 		++textStart;
 	outText = line.mid(textStart);
-	return static_cast<int>(i);
+	return static_cast<int>(level);
 }
 
 //	チェックボックス行（[空白]* (-|*|+ ) \[[ xX]\]  テキスト）を判定し、インデント階層・チェック状態・本文を返す
