@@ -127,6 +127,7 @@ private:
     void	onBenchmarkPushFront(int sections = 4);
     void	onBenchmarkPasteBreakdown(int sections = 400);
     void	onAction_TestDiff();
+    void	onAction_TestCursorSync();
 
     Ui::MainWindowClass *ui;
     QTabWidget *m_tabWidget = nullptr;

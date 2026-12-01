@@ -1682,3 +1682,251 @@ void MainWindow::onAction_TestDiff()
     statusBar()->showMessage(mess.trimmed());
     do_output(mess);
 }
+
+//----------------------------------------------------------------------
+//	カーソル同期テスト（v0.3 AutoTest.cpp 移植）
+//----------------------------------------------------------------------
+namespace {
+struct SyncTestCase {
+    QString m_name;			//	テスト名
+    QString m_initialText;	//	初期テキスト（'┃' がカーソル位置）
+    QString m_previewText;	//	EtoP 同期結果
+    QString m_editorText;	//	PtoE 同期結果
+};
+
+const QList<SyncTestCase> g_syncTestCase = {
+    {"Basic", "┃Hello\n", "┃Hello\n", "┃Hello\n"},
+    {"Basic > line tail", "Hello┃\n", "Hello┃\n", "Hello┃\n"},
+    {"Bold・中間", "ab **bo┃ld** cd\n", "ab bo┃ld cd\n", "ab **bo┃ld** cd\n"},
+    {"Bold・開始内側", "ab **┃bold** cd\n", "ab ┃bold cd\n", "ab **┃bold** cd\n"},
+    {"Bold・末尾内側", "ab **bold┃** cd\n", "ab bold┃ cd\n", "ab **bold┃** cd\n"},
+    {"Bold・行頭", "**┃bold**\n", "┃bold\n", "**┃bold**\n"},
+    {"Bold・直前", "ab ┃**bold** cd\n", "ab ┃bold cd\n", ""},
+    {"Bold・直後", "ab **bold**┃ cd\n", "ab bold┃ cd\n", "ab **bold┃** cd\n"},
+    {"Bold・全体選択", "ab **《bold┃》** cd\n", "ab 《bold┃》 cd\n", "ab **《bold┃》** cd\n"},
+    {"Bold・先頭から選択", "ab **《bold** cd┃》 ef\n", "ab 《bold cd┃》 ef\n", "ab **《bold** cd┃》 ef\n"},
+    {"Bold・末尾まで選択", "a《b **bold┃》** cd\n", "a《b bold┃》 cd\n", "a《b **bold┃》** cd\n"},
+    {"行末空白・空白直前", "ab┃ \ndef\n", "ab┃\ndef\n", "ab ┃\ndef\n"},
+    {"行末空白・空白直後", "ab ┃\ndef\n", "ab┃\ndef\n", "ab ┃\ndef\n"},
+    {"List・1項目先頭", "- ┃hoge\n- fuga\n", "┃hoge\nfuga\n", "- ┃hoge\n- fuga\n"},
+    {"List・1項目中間", "- ho┃ge\n- fuga\n", "ho┃ge\nfuga\n", "- ho┃ge\n- fuga\n"},
+    {"List・2項目先頭", "- hoge\n- ┃fuga\n", "hoge\n┃fuga\n", "- hoge\n- ┃fuga\n"},
+    {"List・2項目末尾", "- hoge\n- fuga┃\n", "hoge\nfuga┃\n", "- hoge\n- fuga┃\n"},
+    {"List・継続行 直前項目", "- ho┃ge\nここが継続行\n- fuga\n", "ho┃ge\nここが継続行\nfuga\n", "- ho┃ge\nここが継続行\n- fuga\n"},
+    {"List・継続行 先頭", "- hoge\n┃ここが継続行\n- fuga\n", "hoge\n┃ここが継続行\nfuga\n", "- hoge\n┃ここが継続行\n- fuga\n"},
+    {"List・継続行 中間", "- hoge\nここが継┃続行\n- fuga\n", "hoge\nここが継┃続行\nfuga\n", "- hoge\nここが継┃続行\n- fuga\n"},
+    {"List・継続行 次項目", "- hoge\nここが継続行\n- ┃fuga\n", "hoge\nここが継続行\n┃fuga\n", "- hoge\nここが継続行\n- ┃fuga\n"},
+    {"List・Bold全体選択", "- **《bold┃》** cd\n", "《bold┃》 cd\n", "- **《bold┃》** cd\n"},
+    {"List・Bold直後", "- **bold**┃ cd\n", "bold┃ cd\n", "- **bold┃** cd\n"},
+    {"List・2行目 先頭", "- hoge\n┃-fuga\n", "hoge\n┃-fuga\n", "- hoge\n┃-fuga\n"},
+    {"List・2行目 -直後", "- hoge\n-┃fuga\n", "hoge\n-┃fuga\n", "- hoge\n-┃fuga\n"},
+    {"List・2行目 f直後", "- hoge\n-f┃uga\n", "hoge\n-f┃uga\n", "- hoge\n-f┃uga\n"},
+    {"List・2行目 u直後", "- hoge\n-fu┃ga\n", "hoge\n-fu┃ga\n", "- hoge\n-fu┃ga\n"},
+    {"List・2行目 末尾", "- hoge\n-fuga┃\n", "hoge\n-fuga┃\n", "- hoge\n-fuga┃\n"},
+    {"Heading・空白0・行頭", "┃## hoge\n", "┃hoge\n", "## ┃hoge\n"},
+    {"Heading・空白0・先頭", "## ┃hoge\n", "┃hoge\n", "## ┃hoge\n"},
+    {"Heading・空白0・中間", "## ho┃ge\n", "ho┃ge\n", "## ho┃ge\n"},
+    {"Heading・空白0・末尾", "## hoge┃\n", "hoge┃\n", "## hoge┃\n"},
+    {"Heading・空白1・行頭", "┃ ## hoge\n", "┃hoge\n", " ## ┃hoge\n"},
+    {"Heading・空白1・先頭", " ## ┃hoge\n", "┃hoge\n", " ## ┃hoge\n"},
+    {"Heading・空白1・中間", " ## ho┃ge\n", "ho┃ge\n", " ## ho┃ge\n"},
+    {"Heading・空白1・末尾", " ## hoge┃\n", "hoge┃\n", " ## hoge┃\n"},
+    {"Heading・空白2・行頭", "┃  ## hoge\n", "┃hoge\n", "  ## ┃hoge\n"},
+    {"Heading・空白2・先頭", "  ## ┃hoge\n", "┃hoge\n", "  ## ┃hoge\n"},
+    {"Heading・空白2・中間", "  ## ho┃ge\n", "ho┃ge\n", "  ## ho┃ge\n"},
+    {"Heading・空白2・末尾", "  ## hoge┃\n", "hoge┃\n", "  ## hoge┃\n"},
+    {"Heading・空白3・行頭", "┃   ## hoge\n", "┃hoge\n", "   ## ┃hoge\n"},
+    {"Heading・空白3・先頭", "   ## ┃hoge\n", "┃hoge\n", "   ## ┃hoge\n"},
+    {"Heading・空白3・中間", "   ## ho┃ge\n", "ho┃ge\n", "   ## ho┃ge\n"},
+    {"Heading・空白3・末尾", "   ## hoge┃\n", "hoge┃\n", "   ## hoge┃\n"},
+    {"Heading・空白4・行頭", "┃    ## hoge\n", "┃hoge\n", "    ## ┃hoge\n"},
+    {"Heading・空白4・先頭", "    ## ┃hoge\n", "┃hoge\n", "    ## ┃hoge\n"},
+    {"Heading・空白4・中間", "    ## ho┃ge\n", "ho┃ge\n", "    ## ho┃ge\n"},
+    {"Heading・空白4・末尾", "    ## hoge┃\n", "hoge┃\n", "    ## hoge┃\n"},
+    //	逆方向選択（┃...《）の EtoP / PtoE 同期
+    {"逆方向選択・プレーン", "a┃bc《d\n", "a┃bc《d\n", "a┃bc《d\n"},
+    {"逆方向選択・Bold全体", "ab **┃bold《** cd\n", "ab ┃bold《 cd\n", "ab **┃bold《** cd\n"},
+    {"逆方向選択・Bold跨ぎ", "a┃b **bold** c《d\n", "a┃b bold c《d\n", "a┃b **bold** c《d\n"},
+    //	v0.3 では NPTF だった f*u**ga ケース（v0.4 で検証）
+    {"f*u**ga・先頭", "┃f*u**ga\n", "┃f*u**ga\n", "┃f*u**ga\n"},
+    {"f*u**ga・f直後", "f┃*u**ga\n", "f┃*u**ga\n", "f┃*u**ga\n"},
+    {"f*u**ga・u直前", "f*┃u**ga\n", "f*┃u**ga\n", "f*┃u**ga\n"},
+    {"f*u**ga・u直後", "f*u┃**ga\n", "f*u┃**ga\n", "f*u┃**ga\n"},
+    {"f*u**ga・**の間", "f*u*┃*ga\n", "f*u*┃*ga\n", "f*u*┃*ga\n"},
+    {"f*u**ga・g直前", "f*u**┃ga\n", "f*u**┃ga\n", "f*u**┃ga\n"},
+    {"f*u**ga・末尾", "f*u**ga┃\n", "f*u**ga┃\n", "f*u**ga┃\n"},
+};
+
+static QString syncRemoveCursor(const QString &src, int &pos, int &anchor)
+{
+    QString dst;
+    int p = 0;
+    pos = 0;
+    anchor = -1;
+    for (const QChar ch : src) {
+        if (ch == u'┃') {
+            pos = p;
+            if (anchor == pos) anchor = -1;
+        } else if (ch == u'《') {
+            anchor = p;
+        } else if (ch == u'》') {
+            if (anchor < 0)
+                anchor = p - 1;
+        } else {
+            dst += ch;
+            ++p;
+        }
+    }
+    return dst;
+}
+
+static QString syncFormatWithCursor(QString text, int pos, int anchor, bool trimTail)
+{
+    if (trimTail && text.endsWith(QStringLiteral("\n\n")) && qMax(pos, anchor) <= static_cast<int>(text.size()) - 2)
+        text = text.left(text.size() - 1);
+    pos = qBound(0, pos, static_cast<int>(text.size()));
+    if (anchor < 0 || anchor == pos) {
+        text.insert(pos, u'┃');
+        return text;
+    }
+    anchor = qBound(0, anchor, static_cast<int>(text.size()));
+    if (anchor < pos) {
+        text.insert(pos, u'》');
+        text.insert(pos, u'┃');
+        text.insert(anchor, u'《');
+    } else {
+        text.insert(anchor, u'《');
+        text.insert(pos, u'┃');
+    }
+    return text;
+}
+}
+
+void MainWindow::onAction_TestCursorSync()
+{
+    static int s_qaSyncNum = 0;
+    TextEdit *editor = addEditorTab(QStringLiteral("QA-Sync-%1").arg(++s_qaSyncNum));
+    if (!editor) return;
+    editor->setMarkdownHighlight(true);
+    MarkdownPreview *preview = currentPreviewEdit();
+    if (!preview) return;
+
+    int total_tested = 0;
+    int total_failed = 0;
+    do_output(QStringLiteral("\nTest cursor synchronization...\n\n"));
+
+    for (const auto &tc : g_syncTestCase) {
+        do_output(tc.m_name + QStringLiteral(": "));
+        int pos = 0, anchor = -1;
+        const QString initialPlain = syncRemoveCursor(tc.m_initialText, pos, anchor);
+        editor->setPlainText(initialPlain);
+        preview->setMarkdown(editor->document());
+        TextCursor cur(editor->document());
+        if (anchor >= 0) {
+            cur.setPosition(anchor);
+            cur.setPosition(pos, TextCursor::KeepAnchor);
+        } else {
+            cur.setPosition(pos);
+        }
+        editor->setTextCursor(cur);
+        QCoreApplication::processEvents();
+
+        int pos2 = 0, anchor2 = -1;
+        QString exp = tc.m_previewText;
+        syncRemoveCursor(exp, pos2, anchor2);
+        exp.replace(u'\n', QStringLiteral("\\n"));
+
+        const QTextCursor cursor2 = preview->textCursor();
+        QString after = syncFormatWithCursor(
+            cursor2.document()->toPlainText(),
+            cursor2.position(),
+            cursor2.hasSelection() ? cursor2.anchor() : -1,
+            true);
+        after.replace(u'\n', QStringLiteral("\\n"));
+
+        ++total_tested;
+        do_output(QStringLiteral("."));
+        if (after != exp) {
+            ++total_failed;
+            do_output(QStringLiteral("\n[FAILED #%1] wrong document text.\n").arg(total_failed));
+            do_output(QStringLiteral("Expected: '%1'\n").arg(exp));
+            do_output(QStringLiteral("Actual:   '%1'\n").arg(after));
+            continue;
+        }
+        if (pos2 != cursor2.position()) {
+            ++total_failed;
+            do_output(QStringLiteral("\n[FAILED #%1] wrong cursor position.\n").arg(total_failed));
+            do_output(QStringLiteral("Expected: '%1'\n").arg(exp));
+            do_output(QStringLiteral("Actual:   '%1'\n").arg(after));
+            continue;
+        }
+        if ((anchor2 >= 0) != cursor2.hasSelection() || (anchor2 >= 0 && anchor2 != cursor2.anchor())) {
+            ++total_failed;
+            do_output(QStringLiteral("\n[FAILED #%1] wrong selection anchor.\n").arg(total_failed));
+            do_output(QStringLiteral("Expected: '%1'\n").arg(exp));
+            do_output(QStringLiteral("Actual:   '%1'\n").arg(after));
+            continue;
+        }
+
+        //	PtoE チェック（m_editorText が空ならスキップ）
+        if (!tc.m_editorText.isEmpty()) {
+            QString expE = tc.m_editorText;
+            int pos3 = 0, anchor3 = -1;
+            syncRemoveCursor(expE, pos3, anchor3);
+            expE.replace(u'\n', QStringLiteral("\\n"));
+
+            QTextCursor cursorP = preview->textCursor();
+            if (anchor2 >= 0) {
+                cursorP.setPosition(anchor2);
+                cursorP.setPosition(pos2, QTextCursor::KeepAnchor);
+            } else {
+                cursorP.setPosition(pos2);
+                cursorP.clearSelection();
+            }
+            preview->setTextCursor(cursorP);
+            const int srcPos = preview->prvToSrcPos(cursorP.position());
+            const int srcAnchor = cursorP.hasSelection() ? preview->prvToSrcPos(cursorP.anchor()) : -1;
+            editor->setCursorPosition(srcPos, srcAnchor);
+            QCoreApplication::processEvents();
+
+            const TextCursor cursorE = editor->textCursor();
+            QString afterE = syncFormatWithCursor(
+                editor->toPlainText(),
+                static_cast<int>(cursorE.position()),
+                cursorE.hasSelection() ? static_cast<int>(cursorE.anchor()) : -1,
+                false);
+            afterE.replace(u'\n', QStringLiteral("\\n"));
+
+            ++total_tested;
+            do_output(QStringLiteral("."));
+            if (afterE != expE) {
+                ++total_failed;
+                do_output(QStringLiteral("\n[FAILED #%1] wrong editor text (PtoE).\n").arg(total_failed));
+                do_output(QStringLiteral("Expected: '%1'\n").arg(expE));
+                do_output(QStringLiteral("Actual:   '%1'\n").arg(afterE));
+                continue;
+            }
+            if (pos3 != static_cast<int>(cursorE.position())) {
+                ++total_failed;
+                do_output(QStringLiteral("\n[FAILED #%1] wrong editor cursor position (PtoE).\n").arg(total_failed));
+                do_output(QStringLiteral("Expected: '%1'\n").arg(expE));
+                do_output(QStringLiteral("Actual:   '%1'\n").arg(afterE));
+                continue;
+            }
+            if ((anchor3 >= 0) != cursorE.hasSelection() || (anchor3 >= 0 && anchor3 != static_cast<int>(cursorE.anchor()))) {
+                ++total_failed;
+                do_output(QStringLiteral("\n[FAILED #%1] wrong editor selection anchor (PtoE).\n").arg(total_failed));
+                do_output(QStringLiteral("Expected: '%1'\n").arg(expE));
+                do_output(QStringLiteral("Actual:   '%1'\n").arg(afterE));
+                continue;
+            }
+        }
+        do_output(QStringLiteral("\n"));
+    }
+
+    const double successRate = total_tested > 0 ? (100.0 - total_failed * 100.0 / total_tested) : 0.0;
+    const QString mess = QStringLiteral("\nTotal: %1 failed / %2 tested. (Success:%3%)\n")
+                             .arg(total_failed).arg(total_tested).arg(successRate, 0, 'f', 1);
+    statusBar()->showMessage(mess.trimmed());
+    do_output(mess);
+}
