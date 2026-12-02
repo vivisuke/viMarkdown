@@ -731,24 +731,24 @@ QStringList g_diffTestCase[] = {
         "-\n-\n-\n",
         "R@4:1ia",
         "!《aaa》\n!《bbb》\n!《ccc》\n",
-        "!《a》┃《》\n-\n-\n",
+        "!《a》‖《》\n-\n-\n",
         "R@1:2ia",
         "!《aaa》\n!《bbb》\n!《ccc》\n",
-        "!《aa》┃《》\n-\n-\n",
+        "!《aa》‖《》\n-\n-\n",
     },
     {"Insert at line end keeps peer cursor on same line (#1429)",
         "=abc\n=def\n=ghi\n",
         "=abc\n=def\n=ghi\n",
         "R@2:4ix",
-        "=abc\n!《def》┃\n=ghi\n",
-        "=abc\n!《defx》┃\n=ghi\n",
+        "=abc\n!《def》‖\n=ghi\n",
+        "=abc\n!《defx》‖\n=ghi\n",
     },
     {"Split line with newline and undo",
         "=aaa\n+bbb\n=ccc\n",
         "=aaa\n-\n=ccc\n",
         "R@3:2i\n",
         "=aaa\n!《bbb》\n!《ccc》\n",
-        "=aaa\n!《c》\n!┃《cc》\n",
+        "=aaa\n!《c》\n!‖《cc》\n",
         "Ru",
         "=aaa\n+bbb\n=ccc\n",
         "=aaa\n-\n=ccc\n",
@@ -760,17 +760,17 @@ QStringList g_diffTestCase[] = {
         "=aaa\n",
         "=aaa\n",
         "R@1:4i XXX\x1b",
-        "!aaa┃《》\n",
-        "!aaa《 XXX》┃\n",
+        "!aaa‖《》\n",
+        "!aaa《 XXX》‖\n",
     },
     {"Insert on left vs longer right (#1426, #1428 reversed)",
         "-\n-\n-\n",
         "+aaa\n+bbb\n+ccc\n",
         "L@4:1ia",
-        "!《a》┃《》\n-\n-\n",
+        "!《a》‖《》\n-\n-\n",
         "!《aaa》\n!《bbb》\n!《ccc》\n",
         "L@1:2ia",
-        "!《aa》┃《》\n-\n-\n",
+        "!《aa》‖《》\n-\n-\n",
         "!《aaa》\n!《bbb》\n!《ccc》\n",
     },
     {"Multi-step edit with dummy lines and undo",
@@ -793,15 +793,15 @@ QStringList g_diffTestCase[] = {
         "=a\xF0\x9F\x98\x80" "b\n",
         "=a\xF0\x9F\x98\x80" "b\n",
         "L@1:3iX\x1b",
-        "!a\xF0\x9F\x98\x80《X┃b》\n",
+        "!a\xF0\x9F\x98\x80《X‖b》\n",
         "!a\xF0\x9F\x98\x80《b》\n",
     },
     {"Uneven modify hunk cursor sync and block reflect (#1446)",
         "!《AAA》\n!《BBB》\n=CCC\n!《EEE》\n=GGG\n",
         "!《XXX》《》\n-\n=CCC\n!《FFF》\n=GGG\n",
         "L@3:1",
-        "!《AAA》\n!《BBB》\n=┃CCC\n!《EEE》\n=GGG\n",
-        "!《XXX》《》\n-\n=┃CCC\n!《FFF》\n=GGG\n",
+        "!《AAA》\n!《BBB》\n=‖CCC\n!《EEE》\n=GGG\n",
+        "!《XXX》《》\n-\n=‖CCC\n!《FFF》\n=GGG\n",
         "Lb4",
         "!《AAA》\n!《BBB》\n=CCC\n=EEE\n=GGG\n",
         "!《XXX》《》\n-\n=CCC\n=EEE\n=GGG\n",
@@ -850,29 +850,29 @@ QStringList g_diffTestCase[] = {
         "=one two three\n=alpha beta\n=last line\n",
         "=one two three\n=alpha beta\n=last line\n",
         "Rvw",
-        "=one ┃two three\n=alpha beta\n=last line\n",
-        "=one ┃two three\n=alpha beta\n=last line\n",
+        "=one ‖two three\n=alpha beta\n=last line\n",
+        "=one ‖two three\n=alpha beta\n=last line\n",
         "Rve",
-        "=one tw┃o three\n=alpha beta\n=last line\n",
-        "=one tw┃o three\n=alpha beta\n=last line\n",
+        "=one tw‖o three\n=alpha beta\n=last line\n",
+        "=one tw‖o three\n=alpha beta\n=last line\n",
         "Rvb",
-        "=one ┃two three\n=alpha beta\n=last line\n",
-        "=one ┃two three\n=alpha beta\n=last line\n",
+        "=one ‖two three\n=alpha beta\n=last line\n",
+        "=one ‖two three\n=alpha beta\n=last line\n",
         "R/beta",
-        "=one two three\n=alpha ┃beta\n=last line\n",
-        "=one two three\n=alpha ┃beta\n=last line\n",
+        "=one two three\n=alpha ‖beta\n=last line\n",
+        "=one two three\n=alpha ‖beta\n=last line\n",
         "R?one",
-        "=┃one two three\n=alpha beta\n=last line\n",
-        "=┃one two three\n=alpha beta\n=last line\n",
+        "=‖one two three\n=alpha beta\n=last line\n",
+        "=‖one two three\n=alpha beta\n=last line\n",
         "R:3",
-        "=one two three\n=alpha beta\n=┃last line\n",
-        "=one two three\n=alpha beta\n=┃last line\n",
+        "=one two three\n=alpha beta\n=‖last line\n",
+        "=one two three\n=alpha beta\n=‖last line\n",
         "R:s/last/final/",
-        "=one two three\n=alpha beta\n!┃《last》 line\n",
-        "=one two three\n=alpha beta\n!┃《final》 line\n",
+        "=one two three\n=alpha beta\n!‖《last》 line\n",
+        "=one two three\n=alpha beta\n!‖《final》 line\n",
         "R:d",
         "=one two three\n=alpha beta\n+last line\n",
-        "=one two three\n=┃alpha beta\n-\n",
+        "=one two three\n=‖alpha beta\n-\n",
     },
     {"Reflect word right-to-left (Rw) and left undo",
         "!aaa 《bbb》 ccc\n",
@@ -914,13 +914,13 @@ QStringList g_diffTestCase[] = {
         "=top\n!《aaa》\n=mid\n!《bbb》\n=end\n",
         "=top\n!《xxx》\n=mid\n!《yyy》\n=end\n",
         "Lv]c",
-        "=top\n!┃《aaa》\n=mid\n!《bbb》\n=end\n",
+        "=top\n!‖《aaa》\n=mid\n!《bbb》\n=end\n",
         "=top\n!《xxx》\n=mid\n!《yyy》\n=end\n",
         "Lv]c",
-        "=top\n!《aaa》\n=mid\n!┃《bbb》\n=end\n",
+        "=top\n!《aaa》\n=mid\n!‖《bbb》\n=end\n",
         "=top\n!《xxx》\n=mid\n!《yyy》\n=end\n",
         "Lv[c",
-        "=top\n!┃《aaa》\n=mid\n!《bbb》\n=end\n",
+        "=top\n!‖《aaa》\n=mid\n!《bbb》\n=end\n",
         "=top\n!《xxx》\n=mid\n!《yyy》\n=end\n",
     },
 };
@@ -981,7 +981,7 @@ bool parseDiffExpect(const QString &rawBody, DiffExpect &out)
     int plainIdx = 0;
     for (int i = 0; i < rawBody.size(); ++i) {
         const QChar c = rawBody[i];
-        if (c == u'┃') {
+        if (c == u'‖') {
             if (out.cursorCol >= 0) return false;
             out.cursorCol = plainIdx;
         } else {
@@ -1030,7 +1030,7 @@ QString stripDiffRanges(const QString &body)
             in = true;
         else if (body[i] == u'》')
             in = false;
-        else if (!in && body[i] != u'┃')
+        else if (!in && body[i] != u'‖')
             out += body[i];
     }
     return out;
@@ -1038,8 +1038,8 @@ QString stripDiffRanges(const QString &body)
 
 bool lintDiffPair(const QString &leftText, const QString &rightText, QString &error)
 {
-    if (leftText.count(u'┃') > 1 || rightText.count(u'┃') > 1) {
-        error = QStringLiteral("multiple ┃ cursor markers");
+    if (leftText.count(u'‖') > 1 || rightText.count(u'‖') > 1) {
+        error = QStringLiteral("multiple ‖ cursor markers");
         return false;
     }
     const auto lrows = splitDiffRows(leftText);
@@ -1074,8 +1074,8 @@ bool lintDiffPair(const QString &leftText, const QString &rightText, QString &er
                 return false;
             }
             QString lp = lbody, rp = rbody;
-            lp.remove(u'┃');
-            rp.remove(u'┃');
+            lp.remove(u'‖');
+            rp.remove(u'‖');
             if (lp != rp) {
                 error = QStringLiteral("= lines differ at row %1").arg(r + 1);
                 return false;
@@ -1155,11 +1155,11 @@ void setDiffTestText(TextEdit *edit, const QString &text)
             QString t2 = t.mid(1);
             t2.remove(u'《');
             t2.remove(u'》');
-            const int cix = static_cast<int>(t2.indexOf(u'┃'));
+            const int cix = static_cast<int>(t2.indexOf(u'‖'));
             if (cix >= 0) {
                 curPos = static_cast<int>(plain.size()) + cix;
                 hasCursor = true;
-                t2.remove(u'┃');
+                t2.remove(u'‖');
             }
             plain += t2;
         }
@@ -1689,72 +1689,72 @@ void MainWindow::onAction_TestDiff()
 namespace {
 struct SyncTestCase {
     QString m_name;			//	テスト名
-    QString m_initialText;	//	初期テキスト（'┃' がカーソル位置）
+    QString m_initialText;	//	初期テキスト（'‖' がカーソル位置）
     QString m_previewText;	//	EtoP 同期結果
     QString m_editorText;	//	PtoE 同期結果
 };
 
 const QList<SyncTestCase> g_syncTestCase = {
-    {"Basic", "┃Hello\n", "┃Hello\n", "┃Hello\n"},
-    {"Basic > line tail", "Hello┃\n", "Hello┃\n", "Hello┃\n"},
-    {"Bold・中間", "ab **bo┃ld** cd\n", "ab bo┃ld cd\n", "ab **bo┃ld** cd\n"},
-    {"Bold・開始内側", "ab **┃bold** cd\n", "ab ┃bold cd\n", "ab **┃bold** cd\n"},
-    {"Bold・末尾内側", "ab **bold┃** cd\n", "ab bold┃ cd\n", "ab **bold┃** cd\n"},
-    {"Bold・行頭", "**┃bold**\n", "┃bold\n", "**┃bold**\n"},
-    {"Bold・直前", "ab ┃**bold** cd\n", "ab ┃bold cd\n", ""},
-    {"Bold・直後", "ab **bold**┃ cd\n", "ab bold┃ cd\n", "ab **bold┃** cd\n"},
-    {"Bold・全体選択", "ab **《bold┃》** cd\n", "ab 《bold┃》 cd\n", "ab **《bold┃》** cd\n"},
-    {"Bold・先頭から選択", "ab **《bold** cd┃》 ef\n", "ab 《bold cd┃》 ef\n", "ab **《bold** cd┃》 ef\n"},
-    {"Bold・末尾まで選択", "a《b **bold┃》** cd\n", "a《b bold┃》 cd\n", "a《b **bold┃》** cd\n"},
-    {"行末空白・空白直前", "ab┃ \ndef\n", "ab┃ \ndef\n", "ab┃ \ndef\n"},
-    {"行末空白・空白直後", "ab ┃\ndef\n", "ab ┃\ndef\n", "ab ┃\ndef\n"},
-    {"List・1項目先頭", "- ┃hoge\n- fuga\n", "┃hoge\nfuga\n", "- ┃hoge\n- fuga\n"},
-    {"List・1項目中間", "- ho┃ge\n- fuga\n", "ho┃ge\nfuga\n", "- ho┃ge\n- fuga\n"},
-    {"List・2項目先頭", "- hoge\n- ┃fuga\n", "hoge\n┃fuga\n", "- hoge\n- ┃fuga\n"},
-    {"List・2項目末尾", "- hoge\n- fuga┃\n", "hoge\nfuga┃\n", "- hoge\n- fuga┃\n"},
-    {"List・継続行 直前項目", "- ho┃ge\nここが継続行\n- fuga\n", "ho┃ge\nここが継続行\nfuga\n", "- ho┃ge\nここが継続行\n- fuga\n"},
-    {"List・継続行 先頭", "- hoge\n┃ここが継続行\n- fuga\n", "hoge\n┃ここが継続行\nfuga\n", "- hoge\n┃ここが継続行\n- fuga\n"},
-    {"List・継続行 中間", "- hoge\nここが継┃続行\n- fuga\n", "hoge\nここが継┃続行\nfuga\n", "- hoge\nここが継┃続行\n- fuga\n"},
-    {"List・継続行 次項目", "- hoge\nここが継続行\n- ┃fuga\n", "hoge\nここが継続行\n┃fuga\n", "- hoge\nここが継続行\n- ┃fuga\n"},
-    {"List・Bold全体選択", "- **《bold┃》** cd\n", "《bold┃》 cd\n", "- **《bold┃》** cd\n"},
-    {"List・Bold直後", "- **bold**┃ cd\n", "bold┃ cd\n", "- **bold┃** cd\n"},
-    {"List・2行目 先頭", "- hoge\n┃-fuga\n", "hoge\n┃-fuga\n", "- hoge\n┃-fuga\n"},
-    {"List・2行目 -直後", "- hoge\n-┃fuga\n", "hoge\n-┃fuga\n", "- hoge\n-┃fuga\n"},
-    {"List・2行目 f直後", "- hoge\n-f┃uga\n", "hoge\n-f┃uga\n", "- hoge\n-f┃uga\n"},
-    {"List・2行目 u直後", "- hoge\n-fu┃ga\n", "hoge\n-fu┃ga\n", "- hoge\n-fu┃ga\n"},
-    {"List・2行目 末尾", "- hoge\n-fuga┃\n", "hoge\n-fuga┃\n", "- hoge\n-fuga┃\n"},
-    {"Heading・空白0・行頭", "┃## hoge\n", "┃hoge\n", "## ┃hoge\n"},
-    {"Heading・空白0・先頭", "## ┃hoge\n", "┃hoge\n", "## ┃hoge\n"},
-    {"Heading・空白0・中間", "## ho┃ge\n", "ho┃ge\n", "## ho┃ge\n"},
-    {"Heading・空白0・末尾", "## hoge┃\n", "hoge┃\n", "## hoge┃\n"},
-    {"Heading・空白1・行頭", "┃ ## hoge\n", "┃hoge\n", " ## ┃hoge\n"},
-    {"Heading・空白1・先頭", " ## ┃hoge\n", "┃hoge\n", " ## ┃hoge\n"},
-    {"Heading・空白1・中間", " ## ho┃ge\n", "ho┃ge\n", " ## ho┃ge\n"},
-    {"Heading・空白1・末尾", " ## hoge┃\n", "hoge┃\n", " ## hoge┃\n"},
-    {"Heading・空白2・行頭", "┃  ## hoge\n", "┃hoge\n", "  ## ┃hoge\n"},
-    {"Heading・空白2・先頭", "  ## ┃hoge\n", "┃hoge\n", "  ## ┃hoge\n"},
-    {"Heading・空白2・中間", "  ## ho┃ge\n", "ho┃ge\n", "  ## ho┃ge\n"},
-    {"Heading・空白2・末尾", "  ## hoge┃\n", "hoge┃\n", "  ## hoge┃\n"},
-    {"Heading・空白3・行頭", "┃   ## hoge\n", "┃hoge\n", "   ## ┃hoge\n"},
-    {"Heading・空白3・先頭", "   ## ┃hoge\n", "┃hoge\n", "   ## ┃hoge\n"},
-    {"Heading・空白3・中間", "   ## ho┃ge\n", "ho┃ge\n", "   ## ho┃ge\n"},
-    {"Heading・空白3・末尾", "   ## hoge┃\n", "hoge┃\n", "   ## hoge┃\n"},
-    {"Heading・空白4・行頭", "┃    ## hoge\n", "┃    ## hoge\n", "┃    ## hoge\n"},
-    {"Heading・空白4・先頭", "    ## ┃hoge\n", "    ## ┃hoge\n", "    ## ┃hoge\n"},
-    {"Heading・空白4・中間", "    ## ho┃ge\n", "    ## ho┃ge\n", "    ## ho┃ge\n"},
-    {"Heading・空白4・末尾", "    ## hoge┃\n", "    ## hoge┃\n", "    ## hoge┃\n"},
-    //	逆方向選択（┃...《）の EtoP / PtoE 同期
-    {"逆方向選択・プレーン", "a┃bc《d\n", "a┃bc《d\n", "a┃bc《d\n"},
-    {"逆方向選択・Bold全体", "ab **┃bold《** cd\n", "ab ┃bold《 cd\n", "ab **┃bold《** cd\n"},
-    {"逆方向選択・Bold跨ぎ", "a┃b **bold** c《d\n", "a┃b bold c《d\n", "a┃b **bold** c《d\n"},
+    {"Basic", "‖Hello\n", "‖Hello\n", "‖Hello\n"},
+    {"Basic > line tail", "Hello‖\n", "Hello‖\n", "Hello‖\n"},
+    {"Bold・中間", "ab **bo‖ld** cd\n", "ab bo‖ld cd\n", "ab **bo‖ld** cd\n"},
+    {"Bold・開始内側", "ab **‖bold** cd\n", "ab ‖bold cd\n", "ab **‖bold** cd\n"},
+    {"Bold・末尾内側", "ab **bold‖** cd\n", "ab bold‖ cd\n", "ab **bold‖** cd\n"},
+    {"Bold・行頭", "**‖bold**\n", "‖bold\n", "**‖bold**\n"},
+    {"Bold・直前", "ab ‖**bold** cd\n", "ab ‖bold cd\n", ""},
+    {"Bold・直後", "ab **bold**‖ cd\n", "ab bold‖ cd\n", "ab **bold‖** cd\n"},
+    {"Bold・全体選択", "ab **《bold‖》** cd\n", "ab 《bold‖》 cd\n", "ab **《bold‖》** cd\n"},
+    {"Bold・先頭から選択", "ab **《bold** cd‖》 ef\n", "ab 《bold cd‖》 ef\n", "ab **《bold** cd‖》 ef\n"},
+    {"Bold・末尾まで選択", "a《b **bold‖》** cd\n", "a《b bold‖》 cd\n", "a《b **bold‖》** cd\n"},
+    {"行末空白・空白直前", "ab‖ \ndef\n", "ab‖ \ndef\n", "ab‖ \ndef\n"},
+    {"行末空白・空白直後", "ab ‖\ndef\n", "ab ‖\ndef\n", "ab ‖\ndef\n"},
+    {"List・1項目先頭", "- ‖hoge\n- fuga\n", "‖hoge\nfuga\n", "- ‖hoge\n- fuga\n"},
+    {"List・1項目中間", "- ho‖ge\n- fuga\n", "ho‖ge\nfuga\n", "- ho‖ge\n- fuga\n"},
+    {"List・2項目先頭", "- hoge\n- ‖fuga\n", "hoge\n‖fuga\n", "- hoge\n- ‖fuga\n"},
+    {"List・2項目末尾", "- hoge\n- fuga‖\n", "hoge\nfuga‖\n", "- hoge\n- fuga‖\n"},
+    {"List・継続行 直前項目", "- ho‖ge\nここが継続行\n- fuga\n", "ho‖ge\nここが継続行\nfuga\n", "- ho‖ge\nここが継続行\n- fuga\n"},
+    {"List・継続行 先頭", "- hoge\n‖ここが継続行\n- fuga\n", "hoge\n‖ここが継続行\nfuga\n", "- hoge\n‖ここが継続行\n- fuga\n"},
+    {"List・継続行 中間", "- hoge\nここが継‖続行\n- fuga\n", "hoge\nここが継‖続行\nfuga\n", "- hoge\nここが継‖続行\n- fuga\n"},
+    {"List・継続行 次項目", "- hoge\nここが継続行\n- ‖fuga\n", "hoge\nここが継続行\n‖fuga\n", "- hoge\nここが継続行\n- ‖fuga\n"},
+    {"List・Bold全体選択", "- **《bold‖》** cd\n", "《bold‖》 cd\n", "- **《bold‖》** cd\n"},
+    {"List・Bold直後", "- **bold**‖ cd\n", "bold‖ cd\n", "- **bold‖** cd\n"},
+    {"List・2行目 先頭", "- hoge\n‖-fuga\n", "hoge\n‖-fuga\n", "- hoge\n‖-fuga\n"},
+    {"List・2行目 -直後", "- hoge\n-‖fuga\n", "hoge\n-‖fuga\n", "- hoge\n-‖fuga\n"},
+    {"List・2行目 f直後", "- hoge\n-f‖uga\n", "hoge\n-f‖uga\n", "- hoge\n-f‖uga\n"},
+    {"List・2行目 u直後", "- hoge\n-fu‖ga\n", "hoge\n-fu‖ga\n", "- hoge\n-fu‖ga\n"},
+    {"List・2行目 末尾", "- hoge\n-fuga‖\n", "hoge\n-fuga‖\n", "- hoge\n-fuga‖\n"},
+    {"Heading・空白0・行頭", "‖## hoge\n", "‖hoge\n", "## ‖hoge\n"},
+    {"Heading・空白0・先頭", "## ‖hoge\n", "‖hoge\n", "## ‖hoge\n"},
+    {"Heading・空白0・中間", "## ho‖ge\n", "ho‖ge\n", "## ho‖ge\n"},
+    {"Heading・空白0・末尾", "## hoge‖\n", "hoge‖\n", "## hoge‖\n"},
+    {"Heading・空白1・行頭", "‖ ## hoge\n", "‖hoge\n", " ## ‖hoge\n"},
+    {"Heading・空白1・先頭", " ## ‖hoge\n", "‖hoge\n", " ## ‖hoge\n"},
+    {"Heading・空白1・中間", " ## ho‖ge\n", "ho‖ge\n", " ## ho‖ge\n"},
+    {"Heading・空白1・末尾", " ## hoge‖\n", "hoge‖\n", " ## hoge‖\n"},
+    {"Heading・空白2・行頭", "‖  ## hoge\n", "‖hoge\n", "  ## ‖hoge\n"},
+    {"Heading・空白2・先頭", "  ## ‖hoge\n", "‖hoge\n", "  ## ‖hoge\n"},
+    {"Heading・空白2・中間", "  ## ho‖ge\n", "ho‖ge\n", "  ## ho‖ge\n"},
+    {"Heading・空白2・末尾", "  ## hoge‖\n", "hoge‖\n", "  ## hoge‖\n"},
+    {"Heading・空白3・行頭", "‖   ## hoge\n", "‖hoge\n", "   ## ‖hoge\n"},
+    {"Heading・空白3・先頭", "   ## ‖hoge\n", "‖hoge\n", "   ## ‖hoge\n"},
+    {"Heading・空白3・中間", "   ## ho‖ge\n", "ho‖ge\n", "   ## ho‖ge\n"},
+    {"Heading・空白3・末尾", "   ## hoge‖\n", "hoge‖\n", "   ## hoge‖\n"},
+    {"Heading・空白4・行頭", "‖    ## hoge\n", "‖    ## hoge\n", "‖    ## hoge\n"},
+    {"Heading・空白4・先頭", "    ## ‖hoge\n", "    ## ‖hoge\n", "    ## ‖hoge\n"},
+    {"Heading・空白4・中間", "    ## ho‖ge\n", "    ## ho‖ge\n", "    ## ho‖ge\n"},
+    {"Heading・空白4・末尾", "    ## hoge‖\n", "    ## hoge‖\n", "    ## hoge‖\n"},
+    //	逆方向選択（‖...《）の EtoP / PtoE 同期
+    {"逆方向選択・プレーン", "a‖bc《d\n", "a‖bc《d\n", "a‖bc《d\n"},
+    {"逆方向選択・Bold全体", "ab **‖bold《** cd\n", "ab ‖bold《 cd\n", "ab **‖bold《** cd\n"},
+    {"逆方向選択・Bold跨ぎ", "a‖b **bold** c《d\n", "a‖b bold c《d\n", "a‖b **bold** c《d\n"},
     //	v0.3 では NPTF だった f*u**ga ケース（v0.4 で検証）
-    {"f*u**ga・先頭", "┃f*u**ga\n", "┃f*u**ga\n", "┃f*u**ga\n"},
-    {"f*u**ga・f直後", "f┃*u**ga\n", "f┃*u**ga\n", "f┃*u**ga\n"},
-    {"f*u**ga・u直前", "f*┃u**ga\n", "f*┃u**ga\n", "f*┃u**ga\n"},
-    {"f*u**ga・u直後", "f*u┃**ga\n", "f*u┃**ga\n", "f*u┃**ga\n"},
-    {"f*u**ga・**の間", "f*u*┃*ga\n", "f*u*┃*ga\n", "f*u*┃*ga\n"},
-    {"f*u**ga・g直前", "f*u**┃ga\n", "f*u**┃ga\n", "f*u**┃ga\n"},
-    {"f*u**ga・末尾", "f*u**ga┃\n", "f*u**ga┃\n", "f*u**ga┃\n"},
+    {"f*u**ga・先頭", "‖f*u**ga\n", "‖f*u**ga\n", "‖f*u**ga\n"},
+    {"f*u**ga・f直後", "f‖*u**ga\n", "f‖*u**ga\n", "f‖*u**ga\n"},
+    {"f*u**ga・u直前", "f*‖u**ga\n", "f*‖u**ga\n", "f*‖u**ga\n"},
+    {"f*u**ga・u直後", "f*u‖**ga\n", "f*u‖**ga\n", "f*u‖**ga\n"},
+    {"f*u**ga・**の間", "f*u*‖*ga\n", "f*u*‖*ga\n", "f*u*‖*ga\n"},
+    {"f*u**ga・g直前", "f*u**‖ga\n", "f*u**‖ga\n", "f*u**‖ga\n"},
+    {"f*u**ga・末尾", "f*u**ga‖\n", "f*u**ga‖\n", "f*u**ga‖\n"},
 };
 
 static QString syncRemoveCursor(const QString &src, int &pos, int &anchor)
@@ -1764,7 +1764,7 @@ static QString syncRemoveCursor(const QString &src, int &pos, int &anchor)
     pos = 0;
     anchor = -1;
     for (const QChar ch : src) {
-        if (ch == u'┃') {
+        if (ch == u'‖') {
             pos = p;
             if (anchor == pos) anchor = -1;
         } else if (ch == u'《') {
@@ -1786,17 +1786,17 @@ static QString syncFormatWithCursor(QString text, int pos, int anchor, bool trim
         text = text.left(text.size() - 1);
     pos = qBound(0, pos, static_cast<int>(text.size()));
     if (anchor < 0 || anchor == pos) {
-        text.insert(pos, u'┃');
+        text.insert(pos, u'‖');
         return text;
     }
     anchor = qBound(0, anchor, static_cast<int>(text.size()));
     if (anchor < pos) {
         text.insert(pos, u'》');
-        text.insert(pos, u'┃');
+        text.insert(pos, u'‖');
         text.insert(anchor, u'《');
     } else {
         text.insert(anchor, u'《');
-        text.insert(pos, u'┃');
+        text.insert(pos, u'‖');
     }
     return text;
 }
