@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
+set(TS_FILES viMarkdown_ja.ts)
+
 set(PROJECT_SOURCES
     AutoTest.cpp
     GapBufferTest.cpp
@@ -40,6 +42,7 @@ set(PROJECT_SOURCES
     diff.h
     gap_buffer.h
     main.cpp
+    ${TS_FILES}
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -48,11 +51,13 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         ${PROJECT_SOURCES}
         MainWindow.qrc
     )
+    qt_create_translation(QM_FILES ${CMAKE_SOURCE_DIR} ${TS_FILES})
 else()
     add_executable(viMarkdown04
         ${PROJECT_SOURCES}
         MainWindow.qrc
     )
+    qt5_create_translation(QM_FILES ${CMAKE_SOURCE_DIR} ${TS_FILES})
 endif()
 
 target_include_directories(viMarkdown04 PRIVATE

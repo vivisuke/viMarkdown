@@ -26,6 +26,9 @@
     <QtRcc Include="src\MainWindow.qrc">
       <Filter>Resource Files</Filter>
     </QtRcc>
+    <QtTranslation Include="src\viMarkdown_ja.ts">
+      <Filter>Translation Files</Filter>
+    </QtTranslation>
     <QtUic Include="src\MainWindow.ui">
       <Filter>Form Files</Filter>
     </QtUic>

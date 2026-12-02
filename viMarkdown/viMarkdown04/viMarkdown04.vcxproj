@@ -127,6 +127,7 @@
     <ClCompile Include="src\ViTest.cpp" />
     <ClCompile Include="src\ViewLineMgrTest.cpp" />
     <QtRcc Include="src\MainWindow.qrc" />
+    <QtTranslation Include="src\viMarkdown_ja.ts" />
     <QtUic Include="src\MainWindow.ui" />
     <QtUic Include="src\LangDialog.ui" />
     <QtUic Include="src\UserAuthDialog.ui" />
