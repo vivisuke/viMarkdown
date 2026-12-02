@@ -3486,6 +3486,138 @@ const QVector<ViTestCase> kViTestCases = {
 			"\x1bl", "─→‖ef\n",
 		}
 	},
+	{ "Keisen mode (gb): boundary no-op at top row / col 0",
+		"‖\n",
+		{
+			"gbk", "‖\n",
+			"h",   "‖\n",
+			"K",   "‖\n",
+			"H",   "‖\n",
+		}
+	},
+	{ "Keisen mode (gb): draw down at EOF without trailing newline",
+		"‖",
+		{
+			"gbj", "│\n‖↓",
+		}
+	},
+	{ "Keisen mode: cross intersections (thin/thick/mixed)",
+		"  ‖  \n───\n    \n",
+		{
+			"gb2j", "  │\n─┼─\n  ‖↓\n",
+		}
+	},
+	{ "Keisen mode (gB): cross intersection thick x thick",
+		"  ‖  \n━━━\n    \n",
+		{
+			"gB2j", "  ┃\n━╋━\n  ‖↓\n",
+		}
+	},
+	{ "Keisen mode: mixed cross (thick horiz x thin vert = ┿, thin horiz x thick vert = ╂)",
+		"  ‖  \n━━━\n    \n",
+		{
+			"gb2j", "  │\n━┿━\n  ‖↓\n",
+		}
+	},
+	{ "Keisen mode: mixed cross (thin horiz x thick vert = ╂)",
+		"  ‖  \n───\n    \n",
+		{
+			"gB2j", "  ┃\n─╂─\n  ‖↓\n",
+		}
+	},
+	{ "Keisen mode (gb): thin vertical divider inside thick outer frame (┯/┷)",
+		"┏‖━┓\n┃  ┃\n┗━┛\n",
+		{
+			"gb2j", "┏┯┓\n┃│┃\n┗‖┷┛\n",
+		}
+	},
+	{ "Keisen mode (gb): partial erase from ┼ (right -> ┤, down -> ┴)",
+		"  │\n─‖┼─\n  │\n",
+		{
+			"gbL", "  │\n─┤‖  \n  │\n",
+			"u",   "  │\n─‖┼─\n  │\n",
+			"J",   "  │\n─┴─\n  ‖  \n",
+		}
+	},
+	{ "Keisen mode (gb): partial erase from mixed ┠/┨ and ┿ preserves thick axis",
+		"┏━┓\n‖┠─┨\n┗━┛\n",
+		{
+			"gb2L", "┏━┓\n┃  ‖┃\n┗━┛\n",
+		}
+	},
+	{ "Keisen mode (gb): partial erase vertical from ┿ preserves thick horizontal",
+		"  │\n━‖┿━\n  │\n",
+		{
+			"gbK",            "  ‖  \n━┯━\n  │\n",
+			"<Down>0<Right>J", "    \n━━━\n  ‖  \n",
+		}
+	},
+	{ "Keisen mode (gb): odd column, full-width Japanese, and uneven line lengths",
+		"a‖\n",
+		{
+			"gbj", "a│\n ‖↓",
+		}
+	},
+	{ "Keisen mode (gb): full-width Japanese column alignment",
+		"あ‖\n\n",
+		{
+			"gbj", "あ│\n  ‖↓\n",
+		}
+	},
+	{ "Keisen mode (gb): short upper line into longer lower line",
+		"  ‖\nabcdef\n",
+		{
+			"gbj", "  │\nab‖↓ef\n",
+		}
+	},
+	{ "Keisen mode (gB): overwrite thin rectangle with thick lines",
+		"‖┌─┐\n│  │\n└─┘\n",
+		{
+			"gB2l", "┏━‖┓\n│  │\n└─┘\n",
+			"2j",   "┏━┓\n│  ┃\n└─‖┛\n",
+			"2h",   "┏━┓\n│  ┃\n‖┗━┛\n",
+			"2k",   "‖┏━┓\n┃  ┃\n┗━┛\n",
+		}
+	},
+	{ "Keisen mode: mid-draw gb -> gB corner",
+		"‖\n",
+		{
+			"gbl", "─‖→\n",
+			"gBj", "─┓\n  ‖↓",
+		}
+	},
+	{ "Keisen mode (gb): count erase undo, single-step undo, and Ctrl+R redo in mode",
+		"‖┌─┐\n",
+		{
+			"gb2L", "│  ‖│\n",
+			"u",    "‖┌─┐\n",
+		}
+	},
+	{ "Keisen mode (gb): single-step undo granularity and Ctrl+R redo keeps Keisen mode",
+		"‖\n",
+		{
+			"gbl",   "─‖→\n",
+			"l",     "──‖→\n",
+			"u",     "─‖→\n",
+			"<C-r>", "──→‖\n",
+			"0j",    "┌─→\n‖↓",
+		}
+	},
+	{ "Keisen mode (gb): i -> Esc exits to Normal, count+Esc cancels, l->h round-trip",
+		"‖\n",
+		{
+			"gbl", "─‖→\n",
+			"h",   "‖──\n",
+			"iX",  "‖X──\n",
+			"l",   "X‖──\n",
+		}
+	},
+	{ "Keisen mode (gb): count prefix cancelled by Esc returns to Normal",
+		"‖abcdef\n",
+		{
+			"gb3\x1bl", "a‖bcdef\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
@@ -3611,6 +3743,7 @@ bool trySendSpecialToken(TextEdit *edit, const QString &cmd, qsizetype &i)
 	else if( tok == QStringLiteral("Right") ) key = Qt::Key_Right;
 	else if( tok == QStringLiteral("Up") ) key = Qt::Key_Up;
 	else if( tok == QStringLiteral("Down") ) key = Qt::Key_Down;
+	else if( tok == QStringLiteral("r") && mods == Qt::ControlModifier ) key = Qt::Key_R;
 	else return false;
 
 	QKeyEvent ev(QEvent::KeyPress, key, mods);
