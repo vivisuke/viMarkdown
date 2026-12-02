@@ -1750,5 +1750,15 @@ SPR# 状 P Open Close ver     Type  概要
 1736 ◎ C 12/02 12/02 03303│問題│diff.cpp：removeAllDummyLines()・applyModifyHunk()・do_merge() 等に残存する不要なデバッグ出力（qDebug / do_output）を削除する（Sonnet）
 1737 ◎ C 12/02 12/02 03303│問題│diff.cpp：do_merge_file() の static_cast<DocWidget*> を dynamic_cast<DocWidget*> に変更する（Sonnet）
 1738 ◎ C 12/02 12/02 03303│問題│diff.cpp：暗黙依存している <climits>・<QFile>・<QFileInfo>・<QDir>・<QRegularExpression>・<QScrollBar>・<QTextStream> を明示インクルードする（Sonnet）
-1739 ◎ C 12/02 12/02 03303│問題│diff.cpp：do_merge_file() の QRegularExpression("\\.md$") を static const 化する（Sonnet）
-1740 ● C 12/02            │問題│
+1739 ◎ C 12/02 12/03 03303│問題│diff.cpp：do_merge_file() の QRegularExpression("\\.md$") を static const 化する（Sonnet）
+1740 ◎ C 12/03 12/03 03304│問題│UndoMgr.cpp：isNewLine()でParagraphSeparator等を判定し改行跨ぎUndoマージを修正する（Gemini）
+1741 ◎ C 12/03 12/03 03304│問題│UndoMgr.cpp：push_back_delText()/repText()に残存する削除文字列のqDebug()を削除する（Gemini）
+1742 ◎ C 12/03 12/03 03304│問題│UndoMgr.cpp：push_back_insText()のマージ条件にブロック境界と特殊フラグ判定を追加する（Gemini）
+1743 ◎ C 12/03 12/03 03304│問題│UndoMgr.cpp：undo()/redo()の異常系return falseをbreakに変更しsetModified()漏れを防ぐ（Gemini）
+1744 ◎ C 12/03 12/03 03304│問題│UndoMgr.cpp：push_back()失敗時のm_delText巻戻しとredo()でのp->m_ix更新を追加する（Gemini）
+1745 ◎ C 12/03 12/03 03304│問題│UndoMgr.h：UndoActionInsert/Deleteの未初期化メンバを初期化しPOOL_SIZEをcpp側へ移す（Gemini）
+1746 ● C 12/03            │問題│
+1747 ● C 12/03            │問題│
+1748 ● C 12/03            │問題│
+1749 ● C 12/03            │問題│
+1750 ● C 12/03            │問題│

@@ -3,8 +3,6 @@
 #include <vector>
 #include <QString>
 
-#define		POOL_SIZE		1024
-
 class MarkdownEditor;
 class QTextDocument;
 
@@ -56,6 +54,10 @@ public:
 		, m_pos(pos)
 		, m_size(size)
 		, m_ix(0)
+		, m_ln(0)
+		, m_lc(0)
+		, m_modified(false)
+		, m_saved(false)
 		, m_prohibitMerge(false)
 		{}
 	~UndoActionInsert() {}
@@ -75,6 +77,8 @@ public:
 		, m_pos(pos)
 		, m_size(size)
 		, m_ix(ix)
+		, m_ln(0)
+		, m_lc(0)
 		{}
 	~UndoActionDelete() {}
 };

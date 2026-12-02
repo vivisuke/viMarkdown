@@ -1,15 +1,17 @@
 ﻿#include "UndoMgr.h"
 #include <QTextDocument>
 #include <QTextCursor>
-#include <QDebug>
 #include <algorithm>
 #include <new>
 
 inline bool isNewLine(QChar ch) {
-	return ch == u'\r' || ch == u'\n';
+	return ch == u'\r' || ch == u'\n'
+		|| ch == QChar::ParagraphSeparator
+		|| ch == QChar::LineSeparator;
 }
 // QTextDocument に対する低レベルのテキスト操作ヘルパー
 namespace {
+	constexpr int POOL_SIZE = 1024;
 	void basicInsertText(QTextDocument *doc, int pos, const QString &text) {
 		QTextCursor cur(doc);
 		cur.setPosition(pos);
@@ -201,11 +203,21 @@ void UndoMgr::prohibitMergeUndo() // 挿入マージ禁止
 bool UndoMgr::push_back_insText(int pos, int sz /*, int ln*/)
 {
 	// 改行以外の文字を連続した場所に挿入した場合は、直前のアクションに結合（マージ）する
-	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_INSERT
-		&& !isNewLine(m_buffer->characterAt(pos)) )
+	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_INSERT )
 	{
+		bool hasNewLine = false;
+		for( int i = 0; i < sz; ++i ) {
+			if( isNewLine(m_buffer->characterAt(pos + i)) ) {
+				hasNewLine = true;
+				break;
+			}
+		}
 		UndoActionInsert *ptr = (UndoActionInsert *)m_stack[m_cur - 1];
-		if( !ptr->m_prohibitMerge && ptr->m_pos + ptr->m_size == pos )
+		const bool isBlockStart = isBlockOpened() && !m_actionPushed;
+		const bool isPrevClosedBlock = !isBlockOpened() && ((ptr->m_flags & UndoAction::FLAG_BLOCK) != 0);
+		const bool hasSpecialFlags = (ptr->m_flags & ~UndoAction::FLAG_BLOCK) != 0;
+		if( !hasNewLine && !ptr->m_prohibitMerge && !isBlockStart && !isPrevClosedBlock && !hasSpecialFlags
+			&& ptr->m_pos + ptr->m_size == pos )
 		{
 			ptr->m_size += sz;
 			truncateRedo();
@@ -221,8 +233,7 @@ bool UndoMgr::push_back_insText(int pos, int sz /*, int ln*/)
 	act->m_pos = pos;
 	act->m_size = sz;
 	// ※ 個別行の LINEFLAG_MODIFIED などの設定処理は削除し、QTextDocument側の modified で一元管理します。
-	push_back(act);
-	return true;
+	return push_back(act);
 }
 
 bool UndoMgr::push_back_delText(int pos, int sz, bool BS /*, int ln*/)
@@ -232,15 +243,19 @@ bool UndoMgr::push_back_delText(int pos, int sz, bool BS /*, int ln*/)
 	m_delText.replace(ix, sz, getText(m_buffer, pos, sz));
 
 	UndoActionDelete *act = newActDelete();
-	if( act == 0 )
+	if( act == 0 ) {
+		m_delText.resize(ix);
 		return false;
+	}
 	if( BS )
 		act->m_flags |= UndoAction::FLAG_BS;
 	act->m_pos = pos;
 	act->m_size = sz;
 	act->m_ix = ix;
-	push_back(act);
-	qDebug() << "push_back_delText() pos = " << pos << ", sz = " << sz << ", ix = " << ix << ", delText = " << m_delText.mid(ix, sz);
+	if( !push_back(act) ) {
+		m_delText.resize(ix);
+		return false;
+	}
 	return true;
 }
 
@@ -251,24 +266,29 @@ UndoActionReplace *UndoMgr::push_back_repText(int pos, int dsz, int isz /*, int 
 	m_delText.replace(ix, dsz, getText(m_buffer, pos, dsz));
 
 	UndoActionReplace *act = newActReplace();
-	if( act == 0 )
+	if( act == 0 ) {
+		m_delText.resize(ix);
 		return nullptr;
+	}
 	act->m_pos = pos;
 	act->m_sizeDel = dsz;
 	act->m_ixDel = ix;
 	act->m_sizeIns = isz;
-	push_back(act);
-	qDebug() << "push_back_repText() pos = " << pos << ", dsz = " << dsz << ", ix = " << ix << ", delText = " << m_delText.mid(ix, dsz);
+	if( !push_back(act) ) {
+		m_delText.resize(ix);
+		return nullptr;
+	}
 	return act;
 }
 int UndoMgr::undo()
 {
+	if( !canUndo() ) return 0;
 	int pos = 0;
 	int firstPos = -1;
 	ushort f0 = undoActionFlags();
 	ushort flag = 0;
 	do {
-		if( !m_cur ) return false;
+		if( !m_cur ) break;
 		UndoAction *ptr = m_stack[--m_cur];
 		flag ^= (ptr->m_flags & UndoAction::FLAG_BLOCK);
 		switch( ptr->m_type ) {
@@ -317,12 +337,13 @@ int UndoMgr::undo()
 
 int UndoMgr::redo()
 {
+	if( !canRedo() ) return 0;
 	int pos = 0;
 	int firstPos = -1;
 	ushort f0 = redoActionFlags();
 	ushort flag = 0;
 	do {
-		if( (size_t)m_cur >= m_stack.size() ) return false;
+		if( (size_t)m_cur >= m_stack.size() ) break;
 		UndoAction *ptr = m_stack[m_cur++];
 		flag ^= (ptr->m_flags & UndoAction::FLAG_BLOCK);
 		switch( ptr->m_type ) {
@@ -335,7 +356,7 @@ int UndoMgr::redo()
 		}
 		case UndoAction::ACT_DELETE: {
 			auto p = (UndoActionDelete *)ptr;
-			const int ix = m_delText.size();
+			const int ix = p->m_ix = m_delText.size();
 			m_delText.resize(ix + p->m_size);
 			m_delText.replace(ix, p->m_size, getText(m_buffer, p->m_pos, p->m_size));
 			
