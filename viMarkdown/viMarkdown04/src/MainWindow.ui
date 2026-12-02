@@ -119,6 +119,7 @@
      <addaction name="separator"/>
      <addaction name="action_BenchmarkPaste10000"/>
     </widget>
+    <addaction name="action_Language"/>
     <addaction name="action_Settings"/>
     <addaction name="action_ViKeybind"/>
     <addaction name="menu_OtherTest"/>
@@ -456,6 +457,14 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Alt+S</string>
+   </property>
+  </action>
+  <action name="action_Language">
+   <property name="text">
+    <string>&amp;Language...</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+F8</string>
    </property>
   </action>
   <action name="action_UserAuth">

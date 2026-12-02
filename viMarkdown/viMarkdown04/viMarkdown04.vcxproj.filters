@@ -29,15 +29,24 @@
     <QtUic Include="src\MainWindow.ui">
       <Filter>Form Files</Filter>
     </QtUic>
+    <QtUic Include="src\LangDialog.ui">
+      <Filter>Form Files</Filter>
+    </QtUic>
     <QtUic Include="src\UserAuthDialog.ui">
       <Filter>Form Files</Filter>
     </QtUic>
     <QtMoc Include="src\MainWindow.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="src\LangDialog.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="src\UserAuthDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <ClCompile Include="src\LangDialog.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\UserAuthDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

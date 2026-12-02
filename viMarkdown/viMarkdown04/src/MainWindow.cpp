@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "LangDialog.h"
 #include "MarkdownPreview.h"
 #include "TextEdit.h"
 #include "UserAuthDialog.h"
@@ -1099,6 +1100,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->action_Settings->setShortcut(QKeySequence(Qt::Key_F8));
     ui->fileToolBar->addSeparator();
     ui->fileToolBar->addAction(ui->action_Settings);
+    connect(ui->action_Language, &QAction::triggered, this, &MainWindow::onAction_Language);
     connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(0); });
     auto *fontColorSettingsSc = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8), this);
     connect(fontColorSettingsSc, &QShortcut::activated, this, [this]() { onSettings(1); });
@@ -3685,6 +3687,12 @@ void MainWindow::onDirItemDoubleClicked(QTreeWidgetItem *item, int column)
     } else {
         openFile(path);
     }
+}
+
+void MainWindow::onAction_Language()
+{
+    LangDialog dlg(this);
+    dlg.exec();
 }
 
 MainWindow::~MainWindow()

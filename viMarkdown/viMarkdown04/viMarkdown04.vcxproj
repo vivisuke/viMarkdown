@@ -128,10 +128,13 @@
     <ClCompile Include="src\ViewLineMgrTest.cpp" />
     <QtRcc Include="src\MainWindow.qrc" />
     <QtUic Include="src\MainWindow.ui" />
+    <QtUic Include="src\LangDialog.ui" />
     <QtUic Include="src\UserAuthDialog.ui" />
     <QtMoc Include="src\MainWindow.h" />
+    <QtMoc Include="src\LangDialog.h" />
     <QtMoc Include="src\UserAuthDialog.h" />
     <ClCompile Include="src\AutoTest.cpp" />
+    <ClCompile Include="src\LangDialog.cpp" />
     <ClCompile Include="src\UserAuthDialog.cpp" />
     <ClCompile Include="src\GapBufferTest.cpp" />
     <ClCompile Include="src\LineMgrTest.cpp" />

@@ -9,6 +9,14 @@ QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindowClass; };
 QT_END_NAMESPACE
 
+#define	KEY_LANGUAGE	u"language"
+
+enum {
+    SystemDefault = 0,  // Localeに従う（OSの設定に依存）
+    English,            // 強制的に英語
+    Japanese            // 強制的に日本語
+};
+
 class QAction;
 class QCalendarWidget;
 class QComboBox;
@@ -121,6 +129,7 @@ private:
     void updateDirBar(const QString &dirPath = QString());
     void onDirItemDoubleClicked(QTreeWidgetItem *item, int column);
 
+    void	onAction_Language();
     void	onAction_MarkdownCheatSheet();
     void	onAction_ViCheatSheet();
     void	onAction_UserAuth();

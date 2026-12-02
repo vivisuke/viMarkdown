@@ -31,5 +31,6 @@
         <file alias="images/table_edit_48.png">../../src/images/table_edit_48.png</file>
         <file alias="images/thin_48.png">../../src/images/thin_48.png</file>
         <file alias="images/thick_48.png">../../src/images/thick_48.png</file>
+        <file alias="viMarkdown_ja.qm">../../src/viMarkdown_ja.qm</file>
     </qresource>
 </RCC>

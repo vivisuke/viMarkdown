@@ -4,6 +4,9 @@ set(PROJECT_SOURCES
     AutoTest.cpp
     GapBufferTest.cpp
     GapBufferTest.h
+    LangDialog.cpp
+    LangDialog.h
+    LangDialog.ui
     LineBlock.h
     LineMgr.h
     LineMgrTest.cpp

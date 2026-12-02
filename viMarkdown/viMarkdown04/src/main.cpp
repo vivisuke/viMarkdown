@@ -3,13 +3,36 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLibraryInfo>
+#include <QLocale>
+#include <QSettings>
 #include <QTimer>
+#include <QTranslator>
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("VisualSoftLab");
     QCoreApplication::setApplicationName("TestBuffer");
+
+    const QString exeDir = QCoreApplication::applicationDirPath();
+    QSettings settings;
+    int lang = settings.value(KEY_LANGUAGE, SystemDefault).toInt();
+    if (lang == SystemDefault) {
+        if (QLocale::system().language() == QLocale::Japanese)
+            lang = Japanese;
+    }
+    QTranslator qtTranslator;
+    if (lang == Japanese) {
+        if (qtTranslator.load(QStringLiteral("qtbase_ja"), exeDir + QStringLiteral("/translations"))
+         || qtTranslator.load(QStringLiteral("qtbase_ja"), QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
+            app.installTranslator(&qtTranslator);
+        }
+    }
+    QTranslator translator;
+    if (lang == Japanese && translator.load(QStringLiteral(":/MainWindow/viMarkdown_ja.qm"))) {
+        app.installTranslator(&translator);
+    }
 
     QString scriptPath;
     QString outLogPath;
