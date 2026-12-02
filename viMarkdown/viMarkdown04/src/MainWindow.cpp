@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "LangDialog.h"
 #include "MarkdownPreview.h"
+#include "SlideShow.h"
 #include "TextEdit.h"
 #include "UserAuthDialog.h"
 #include <QApplication>
@@ -578,6 +579,13 @@ MainWindow::MainWindow(QWidget *parent)
     viewMenu->addAction(outputAct);
     viewMenu->addAction(actClearOutput);
     viewMenu->addAction(calAct);
+    viewMenu->addSeparator();
+    QAction *actSlideShow = viewMenu->addAction(tr("&SlideShow"));
+    actSlideShow->setShortcut(QKeySequence(Qt::Key_F12));
+    connect(actSlideShow, &QAction::triggered, this, [this]() { onSlideShow(false); });
+    QAction *actSlideShowCur = viewMenu->addAction(tr("SlideShow from &Current"));
+    actSlideShowCur->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F12));
+    connect(actSlideShowCur, &QAction::triggered, this, [this]() { onSlideShow(true); });
     menuBar()->insertMenu(ui->menuOther->menuAction(), viewMenu);
 
     QMenu *naviMenu = new QMenu(tr("&Navi"), this);
@@ -3697,6 +3705,32 @@ void MainWindow::onAction_Language()
 {
     LangDialog dlg(this);
     dlg.exec();
+}
+
+void MainWindow::onSlideShow(bool fromCurrent)
+{
+    TextEdit *edit = currentTextEdit();
+    if (!edit)
+        return;
+    const QString md = edit->toPlainText();
+    const int curLine = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
+    QUrl baseUrl;
+    if (MarkdownPreview *prev = currentPreviewEdit(); prev && prev->document())
+        baseUrl = prev->document()->baseUrl();
+
+    auto *slide = new SlideShow(this);
+    slide->setSlidesFromMarkdown(
+        md,
+        curLine,
+        fromCurrent,
+        baseUrl,
+        m_previewFontFamily,
+        m_tableHeaderColor,
+        m_tableZebraColor1,
+        m_tableZebraColor2,
+        m_codeBlockBgColor,
+        m_quoteBgColor);
+    slide->startPresentation();
 }
 
 MainWindow::~MainWindow()

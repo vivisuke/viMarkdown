@@ -133,9 +133,11 @@
     <QtUic Include="src\UserAuthDialog.ui" />
     <QtMoc Include="src\MainWindow.h" />
     <QtMoc Include="src\LangDialog.h" />
+    <QtMoc Include="src\SlideShow.h" />
     <QtMoc Include="src\UserAuthDialog.h" />
     <ClCompile Include="src\AutoTest.cpp" />
     <ClCompile Include="src\LangDialog.cpp" />
+    <ClCompile Include="src\SlideShow.cpp" />
     <ClCompile Include="src\UserAuthDialog.cpp" />
     <ClCompile Include="src\GapBufferTest.cpp" />
     <ClCompile Include="src\LineMgrTest.cpp" />

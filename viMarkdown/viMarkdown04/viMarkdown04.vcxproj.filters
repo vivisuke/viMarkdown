@@ -44,10 +44,16 @@
     <QtMoc Include="src\LangDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="src\SlideShow.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="src\UserAuthDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <ClCompile Include="src\LangDialog.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\SlideShow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\UserAuthDialog.cpp">

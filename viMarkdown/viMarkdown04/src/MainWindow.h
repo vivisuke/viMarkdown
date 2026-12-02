@@ -130,6 +130,7 @@ private:
     void onDirItemDoubleClicked(QTreeWidgetItem *item, int column);
 
     void	onAction_Language();
+    void	onSlideShow(bool fromCurrent);
     void	onAction_MarkdownCheatSheet();
     void	onAction_ViCheatSheet();
     void	onAction_UserAuth();

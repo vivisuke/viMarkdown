@@ -68,6 +68,14 @@
         <translation>アウトプットをクリア(&amp;C)</translation>
     </message>
     <message>
+        <source>&amp;SlideShow</source>
+        <translation>スライドショー(&amp;S)</translation>
+    </message>
+    <message>
+        <source>SlideShow from &amp;Current</source>
+        <translation>現在位置からスライドショー(&amp;C)</translation>
+    </message>
+    <message>
         <source>OutlineBar</source>
         <translation>アウトラインバー</translation>
     </message>
