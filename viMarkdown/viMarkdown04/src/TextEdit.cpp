@@ -2623,6 +2623,12 @@ void TextEdit::paintEvent(QPaintEvent *event)
 							: qMax(6, fm.horizontalAdvance(chAt));
 						if( m_vi.mode() == ViMode::Replace ) {
 							painter.fillRect(x, y0, w, caretH, QColor(255, 0, 0, 120));
+						} else if( m_vi.mode() == ViMode::Keisen ) {
+							const int halfH = qMax(2, caretH / 2);
+							const QColor keisenCol = m_vi.isKeisenThick()
+								? QColor(0, 60, 200, 190)
+								: QColor(0, 120, 220, 140);
+							painter.fillRect(x, y0 + caretH - halfH, w, halfH, keisenCol);
 						} else {
 							const int halfH = qMax(2, caretH / 2);
 							painter.fillRect(x, y0 + caretH - halfH, w, halfH, QColor(255, 0, 0, 120));
@@ -2979,7 +2985,8 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 
 void TextEdit::keyPressEvent(QKeyEvent *event)
 {
-	if( m_keisenMode && (event->modifiers() & Qt::ControlModifier) != 0 ) {
+	if( m_keisenMode && !(m_vi.isEnabled() && m_vi.mode() == ViMode::Keisen)
+		&& (event->modifiers() & Qt::ControlModifier) != 0 ) {
 		const bool erase = (event->modifiers() & Qt::ShiftModifier) != 0;
 		switch( event->key() ) {
 		case Qt::Key_Right: doKeisenRight(erase, m_thickKeisen); event->accept(); return;

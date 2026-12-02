@@ -139,6 +139,10 @@ public:
 	bool isKeisenMode() const { return m_keisenMode; }
 	void setThickKeisen(bool thick) { m_thickKeisen = thick; }
 	bool isThickKeisen() const { return m_thickKeisen; }
+	void keisenLeft(bool erase, bool thick) { doKeisenLeft(erase, thick); }
+	void keisenRight(bool erase, bool thick) { doKeisenRight(erase, thick); }
+	void keisenUp(bool erase, bool thick) { doKeisenUp(erase, thick); }
+	void keisenDown(bool erase, bool thick) { doKeisenDown(erase, thick); }
 	void setDiffMode(bool enabled, bool isRightPane = false);
 	bool isDiffMode() const { return m_diffMode; }
 	bool isDiffRightPane() const { return m_diffRightPane; }

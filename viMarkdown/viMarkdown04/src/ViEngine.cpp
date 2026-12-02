@@ -360,6 +360,7 @@ QString ViEngine::modeLabel() const
 	case ViMode::Visual:		return QStringLiteral("-- VISUAL --");
 	case ViMode::VisualLine:	return QStringLiteral("-- VISUAL LINE --");
 	case ViMode::Replace:		return QStringLiteral("-- REPLACE --");
+	case ViMode::Keisen:		return m_keisenThick ? QStringLiteral("-- KEISEN (THICK) --") : QStringLiteral("-- KEISEN --");
 	}
 	return QString();
 }
@@ -1268,6 +1269,32 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	if( key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Meta )
 		return true;
 
+	//	罫線モード（gb/gB）：Ctrl+上下左右で罫線描画、Shift+上下左右（および Ctrl+Shift+上下左右）で罫線消去
+	if( m_mode == ViMode::Keisen && !alt
+		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) ) {
+		const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
+		if( ctrl || shift ) {
+			const bool erase = shift;
+			const int cnt = effectiveCount();
+			resetPending();
+			discardCurrentCmd();
+			TextDocument *doc = edit->document();
+			if( cnt > 1 )
+				doc->undoMgr().openBlock();
+			for( int i = 0; i < cnt; ++i ) {
+				if( key == Qt::Key_Left )       edit->keisenLeft(erase, m_keisenThick);
+				else if( key == Qt::Key_Right ) edit->keisenRight(erase, m_keisenThick);
+				else if( key == Qt::Key_Up )    edit->keisenUp(erase, m_keisenThick);
+				else if( key == Qt::Key_Down )  edit->keisenDown(erase, m_keisenThick);
+			}
+			if( cnt > 1 ) {
+				doc->undoMgr().closeBlock();
+				doc->undoMgr().prohibitMergeUndo();
+			}
+			return true;
+		}
+	}
+
 	//	Ctrl+C / Ctrl+V / Ctrl+S / Ctrl+O / Ctrl+T / Ctrl+W / F8 等のメニューショートカットは邪魔しない
 	if( ctrl && !alt ) {
 		if( key == Qt::Key_R ) {
@@ -1309,8 +1336,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return false;
 	}
 
-	//	Normal モードの矢印キー（修飾なし / Shift 付き）は TextEdit 標準の通常移動へ委譲（行頭 ← での折り畳みも行わない）
-	if( m_mode == ViMode::Normal && !ctrl && !alt
+	//	Normal / Keisen モードの矢印キー（修飾なし / Shift 付き）は TextEdit 標準の通常移動へ委譲（行頭 ← での折り畳みも行わない）
+	if( (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && !ctrl && !alt
 		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) ) {
 		resetPending();
 		discardCurrentCmd();
@@ -1338,8 +1365,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	else if( key == Qt::Key_Backspace ) effCh = QChar('h');
 	else if( key == Qt::Key_Delete ) effCh = QChar('x');
 
-	//	Normal モードでのキーシーケンス記録（'.' 自体は記録しない）
-	if( !m_replayingDot && m_mode == ViMode::Normal
+	//	Normal / Keisen モードでのキーシーケンス記録（'.' 自体は記録しない）
+	if( !m_replayingDot && (m_mode == ViMode::Normal || m_mode == ViMode::Keisen)
 		&& !(effCh == QChar('.') && m_prefix.isNull() && m_operator.isNull()) ) {
 		m_curCmdKeys.push_back({key, event->modifiers(), txt, false});
 	}
@@ -1417,6 +1444,10 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					c.setPosition(target);
 					edit->setTextCursor(c);
 				}
+			} else if( (effCh == QChar('b') || effCh == QChar('B')) && op.isNull()
+				&& (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) ) {
+				m_keisenThick = (effCh == QChar('B'));
+				setMode(ViMode::Keisen, edit);
 			}
 			discardCurrentCmd();
 			return true;
@@ -1683,10 +1714,32 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return true;
 	}
 
-	//	モーション単体（Normal / Visual 共通）
+	//	モーション単体（Normal / Keisen / Visual 共通）
 	if( effCh == QChar('g') || effCh == QChar('f') || effCh == QChar('F') || effCh == QChar('t') || effCh == QChar('T')
-		|| effCh == QChar('[') || effCh == QChar(']') || (m_mode == ViMode::Normal && effCh == QChar('z')) ) {
+		|| effCh == QChar('[') || effCh == QChar(']') || ((m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && effCh == QChar('z')) ) {
 		m_prefix = effCh;
+		return true;
+	}
+	//	罫線モード（gb）：hjkl で罫線描画、HJKL で罫線消去（カウント指定対応）、他は通常コマンド動作
+	if( m_mode == ViMode::Keisen && key != Qt::Key_Backspace
+		&& (effCh == QChar('h') || effCh == QChar('j') || effCh == QChar('k') || effCh == QChar('l')
+			|| effCh == QChar('H') || effCh == QChar('J') || effCh == QChar('K') || effCh == QChar('L')) ) {
+		const bool erase = effCh.isUpper();
+		const QChar dirCh = effCh.toLower();
+		resetPending();
+		if( cnt > 1 )
+			doc->undoMgr().openBlock();
+		for( int i = 0; i < cnt; ++i ) {
+			if( dirCh == QChar('h') ) edit->keisenLeft(erase, m_keisenThick);
+			else if( dirCh == QChar('j') ) edit->keisenDown(erase, m_keisenThick);
+			else if( dirCh == QChar('k') ) edit->keisenUp(erase, m_keisenThick);
+			else if( dirCh == QChar('l') ) edit->keisenRight(erase, m_keisenThick);
+		}
+		if( cnt > 1 ) {
+			doc->undoMgr().closeBlock();
+			doc->undoMgr().prohibitMergeUndo();
+		}
+		commitLastEdit();
 		return true;
 	}
 	//	viMarkdown / ViVi オリジナル：見出し行の行頭での h で折り畳み・展開をトグル
@@ -1763,8 +1816,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return true;
 	}
 
-	//	Normal モード専用コマンド
-	if( m_mode != ViMode::Normal ) {
+	//	Normal / Keisen モード専用コマンド
+	if( m_mode != ViMode::Normal && m_mode != ViMode::Keisen ) {
 		resetPending();
 		return true;
 	}
@@ -2388,6 +2441,7 @@ MODE
   i/a/o/O  insert before/after/below/above   I/A         line start/end
   s/S/cc   delete char/line and insert       Esc/Ctrl-[  normal mode
   v/V      visual / visual line mode         R           replace mode
+  gb/gB    keisen mode thin/thick (hjkl draw, HJKL erase, Esc normal)
  
 MOTION
   h/j/k/l  left/down/up/right                0/^/$       line start(col0)/nonblank/end

@@ -18,6 +18,7 @@ enum class ViMode {
 	Visual,
 	VisualLine,
 	Replace,
+	Keisen,
 };
 
 class ViEngine
@@ -36,6 +37,7 @@ public:
 	bool isEnabled() const { return m_enabled; }
 
 	ViMode mode() const { return m_mode; }
+	bool isKeisenThick() const { return m_keisenThick; }
 	void setMode(ViMode m, TextEdit *edit = nullptr);
 	QString modeLabel() const;
 	TextDocument::pos_t visualAnchor() const { return m_visualAnchor; }
@@ -96,6 +98,7 @@ private:
 
 	bool m_enabled = false;
 	ViMode m_mode = ViMode::Normal;
+	bool m_keisenThick = false;
 	int m_repeatCount = 0;
 	int m_opCount = 1;
 	QChar m_operator;			//	'd', 'c', 'y', '>', '<'
