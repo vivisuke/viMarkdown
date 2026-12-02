@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QSet>
 #include <QTextEdit>
 #include <QVector>
 #include <functional>
@@ -76,6 +77,7 @@ private:
 	QVector<int> m_srcLineToBlock;
 	QVector<int> m_blockToSrcLine;
 	QVector<SyncSpan> m_syncSpans;
+	QSet<int> m_footnoteSrcLines;
 	std::unique_ptr<AsyncBuildState> m_async;
 	QTimer *m_asyncTimer = nullptr;
 	int m_prevSrcLineCount = 0;

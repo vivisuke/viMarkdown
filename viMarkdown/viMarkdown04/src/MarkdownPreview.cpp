@@ -109,7 +109,7 @@ qsizetype findClosingDelim(const QString &text, qsizetype from, const QString &d
 	return -1;
 }
 
-//	インライン装飾（**太字** / *斜体* / ***太字斜体*** / ~~打消し~~ / `コード` / ![alt](src) / [text](url)）をパースして挿入
+//	インライン装飾（**太字** / *斜体* / ***太字斜体*** / ~~打消し~~ / `コード` / ![alt](src) / [^](脚注) / [text](url)）をパースして挿入
 void insertInlineFormatted(
 	QTextCursor &cursor,
 	const QString &text,
@@ -119,7 +119,8 @@ void insertInlineFormatted(
 	bool *outHasImages = nullptr,
 	int srcBasePos = -1,
 	QVector<MarkdownPreview::SyncSpan> *spans = nullptr,
-	int depth = 0)
+	int depth = 0,
+	QStringList *footnotes = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
 		if( !text.isEmpty() ) {
@@ -276,6 +277,61 @@ void insertInlineFormatted(
 			}
 		}
 
+		//	インライン脚注（[^](脚注テキスト)）※リンク・上付きより優先評価、中身空・ネスト時は無視
+		if( ch == QChar('[') && i + 3 < len && text[i + 1] == QChar('^') && text[i + 2] == QChar(']') && text[i + 3] == QChar('(') ) {
+			int pdepth = 1;
+			qsizetype closeParen = -1;
+			for( qsizetype pos = i + 4; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
+				if( text[pos] == QChar('`') ) {
+					qsizetype ticks = 0;
+					while( pos + ticks < len && text[pos + ticks] == QChar('`') )
+						++ticks;
+					qsizetype closeTick = -1;
+					for( qsizetype q = pos + ticks; q < len; ) {
+						if( text[q] == QChar('`') ) {
+							qsizetype run = 0;
+							while( q + run < len && text[q + run] == QChar('`') )
+								++run;
+							if( run == ticks ) {
+								closeTick = q;
+								break;
+							}
+							q += run;
+						} else {
+							++q;
+						}
+					}
+					if( closeTick >= 0 ) {
+						pos = closeTick + ticks - 1;
+						continue;
+					}
+					pos += ticks - 1;
+					continue;
+				}
+				if( text[pos] == QChar('(') ) ++pdepth;
+				else if( text[pos] == QChar(')') ) {
+					if( --pdepth == 0 ) { closeParen = pos; break; }
+				}
+			}
+			if( footnotes && closeParen > i + 4 ) {
+				flushPlain();
+				const QString fnText = text.mid(i + 4, closeParen - (i + 4));
+				footnotes->append(fnText);
+				const int num = static_cast<int>(footnotes->size());
+				QTextCharFormat cf = baseFmt;
+				cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+				const int prvStart = cursor.position();
+				cursor.insertText(QStringLiteral("*%1").arg(num), cf);
+				if( spans && srcBasePos >= 0 ) {
+					spans->push_back({srcBasePos + static_cast<int>(i), prvStart, 0, depth});
+					spans->push_back({srcBasePos + static_cast<int>(closeParen + 1), cursor.position(), 0, depth});
+				}
+				i = closeParen + 1;
+				continue;
+			}
+		}
+
 		//	リンク（[label](url)）
 		if( ch == QChar('[') ) {
 			int bdepth = 1;
@@ -309,7 +365,7 @@ void insertInlineFormatted(
 					const int subSrcBase = (srcBasePos >= 0)
 						? (srcBasePos + static_cast<int>(label.isEmpty() ? (closeBracket + 2) : (i + 1)))
 						: -1;
-					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 					i = closeParen + 1;
 					continue;
 				}
@@ -325,7 +381,7 @@ void insertInlineFormatted(
 				cf.setFontWeight(QFont::Bold);
 				cf.setFontItalic(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 3)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 3, closePos - (i + 3)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+				insertInlineFormatted(cursor, text.mid(i + 3, closePos - (i + 3)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 				i = closePos + 3;
 				continue;
 			}
@@ -339,7 +395,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontWeight(QFont::Bold);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 				i = closePos + 2;
 				continue;
 			}
@@ -353,7 +409,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontStrikeOut(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 				i = closePos + 2;
 				continue;
 			}
@@ -380,7 +436,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontItalic(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 1)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+				insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 				i = closePos + 1;
 				continue;
 			}
@@ -403,7 +459,7 @@ void insertInlineFormatted(
 					QTextCharFormat cf = baseFmt;
 					cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
 					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -448,7 +504,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1);
+				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
 				i = closeBrace + 1;
 				continue;
 			}
@@ -1188,6 +1244,10 @@ struct ParseState {
 	QColor tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
 	QColor codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
 	QColor quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
+	QStringList ownedFootnotes;
+	QStringList *externalFootnotes = nullptr;
+	QSet<int> *footnoteSrcLines = nullptr;
+	QStringList *footnotes() { return externalFootnotes ? externalFootnotes : &ownedFootnotes; }
 };
 
 //	HTML コメント（<!-- ... -->、複数行またぎ対応）を除去する。インラインコード内の `<!--` は保持する。
@@ -1303,6 +1363,64 @@ void finishBlockMarginIfNeeded(QTextCursor &cursor, int expectedState)
 	}
 }
 
+//	現在のセクションに溜まった脚注（[^](...)）を短い区切り線付きで出力し、連番をリセットする
+void flushFootnotesIfNeeded(QTextCursor &cursor, ParseState &st)
+{
+	QStringList *fns = st.footnotes();
+	if( !fns || fns->isEmpty() )
+		return;
+	if( st.inQuote ) {
+		st.inQuote = false;
+		finishBlockMarginIfNeeded(cursor, kBlockQuote);
+	}
+	if( st.inCodeBlock && st.codeHasLines ) {
+		finishBlockMarginIfNeeded(cursor, kBlockCode);
+	}
+	st.activeListIndent = 0;
+	st.listNum = 0;
+
+	const qreal fnPt = qMax(7.5, st.basePt * 0.85);
+
+	if( st.hasEmittedBlock )
+		cursor.insertBlock();
+	st.hasEmittedBlock = true;
+	if( QTextList *curList = cursor.currentList() )
+		curList->remove(cursor.block());
+	QTextBlockFormat sepBf;
+	sepBf.setTopMargin(8.0);
+	sepBf.setBottomMargin(2.0);
+	cursor.setBlockFormat(sepBf);
+	QTextCharFormat sepCf;
+	sepCf.setFontPointSize(fnPt);
+	sepCf.setForeground(QColor(0x99, 0x99, 0x99));
+	cursor.setBlockCharFormat(sepCf);
+	cursor.block().setUserState(kBlockNormal);
+	cursor.insertText(QString(12, QChar(0x2500)), sepCf);
+
+	QTextCharFormat fnCf;
+	fnCf.setFontPointSize(fnPt);
+	fnCf.setForeground(QColor(0x44, 0x44, 0x44));
+	QTextCharFormat numCf = fnCf;
+	numCf.setFontWeight(QFont::DemiBold);
+
+	for( qsizetype idx = 0; idx < fns->size(); ++idx ) {
+		cursor.insertBlock();
+		if( QTextList *curList = cursor.currentList() )
+			curList->remove(cursor.block());
+		QTextBlockFormat fnBf;
+		fnBf.setLeftMargin(8.0);
+		fnBf.setTopMargin(1.0);
+		fnBf.setBottomMargin(idx + 1 == fns->size() ? 6.0 : 1.0);
+		cursor.setBlockFormat(fnBf);
+		cursor.setBlockCharFormat(fnCf);
+		cursor.block().setUserState(kBlockNormal);
+		cursor.insertText(QStringLiteral("*%1 ").arg(idx + 1), numCf);
+		//	脚注内は既存インライン装飾を有効にしつつ footnotes = nullptr でネストを禁止
+		insertInlineFormatted(cursor, (*fns)[idx], fnCf, fnPt, st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr);
+	}
+	fns->clear();
+}
+
 LineMgr::LineType parseAndAppendLine(
 	QTextCursor &cursor,
 	const QString &rawLine,
@@ -1336,7 +1454,11 @@ LineMgr::LineType parseAndAppendLine(
 	auto emitInlineWithAnchor = [&](const QString &txt, const QTextCharFormat &fmt, int srcBase) {
 		const qsizetype before = spans ? spans->size() : 0;
 		const int prvStart = cursor.position();
-		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans);
+		QStringList *fns = st.footnotes();
+		const qsizetype fnBefore = fns ? fns->size() : 0;
+		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns);
+		if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
+			st.footnoteSrcLines->insert(srcLine);
 		if( spans && srcBase >= 0 && spans->size() == before )
 			spans->push_back({srcBase, prvStart, 0});
 	};
@@ -1405,6 +1527,8 @@ LineMgr::LineType parseAndAppendLine(
 
 	QString parsedText;
 	if( const int level = parseHeading(line, parsedText); level > 0 ) {
+		if( (level == 1 || level == 2) && !st.externalFootnotes )
+			flushFootnotesIfNeeded(cursor, st);
 		finishQuoteIfNeeded();
 		st.activeListIndent = 0;
 		st.listNum = 0;
@@ -2881,7 +3005,11 @@ void insertStyledTable(
 			}
 			const qsizetype spansBefore = spans ? spans->size() : 0;
 			const int cellPrvStart = cellCur.position();
-			insertInlineFormatted(cellCur, cellText, cf, st.basePt, st.maxImgWidth, &st.hasImages, cellSrcBase, spans);
+			QStringList *fns = st.footnotes();
+			const qsizetype fnBefore = fns ? fns->size() : 0;
+			insertInlineFormatted(cellCur, cellText, cf, st.basePt, st.maxImgWidth, &st.hasImages, cellSrcBase, spans, 0, fns);
+			if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
+				st.footnoteSrcLines->insert(srcLine);
 			if( spans && cellSrcBase >= 0 && spans->size() == spansBefore )
 				spans->push_back({cellSrcBase, cellPrvStart, 0});
 
@@ -2988,7 +3116,11 @@ void renderBoxNode(
 			cellCur.setCharFormat(cf);
 			const qsizetype spansBefore = spans ? spans->size() : 0;
 			const int cellPrvStart = cellCur.position();
-			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans);
+			QStringList *fns = cellSt.footnotes();
+			const qsizetype fnBefore = fns ? fns->size() : 0;
+			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans, 0, fns);
+			if( fns && fns->size() > fnBefore && cellSt.footnoteSrcLines && node.srcLine >= 0 )
+				cellSt.footnoteSrcLines->insert(node.srcLine);
 			if( spans && node.srcBasePos >= 0 && spans->size() == spansBefore )
 				spans->push_back({node.srcBasePos, cellPrvStart, 0});
 			cellSt.hasEmittedBlock = true;
@@ -3301,6 +3433,8 @@ int parseAndInsertBoxBlock(
 	boxSt.lastLineEmitted = false;
 	boxSt.hasImages = false;
 	boxSt.maxImgWidth = qMax(120.0, renderWidth - 32.0);
+	boxSt.ownedFootnotes.clear();
+	boxSt.externalFootnotes = st.footnotes();
 	QVector<int> dummyS2B;
 	QVector<int> dummyB2S;
 	renderBoxNode(boxCur, *root, boxSt, dummyS2B, dummyB2S, nullptr, 0);
@@ -3450,6 +3584,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_blockToSrcLine.clear();
 	m_syncSpans.clear();
 	m_syncSpans.reserve(nLines * 2);
+	m_footnoteSrcLines.clear();
+	st.footnoteSrcLines = &m_footnoteSrcLines;
 
 	for( int ln = 0; ln < nLines; ++ln ) {
 		const QString &line = lines[ln];
@@ -3572,6 +3708,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	if( st.inCodeBlock && st.codeHasLines )
 		finishBlockMarginIfNeeded(cursor, kBlockCode);
+	flushFootnotesIfNeeded(cursor, st);
 
 	cursor.endEditBlock();
 	m_hasImages = st.hasImages;
@@ -3773,6 +3910,7 @@ void MarkdownPreview::processAsyncChunk()
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	if( a.st.inCodeBlock && a.st.codeHasLines )
 		finishBlockMarginIfNeeded(cursor, kBlockCode);
+	flushFootnotesIfNeeded(cursor, a.st);
 	cursor.endEditBlock();
 
 	m_prevSrcLineCount = a.nLines;
@@ -3799,6 +3937,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();
 		m_syncSpans.clear();
+		m_footnoteSrcLines.clear();
 		m_hasImages = false;
 		m_lastImageMaxWidth = -1;
 		clear();
@@ -3840,6 +3979,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_blockToSrcLine.clear();
 	m_syncSpans.clear();
 	m_syncSpans.reserve(nLines * 2);
+	m_footnoteSrcLines.clear();
+	st.footnoteSrcLines = &m_footnoteSrcLines;
 
 	constexpr int kAsyncThresholdLines = 1000;
 	if( nLines > kAsyncThresholdLines ) {
@@ -3868,6 +4009,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	if( st.inCodeBlock && st.codeHasLines )
 		finishBlockMarginIfNeeded(cursor, kBlockCode);
+	flushFootnotesIfNeeded(cursor, st);
 
 	cursor.endEditBlock();
 	m_prevSrcLineCount = nLines;
@@ -3887,7 +4029,7 @@ static bool isSimpleLineType(LineMgr::LineType t)
 
 static bool isSimpleSingleLine(const QString &line)
 {
-	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) )
+	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) || line.contains(QStringLiteral("[^](")) )
 		return false;
 	qsizetype i = 0;
 	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
@@ -3942,6 +4084,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();
 		m_syncSpans.clear();
+		m_footnoteSrcLines.clear();
 		m_prevSrcLineCount = 0;
 		m_prevSrcCharCount = 0;
 		m_prevHasMultiLineState = false;
@@ -3998,6 +4141,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		&& nLines == m_prevSrcLineCount
 		&& hintSrcLine >= 0 && hintSrcLine < nLines
 		&& m_srcLineToBlock.size() == nLines
+		&& !m_footnoteSrcLines.contains(hintSrcLine)
 		&& isSimpleLineType(mgr.lineType(hintSrcLine))
 		&& (hintSrcLine == 0 || isSimpleLineType(mgr.lineType(hintSrcLine - 1)))
 		&& (hintSrcLine + 1 >= nLines || isSimpleLineType(mgr.lineType(hintSrcLine + 1))) )
@@ -4010,7 +4154,10 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 				QString line = srcDoc->findBlockByNumber(hintSrcLine).text();
 				if( line.endsWith(QChar('\n')) ) line.chop(1);
 				if( line.endsWith(QChar('\r')) ) line.chop(1);
-				if( isSimpleSingleLine(line) ) {
+				QString dummyHeading;
+				const bool safeHeadingForFootnotes = m_footnoteSrcLines.isEmpty()
+					|| (mgr.lineType(hintSrcLine) != LineMgr::LT_HEADING && parseHeading(line, dummyHeading) == 0);
+				if( safeHeadingForFootnotes && isSimpleSingleLine(line) ) {
 					const QSignalBlocker blocker(verticalScrollBar());
 					const QSignalBlocker selfBlocker(this);
 					const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
@@ -4096,7 +4243,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		const int ln0 = hintSrcLine - 1;
 		const int ln1 = hintSrcLine;
 		const LineMgr::LineType oldType0 = mgr.lineType(ln0);
-		if( isSimpleLineType(oldType0)
+		if( !m_footnoteSrcLines.contains(ln0)
+			&& isSimpleLineType(oldType0)
 			&& (ln0 == 0 || isSimpleLineType(mgr.lineType(ln0 - 1)))
 			&& (ln1 + 1 >= nLines || isSimpleLineType(mgr.lineType(ln1 + 1))) )
 		{
@@ -4111,7 +4259,10 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 					QString line1 = srcDoc->findBlockByNumber(ln1).text();
 					if( line1.endsWith(QChar('\n')) ) line1.chop(1);
 					if( line1.endsWith(QChar('\r')) ) line1.chop(1);
-					if( isSimpleSingleLine(line0) && isSimpleSingleLine(line1) ) {
+					QString dummyHeading;
+					const bool safeHeadingForFootnotes = m_footnoteSrcLines.isEmpty()
+						|| (oldType0 != LineMgr::LT_HEADING && parseHeading(line0, dummyHeading) == 0 && parseHeading(line1, dummyHeading) == 0);
+					if( safeHeadingForFootnotes && isSimpleSingleLine(line0) && isSimpleSingleLine(line1) ) {
 						const QSignalBlocker blocker(verticalScrollBar());
 						const QSignalBlocker selfBlocker(this);
 						const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
@@ -4191,6 +4342,13 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							}
 							for( int k = bn1 + 1; k < m_blockToSrcLine.size(); ++k )
 								++m_blockToSrcLine[k];
+							if( !m_footnoteSrcLines.isEmpty() ) {
+								QSet<int> shifted;
+								shifted.reserve(m_footnoteSrcLines.size());
+								for( int fnLn : m_footnoteSrcLines )
+									shifted.insert(fnLn >= ln1 ? (fnLn + 1) : fnLn);
+								m_footnoteSrcLines = std::move(shifted);
+							}
 
 							mgr.setLineType(ln0, newType0);
 							mgr.setLineType(ln1, newType1);
@@ -4220,7 +4378,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	{
 		const int ln0 = hintSrcLine;
 		const LineMgr::LineType oldType0 = mgr.lineType(ln0);
-		if( isSimpleLineType(oldType0)
+		if( !m_footnoteSrcLines.contains(ln0) && !m_footnoteSrcLines.contains(ln0 + 1)
+			&& isSimpleLineType(oldType0)
 			&& (ln0 == 0 || isSimpleLineType(mgr.lineType(ln0 - 1)))
 			&& (ln0 + 1 >= nLines || isSimpleLineType(mgr.lineType(ln0 + 1))) )
 		{
@@ -4236,7 +4395,10 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 						QString line0 = srcDoc->findBlockByNumber(ln0).text();
 						if( line0.endsWith(QChar('\n')) ) line0.chop(1);
 						if( line0.endsWith(QChar('\r')) ) line0.chop(1);
-						if( isSimpleSingleLine(line0) ) {
+						QString dummyHeading;
+						const bool safeHeadingForFootnotes = m_footnoteSrcLines.isEmpty()
+							|| (oldType0 != LineMgr::LT_HEADING && parseHeading(line0, dummyHeading) == 0);
+						if( safeHeadingForFootnotes && isSimpleSingleLine(line0) ) {
 							const QSignalBlocker blocker(verticalScrollBar());
 							const QSignalBlocker selfBlocker(this);
 							const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
@@ -4305,6 +4467,13 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 									m_blockToSrcLine.removeAt(bn1);
 								for( int k = bn1; k < m_blockToSrcLine.size(); ++k )
 									--m_blockToSrcLine[k];
+								if( !m_footnoteSrcLines.isEmpty() ) {
+									QSet<int> shifted;
+									shifted.reserve(m_footnoteSrcLines.size());
+									for( int fnLn : m_footnoteSrcLines )
+										shifted.insert(fnLn > ln0 ? (fnLn - 1) : fnLn);
+									m_footnoteSrcLines = std::move(shifted);
+								}
 
 								mgr.setLineType(ln0, newType);
 								m_prevSrcLineCount = nLines;
@@ -4318,6 +4487,173 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								++m_diffMergeCount;
 								return;
 							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	//	Fast Path S: 脚注等を含む単一行編集を、該当 # / ## セクション単位で部分再構築
+	if( !m_async && !m_prevHasMultiLineState
+		&& nLines == m_prevSrcLineCount
+		&& hintSrcLine >= 0 && hintSrcLine < nLines
+		&& m_srcLineToBlock.size() == nLines
+		&& mgr.lineType(hintSrcLine) != LineMgr::LT_HEADING )
+	{
+		auto getTrimmedLine = [srcDoc](int ln) {
+			QString s = srcDoc->findBlockByNumber(ln).text();
+			if( s.endsWith(QChar('\n')) ) s.chop(1);
+			if( s.endsWith(QChar('\r')) ) s.chop(1);
+			return s;
+		};
+		auto isSectionHeading = [&getTrimmedLine](int ln) {
+			QString dummy;
+			const int lv = parseHeading(getTrimmedLine(ln), dummy);
+			return lv == 1 || lv == 2;
+		};
+		if( !isSectionHeading(hintSrcLine) ) {
+			int secStartLn = 0;
+			for( int ln = hintSrcLine - 1; ln >= 0; --ln ) {
+				if( isSectionHeading(ln) ) {
+					secStartLn = ln;
+					break;
+				}
+			}
+			int secEndLn = nLines;
+			for( int ln = hintSrcLine + 1; ln < nLines; ++ln ) {
+				if( isSectionHeading(ln) ) {
+					secEndLn = ln;
+					break;
+				}
+			}
+			if( !(secStartLn == 0 && secEndLn == nLines) ) {
+				int firstBn = -1;
+				for( int ln = secStartLn; ln < secEndLn; ++ln ) {
+					if( m_srcLineToBlock[ln] >= 0 ) {
+						firstBn = m_srcLineToBlock[ln];
+						break;
+					}
+				}
+				const int endBn = (secEndLn < nLines) ? m_srcLineToBlock[secEndLn] : doc->blockCount();
+				if( firstBn >= 0 && endBn > firstBn && endBn <= doc->blockCount() ) {
+					QTextBlock firstBlk = doc->findBlockByNumber(firstBn);
+					QTextBlock lastBlk = doc->findBlockByNumber(endBn - 1);
+					if( firstBlk.isValid() && lastBlk.isValid() ) {
+						QTextCursor cFirst(firstBlk), cLast(lastBlk);
+						if( !cFirst.currentTable() && !cFirst.currentList() && !cLast.currentTable() && !cLast.currentList() ) {
+							const QSignalBlocker blocker(verticalScrollBar());
+							const QSignalBlocker selfBlocker(this);
+							const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
+
+							const int oldStart = firstBlk.position();
+							const int oldEnd = lastBlk.position() + qMax(0, lastBlk.length() - 1);
+							const int oldTotalChars = (lastBlk.position() + lastBlk.length()) - oldStart;
+
+							QStringList secLines(secEndLn);
+							QVector<int> secLineStarts(secEndLn, 0);
+							for( int ln = secStartLn; ln < secEndLn; ++ln ) {
+								secLineStarts[ln] = static_cast<int>(mgr.lineStartPos(ln));
+								secLines[ln] = getTrimmedLine(ln);
+							}
+
+							QTextCursor cursor(doc);
+							cursor.beginEditBlock();
+							cursor.setPosition(oldStart);
+							cursor.setPosition(oldEnd, QTextCursor::KeepAnchor);
+							cursor.removeSelectedText();
+
+							ParseState st;
+							st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
+							const int maxWInt = qMax(0, viewport()->width() - 24);
+							st.maxImgWidth = static_cast<qreal>(maxWInt);
+							st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
+							st.tableHeaderColor = m_tableHeaderColor;
+							st.tableZebraColor1 = m_tableZebraColor1;
+							st.tableZebraColor2 = m_tableZebraColor2;
+							st.codeBlockBgColor = m_codeBlockBgColor;
+							st.quoteBgColor = m_quoteBgColor;
+							st.hasEmittedBlock = false;
+							QSet<int> secFnLines;
+							st.footnoteSrcLines = &secFnLines;
+
+							QVector<int> secSrcToBlock(secEndLn, -1);
+							QVector<int> secBlockToSrc;
+							QVector<SyncSpan> newSpans;
+							appendMarkdownLinesRange(cursor, secLines, secLineStarts, secStartLn, secEndLn, st, mgr, secSrcToBlock, secBlockToSrc, newSpans);
+							if( st.inQuote )
+								finishBlockMarginIfNeeded(cursor, kBlockQuote);
+							if( st.inCodeBlock && st.codeHasLines )
+								finishBlockMarginIfNeeded(cursor, kBlockCode);
+							flushFootnotesIfNeeded(cursor, st);
+							const QTextBlock newLastBlk = cursor.block();
+							cursor.endEditBlock();
+
+							if( !st.inCodeBlock && !st.inHtmlComment && !st.inQuote && !st.sawHtmlComment && newLastBlk.isValid() ) {
+								const int newEndBn = newLastBlk.blockNumber() + 1;
+								const int deltaBlocks = newEndBn - endBn;
+								const int newTotalChars = (newLastBlk.position() + newLastBlk.length()) - oldStart;
+								const int deltaPrv = newTotalChars - oldTotalChars;
+								const int deltaSrc = newTotalSrcChars - m_prevSrcCharCount;
+
+								auto itFirst = std::lower_bound(
+									m_syncSpans.begin(), m_syncSpans.end(), oldStart,
+									[](const SyncSpan &s, int p) { return s.prvPos < p; });
+								auto itEnd = itFirst;
+								while( itEnd != m_syncSpans.end() && itEnd->prvPos <= oldEnd )
+									++itEnd;
+								const qsizetype firstIdx = itFirst - m_syncSpans.begin();
+								m_syncSpans.erase(itFirst, itEnd);
+								for( qsizetype k = 0; k < newSpans.size(); ++k )
+									m_syncSpans.insert(firstIdx + k, newSpans[k]);
+								if( deltaSrc != 0 || deltaPrv != 0 ) {
+									for( qsizetype k = firstIdx + newSpans.size(); k < m_syncSpans.size(); ++k ) {
+										m_syncSpans[k].srcPos += deltaSrc;
+										m_syncSpans[k].prvPos += deltaPrv;
+									}
+								}
+
+								for( int ln = secStartLn; ln < secEndLn; ++ln )
+									m_srcLineToBlock[ln] = secSrcToBlock[ln];
+								if( deltaBlocks != 0 ) {
+									for( int ln = secEndLn; ln < nLines; ++ln ) {
+										if( m_srcLineToBlock[ln] >= 0 )
+											m_srcLineToBlock[ln] += deltaBlocks;
+									}
+								}
+
+								const int newBlockCount = newEndBn - firstBn;
+								QVector<int> newB2S;
+								newB2S.reserve(m_blockToSrcLine.size() + deltaBlocks);
+								for( int b = 0; b < firstBn && b < m_blockToSrcLine.size(); ++b )
+									newB2S.append(m_blockToSrcLine[b]);
+								for( int b = 0; b < newBlockCount; ++b ) {
+									const int absBn = firstBn + b;
+									const int absLn = (absBn < secBlockToSrc.size() && secBlockToSrc[absBn] >= 0) ? secBlockToSrc[absBn] : secStartLn;
+									newB2S.append(absLn);
+								}
+								for( int b = endBn; b < m_blockToSrcLine.size(); ++b )
+									newB2S.append(m_blockToSrcLine[b]);
+								m_blockToSrcLine = std::move(newB2S);
+
+								for( int ln = secStartLn; ln < secEndLn; ++ln )
+									m_footnoteSrcLines.remove(ln);
+								for( int fnLn : secFnLines )
+									m_footnoteSrcLines.insert(fnLn);
+
+								m_prevSrcCharCount = newTotalSrcChars;
+								if( st.hasImages ) m_hasImages = true;
+								doc->setModified(false);
+								if( QScrollBar *sb = verticalScrollBar() )
+									sb->setValue(qMin(prevScroll, sb->maximum()));
+								if( outHeadingsChanged )
+									*outHeadingsChanged = false;
+								++m_diffLineCount;
+								return;
+							}
+							//	セクション内で複数行状態が発生した場合は安全に全文再構築へ
+							setMarkdown(srcDoc);
+							return;
 						}
 					}
 				}
