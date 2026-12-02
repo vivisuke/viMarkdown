@@ -601,7 +601,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(actDiffWithFile, &QAction::triggered, this, &MainWindow::onDiffWithFile);
     m_recentDiffMenu = toolMenu->addMenu(tr("&Recent diff files"));
     connect(m_recentDiffMenu, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentDiffFiles);
-    QAction *actDiffWithClipboard = toolMenu->addAction(tr("diff with &Clipboard"));
+    QAction *actDiffWithClipboard = toolMenu->addAction(
+        QIcon(QStringLiteral(":/MainWindow/images/diffWithClipboard.png")), tr("diff with &Clipboard"));
+    actDiffWithClipboard->setToolTip(tr("Diff with Clipboard"));
     connect(actDiffWithClipboard, &QAction::triggered, this, &MainWindow::onDiffWithClipboard);
     m_diffTimer = new QTimer(this);
     m_diffTimer->setSingleShot(true);
@@ -725,6 +727,7 @@ MainWindow::MainWindow(QWidget *parent)
     diffFileBtn->setMenu(m_recentDiffMenu);
     diffFileBtn->setPopupMode(QToolButton::MenuButtonPopup);
     ui->mainToolBar->insertWidget(ui->action_AlignLeft, diffFileBtn);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, actDiffWithClipboard);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
     auto *searchEscShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchCB);
     searchEscShortcut->setContext(Qt::WidgetWithChildrenShortcut);
