@@ -610,68 +610,38 @@ MainWindow::MainWindow(QWidget *parent)
             recomputeDiffForTab(m_pendingDiffTab);
     });
     toolMenu->addSeparator();
-    QAction *actKeisenMode = toolMenu->addAction(
+    m_actKeisenMode = toolMenu->addAction(
         QIcon(QStringLiteral(":/MainWindow/images/table_edit_48.png")), tr("&Keisen mode"));
-    actKeisenMode->setToolTip(tr("Keisen Mode (Shift+F5)"));
-    actKeisenMode->setCheckable(true);
-    actKeisenMode->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
-    connect(actKeisenMode, &QAction::toggled, this, [this](bool checked) {
-        m_keisenMode = checked;
-        if (m_tabWidget) {
-            for (int i = 0; i < m_tabWidget->count(); ++i) {
-                if (TextEdit *edit = textEditAt(i))
-                    edit->setKeisenMode(m_keisenMode);
-                if (TextEdit *de = diffEditAt(i))
-                    de->setKeisenMode(m_keisenMode);
-            }
-        }
-        statusBar()->showMessage(
-            m_keisenMode
-                ? tr("Keisen mode: ON (Ctrl+Arrow: draw, Ctrl+Shift+Arrow: erase)")
-                : tr("Keisen mode: OFF"),
-            4000);
+    m_actKeisenMode->setToolTip(tr("Keisen Mode (F5: Thin, Shift+F5: Thick)"));
+    m_actKeisenMode->setCheckable(true);
+    connect(m_actKeisenMode, &QAction::toggled, this, [this](bool checked) {
+        applyKeisenState(checked, m_thickKeisen, true);
     });
     toolMenu->addSeparator();
-    QAction *actThinKeisen = toolMenu->addAction(
+    m_actThinKeisen = toolMenu->addAction(
         QIcon(QStringLiteral(":/MainWindow/images/thin_48.png")), tr("T&hin Keisen"));
-    actThinKeisen->setToolTip(tr("Thin Keisen"));
-    actThinKeisen->setCheckable(true);
-    actThinKeisen->setChecked(true);
-    QAction *actThickKeisen = toolMenu->addAction(
+    m_actThinKeisen->setToolTip(tr("Thin Keisen Mode (F5)"));
+    m_actThinKeisen->setCheckable(true);
+    m_actThinKeisen->setChecked(true);
+    m_actThinKeisen->setShortcut(QKeySequence(Qt::Key_F5));
+    m_actThickKeisen = toolMenu->addAction(
         QIcon(QStringLiteral(":/MainWindow/images/thick_48.png")), tr("Th&ick Keisen"));
-    actThickKeisen->setToolTip(tr("Thick Keisen"));
-    actThickKeisen->setCheckable(true);
-    connect(actThinKeisen, &QAction::triggered, this, [this, actThinKeisen, actThickKeisen]() {
-        m_thickKeisen = false;
-        actThinKeisen->setChecked(true);
-        actThickKeisen->setChecked(false);
-        if (m_tabWidget) {
-            for (int i = 0; i < m_tabWidget->count(); ++i) {
-                if (TextEdit *edit = textEditAt(i))
-                    edit->setThickKeisen(false);
-                if (TextEdit *de = diffEditAt(i))
-                    de->setThickKeisen(false);
-            }
-        }
+    m_actThickKeisen->setToolTip(tr("Thick Keisen Mode (Shift+F5)"));
+    m_actThickKeisen->setCheckable(true);
+    m_actThickKeisen->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
+    connect(m_actThinKeisen, &QAction::triggered, this, [this]() {
+        const bool nextEnabled = !(m_keisenMode && !m_thickKeisen);
+        applyKeisenState(nextEnabled, false, true);
     });
-    connect(actThickKeisen, &QAction::triggered, this, [this, actThinKeisen, actThickKeisen]() {
-        m_thickKeisen = true;
-        actThinKeisen->setChecked(false);
-        actThickKeisen->setChecked(true);
-        if (m_tabWidget) {
-            for (int i = 0; i < m_tabWidget->count(); ++i) {
-                if (TextEdit *edit = textEditAt(i))
-                    edit->setThickKeisen(true);
-                if (TextEdit *de = diffEditAt(i))
-                    de->setThickKeisen(true);
-            }
-        }
+    connect(m_actThickKeisen, &QAction::triggered, this, [this]() {
+        const bool nextEnabled = !(m_keisenMode && m_thickKeisen);
+        applyKeisenState(nextEnabled, true, true);
     });
     menuBar()->insertMenu(ui->menuOther->menuAction(), toolMenu);
     ui->mainToolBar->addSeparator();
-    ui->mainToolBar->addAction(actKeisenMode);
-    ui->mainToolBar->addAction(actThinKeisen);
-    ui->mainToolBar->addAction(actThickKeisen);
+    ui->mainToolBar->addAction(m_actKeisenMode);
+    ui->mainToolBar->addAction(m_actThinKeisen);
+    ui->mainToolBar->addAction(m_actThickKeisen);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     //	メニューバーをメインツールバーに統合（viMarkdown と同じ方式）
     ui->mainToolBar->insertWidget(ui->action_Undo, ui->menuBar);
@@ -1234,7 +1204,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             if (force) closeTabForce(ix);
             else onTabCloseRequested(ix);
         },
-        [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; }
+        [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; },
+        [this](ViMode mode, bool thick) { syncKeisenActionsFromVi(mode == ViMode::Keisen, thick); }
     });
     auto *preview = new MarkdownPreview(splitter);
     preview->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
@@ -1600,8 +1571,11 @@ void MainWindow::onCurrentTabChanged(int index)
         if (!fp.isEmpty())
             updateDirBar(QFileInfo(fp).absolutePath());
     }
-    if (TextEdit *edit = currentTextEdit())
+    if (TextEdit *edit = currentTextEdit()) {
+        if (m_viKeybind)
+            syncKeisenActionsFromVi(edit->viEngine()->mode() == ViMode::Keisen, edit->viEngine()->isKeisenThick());
         edit->setFocus();
+    }
 }
 
 void MainWindow::updateTabTitle(QWidget *tab)
@@ -1879,6 +1853,81 @@ void MainWindow::applyOutputFont(const QString &family, int pointSize)
         QFont f(m_outputFontFamily.isEmpty() ? QStringLiteral("Courier New") : m_outputFontFamily, m_outputFontSize);
         f.setStyleHint(QFont::Monospace);
         ui->plainTextEdit->setFont(f);
+    }
+}
+
+void MainWindow::applyKeisenState(bool enabled, bool thick, bool syncActiveVi)
+{
+    m_keisenMode = enabled;
+    m_thickKeisen = thick;
+    if (m_actKeisenMode) {
+        const QSignalBlocker sb(m_actKeisenMode);
+        m_actKeisenMode->setChecked(m_keisenMode);
+    }
+    if (m_actThinKeisen) {
+        const QSignalBlocker sb(m_actThinKeisen);
+        m_actThinKeisen->setChecked(!m_thickKeisen);
+    }
+    if (m_actThickKeisen) {
+        const QSignalBlocker sb(m_actThickKeisen);
+        m_actThickKeisen->setChecked(m_thickKeisen);
+    }
+    if (m_tabWidget) {
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            if (TextEdit *edit = textEditAt(i)) {
+                edit->setKeisenMode(m_keisenMode);
+                edit->setThickKeisen(m_thickKeisen);
+            }
+            if (TextEdit *de = diffEditAt(i)) {
+                de->setKeisenMode(m_keisenMode);
+                de->setThickKeisen(m_thickKeisen);
+            }
+        }
+    }
+    if (syncActiveVi && m_viKeybind) {
+        if (TextEdit *edit = activeTextEdit())
+            edit->viEngine()->setKeisenMode(m_keisenMode, m_thickKeisen, edit);
+        return;
+    }
+    if (m_keisenMode) {
+        statusBar()->showMessage(
+            m_thickKeisen
+                ? tr("Keisen mode (Thick): ON (Ctrl+Arrow: draw, Ctrl+Shift+Arrow: erase)")
+                : tr("Keisen mode (Thin): ON (Ctrl+Arrow: draw, Ctrl+Shift+Arrow: erase)"),
+            4000);
+    } else {
+        statusBar()->showMessage(tr("Keisen mode: OFF"), 4000);
+    }
+}
+
+void MainWindow::syncKeisenActionsFromVi(bool isKeisen, bool thick)
+{
+    m_keisenMode = isKeisen;
+    if (isKeisen)
+        m_thickKeisen = thick;
+    if (m_actKeisenMode) {
+        const QSignalBlocker sb(m_actKeisenMode);
+        m_actKeisenMode->setChecked(m_keisenMode);
+    }
+    if (m_actThinKeisen) {
+        const QSignalBlocker sb(m_actThinKeisen);
+        m_actThinKeisen->setChecked(!m_thickKeisen);
+    }
+    if (m_actThickKeisen) {
+        const QSignalBlocker sb(m_actThickKeisen);
+        m_actThickKeisen->setChecked(m_thickKeisen);
+    }
+    if (m_tabWidget) {
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            if (TextEdit *edit = textEditAt(i)) {
+                edit->setKeisenMode(m_keisenMode);
+                edit->setThickKeisen(m_thickKeisen);
+            }
+            if (TextEdit *de = diffEditAt(i)) {
+                de->setKeisenMode(m_keisenMode);
+                de->setThickKeisen(m_thickKeisen);
+            }
+        }
     }
 }
 
@@ -2374,8 +2423,11 @@ void MainWindow::activateTab(int index)
         showNormal();
     raise();
     activateWindow();
-    if (TextEdit *edit = currentTextEdit())
+    if (TextEdit *edit = currentTextEdit()) {
+        if (m_viKeybind)
+            syncKeisenActionsFromVi(edit->viEngine()->mode() == ViMode::Keisen, edit->viEngine()->isKeisenThick());
         edit->setFocus();
+    }
 }
 
 void MainWindow::onNewTab()

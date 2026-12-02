@@ -104,6 +104,8 @@ private:
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
     void applyOutputFont(const QString &family, int pointSize);
+    void applyKeisenState(bool enabled, bool thick, bool syncActiveVi = true);
+    void syncKeisenActionsFromVi(bool isKeisen, bool thick);
     bool openFile(const QString &filePath);
     void addToRecentFiles(const QString &fullPath);
     void onAboutToShow_RecentFiles();
@@ -159,6 +161,9 @@ private:
     bool m_viKeybind = false;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;
+    QAction *m_actKeisenMode = nullptr;
+    QAction *m_actThinKeisen = nullptr;
+    QAction *m_actThickKeisen = nullptr;
     QAction *m_actDiffMode = nullptr;
     QMenu *m_recentDiffMenu = nullptr;
     QTimer *m_diffTimer = nullptr;

@@ -29,6 +29,7 @@ public:
 		std::function<void(QChar)> openCmdLine;	//	':' / '/' / '?'
 		std::function<void(bool)> requestQuit;	//	force
 		std::function<bool()> requestSave;
+		std::function<void(ViMode, bool)> onModeChanged;	//	(mode, keisenThick)
 	};
 
 	ViEngine() = default;
@@ -39,6 +40,7 @@ public:
 	ViMode mode() const { return m_mode; }
 	bool isKeisenThick() const { return m_keisenThick; }
 	void setMode(ViMode m, TextEdit *edit = nullptr);
+	void setKeisenMode(bool enabled, bool thick, TextEdit *edit = nullptr);
 	QString modeLabel() const;
 	TextDocument::pos_t visualAnchor() const { return m_visualAnchor; }
 	TextDocument::pos_t visualCursor() const { return m_visualCursor; }

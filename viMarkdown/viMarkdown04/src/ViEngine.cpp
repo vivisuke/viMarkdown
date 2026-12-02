@@ -351,6 +351,18 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 	}
 }
 
+void ViEngine::setKeisenMode(bool enabled, bool thick, TextEdit *edit)
+{
+	if( !m_enabled )
+		return;
+	if( enabled ) {
+		m_keisenThick = thick;
+		setMode(ViMode::Keisen, edit);
+	} else if( m_mode == ViMode::Keisen ) {
+		setMode(ViMode::Normal, edit);
+	}
+}
+
 QString ViEngine::modeLabel() const
 {
 	if( !m_enabled ) return QString();
@@ -445,6 +457,8 @@ void ViEngine::notifyMode(TextEdit *edit)
 {
 	if( m_cb.showStatus )
 		m_cb.showStatus(modeLabel());
+	if( m_cb.onModeChanged )
+		m_cb.onModeChanged(m_mode, m_keisenThick);
 	if( edit )
 		edit->viewport()->update();
 }

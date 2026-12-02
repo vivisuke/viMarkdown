@@ -430,7 +430,7 @@ QChar charAtVisualCol(const QString &line, int targetVc, const QFontMetrics &fm,
 	return QChar(u' ');
 }
 
-ushort normalizeToJisKeisenBits(ushort bits)
+ushort normalizeToJisKeisenBits(ushort bits, int overrideAxis = 0, bool overrideThick = false)
 {
 	const bool u = (bits & (KDir_Up | KDir_ThickUp)) != 0;
 	const bool d = (bits & (KDir_Down | KDir_ThickDown)) != 0;
@@ -440,8 +440,14 @@ ushort normalizeToJisKeisenBits(ushort bits)
 	if( cnt < 2 ) return bits;
 	bool vThick = (bits & (KDir_ThickUp | KDir_ThickDown)) != 0;
 	bool hThick = (bits & (KDir_ThickLeft | KDir_ThickRight)) != 0;
+	if( overrideAxis == 1 )
+		vThick = overrideThick;
+	else if( overrideAxis == 2 )
+		hThick = overrideThick;
 	if( cnt == 2 && (u || d) && (l || r) ) {
-		if( vThick || hThick )
+		if( overrideAxis != 0 )
+			vThick = hThick = overrideThick;
+		else if( vThick || hThick )
 			vThick = hThick = true;
 	}
 	ushort res = 0;
@@ -538,7 +544,7 @@ QString calcKeisenChar(bool erase, bool thickKeisen, KeisenDir dir, bool isDst,
 		              + ((bits & dirMask(KDir_Left)) ? 1 : 0) + ((bits & dirMask(KDir_Right)) ? 1 : 0);
 		if( cnt <= 1 )
 			return lineStr(bits, (bits & (dirMask(KDir_Up) | dirMask(KDir_Down))) != 0);
-		return QString(QChar(revKeisenTable[normalizeToJisKeisenBits(bits)]));
+		return QString(QChar(revKeisenTable[normalizeToJisKeisenBits(bits, isVertDir ? 1 : 2, thickKeisen)]));
 	} else {
 		if( bits == 0 ) return QStringLiteral("  ");
 		if( (bits & dirMask(dir)) == 0 ) return QString(ch);
