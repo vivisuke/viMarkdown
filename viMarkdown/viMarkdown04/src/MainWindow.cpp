@@ -1103,6 +1103,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->action_Settings->setShortcut(QKeySequence(Qt::Key_F8));
     ui->fileToolBar->addSeparator();
     ui->fileToolBar->addAction(ui->action_Settings);
+    ui->action_Language->setIcon(QIcon(QStringLiteral(":/MainWindow/images/translate.png")));
     connect(ui->action_Language, &QAction::triggered, this, &MainWindow::onAction_Language);
     connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(0); });
     auto *fontColorSettingsSc = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8), this);
