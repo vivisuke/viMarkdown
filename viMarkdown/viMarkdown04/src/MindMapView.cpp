@@ -1621,6 +1621,47 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 			event->accept();
 			return;
 		}
+		if( txt == QStringLiteral("h") ) {
+			if( cur->parent )
+				selectNode(cur->parent, true, false);
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("l") ) {
+			if( !cur->children.isEmpty() ) {
+				if( cur->collapsed )
+					toggleNode(cur);
+				selectNode(cur->children.first().get(), true, false);
+			}
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("j") || txt == QStringLiteral("k") ) {
+			if( cur->parent ) {
+				const bool down = (txt == QStringLiteral("j"));
+				const auto &sibs = cur->parent->children;
+				for( int i = 0; i < sibs.size(); ++i ) {
+					if( sibs[i].get() == cur ) {
+						const int nextIdx = down ? (i + 1) : (i - 1);
+						if( nextIdx >= 0 && nextIdx < sibs.size() )
+							selectNode(sibs[nextIdx].get(), true, false);
+						break;
+					}
+				}
+			}
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("o") ) {
+			insertSiblingNode(cur, true);
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("O") ) {
+			insertSiblingNode(cur, false);
+			event->accept();
+			return;
+		}
 		if( txt == QStringLiteral("0") || txt == QStringLiteral("^") ) {
 			if( cur->parent && !cur->parent->children.isEmpty() )
 				selectNode(cur->parent->children.first().get(), true, false);
