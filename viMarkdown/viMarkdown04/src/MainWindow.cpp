@@ -1485,6 +1485,13 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     auto *mindMap = new MindMapView(splitter);
     mindMap->setViKeybind(m_viKeybind);
+    mindMap->setUndoRedoCallback([edit](bool isRedo) {
+        if (!edit) return;
+        if (isRedo)
+            edit->redo();
+        else
+            edit->undo();
+    });
     mindMap->setStatusMessageCallback([this](const QString &msg) {
         if (msg.isEmpty())
             statusBar()->clearMessage();

@@ -30,6 +30,7 @@ public:
 	void setNodeEditedCallback(std::function<void(int, const QString &)> cb) { m_onNodeEdited = std::move(cb); }
 	void setLineInsertedCallback(std::function<void(int, const QString &)> cb) { m_onLineInserted = std::move(cb); }
 	void setLinesDeletedCallback(std::function<void(int, int)> cb) { m_onLinesDeleted = std::move(cb); }
+	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
 	void setStatusMessageCallback(std::function<void(const QString &)> cb) { m_onStatusMessage = std::move(cb); }
 
 protected:
@@ -93,7 +94,9 @@ private:
 	Node *findNearestNodeByLine(Node &node, int srcLine) const;
 	void collectLineRange(const Node &node, int &minLine, int &maxLine) const;
 	void collectVisibleNodes(Node &node, QVector<Node *> &out) const;
-	void selectNode(Node *node, bool notifyEditor, bool focusEditor = false);
+	void selectNode(Node *node, bool notifyEditor, bool focusEditor = false, bool keepSelection = false);
+	void updateRangeSelection(Node *anchor, Node *target);
+	void setNodeCollapsedState(Node *node, bool collapsed);
 	void toggleNode(Node *node);
 	void ensureNodeVisible(const Node &node);
 	void startInlineEdit(Node *node);
@@ -109,6 +112,8 @@ private:
 	const QPixmap &loadImageCached(const QString &path) const;
 	int m_activeLine = -1;
 	QString m_currentKey;
+	QString m_selectionAnchorKey;
+	QSet<QString> m_selectedKeys;
 	bool m_viKeybind = false;
 	bool m_pendingG = false;
 	QPlainTextEdit *m_inlineEdit = nullptr;
@@ -130,5 +135,6 @@ private:
 	std::function<void(int, const QString &)> m_onNodeEdited;
 	std::function<void(int, const QString &)> m_onLineInserted;
 	std::function<void(int, int)> m_onLinesDeleted;
+	std::function<void(bool)> m_onUndoRedo;
 	std::function<void(const QString &)> m_onStatusMessage;
 };
