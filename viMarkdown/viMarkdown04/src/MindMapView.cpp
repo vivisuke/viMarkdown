@@ -1504,6 +1504,7 @@ bool MindMapView::eventFilter(QObject *obj, QEvent *event)
 
 void MindMapView::mousePressEvent(QMouseEvent *event)
 {
+	m_pendingG = false;
 	if( m_inlineEdit && m_inlineEdit->isVisible() )
 		finishInlineEdit(true);
 	setFocus(Qt::MouseFocusReason);
@@ -1604,6 +1605,50 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 	Node *cur = m_currentKey.isEmpty() ? nullptr : findNodeByKey(*m_root, m_currentKey, true);
 	if( !cur )
 		cur = m_root.get();
+
+	if( m_viKeybind && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) == 0 ) {
+		const QString txt = event->text();
+		if( m_pendingG ) {
+			m_pendingG = false;
+			if( txt == QStringLiteral("g") ) {
+				selectNode(m_root.get(), true, false);
+				event->accept();
+				return;
+			}
+		}
+		if( txt == QStringLiteral("g") ) {
+			m_pendingG = true;
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("0") || txt == QStringLiteral("^") ) {
+			if( cur->parent && !cur->parent->children.isEmpty() )
+				selectNode(cur->parent->children.first().get(), true, false);
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("$") ) {
+			if( cur->parent && !cur->parent->children.isEmpty() )
+				selectNode(cur->parent->children.last().get(), true, false);
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("G") ) {
+			Node *target = cur;
+			while( !target->collapsed && !target->children.isEmpty() )
+				target = target->children.last().get();
+			if( target == cur ) {
+				target = m_root.get();
+				while( !target->collapsed && !target->children.isEmpty() )
+					target = target->children.last().get();
+			}
+			selectNode(target, true, false);
+			event->accept();
+			return;
+		}
+	} else {
+		m_pendingG = false;
+	}
 
 	switch( event->key() ) {
 	case Qt::Key_Right:
@@ -1758,6 +1803,7 @@ void MindMapView::focusInEvent(QFocusEvent *event)
 
 void MindMapView::focusOutEvent(QFocusEvent *event)
 {
+	m_pendingG = false;
 	QWidget::focusOutEvent(event);
 	update();
 }

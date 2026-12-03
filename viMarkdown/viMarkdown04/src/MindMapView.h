@@ -110,6 +110,7 @@ private:
 	int m_activeLine = -1;
 	QString m_currentKey;
 	bool m_viKeybind = false;
+	bool m_pendingG = false;
 	QPlainTextEdit *m_inlineEdit = nullptr;
 	int m_editingSrcLine = -1;
 	bool m_editingVirtualRoot = false;
