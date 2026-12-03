@@ -39,6 +39,7 @@ private:
 		int headingLevel = 0;	//	1..6 (0 = non-heading)
 		int depth = 0;
 		int branchIndex = 0;
+		bool isList = false;
 		bool isCheckbox = false;
 		bool checked = false;
 		bool isCode = false;

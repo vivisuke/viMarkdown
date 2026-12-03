@@ -18,23 +18,52 @@ constexpr qreal kNodeGapX = 48.0;
 constexpr qreal kNodeGapY = 12.0;
 constexpr qreal kToggleRadius = 8.5;
 
-struct BranchPalette {
+struct NodeStyle {
+	QColor bg;
 	QColor border;
-	QColor fill;
-	QColor subFill;
+	QColor text;
+	QColor edge;
+	QColor toggle;
+	qreal penW = 1.4;
 };
 
-const QVector<BranchPalette> &branchPalettes()
+NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote)
 {
-	static const QVector<BranchPalette> kPalettes = {
-		{ QColor(0x3B, 0x82, 0xF6), QColor(0xDB, 0xEA, 0xFE), QColor(0xEF, 0xF6, 0xFF) },	//	Blue
-		{ QColor(0x10, 0xB9, 0x81), QColor(0xD1, 0xFA, 0xE5), QColor(0xEC, 0xFD, 0xF5) },	//	Emerald
-		{ QColor(0xF5, 0x9E, 0x0B), QColor(0xFE, 0xF3, 0xC7), QColor(0xFF, 0xFB, 0xEB) },	//	Amber
-		{ QColor(0x8B, 0x5C, 0xF6), QColor(0xED, 0xE9, 0xFE), QColor(0xF5, 0xF3, 0xFF) },	//	Violet
-		{ QColor(0x06, 0xB6, 0xD4), QColor(0xCF, 0xFA, 0xFE), QColor(0xEC, 0xFE, 0xFF) },	//	Cyan
-		{ QColor(0xEC, 0x48, 0x99), QColor(0xFC, 0xE7, 0xF3), QColor(0xFD, 0xF2, 0xF8) },	//	Pink
-	};
-	return kPalettes;
+	if( depth == 0 ) {
+		return { QColor(0x1E, 0x3A, 0x5F), QColor(0x1E, 0x3A, 0x5F), Qt::white,
+				 QColor(0x64, 0x74, 0x8B), QColor(0x47, 0x55, 0x69), 2.0 };
+	}
+	if( headingLevel == 1 || headingLevel == 2 ) {
+		return { QColor(0xDB, 0xEA, 0xFE), QColor(0x3B, 0x82, 0xF6), QColor(0x1E, 0x29, 0x3B),
+				 QColor(0x3B, 0x82, 0xF6), QColor(0x3B, 0x82, 0xF6), 1.8 };
+	}
+	if( headingLevel >= 3 ) {
+		return { QColor(0xED, 0xE9, 0xFE), QColor(0x8B, 0x5C, 0xF6), QColor(0x1E, 0x29, 0x3B),
+				 QColor(0x8B, 0x5C, 0xF6), QColor(0x8B, 0x5C, 0xF6), 1.6 };
+	}
+	if( isCheckbox ) {
+		if( checked ) {
+			return { QColor(0xF0, 0xFD, 0xF4), QColor(0x86, 0xEF, 0xAC), QColor(0x4B, 0x55, 0x63),
+					 QColor(0x86, 0xEF, 0xAC), QColor(0x22, 0xC5, 0x5E), 1.4 };
+		}
+		return { QColor(0xFE, 0xF3, 0xC7), QColor(0xF5, 0x9E, 0x0B), QColor(0x1F, 0x29, 0x37),
+				 QColor(0xF5, 0x9E, 0x0B), QColor(0xF5, 0x9E, 0x0B), 1.4 };
+	}
+	if( isList ) {
+		return { QColor(0xEC, 0xFD, 0xF5), QColor(0x10, 0xB9, 0x81), QColor(0x1F, 0x29, 0x37),
+				 QColor(0x10, 0xB9, 0x81), QColor(0x10, 0xB9, 0x81), 1.4 };
+	}
+	if( isQuote ) {
+		return { QColor(0xF0, 0xF8, 0xFF), QColor(0x60, 0xA5, 0xFA), QColor(0x1F, 0x29, 0x37),
+				 QColor(0x60, 0xA5, 0xFA), QColor(0x60, 0xA5, 0xFA), 1.4 };
+	}
+	if( isCode ) {
+		return { QColor(0xF3, 0xF4, 0xF6), QColor(0x9C, 0xA3, 0xAF), QColor(0x1F, 0x29, 0x37),
+				 QColor(0x9C, 0xA3, 0xAF), QColor(0x6B, 0x72, 0x80), 1.4 };
+	}
+	//	本文（段落）
+	return { Qt::white, QColor(0xCB, 0xD5, 0xE1), QColor(0x1F, 0x29, 0x37),
+			 QColor(0x94, 0xA3, 0xB8), QColor(0x64, 0x74, 0x8B), 1.3 };
 }
 
 bool isFenceLine(const QString &line)
@@ -293,6 +322,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle)
 			while( !listStack.isEmpty() && listStack.back().indent >= indent )
 				listStack.pop_back();
 			auto n = std::make_shared<Node>();
+			n->isList = true;
 			n->text = cleanInlineMarkdown(parsed);
 			if( n->text.isEmpty() ) n->text = QStringLiteral("...");
 			n->srcLine = ln;
@@ -389,7 +419,7 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 	if( depth == 0 ) {
 		f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
 		f.setBold(true);
-	} else if( depth == 1 ) {
+	} else if( depth == 1 && node.headingLevel > 0 ) {
 		f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
 		f.setBold(true);
 	} else if( node.headingLevel > 0 ) {
@@ -465,19 +495,20 @@ void MindMapView::rebuildLayout()
 
 void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 {
-	const auto &palettes = branchPalettes();
-	const BranchPalette &pal = palettes[node.branchIndex % palettes.size()];
+	const NodeStyle st = styleForNode(
+		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote);
 
 	//	子へのベジェ曲線接続を先に描く
 	if( !node.collapsed && !node.children.isEmpty() ) {
 		const QPointF p0(node.toggleRect.right(), node.rect.center().y());
 		for( const auto &child : node.children ) {
-			const BranchPalette &cpal = palettes[child->branchIndex % palettes.size()];
+			const NodeStyle cst = styleForNode(
+				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote);
 			const QPointF p3(child->rect.left(), child->rect.center().y());
 			const qreal dx = (p3.x() - p0.x()) * 0.5;
 			QPainterPath path(p0);
 			path.cubicTo(QPointF(p0.x() + dx, p0.y()), QPointF(p3.x() - dx, p3.y()), p3);
-			p.setPen(QPen(cpal.border, node.depth == 0 ? 2.2 : 1.6, Qt::SolidLine, Qt::RoundCap));
+			p.setPen(QPen(cst.edge, node.depth == 0 ? 2.0 : 1.5, Qt::SolidLine, Qt::RoundCap));
 			p.setBrush(Qt::NoBrush);
 			p.drawPath(path);
 		}
@@ -485,26 +516,9 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 
 	//	ノード本体
 	const bool isActive = (m_activeLine >= 0 && node.srcLine == m_activeLine);
-	QColor bg, border;
-	qreal penW = 1.4;
-	if( node.depth == 0 ) {
-		bg = QColor(0x1E, 0x3A, 0x5F);
-		border = QColor(0x1E, 0x3A, 0x5F);
-		penW = 2.0;
-	} else if( node.depth == 1 ) {
-		bg = pal.fill;
-		border = pal.border;
-		penW = 1.8;
-	} else if( node.isCode ) {
-		bg = QColor(0xF3, 0xF4, 0xF6);
-		border = QColor(0x9C, 0xA3, 0xAF);
-	} else if( node.isQuote ) {
-		bg = QColor(0xF0, 0xF8, 0xFF);
-		border = QColor(0x90, 0xB8, 0xDC);
-	} else {
-		bg = pal.subFill;
-		border = pal.border.lighter(115);
-	}
+	const QColor bg = st.bg;
+	QColor border = st.border;
+	qreal penW = st.penW;
 	if( isActive ) {
 		border = QColor(0x25, 0x63, 0xEB);
 		penW = 2.6;
@@ -519,20 +533,20 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 	if( node.depth == 0 ) {
 		f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
 		f.setBold(true);
-	} else if( node.depth == 1 ) {
+	} else if( node.depth == 1 && node.headingLevel > 0 ) {
 		f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
 		f.setBold(true);
 	} else if( node.headingLevel > 0 ) {
 		f.setBold(true);
 	}
 	p.setFont(f);
-	p.setPen(node.depth == 0 ? Qt::white : QColor(0x1F, 0x29, 0x37));
+	p.setPen(st.text);
 	const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
 	p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, node.text);
 
 	//	ノード右端の折り畳みボタン
 	if( !node.children.isEmpty() && node.toggleRect.isValid() ) {
-		const QColor btnColor = (node.depth == 0) ? QColor(0x47, 0x55, 0x69) : pal.border;
+		const QColor btnColor = st.toggle;
 		p.setPen(QPen(btnColor, 1.4));
 		p.setBrush(node.collapsed ? btnColor : Qt::white);
 		p.drawRoundedRect(node.toggleRect, kToggleRadius, kToggleRadius);
