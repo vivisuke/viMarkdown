@@ -28,10 +28,12 @@ public:
 	void setViKeybind(bool enabled) { m_viKeybind = enabled; }
 	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }
 	void setNodeEditedCallback(std::function<void(int, const QString &)> cb) { m_onNodeEdited = std::move(cb); }
+	void setLineInsertedCallback(std::function<void(int, const QString &)> cb) { m_onLineInserted = std::move(cb); }
 	void setLinesDeletedCallback(std::function<void(int, int)> cb) { m_onLinesDeleted = std::move(cb); }
 	void setStatusMessageCallback(std::function<void(const QString &)> cb) { m_onStatusMessage = std::move(cb); }
 
 protected:
+	bool event(QEvent *event) override;
 	void paintEvent(QPaintEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
@@ -96,6 +98,7 @@ private:
 	void ensureNodeVisible(const Node &node);
 	void startInlineEdit(Node *node);
 	void finishInlineEdit(bool commit);
+	void insertSiblingNode(Node *cur, bool after);
 	QPointF widgetToScene(const QPointF &pt) const;
 
 	std::shared_ptr<Node> m_root;
@@ -124,6 +127,7 @@ private:
 	Node *m_pressedToggle = nullptr;
 	std::function<void(int, bool)> m_onNodeClicked;
 	std::function<void(int, const QString &)> m_onNodeEdited;
+	std::function<void(int, const QString &)> m_onLineInserted;
 	std::function<void(int, int)> m_onLinesDeleted;
 	std::function<void(const QString &)> m_onStatusMessage;
 };

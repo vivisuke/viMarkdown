@@ -1392,10 +1392,87 @@ void MindMapView::finishInlineEdit(bool commit)
 	update();
 }
 
+bool MindMapView::event(QEvent *event)
+{
+	if( event->type() == QEvent::ShortcutOverride ) {
+		auto *ke = static_cast<QKeyEvent *>(event);
+		if( (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
+			&& (ke->modifiers() & Qt::ControlModifier) != 0 ) {
+			event->accept();
+			return true;
+		}
+	}
+	return QWidget::event(event);
+}
+
+void MindMapView::insertSiblingNode(Node *cur, bool after)
+{
+	if( !cur || !m_onLineInserted )
+		return;
+	if( cur->isImagePreview && cur->parent )
+		cur = cur->parent;
+	int minLine = -1;
+	int maxLine = -1;
+	collectLineRange(*cur, minLine, maxLine);
+	if( minLine < 0 || maxLine < minLine )
+		return;
+
+	const int insertLine = after ? (maxLine + 1) : minLine;
+	QString prefix;
+	if( cur->headingLevel > 0 ) {
+		prefix = QString(cur->headingLevel, QChar('#')) + QStringLiteral(" ");
+	} else if( cur->isCheckbox ) {
+		prefix = cur->rawPrefix;
+		prefix.replace(QStringLiteral("[x]"), QStringLiteral("[ ]"));
+		prefix.replace(QStringLiteral("[X]"), QStringLiteral("[ ]"));
+		if( prefix.isEmpty() )
+			prefix = QStringLiteral("- [ ] ");
+	} else if( cur->isList || cur->isQuote ) {
+		prefix = cur->rawPrefix;
+	} else {
+		prefix = cur->rawPrefix;
+	}
+
+	m_onLineInserted(insertLine, prefix + QStringLiteral("New Node"));
+	if( m_root ) {
+		Node *newNode = findNodeByLine(*m_root, insertLine);
+		if( !newNode ) {
+			//	親ダミー等が折り畳まれていた場合は全ノードから探して祖先を展開
+			std::function<Node *(Node &)> findAny = [&](Node &n) -> Node * {
+				if( !n.isGroupDummy && !n.isImagePreview && n.srcLine == insertLine )
+					return &n;
+				for( auto &ch : n.children ) {
+					if( Node *hit = findAny(*ch) )
+						return hit;
+				}
+				return nullptr;
+			};
+			newNode = findAny(*m_root);
+			if( newNode ) {
+				for( Node *p = newNode->parent; p; p = p->parent ) {
+					if( p->collapsed )
+						toggleNode(p);
+				}
+			}
+		}
+		if( newNode ) {
+			selectNode(newNode, true, false);
+			startInlineEdit(newNode);
+		}
+	}
+}
+
 bool MindMapView::eventFilter(QObject *obj, QEvent *event)
 {
 	if( obj == m_inlineEdit ) {
-		if( event->type() == QEvent::KeyPress ) {
+		if( event->type() == QEvent::ShortcutOverride ) {
+			auto *ke = static_cast<QKeyEvent *>(event);
+			if( (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
+				&& (ke->modifiers() & Qt::ControlModifier) != 0 ) {
+				event->accept();
+				return true;
+			}
+		} else if( event->type() == QEvent::KeyPress ) {
 			auto *ke = static_cast<QKeyEvent *>(event);
 			if( ke->key() == Qt::Key_Escape ) {
 				finishInlineEdit(m_viKeybind);
@@ -1652,7 +1729,13 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		return;
 	case Qt::Key_Return:
 	case Qt::Key_Enter:
-		selectNode(cur, true, true);
+		if( (event->modifiers() & Qt::ShiftModifier) != 0 ) {
+			insertSiblingNode(cur, false);
+		} else if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
+			insertSiblingNode(cur, true);
+		} else {
+			selectNode(cur, true, true);
+		}
 		event->accept();
 		return;
 	default:

@@ -1102,8 +1102,11 @@ MainWindow::MainWindow(QWidget *parent)
     connect(actToggleCheckbox, &QAction::triggered, this, [this]() {
         TextEdit *edit = currentTextEdit();
         if (!edit) return;
-        MarkdownPreview *preview = currentPreviewEdit();
+        MindMapView *mindMap = currentMindMapView();
         QWidget *fw = QApplication::focusWidget();
+        if (mindMap && fw && (fw == mindMap || mindMap->isAncestorOf(fw)))
+            return;
+        MarkdownPreview *preview = currentPreviewEdit();
         if (preview && fw && (fw == preview || preview->isAncestorOf(fw))) {
             const int srcPos = preview->prvToSrcPos(preview->textCursor().position());
             const int ln = edit->document()->lineMgr().lineAtPos(srcPos);
@@ -1517,6 +1520,30 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (len > 0 && oldLine[len - 1] == QChar('\n')) --len;
         if (len > 0 && oldLine[len - 1] == QChar('\r')) --len;
         edit->applyPreviewEdit(startPos, startPos + len, newLineText);
+    });
+    mindMap->setLineInsertedCallback([edit](int insertLine, const QString &lineText) {
+        if (!edit) return;
+        TextDocument *doc = edit->document();
+        const ViewLineMgr &mgr = doc->lineMgr();
+        const int lineCount = mgr.lineCount();
+        if (doc->characterCount() == 0) {
+            edit->applyPreviewEdit(0, 0, lineText);
+            return;
+        }
+        if (insertLine <= 0) {
+            edit->applyPreviewEdit(0, 0, lineText + QLatin1Char('\n'));
+        } else if (insertLine < lineCount) {
+            const int pos = static_cast<int>(mgr.lineStartPos(insertLine));
+            edit->applyPreviewEdit(pos, pos, lineText + QLatin1Char('\n'));
+        } else {
+            const int endPos = static_cast<int>(doc->characterCount());
+            const QString lastLine = doc->findBlockByNumber(lineCount - 1).text();
+            const bool endsWithNl = lastLine.endsWith(QChar('\n'));
+            const QString ins = endsWithNl
+                ? (lineText + QLatin1Char('\n'))
+                : (QLatin1Char('\n') + lineText);
+            edit->applyPreviewEdit(endPos, endPos, ins);
+        }
     });
     mindMap->setLinesDeletedCallback([edit](int startLine, int endLine) {
         if (!edit) return;
