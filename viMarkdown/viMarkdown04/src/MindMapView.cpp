@@ -1,0 +1,735 @@
+#include "MindMapView.h"
+
+#include <QFont>
+#include <QFontMetricsF>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRegularExpression>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr qreal kMaxNodeTextWidth = 260.0;
+constexpr qreal kNodePadX = 12.0;
+constexpr qreal kNodePadY = 6.0;
+constexpr qreal kNodeGapX = 48.0;
+constexpr qreal kNodeGapY = 12.0;
+constexpr qreal kToggleRadius = 8.5;
+
+struct BranchPalette {
+	QColor border;
+	QColor fill;
+	QColor subFill;
+};
+
+const QVector<BranchPalette> &branchPalettes()
+{
+	static const QVector<BranchPalette> kPalettes = {
+		{ QColor(0x3B, 0x82, 0xF6), QColor(0xDB, 0xEA, 0xFE), QColor(0xEF, 0xF6, 0xFF) },	//	Blue
+		{ QColor(0x10, 0xB9, 0x81), QColor(0xD1, 0xFA, 0xE5), QColor(0xEC, 0xFD, 0xF5) },	//	Emerald
+		{ QColor(0xF5, 0x9E, 0x0B), QColor(0xFE, 0xF3, 0xC7), QColor(0xFF, 0xFB, 0xEB) },	//	Amber
+		{ QColor(0x8B, 0x5C, 0xF6), QColor(0xED, 0xE9, 0xFE), QColor(0xF5, 0xF3, 0xFF) },	//	Violet
+		{ QColor(0x06, 0xB6, 0xD4), QColor(0xCF, 0xFA, 0xFE), QColor(0xEC, 0xFE, 0xFF) },	//	Cyan
+		{ QColor(0xEC, 0x48, 0x99), QColor(0xFC, 0xE7, 0xF3), QColor(0xFD, 0xF2, 0xF8) },	//	Pink
+	};
+	return kPalettes;
+}
+
+bool isFenceLine(const QString &line)
+{
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	return QStringView(line).mid(i).startsWith(u"```");
+}
+
+int parseHeadingLine(const QString &line, QString &outText)
+{
+	qsizetype lead = 0;
+	while( lead < line.size() && lead < 3 && line[lead] == QChar(' ') )
+		++lead;
+	qsizetype i = lead;
+	while( i < line.size() && (i - lead) < 6 && line[i] == QChar('#') )
+		++i;
+	const qsizetype level = i - lead;
+	if( level == 0 )
+		return 0;
+	if( i < line.size() && line[i] != QChar(' ') && line[i] != QChar('\t') )
+		return 0;
+	qsizetype textStart = i;
+	while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+		++textStart;
+	outText = line.mid(textStart).trimmed();
+	return static_cast<int>(level);
+}
+
+bool parseCheckboxLine(const QString &line, int &outIndent, bool &outChecked, QString &outText)
+{
+	qsizetype i = 0;
+	int spaces = 0;
+	while( i < line.size() ) {
+		if( line[i] == QChar(' ') ) { ++spaces; ++i; }
+		else if( line[i] == QChar('\t') ) { spaces += 2; ++i; }
+		else break;
+	}
+	if( i + 6 > line.size() ) return false;
+	const QChar m = line[i];
+	if( m != QChar('-') && m != QChar('*') && m != QChar('+') ) return false;
+	if( line[i + 1] != QChar(' ') && line[i + 1] != QChar('\t') ) return false;
+	if( line[i + 2] != QChar('[') || line[i + 4] != QChar(']') ) return false;
+	const QChar chk = line[i + 3];
+	if( chk != QChar(' ') && chk != QChar('x') && chk != QChar('X') ) return false;
+	if( line[i + 5] != QChar(' ') && line[i + 5] != QChar('\t') ) return false;
+	outIndent = spaces;
+	outChecked = (chk == QChar('x') || chk == QChar('X'));
+	outText = line.mid(i + 6).trimmed();
+	return true;
+}
+
+bool parseListLine(const QString &line, int &outIndent, QString &outText)
+{
+	qsizetype i = 0;
+	int spaces = 0;
+	while( i < line.size() ) {
+		if( line[i] == QChar(' ') ) { ++spaces; ++i; }
+		else if( line[i] == QChar('\t') ) { spaces += 2; ++i; }
+		else break;
+	}
+	if( i + 2 <= line.size() ) {
+		const QChar m = line[i];
+		if( (m == QChar('-') || m == QChar('*') || m == QChar('+'))
+			&& (line[i + 1] == QChar(' ') || line[i + 1] == QChar('\t')) ) {
+			outIndent = spaces;
+			outText = line.mid(i + 2).trimmed();
+			return true;
+		}
+	}
+	qsizetype d = i;
+	while( d < line.size() && line[d] >= QChar('0') && line[d] <= QChar('9') )
+		++d;
+	if( d > i && d + 1 < line.size() && line[d] == QChar('.')
+		&& (line[d + 1] == QChar(' ') || line[d + 1] == QChar('\t')) ) {
+		outIndent = spaces;
+		outText = line.mid(d + 2).trimmed();
+		return true;
+	}
+	return false;
+}
+
+bool parseQuoteLine(const QString &line, QString &outText)
+{
+	qsizetype i = 0;
+	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
+		++i;
+	if( i < line.size() && line[i] == QChar('>') ) {
+		++i;
+		if( i < line.size() && line[i] == QChar(' ') )
+			++i;
+		outText = line.mid(i).trimmed();
+		return true;
+	}
+	return false;
+}
+
+bool isHorizontalRule(const QString &line)
+{
+	const QString t = line.trimmed();
+	if( t.size() < 3 ) return false;
+	const QChar c0 = t[0];
+	if( c0 != QChar('-') && c0 != QChar('*') && c0 != QChar('_') ) return false;
+	int cnt = 0;
+	for( QChar ch : t ) {
+		if( ch == c0 ) ++cnt;
+		else if( ch != QChar(' ') && ch != QChar('\t') ) return false;
+	}
+	return cnt >= 3;
+}
+
+//	Markdown インライン記号を簡易除去してノード表示テキストへ整形
+QString cleanInlineMarkdown(QString s)
+{
+	static const QRegularExpression reComment(QStringLiteral(R"(<!--.*?-->)"));
+	static const QRegularExpression reImg(QStringLiteral(R"(!\[([^\]]*)\]\([^)]*\))"));
+	static const QRegularExpression reLink(QStringLiteral(R"(\[([^\]]+)\]\([^)]*\))"));
+	static const QRegularExpression reFootnote(QStringLiteral(R"(\[\^\]\([^)]*\))"));
+	static const QRegularExpression reBoldItalic(QStringLiteral(R"(\*\*\*([^*]+)\*\*\*)"));
+	static const QRegularExpression reBold(QStringLiteral(R"(\*\*([^*]+)\*\*)"));
+	static const QRegularExpression reStrike(QStringLiteral(R"(~~([^~]+)~~)"));
+	static const QRegularExpression reItalic(QStringLiteral(R"(\*([^*]+)\*)"));
+	static const QRegularExpression reCode(QStringLiteral(R"(`([^`]+)`)"));
+	s.remove(reComment);
+	s.replace(reImg, QStringLiteral("[\\1]"));
+	s.replace(reLink, QStringLiteral("\\1"));
+	s.remove(reFootnote);
+	s.replace(reBoldItalic, QStringLiteral("\\1"));
+	s.replace(reBold, QStringLiteral("\\1"));
+	s.replace(reStrike, QStringLiteral("\\1"));
+	s.replace(reItalic, QStringLiteral("\\1"));
+	s.replace(reCode, QStringLiteral("\\1"));
+	return s.trimmed();
+}
+} // namespace
+
+MindMapView::MindMapView(QWidget *parent)
+	: QWidget(parent)
+{
+	setMouseTracking(true);
+	setFocusPolicy(Qt::ClickFocus);
+}
+
+void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle)
+{
+	auto virtualRoot = std::make_shared<Node>();
+	virtualRoot->text = docTitle.isEmpty() ? QStringLiteral("Document") : docTitle;
+	virtualRoot->srcLine = -1;
+	virtualRoot->headingLevel = 0;
+
+	struct HeadingEntry {
+		int level;
+		Node *node;
+	};
+	struct ListEntry {
+		int indent;
+		Node *node;
+	};
+	QVector<HeadingEntry> headingStack;
+	QVector<ListEntry> listStack;
+
+	auto currentHeadingParent = [&]() -> Node * {
+		return headingStack.isEmpty() ? virtualRoot.get() : headingStack.back().node;
+	};
+
+	const QStringList rawLines = markdown.split(QChar('\n'));
+	bool inCodeBlock = false;
+	int codeStartLine = -1;
+	QString codeLang;
+	QString codeFirstLine;
+
+	auto flushCodeNode = [&]() {
+		if( !inCodeBlock ) return;
+		auto n = std::make_shared<Node>();
+		n->srcLine = codeStartLine;
+		n->isCode = true;
+		if( !codeLang.isEmpty() )
+			n->text = QStringLiteral("[code: %1]").arg(codeLang);
+		else if( !codeFirstLine.isEmpty() )
+			n->text = QStringLiteral("[code] %1").arg(codeFirstLine.left(32));
+		else
+			n->text = QStringLiteral("[code]");
+		Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+		parent->children.append(n);
+		inCodeBlock = false;
+		codeStartLine = -1;
+		codeLang.clear();
+		codeFirstLine.clear();
+	};
+
+	for( int ln = 0; ln < rawLines.size(); ++ln ) {
+		QString line = rawLines[ln];
+		if( line.endsWith(QChar('\r')) ) line.chop(1);
+
+		if( isFenceLine(line) ) {
+			if( !inCodeBlock ) {
+				inCodeBlock = true;
+				codeStartLine = ln;
+				qsizetype i = 0;
+				while( i < line.size() && i < 3 && line[i] == QChar(' ') ) ++i;
+				codeLang = line.mid(i + 3).trimmed();
+				codeFirstLine.clear();
+			} else {
+				flushCodeNode();
+			}
+			continue;
+		}
+		if( inCodeBlock ) {
+			if( codeFirstLine.isEmpty() && !line.trimmed().isEmpty() )
+				codeFirstLine = line.trimmed();
+			continue;
+		}
+
+		const QString trimmed = line.trimmed();
+		if( trimmed.isEmpty() || isHorizontalRule(line) ) {
+			if( trimmed.isEmpty() )
+				listStack.clear();
+			continue;
+		}
+		if( trimmed.startsWith(QStringLiteral("<!--")) && trimmed.endsWith(QStringLiteral("-->")) )
+			continue;
+
+		QString parsed;
+		if( const int hLevel = parseHeadingLine(line, parsed); hLevel > 0 ) {
+			listStack.clear();
+			while( !headingStack.isEmpty() && headingStack.back().level >= hLevel )
+				headingStack.pop_back();
+			auto n = std::make_shared<Node>();
+			n->text = cleanInlineMarkdown(parsed);
+			if( n->text.isEmpty() ) n->text = QStringLiteral("(Heading)");
+			n->srcLine = ln;
+			n->headingLevel = hLevel;
+			currentHeadingParent()->children.append(n);
+			headingStack.append({hLevel, n.get()});
+			continue;
+		}
+
+		int indent = 0;
+		bool checked = false;
+		if( parseCheckboxLine(line, indent, checked, parsed) ) {
+			while( !listStack.isEmpty() && listStack.back().indent >= indent )
+				listStack.pop_back();
+			auto n = std::make_shared<Node>();
+			n->isCheckbox = true;
+			n->checked = checked;
+			n->text = (checked ? QStringLiteral("☑ ") : QStringLiteral("☐ ")) + cleanInlineMarkdown(parsed);
+			n->srcLine = ln;
+			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+			parent->children.append(n);
+			listStack.append({indent, n.get()});
+			continue;
+		}
+
+		if( parseListLine(line, indent, parsed) ) {
+			while( !listStack.isEmpty() && listStack.back().indent >= indent )
+				listStack.pop_back();
+			auto n = std::make_shared<Node>();
+			n->text = cleanInlineMarkdown(parsed);
+			if( n->text.isEmpty() ) n->text = QStringLiteral("...");
+			n->srcLine = ln;
+			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+			parent->children.append(n);
+			listStack.append({indent, n.get()});
+			continue;
+		}
+
+		if( parseQuoteLine(line, parsed) ) {
+			const QString cleaned = cleanInlineMarkdown(parsed);
+			if( !cleaned.isEmpty() ) {
+				auto n = std::make_shared<Node>();
+				n->text = cleaned;
+				n->srcLine = ln;
+				n->isQuote = true;
+				Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+				parent->children.append(n);
+			}
+			continue;
+		}
+
+		const QString cleaned = cleanInlineMarkdown(trimmed);
+		if( !cleaned.isEmpty() ) {
+			auto n = std::make_shared<Node>();
+			n->text = cleaned;
+			n->srcLine = ln;
+			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+			parent->children.append(n);
+		}
+	}
+	flushCodeNode();
+
+	//	案 1: 先頭に # 見出しが 1 つだけある場合はそれをルートに、0 個 or 複数個ならタブ名を仮想ルートにする
+	if( virtualRoot->children.size() == 1 && virtualRoot->children[0]->headingLevel == 1 ) {
+		m_root = virtualRoot->children[0];
+	} else {
+		m_root = virtualRoot;
+	}
+
+	//	各ノードへ安定キーを割り当て、既存の折り畳み状態を復元
+	std::function<void(Node &, const QString &)> assignKeys = [&](Node &node, const QString &prefix) {
+		node.collapseKey = prefix + QLatin1Char('/') + QString::number(node.headingLevel) + QLatin1Char(':') + node.text;
+		node.collapsed = m_collapsedKeys.contains(node.collapseKey);
+		for( int i = 0; i < node.children.size(); ++i )
+			assignKeys(*node.children[i], node.collapseKey + QLatin1Char('#') + QString::number(i));
+	};
+	if( m_root )
+		assignKeys(*m_root, QString());
+
+	rebuildLayout();
+	if( !m_panInitialized ) {
+		resetView();
+		m_panInitialized = true;
+	}
+	update();
+}
+
+void MindMapView::setActiveLine(int srcLine)
+{
+	if( m_activeLine == srcLine )
+		return;
+	m_activeLine = srcLine;
+	update();
+}
+
+void MindMapView::resetView()
+{
+	m_zoom = 1.0;
+	if( m_root ) {
+		const qreal rootCenterY = m_root->rect.center().y();
+		m_pan = QPointF(32.0, qMax(24.0, height() * 0.5 - rootCenterY));
+	} else {
+		m_pan = QPointF(32.0, 32.0);
+	}
+	update();
+}
+
+int MindMapView::countDescendants(const Node &node) const
+{
+	int total = 0;
+	for( const auto &child : node.children )
+		total += 1 + countDescendants(*child);
+	return total;
+}
+
+qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
+{
+	node.depth = depth;
+	node.branchIndex = branchIdx;
+	node.hiddenCount = node.collapsed ? countDescendants(node) : 0;
+
+	QFont f = font();
+	if( depth == 0 ) {
+		f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
+		f.setBold(true);
+	} else if( depth == 1 ) {
+		f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
+		f.setBold(true);
+	} else if( node.headingLevel > 0 ) {
+		f.setBold(true);
+	}
+	const QFontMetricsF fm(f);
+	const QRectF textBounds = fm.boundingRect(
+		QRectF(0.0, 0.0, kMaxNodeTextWidth, 10000.0),
+		Qt::AlignLeft | Qt::TextWordWrap,
+		node.text);
+	const qreal w = qMax(48.0, std::ceil(textBounds.width()) + kNodePadX * 2.0);
+	const qreal h = qMax(26.0, std::ceil(textBounds.height()) + kNodePadY * 2.0);
+	node.rect = QRectF(0.0, 0.0, w, h);
+
+	if( node.children.isEmpty() || node.collapsed ) {
+		node.subtreeHeight = h;
+		return h;
+	}
+	qreal sumH = 0.0;
+	for( int i = 0; i < node.children.size(); ++i ) {
+		const int childBranch = (depth == 0) ? i : branchIdx;
+		if( i > 0 ) sumH += kNodeGapY;
+		sumH += measureNode(*node.children[i], depth + 1, childBranch);
+	}
+	node.subtreeHeight = qMax(h, sumH);
+	return node.subtreeHeight;
+}
+
+void MindMapView::positionNode(Node &node, qreal x, qreal yTop)
+{
+	const qreal nodeY = yTop + (node.subtreeHeight - node.rect.height()) * 0.5;
+	node.rect.moveTo(x, nodeY);
+
+	if( !node.children.isEmpty() ) {
+		const qreal cy = node.rect.center().y();
+		if( node.collapsed ) {
+			const QString badge = QStringLiteral("+%1").arg(node.hiddenCount);
+			QFont bf = font();
+			bf.setPointSizeF(8.5);
+			bf.setBold(true);
+			const qreal bw = qMax(kToggleRadius * 2.0, QFontMetricsF(bf).horizontalAdvance(badge) + 10.0);
+			node.toggleRect = QRectF(node.rect.right() + 4.0, cy - kToggleRadius, bw, kToggleRadius * 2.0);
+		} else {
+			node.toggleRect = QRectF(node.rect.right() + 4.0, cy - kToggleRadius, kToggleRadius * 2.0, kToggleRadius * 2.0);
+		}
+	} else {
+		node.toggleRect = QRectF();
+	}
+
+	if( node.children.isEmpty() || node.collapsed )
+		return;
+
+	qreal childrenTotalH = 0.0;
+	for( int i = 0; i < node.children.size(); ++i ) {
+		if( i > 0 ) childrenTotalH += kNodeGapY;
+		childrenTotalH += node.children[i]->subtreeHeight;
+	}
+	qreal curY = yTop + (node.subtreeHeight - childrenTotalH) * 0.5;
+	const qreal childX = node.toggleRect.right() + kNodeGapX - (kToggleRadius * 2.0 + 4.0);
+	for( auto &child : node.children ) {
+		positionNode(*child, childX, curY);
+		curY += child->subtreeHeight + kNodeGapY;
+	}
+}
+
+void MindMapView::rebuildLayout()
+{
+	if( !m_root )
+		return;
+	measureNode(*m_root, 0, 0);
+	positionNode(*m_root, 0.0, 0.0);
+}
+
+void MindMapView::drawSubtree(QPainter &p, const Node &node) const
+{
+	const auto &palettes = branchPalettes();
+	const BranchPalette &pal = palettes[node.branchIndex % palettes.size()];
+
+	//	子へのベジェ曲線接続を先に描く
+	if( !node.collapsed && !node.children.isEmpty() ) {
+		const QPointF p0(node.toggleRect.right(), node.rect.center().y());
+		for( const auto &child : node.children ) {
+			const BranchPalette &cpal = palettes[child->branchIndex % palettes.size()];
+			const QPointF p3(child->rect.left(), child->rect.center().y());
+			const qreal dx = (p3.x() - p0.x()) * 0.5;
+			QPainterPath path(p0);
+			path.cubicTo(QPointF(p0.x() + dx, p0.y()), QPointF(p3.x() - dx, p3.y()), p3);
+			p.setPen(QPen(cpal.border, node.depth == 0 ? 2.2 : 1.6, Qt::SolidLine, Qt::RoundCap));
+			p.setBrush(Qt::NoBrush);
+			p.drawPath(path);
+		}
+	}
+
+	//	ノード本体
+	const bool isActive = (m_activeLine >= 0 && node.srcLine == m_activeLine);
+	QColor bg, border;
+	qreal penW = 1.4;
+	if( node.depth == 0 ) {
+		bg = QColor(0x1E, 0x3A, 0x5F);
+		border = QColor(0x1E, 0x3A, 0x5F);
+		penW = 2.0;
+	} else if( node.depth == 1 ) {
+		bg = pal.fill;
+		border = pal.border;
+		penW = 1.8;
+	} else if( node.isCode ) {
+		bg = QColor(0xF3, 0xF4, 0xF6);
+		border = QColor(0x9C, 0xA3, 0xAF);
+	} else if( node.isQuote ) {
+		bg = QColor(0xF0, 0xF8, 0xFF);
+		border = QColor(0x90, 0xB8, 0xDC);
+	} else {
+		bg = pal.subFill;
+		border = pal.border.lighter(115);
+	}
+	if( isActive ) {
+		border = QColor(0x25, 0x63, 0xEB);
+		penW = 2.6;
+	}
+
+	const qreal radius = (node.depth == 0) ? 10.0 : 7.0;
+	p.setBrush(bg);
+	p.setPen(QPen(border, penW));
+	p.drawRoundedRect(node.rect, radius, radius);
+
+	QFont f = font();
+	if( node.depth == 0 ) {
+		f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
+		f.setBold(true);
+	} else if( node.depth == 1 ) {
+		f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
+		f.setBold(true);
+	} else if( node.headingLevel > 0 ) {
+		f.setBold(true);
+	}
+	p.setFont(f);
+	p.setPen(node.depth == 0 ? Qt::white : QColor(0x1F, 0x29, 0x37));
+	const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
+	p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, node.text);
+
+	//	ノード右端の折り畳みボタン
+	if( !node.children.isEmpty() && node.toggleRect.isValid() ) {
+		const QColor btnColor = (node.depth == 0) ? QColor(0x47, 0x55, 0x69) : pal.border;
+		p.setPen(QPen(btnColor, 1.4));
+		p.setBrush(node.collapsed ? btnColor : Qt::white);
+		p.drawRoundedRect(node.toggleRect, kToggleRadius, kToggleRadius);
+
+		QFont bf = font();
+		bf.setPointSizeF(8.5);
+		bf.setBold(true);
+		p.setFont(bf);
+		p.setPen(node.collapsed ? Qt::white : btnColor);
+		const QString label = node.collapsed ? QStringLiteral("+%1").arg(node.hiddenCount) : QStringLiteral("−");
+		p.drawText(node.toggleRect, Qt::AlignCenter, label);
+	}
+
+	if( !node.collapsed ) {
+		for( const auto &child : node.children )
+			drawSubtree(p, *child);
+	}
+}
+
+void MindMapView::paintEvent(QPaintEvent *event)
+{
+	Q_UNUSED(event);
+	QPainter p(this);
+	p.fillRect(rect(), QColor(0xFA, 0xFB, 0xFC));
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setRenderHint(QPainter::TextAntialiasing, true);
+
+	if( m_root ) {
+		p.save();
+		p.translate(m_pan);
+		p.scale(m_zoom, m_zoom);
+		drawSubtree(p, *m_root);
+		p.restore();
+	}
+
+	//	右下に小さくズーム率と操作ヒント
+	QFont hf = font();
+	hf.setPointSizeF(8.5);
+	p.setFont(hf);
+	p.setPen(QColor(0x88, 0x88, 0x88));
+	const QString info = QStringLiteral("MindMap  %1%   (Drag: Pan, Ctrl+Wheel: Zoom, DblClick: Reset, Ctrl+F12: Exit)")
+		.arg(qRound(m_zoom * 100.0));
+	p.drawText(rect().adjusted(8, 0, -10, -6), Qt::AlignRight | Qt::AlignBottom, info);
+}
+
+QPointF MindMapView::widgetToScene(const QPointF &pt) const
+{
+	return (pt - m_pan) / m_zoom;
+}
+
+MindMapView::Node *MindMapView::hitTestToggle(Node &node, const QPointF &scenePt)
+{
+	if( !node.children.isEmpty() && node.toggleRect.adjusted(-3.0, -3.0, 3.0, 3.0).contains(scenePt) )
+		return &node;
+	if( !node.collapsed ) {
+		for( auto &child : node.children ) {
+			if( Node *hit = hitTestToggle(*child, scenePt) )
+				return hit;
+		}
+	}
+	return nullptr;
+}
+
+MindMapView::Node *MindMapView::hitTestNode(Node &node, const QPointF &scenePt)
+{
+	if( node.rect.contains(scenePt) )
+		return &node;
+	if( !node.collapsed ) {
+		for( auto &child : node.children ) {
+			if( Node *hit = hitTestNode(*child, scenePt) )
+				return hit;
+		}
+	}
+	return nullptr;
+}
+
+void MindMapView::mousePressEvent(QMouseEvent *event)
+{
+	if( event->button() == Qt::LeftButton ) {
+		const QPointF scenePt = widgetToScene(event->position());
+		m_pressedToggle = m_root ? hitTestToggle(*m_root, scenePt) : nullptr;
+		m_pressedNode = (!m_pressedToggle && m_root) ? hitTestNode(*m_root, scenePt) : nullptr;
+		m_dragging = true;
+		m_dragMoved = false;
+		m_dragStartPos = event->pos();
+		m_dragStartPan = m_pan;
+		if( !m_pressedToggle && !m_pressedNode )
+			setCursor(Qt::ClosedHandCursor);
+		event->accept();
+		return;
+	}
+	QWidget::mousePressEvent(event);
+}
+
+void MindMapView::mouseMoveEvent(QMouseEvent *event)
+{
+	if( m_dragging ) {
+		const QPoint delta = event->pos() - m_dragStartPos;
+		if( !m_dragMoved && delta.manhattanLength() > 4 ) {
+			m_dragMoved = true;
+			setCursor(Qt::ClosedHandCursor);
+		}
+		if( m_dragMoved ) {
+			m_pan = m_dragStartPan + QPointF(delta.x(), delta.y());
+			update();
+		}
+		event->accept();
+		return;
+	}
+	if( m_root ) {
+		const QPointF scenePt = widgetToScene(event->position());
+		if( hitTestToggle(*m_root, scenePt) || hitTestNode(*m_root, scenePt) )
+			setCursor(Qt::PointingHandCursor);
+		else
+			setCursor(Qt::OpenHandCursor);
+	}
+	QWidget::mouseMoveEvent(event);
+}
+
+void MindMapView::mouseReleaseEvent(QMouseEvent *event)
+{
+	if( event->button() == Qt::LeftButton && m_dragging ) {
+		const bool wasMoved = m_dragMoved;
+		Node *toggle = m_pressedToggle;
+		Node *node = m_pressedNode;
+		m_dragging = false;
+		m_dragMoved = false;
+		m_pressedToggle = nullptr;
+		m_pressedNode = nullptr;
+		setCursor(Qt::OpenHandCursor);
+
+		if( !wasMoved ) {
+			if( toggle ) {
+				toggle->collapsed = !toggle->collapsed;
+				if( toggle->collapsed )
+					m_collapsedKeys.insert(toggle->collapseKey);
+				else
+					m_collapsedKeys.remove(toggle->collapseKey);
+				rebuildLayout();
+				update();
+			} else if( node && node->srcLine >= 0 && m_onNodeClicked ) {
+				m_activeLine = node->srcLine;
+				update();
+				m_onNodeClicked(node->srcLine);
+			}
+		}
+		event->accept();
+		return;
+	}
+	QWidget::mouseReleaseEvent(event);
+}
+
+void MindMapView::mouseDoubleClickEvent(QMouseEvent *event)
+{
+	if( event->button() == Qt::LeftButton ) {
+		const QPointF scenePt = widgetToScene(event->position());
+		if( !m_root || (!hitTestToggle(*m_root, scenePt) && !hitTestNode(*m_root, scenePt)) ) {
+			resetView();
+			event->accept();
+			return;
+		}
+	}
+	QWidget::mouseDoubleClickEvent(event);
+}
+
+void MindMapView::wheelEvent(QWheelEvent *event)
+{
+	const QPoint numDeg = event->angleDelta();
+	if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
+		const int dy = numDeg.y();
+		if( dy != 0 ) {
+			const qreal factor = (dy > 0) ? 1.12 : (1.0 / 1.12);
+			const qreal newZoom = qBound(0.25, m_zoom * factor, 2.5);
+			const QPointF cursorPos = event->position();
+			const QPointF sceneBefore = (cursorPos - m_pan) / m_zoom;
+			m_zoom = newZoom;
+			m_pan = cursorPos - sceneBefore * m_zoom;
+			update();
+		}
+		event->accept();
+		return;
+	}
+	if( (event->modifiers() & Qt::ShiftModifier) != 0 ) {
+		m_pan.rx() += numDeg.y() * 0.5;
+	} else {
+		m_pan.rx() += numDeg.x() * 0.5;
+		m_pan.ry() += numDeg.y() * 0.5;
+	}
+	update();
+	event->accept();
+}
+
+void MindMapView::resizeEvent(QResizeEvent *event)
+{
+	QWidget::resizeEvent(event);
+	if( !m_panInitialized && m_root ) {
+		resetView();
+		m_panInitialized = true;
+	}
+}

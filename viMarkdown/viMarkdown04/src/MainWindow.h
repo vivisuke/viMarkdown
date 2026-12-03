@@ -28,6 +28,7 @@ class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class MarkdownPreview;
+class MindMapView;
 class TextEdit;
 
 class MainWindow : public QMainWindow
@@ -56,6 +57,9 @@ private:
     TextEdit *currentDiffEdit() const;
     TextEdit *activeTextEdit() const;
     MarkdownPreview *currentPreviewEdit() const;
+    MindMapView *currentMindMapView() const;
+    void onToggleMindMapMode(bool checked);
+    void updateMindMapForTab(QWidget *tab);
     void onToggleDiffMode(bool checked);
     void onDiffWithFile();
     bool diffWithFilePath(const QString &filePath);
@@ -175,6 +179,7 @@ private:
     QAction *m_actThinKeisen = nullptr;
     QAction *m_actThickKeisen = nullptr;
     QAction *m_actDiffMode = nullptr;
+    QAction *m_actMindMapMode = nullptr;
     QMenu *m_recentDiffMenu = nullptr;
     QTimer *m_diffTimer = nullptr;
     QPointer<QWidget> m_pendingDiffTab;

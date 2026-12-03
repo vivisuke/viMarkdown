@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "LangDialog.h"
 #include "MarkdownPreview.h"
+#include "MindMapView.h"
 #include "SlideShow.h"
 #include "TextEdit.h"
 #include "UserAuthDialog.h"
@@ -125,6 +126,7 @@ const char PROP_BASE_TITLE[] = "baseTitle";
 const char PROP_ENCODING[] = "encoding";
 const char PROP_WITH_BOM[] = "withBOM";
 const char PROP_USE_CRLF[] = "useCRLF";
+const char PROP_MINDMAP_MODE[] = "mindMapMode";
 }
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
@@ -586,6 +588,10 @@ MainWindow::MainWindow(QWidget *parent)
     QAction *actSlideShowCur = viewMenu->addAction(tr("SlideShow from &Current"));
     actSlideShowCur->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F12));
     connect(actSlideShowCur, &QAction::triggered, this, [this]() { onSlideShow(true); });
+    m_actMindMapMode = viewMenu->addAction(tr("&MindMap Mode"));
+    m_actMindMapMode->setCheckable(true);
+    m_actMindMapMode->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F12));
+    connect(m_actMindMapMode, &QAction::toggled, this, &MainWindow::onToggleMindMapMode);
     menuBar()->insertMenu(ui->menuOther->menuAction(), viewMenu);
 
     QMenu *naviMenu = new QMenu(tr("&Navi"), this);
@@ -1280,6 +1286,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             if (headingsChanged)
                 updateOutlineForTab(splitter);
         }
+        if (splitter->property(PROP_MINDMAP_MODE).toBool())
+            updateMindMapForTab(splitter);
         updateUndoRedoEnabled();
         updateTabTitle(splitter);
     });
@@ -1308,6 +1316,12 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
         if (!edit->markdownHighlight())
             return;
+        if (splitter->property(PROP_MINDMAP_MODE).toBool() && splitter->count() >= 5) {
+            if (auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4))) {
+                const int ln = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
+                mm->setActiveLine(ln);
+            }
+        }
         *syncingCursor = true;
         const TextCursor tc = edit->textCursor();
         preview->setCursorFromSrcPos(
@@ -1462,21 +1476,35 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
         *syncingScroll = false;
     });
+    auto *mindMap = new MindMapView(splitter);
+    mindMap->setNodeClickedCallback([edit](int srcLine) {
+        if (!edit) return;
+        const ViewLineMgr &mgr = edit->document()->lineMgr();
+        if (srcLine < 0 || srcLine >= mgr.lineCount())
+            return;
+        const int pos = static_cast<int>(mgr.lineStartPos(srcLine));
+        edit->setCursorPosition(pos);
+        edit->setFocus();
+    });
     splitter->addWidget(edit);
     splitter->addWidget(preview);
     splitter->addWidget(miniMap);
     splitter->addWidget(diffEdit);
+    splitter->addWidget(mindMap);
     miniMap->hide();
     diffEdit->hide();
+    mindMap->hide();
     splitter->setCollapsible(2, false);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 1);
     splitter->setStretchFactor(2, 0);
     splitter->setStretchFactor(3, 1);
-    splitter->setSizes({1000, 1000, 0, 0});
+    splitter->setStretchFactor(4, 1);
+    splitter->setSizes({1000, 1000, 0, 0, 0});
     splitter->setProperty(PROP_FILE_PATH, filePath);
     splitter->setProperty(PROP_BASE_TITLE, title);
     splitter->setProperty(PROP_DIFF_MODE, false);
+    splitter->setProperty(PROP_MINDMAP_MODE, false);
 
     int index = m_tabWidget->addTab(splitter, title);
     if (!filePath.isEmpty())
@@ -1529,6 +1557,72 @@ MarkdownPreview *MainWindow::currentPreviewEdit() const
     return splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
 }
 
+MindMapView *MainWindow::currentMindMapView() const
+{
+    if (!m_tabWidget)
+        return nullptr;
+    auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
+    return (splitter && splitter->count() >= 5) ? dynamic_cast<MindMapView *>(splitter->widget(4)) : nullptr;
+}
+
+void MainWindow::updateMindMapForTab(QWidget *tab)
+{
+    auto *splitter = qobject_cast<QSplitter *>(tab);
+    if (!splitter || splitter->count() < 5)
+        return;
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4));
+    if (!edit || !mm)
+        return;
+    QString docTitle = splitter->property(PROP_BASE_TITLE).toString();
+    if (docTitle.isEmpty() && m_tabWidget) {
+        const int idx = m_tabWidget->indexOf(tab);
+        if (idx >= 0) docTitle = m_tabWidget->tabText(idx);
+    }
+    mm->setMarkdown(edit->toPlainText(), docTitle);
+    const int ln = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
+    mm->setActiveLine(ln);
+}
+
+void MainWindow::onToggleMindMapMode(bool checked)
+{
+    if (!m_tabWidget)
+        return;
+    QWidget *tab = m_tabWidget->currentWidget();
+    auto *splitter = qobject_cast<QSplitter *>(tab);
+    if (!splitter || splitter->count() < 5)
+        return;
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
+    auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4));
+    if (!edit || !preview || !mm)
+        return;
+
+    if (checked && splitter->property(PROP_DIFF_MODE).toBool()) {
+        if (m_actDiffMode)
+            m_actDiffMode->setChecked(false);
+    }
+
+    splitter->setProperty(PROP_MINDMAP_MODE, checked);
+    if (checked) {
+        preview->hide();
+        mm->show();
+        updateMindMapForTab(splitter);
+        mm->resetView();
+        const int w = qMax(200, splitter->width());
+        splitter->setSizes({w / 2, 0, 0, 0, w - w / 2});
+    } else {
+        mm->hide();
+        if (edit->markdownHighlight()) {
+            preview->show();
+            const int w = qMax(200, splitter->width());
+            splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
+        } else {
+            splitter->setSizes({qMax(200, splitter->width()), 0, 0, 0, 0});
+        }
+    }
+}
+
 int MainWindow::findTabByFilePath(const QString &cleanPath) const
 {
     if (!m_tabWidget || cleanPath.isEmpty())
@@ -1563,6 +1657,10 @@ void MainWindow::onCurrentTabChanged(int index)
             const QSignalBlocker sb(m_actDiffMode);
             m_actDiffMode->setChecked(false);
         }
+        if (m_actMindMapMode) {
+            const QSignalBlocker sb(m_actMindMapMode);
+            m_actMindMapMode->setChecked(false);
+        }
         updateUndoRedoEnabled();
         setFocus();
         return;
@@ -1576,6 +1674,10 @@ void MainWindow::onCurrentTabChanged(int index)
         if (m_actDiffMode) {
             const QSignalBlocker sb(m_actDiffMode);
             m_actDiffMode->setChecked(w->property(PROP_DIFF_MODE).toBool());
+        }
+        if (m_actMindMapMode) {
+            const QSignalBlocker sb(m_actMindMapMode);
+            m_actMindMapMode->setChecked(w->property(PROP_MINDMAP_MODE).toBool());
         }
     }
     setWindowTitle(m_tabWidget->tabText(index) + QStringLiteral(" - viMarkdown ") + VER_STR);

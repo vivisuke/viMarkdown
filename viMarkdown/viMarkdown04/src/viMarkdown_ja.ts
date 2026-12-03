@@ -76,6 +76,10 @@
         <translation>現在位置からスライドショー(&amp;C)</translation>
     </message>
     <message>
+        <source>&amp;MindMap Mode</source>
+        <translation>マインドマップモード(&amp;M)</translation>
+    </message>
+    <message>
         <source>OutlineBar</source>
         <translation>アウトラインバー</translation>
     </message>

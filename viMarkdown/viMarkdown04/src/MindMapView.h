@@ -1,0 +1,76 @@
+#pragma once
+
+#include <QPointF>
+#include <QRectF>
+#include <QSet>
+#include <QString>
+#include <QVector>
+#include <QWidget>
+#include <functional>
+#include <memory>
+
+class MindMapView : public QWidget
+{
+	Q_OBJECT
+
+public:
+	explicit MindMapView(QWidget *parent = nullptr);
+	~MindMapView() override = default;
+
+	void setMarkdown(const QString &markdown, const QString &docTitle);
+	void setActiveLine(int srcLine);
+	void resetView();
+	void setNodeClickedCallback(std::function<void(int)> cb) { m_onNodeClicked = std::move(cb); }
+
+protected:
+	void paintEvent(QPaintEvent *event) override;
+	void mousePressEvent(QMouseEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
+	void mouseDoubleClickEvent(QMouseEvent *event) override;
+	void wheelEvent(QWheelEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
+
+private:
+	struct Node {
+		QString text;
+		QString collapseKey;
+		int srcLine = -1;
+		int headingLevel = 0;	//	1..6 (0 = non-heading)
+		int depth = 0;
+		int branchIndex = 0;
+		bool isCheckbox = false;
+		bool checked = false;
+		bool isCode = false;
+		bool isQuote = false;
+		bool collapsed = false;
+		int hiddenCount = 0;
+		QRectF rect;
+		QRectF toggleRect;
+		qreal subtreeHeight = 0.0;
+		QVector<std::shared_ptr<Node>> children;
+	};
+
+	void rebuildLayout();
+	qreal measureNode(Node &node, int depth, int branchIdx);
+	void positionNode(Node &node, qreal x, qreal yTop);
+	int countDescendants(const Node &node) const;
+	void drawSubtree(QPainter &p, const Node &node) const;
+	Node *hitTestToggle(Node &node, const QPointF &scenePt);
+	Node *hitTestNode(Node &node, const QPointF &scenePt);
+	QPointF widgetToScene(const QPointF &pt) const;
+
+	std::shared_ptr<Node> m_root;
+	QSet<QString> m_collapsedKeys;
+	int m_activeLine = -1;
+	qreal m_zoom = 1.0;
+	QPointF m_pan = QPointF(32.0, 32.0);
+	bool m_panInitialized = false;
+	bool m_dragging = false;
+	bool m_dragMoved = false;
+	QPoint m_dragStartPos;
+	QPointF m_dragStartPan;
+	Node *m_pressedNode = nullptr;
+	Node *m_pressedToggle = nullptr;
+	std::function<void(int)> m_onNodeClicked;
+};
