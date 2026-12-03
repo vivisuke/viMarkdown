@@ -1511,6 +1511,27 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (len > 0 && oldLine[len - 1] == QChar('\r')) --len;
         edit->applyPreviewEdit(startPos, startPos + len, newLineText);
     });
+    mindMap->setLinesDeletedCallback([edit](int startLine, int endLine) {
+        if (!edit) return;
+        TextDocument *doc = edit->document();
+        const ViewLineMgr &mgr = doc->lineMgr();
+        const int lineCount = mgr.lineCount();
+        if (lineCount <= 0 || startLine < 0 || endLine < startLine)
+            return;
+        const int sLine = qBound(0, startLine, lineCount - 1);
+        const int eLine = qBound(sLine, endLine, lineCount - 1);
+        int startPos = static_cast<int>(mgr.lineStartPos(sLine));
+        int endPos = 0;
+        if (eLine + 1 < lineCount) {
+            endPos = static_cast<int>(mgr.lineStartPos(eLine + 1));
+        } else {
+            endPos = static_cast<int>(doc->characterCount());
+            if (sLine > 0 && startPos > 0)
+                --startPos;	//	最終行削除時は直前の改行も削除
+        }
+        if (endPos > startPos)
+            edit->applyPreviewEdit(startPos, endPos, QString());
+    });
     splitter->addWidget(edit);
     splitter->addWidget(preview);
     splitter->addWidget(miniMap);
@@ -1796,10 +1817,12 @@ void MainWindow::onSwitchPane()
         return;
     }
     if (mindMap && mindMap->isVisible()) {
-        if (focusInEdit)
-            mindMap->setFocus();
-        else if (edit)
+        if (focusInEdit) {
+            const int ln = edit ? edit->document()->lineMgr().lineAtPos(edit->textCursor().position()) : -1;
+            mindMap->focusWithLine(ln);
+        } else if (edit) {
             edit->setFocus();
+        }
         return;
     }
     if (!edit && !preview)

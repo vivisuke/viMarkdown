@@ -420,10 +420,11 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	QString codeFirstLine;
 	QStringList codeLines;
 
-	auto flushCodeNode = [&]() {
+	auto flushCodeNode = [&](int endLine) {
 		if( !inCodeBlock ) return;
 		auto n = std::make_shared<Node>();
 		n->srcLine = codeStartLine;
+		n->srcEndLine = qMax(codeStartLine, endLine);
 		if( codeLang.compare(QStringLiteral("CSV"), Qt::CaseInsensitive) == 0 ) {
 			QVector<QStringList> rows;
 			int maxCols = 0;
@@ -479,7 +480,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				codeFirstLine.clear();
 				codeLines.clear();
 			} else {
-				flushCodeNode();
+				flushCodeNode(ln);
 			}
 			continue;
 		}
@@ -599,6 +600,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				auto n = std::make_shared<Node>();
 				n->isTable = true;
 				n->srcLine = tableStartLine;
+				n->srcEndLine = ln;
 				n->tableRows = std::move(rows);
 				n->tableAligns = std::move(aligns);
 				n->text = QStringLiteral("[table:%1x%2]").arg(n->tableRows.size()).arg(maxCols);
@@ -639,7 +641,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			parent->children.append(n);
 		}
 	}
-	flushCodeNode();
+	flushCodeNode(static_cast<int>(rawLines.size()) - 1);
 
 	//	案 1: 先頭に # 見出しが 1 つだけある場合はそれをルートに、0 個 or 複数個ならタブ名を仮想ルートにする
 	if( virtualRoot->children.size() == 1 && virtualRoot->children[0]->headingLevel == 1 ) {
@@ -723,9 +725,24 @@ void MindMapView::setActiveLine(int srcLine)
 		return;
 	m_activeLine = srcLine;
 	if( !hasFocus() && m_root && srcLine >= 0 ) {
-		if( Node *n = findNodeByLine(*m_root, srcLine) )
+		if( Node *n = findNearestNodeByLine(*m_root, srcLine) )
 			m_currentKey = n->collapseKey;
 	}
+	update();
+}
+
+void MindMapView::focusWithLine(int srcLine)
+{
+	if( srcLine >= 0 )
+		m_activeLine = srcLine;
+	if( m_root ) {
+		Node *target = (m_activeLine >= 0) ? findNearestNodeByLine(*m_root, m_activeLine) : nullptr;
+		if( !target )
+			target = m_root.get();
+		m_currentKey = target->collapseKey;
+		ensureNodeVisible(*target);
+	}
+	setFocus(Qt::OtherFocusReason);
 	update();
 }
 
@@ -1173,6 +1190,46 @@ MindMapView::Node *MindMapView::findNodeByLine(Node &node, int srcLine) const
 	return nullptr;
 }
 
+MindMapView::Node *MindMapView::findNearestNodeByLine(Node &node, int srcLine) const
+{
+	if( Node *exact = findNodeByLine(node, srcLine) )
+		return exact;
+	QVector<Node *> vis;
+	collectVisibleNodes(node, vis);
+	Node *bestBefore = nullptr;
+	int bestBeforeLine = -1;
+	Node *bestAfter = nullptr;
+	int bestAfterLine = 1000000000;
+	for( Node *cand : vis ) {
+		if( cand->isGroupDummy || cand->isImagePreview || cand->srcLine < 0 )
+			continue;
+		const int endLn = (cand->srcEndLine >= cand->srcLine) ? cand->srcEndLine : cand->srcLine;
+		if( srcLine >= cand->srcLine && srcLine <= endLn )
+			return cand;
+		if( cand->srcLine <= srcLine && cand->srcLine > bestBeforeLine ) {
+			bestBeforeLine = cand->srcLine;
+			bestBefore = cand;
+		} else if( cand->srcLine > srcLine && cand->srcLine < bestAfterLine ) {
+			bestAfterLine = cand->srcLine;
+			bestAfter = cand;
+		}
+	}
+	return bestBefore ? bestBefore : bestAfter;
+}
+
+void MindMapView::collectLineRange(const Node &node, int &minLine, int &maxLine) const
+{
+	if( node.srcLine >= 0 ) {
+		const int endLn = (node.srcEndLine >= node.srcLine) ? node.srcEndLine : node.srcLine;
+		if( minLine < 0 || node.srcLine < minLine )
+			minLine = node.srcLine;
+		if( endLn > maxLine )
+			maxLine = endLn;
+	}
+	for( const auto &child : node.children )
+		collectLineRange(*child, minLine, maxLine);
+}
+
 void MindMapView::collectVisibleNodes(Node &node, QVector<Node *> &out) const
 {
 	out.append(&node);
@@ -1530,6 +1587,40 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		}
 		event->accept();
 		return;
+	case Qt::Key_Delete:
+		if( m_onLinesDeleted && !(cur == m_root.get() && cur->srcLine < 0) ) {
+			int minLine = -1;
+			int maxLine = -1;
+			collectLineRange(*cur, minLine, maxLine);
+			if( minLine >= 0 && maxLine >= minLine ) {
+				QString nextKey;
+				if( cur->parent ) {
+					const auto &sibs = cur->parent->children;
+					for( int i = 0; i < sibs.size(); ++i ) {
+						if( sibs[i].get() == cur ) {
+							if( i + 1 < sibs.size() )
+								nextKey = sibs[i + 1]->collapseKey;
+							else if( i > 0 )
+								nextKey = sibs[i - 1]->collapseKey;
+							else
+								nextKey = cur->parent->collapseKey;
+							break;
+						}
+					}
+				}
+				m_onLinesDeleted(minLine, maxLine);
+				if( m_root ) {
+					Node *nextNode = !nextKey.isEmpty() ? findNodeByKey(*m_root, nextKey, true) : nullptr;
+					if( !nextNode )
+						nextNode = findNearestNodeByLine(*m_root, minLine);
+					if( !nextNode )
+						nextNode = m_root.get();
+					selectNode(nextNode, false, false);
+				}
+			}
+		}
+		event->accept();
+		return;
 	case Qt::Key_F2:
 		startInlineEdit(cur);
 		event->accept();
@@ -1557,7 +1648,7 @@ void MindMapView::focusInEvent(QFocusEvent *event)
 {
 	QWidget::focusInEvent(event);
 	if( m_root && (m_currentKey.isEmpty() || !findNodeByKey(*m_root, m_currentKey, true)) ) {
-		if( Node *byLine = (m_activeLine >= 0) ? findNodeByLine(*m_root, m_activeLine) : nullptr )
+		if( Node *byLine = (m_activeLine >= 0) ? findNearestNodeByLine(*m_root, m_activeLine) : nullptr )
 			m_currentKey = byLine->collapseKey;
 		else
 			m_currentKey = m_root->collapseKey;

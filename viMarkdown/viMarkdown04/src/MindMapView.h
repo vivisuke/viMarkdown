@@ -23,10 +23,12 @@ public:
 
 	void setMarkdown(const QString &markdown, const QString &docTitle, const QString &baseDir = QString());
 	void setActiveLine(int srcLine);
+	void focusWithLine(int srcLine);
 	void resetView();
 	void setViKeybind(bool enabled) { m_viKeybind = enabled; }
 	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }
 	void setNodeEditedCallback(std::function<void(int, const QString &)> cb) { m_onNodeEdited = std::move(cb); }
+	void setLinesDeletedCallback(std::function<void(int, int)> cb) { m_onLinesDeleted = std::move(cb); }
 	void setStatusMessageCallback(std::function<void(const QString &)> cb) { m_onStatusMessage = std::move(cb); }
 
 protected:
@@ -50,6 +52,7 @@ private:
 		QString rawContent;
 		QString collapseKey;
 		int srcLine = -1;
+		int srcEndLine = -1;
 		int headingLevel = 0;	//	1..6 (0 = non-heading)
 		int depth = 0;
 		int branchIndex = 0;
@@ -85,6 +88,8 @@ private:
 	Node *hitTestNode(Node &node, const QPointF &scenePt);
 	Node *findNodeByKey(Node &node, const QString &key, bool visibleOnly) const;
 	Node *findNodeByLine(Node &node, int srcLine) const;
+	Node *findNearestNodeByLine(Node &node, int srcLine) const;
+	void collectLineRange(const Node &node, int &minLine, int &maxLine) const;
 	void collectVisibleNodes(Node &node, QVector<Node *> &out) const;
 	void selectNode(Node *node, bool notifyEditor, bool focusEditor = false);
 	void toggleNode(Node *node);
@@ -118,5 +123,6 @@ private:
 	Node *m_pressedToggle = nullptr;
 	std::function<void(int, bool)> m_onNodeClicked;
 	std::function<void(int, const QString &)> m_onNodeEdited;
+	std::function<void(int, int)> m_onLinesDeleted;
 	std::function<void(const QString &)> m_onStatusMessage;
 };
