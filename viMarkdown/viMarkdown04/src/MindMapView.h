@@ -49,8 +49,13 @@ private:
 		bool isImage = false;
 		bool isImagePreview = false;
 		bool isGroupDummy = false;
+		bool isTable = false;
 		QString imagePath;
 		QSizeF imageDisplaySize;
+		QVector<QStringList> tableRows;
+		QVector<Qt::Alignment> tableAligns;
+		QVector<qreal> tableColWidths;
+		QVector<qreal> tableRowHeights;
 		bool collapsed = false;
 		int hiddenCount = 0;
 		QRectF rect;

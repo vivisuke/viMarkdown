@@ -18,6 +18,9 @@ constexpr qreal kMaxNodeTextWidth = 260.0;
 constexpr qreal kMaxImageWidth = 320.0;
 constexpr qreal kMaxImageHeight = 220.0;
 constexpr qreal kImagePad = 6.0;
+constexpr qreal kMaxTableColWidth = 180.0;
+constexpr qreal kTableCellPadX = 8.0;
+constexpr qreal kTableCellPadY = 4.0;
 constexpr qreal kNodePadX = 12.0;
 constexpr qreal kNodePadY = 6.0;
 constexpr qreal kNodeGapX = 48.0;
@@ -33,11 +36,15 @@ struct NodeStyle {
 	qreal penW = 1.4;
 };
 
-NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote, bool isImage, bool isImagePreview)
+NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote, bool isImage, bool isImagePreview, bool isTable)
 {
 	if( depth == 0 ) {
 		return { QColor(0x1E, 0x3A, 0x5F), QColor(0x1E, 0x3A, 0x5F), Qt::white,
 				 QColor(0x64, 0x74, 0x8B), QColor(0x47, 0x55, 0x69), 2.0 };
+	}
+	if( isTable ) {
+		return { Qt::white, QColor(0x64, 0x74, 0x8B), QColor(0x1F, 0x29, 0x37),
+				 QColor(0x64, 0x74, 0x8B), QColor(0x64, 0x74, 0x8B), 1.4 };
 	}
 	if( isImagePreview ) {
 		return { Qt::white, QColor(0x06, 0xB6, 0xD4), QColor(0x64, 0x74, 0x8B),
@@ -212,6 +219,97 @@ QString resolveImagePath(const QString &src, const QString &baseDir)
 	return QDir::current().absoluteFilePath(src);
 }
 
+QStringList parseCsvLine(const QString &line)
+{
+	QStringList cols;
+	QString cur;
+	bool inQuote = false;
+	for( qsizetype i = 0; i < line.size(); ++i ) {
+		const QChar ch = line[i];
+		if( inQuote ) {
+			if( ch == QChar('"') ) {
+				if( i + 1 < line.size() && line[i + 1] == QChar('"') ) {
+					cur.append(QChar('"'));
+					++i;
+				} else {
+					inQuote = false;
+				}
+			} else {
+				cur.append(ch);
+			}
+		} else {
+			if( ch == QChar('"') && cur.trimmed().isEmpty() ) {
+				cur.clear();
+				inQuote = true;
+			} else if( ch == QChar(',') ) {
+				cols.append(cur.trimmed());
+				cur.clear();
+			} else {
+				cur.append(ch);
+			}
+		}
+	}
+	cols.append(cur.trimmed());
+	return cols;
+}
+
+QStringList splitGfmTableRow(const QString &line)
+{
+	QString s = line.trimmed();
+	if( s.startsWith(QChar('|')) )
+		s.remove(0, 1);
+	if( s.endsWith(QChar('|')) && !(s.size() >= 2 && s[s.size() - 2] == QChar('\\')) )
+		s.chop(1);
+	QStringList cols;
+	QString cur;
+	for( qsizetype i = 0; i < s.size(); ++i ) {
+		if( s[i] == QChar('\\') && i + 1 < s.size() && s[i + 1] == QChar('|') ) {
+			cur.append(QChar('|'));
+			++i;
+		} else if( s[i] == QChar('|') ) {
+			cols.append(cur.trimmed());
+			cur.clear();
+		} else {
+			cur.append(s[i]);
+		}
+	}
+	cols.append(cur.trimmed());
+	return cols;
+}
+
+bool parseGfmSeparatorRow(const QString &line, QVector<Qt::Alignment> &outAligns)
+{
+	const QString t = line.trimmed();
+	if( !t.contains(QChar('|')) || !t.contains(QChar('-')) )
+		return false;
+	const QStringList cells = splitGfmTableRow(t);
+	if( cells.isEmpty() )
+		return false;
+	outAligns.clear();
+	for( const QString &raw : cells ) {
+		const QString c = raw.trimmed();
+		if( c.isEmpty() )
+			return false;
+		const bool leftColon = c.startsWith(QChar(':'));
+		const bool rightColon = c.endsWith(QChar(':'));
+		qsizetype start = leftColon ? 1 : 0;
+		qsizetype end = rightColon ? (c.size() - 1) : c.size();
+		if( end - start < 1 )
+			return false;
+		for( qsizetype i = start; i < end; ++i ) {
+			if( c[i] != QChar('-') )
+				return false;
+		}
+		if( leftColon && rightColon )
+			outAligns.append(Qt::AlignHCenter | Qt::AlignVCenter);
+		else if( rightColon )
+			outAligns.append(Qt::AlignRight | Qt::AlignVCenter);
+		else
+			outAligns.append(Qt::AlignLeft | Qt::AlignVCenter);
+	}
+	return !outAligns.isEmpty();
+}
+
 bool isHorizontalRule(const QString &line)
 {
 	const QString t = line.trimmed();
@@ -297,24 +395,51 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	int codeStartLine = -1;
 	QString codeLang;
 	QString codeFirstLine;
+	QStringList codeLines;
 
 	auto flushCodeNode = [&]() {
 		if( !inCodeBlock ) return;
 		auto n = std::make_shared<Node>();
 		n->srcLine = codeStartLine;
-		n->isCode = true;
-		if( !codeLang.isEmpty() )
-			n->text = QStringLiteral("[code: %1]").arg(codeLang);
-		else if( !codeFirstLine.isEmpty() )
-			n->text = QStringLiteral("[code] %1").arg(codeFirstLine.left(32));
-		else
-			n->text = QStringLiteral("[code]");
+		if( codeLang.compare(QStringLiteral("CSV"), Qt::CaseInsensitive) == 0 ) {
+			QVector<QStringList> rows;
+			int maxCols = 0;
+			for( const QString &cl : codeLines ) {
+				if( cl.trimmed().isEmpty() )
+					continue;
+				QStringList cols = parseCsvLine(cl);
+				for( QString &c : cols )
+					c = cleanInlineMarkdown(c);
+				maxCols = qMax(maxCols, static_cast<int>(cols.size()));
+				rows.append(std::move(cols));
+			}
+			if( !rows.isEmpty() && maxCols > 0 ) {
+				for( QStringList &r : rows ) {
+					while( r.size() < maxCols )
+						r.append(QString());
+				}
+				n->isTable = true;
+				n->tableRows = std::move(rows);
+				n->tableAligns.fill(Qt::AlignLeft | Qt::AlignVCenter, maxCols);
+				n->text = QStringLiteral("[CSV:%1x%2]").arg(n->tableRows.size()).arg(maxCols);
+			}
+		}
+		if( !n->isTable ) {
+			n->isCode = true;
+			if( !codeLang.isEmpty() )
+				n->text = QStringLiteral("[code: %1]").arg(codeLang);
+			else if( !codeFirstLine.isEmpty() )
+				n->text = QStringLiteral("[code] %1").arg(codeFirstLine.left(32));
+			else
+				n->text = QStringLiteral("[code]");
+		}
 		Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
 		parent->children.append(n);
 		inCodeBlock = false;
 		codeStartLine = -1;
 		codeLang.clear();
 		codeFirstLine.clear();
+		codeLines.clear();
 	};
 
 	for( int ln = 0; ln < rawLines.size(); ++ln ) {
@@ -329,6 +454,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				while( i < line.size() && i < 3 && line[i] == QChar(' ') ) ++i;
 				codeLang = line.mid(i + 3).trimmed();
 				codeFirstLine.clear();
+				codeLines.clear();
 			} else {
 				flushCodeNode();
 			}
@@ -337,6 +463,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		if( inCodeBlock ) {
 			if( codeFirstLine.isEmpty() && !line.trimmed().isEmpty() )
 				codeFirstLine = line.trimmed();
+			codeLines.append(line);
 			continue;
 		}
 
@@ -407,6 +534,49 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			continue;
 		}
 
+		//	GFM 表（ヘッダ行 + 区切り行 + データ行...）
+		if( trimmed.contains(QChar('|')) && ln + 1 < rawLines.size() ) {
+			QString nextLine = rawLines[ln + 1];
+			if( nextLine.endsWith(QChar('\r')) ) nextLine.chop(1);
+			QVector<Qt::Alignment> aligns;
+			if( parseGfmSeparatorRow(nextLine, aligns) ) {
+				QVector<QStringList> rows;
+				QStringList header = splitGfmTableRow(line);
+				for( QString &c : header ) c = cleanInlineMarkdown(c);
+				int maxCols = qMax(static_cast<int>(header.size()), static_cast<int>(aligns.size()));
+				rows.append(std::move(header));
+				const int tableStartLine = ln;
+				ln += 2;
+				while( ln < rawLines.size() ) {
+					QString rline = rawLines[ln];
+					if( rline.endsWith(QChar('\r')) ) rline.chop(1);
+					const QString rtrim = rline.trimmed();
+					if( rtrim.isEmpty() || !rtrim.contains(QChar('|')) || isFenceLine(rline) )
+						break;
+					QStringList cols = splitGfmTableRow(rline);
+					for( QString &c : cols ) c = cleanInlineMarkdown(c);
+					maxCols = qMax(maxCols, static_cast<int>(cols.size()));
+					rows.append(std::move(cols));
+					++ln;
+				}
+				--ln;	//	for ループの ++ln に合わせる
+				for( QStringList &r : rows ) {
+					while( r.size() < maxCols ) r.append(QString());
+				}
+				while( aligns.size() < maxCols )
+					aligns.append(Qt::AlignLeft | Qt::AlignVCenter);
+				auto n = std::make_shared<Node>();
+				n->isTable = true;
+				n->srcLine = tableStartLine;
+				n->tableRows = std::move(rows);
+				n->tableAligns = std::move(aligns);
+				n->text = QStringLiteral("[table:%1x%2]").arg(n->tableRows.size()).arg(maxCols);
+				Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+				parent->children.append(n);
+				continue;
+			}
+		}
+
 		QString imgAlt, imgSrc;
 		if( parseImageLine(line, imgAlt, imgSrc) ) {
 			auto n = std::make_shared<Node>();
@@ -449,7 +619,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	auto isPlainBody = [](const Node &n) {
 		return n.headingLevel == 0 && !n.isList && !n.isCheckbox && !n.isCode
 			&& !n.isQuote && !n.isImage && !n.isImagePreview && !n.isGroupDummy
-			&& n.children.isEmpty();
+			&& !n.isTable && n.children.isEmpty();
 	};
 	std::function<void(Node &)> groupConsecutiveBody = [&](Node &node) {
 		for( auto &child : node.children )
@@ -553,6 +723,43 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 		} else {
 			w = kToggleRadius * 2.0;
 		}
+	} else if( node.isTable && !node.tableRows.isEmpty() ) {
+		const int nRows = static_cast<int>(node.tableRows.size());
+		const int nCols = static_cast<int>(node.tableRows[0].size());
+		QFont bodyFont = font();
+		QFont headerFont = bodyFont;
+		headerFont.setBold(true);
+		const QFontMetricsF fmBody(bodyFont);
+		const QFontMetricsF fmHeader(headerFont);
+
+		node.tableColWidths.assign(nCols, 36.0);
+		for( int r = 0; r < nRows; ++r ) {
+			const QFontMetricsF &fm = (r == 0) ? fmHeader : fmBody;
+			for( int c = 0; c < nCols && c < node.tableRows[r].size(); ++c ) {
+				const qreal tw = std::ceil(fm.horizontalAdvance(node.tableRows[r][c])) + kTableCellPadX * 2.0;
+				node.tableColWidths[c] = qMax(node.tableColWidths[c], qMin(kMaxTableColWidth, tw));
+			}
+		}
+		node.tableRowHeights.assign(nRows, 22.0);
+		for( int r = 0; r < nRows; ++r ) {
+			const QFontMetricsF &fm = (r == 0) ? fmHeader : fmBody;
+			qreal maxH = std::ceil(fm.height()) + kTableCellPadY * 2.0;
+			for( int c = 0; c < nCols && c < node.tableRows[r].size(); ++c ) {
+				const qreal availW = qMax(16.0, node.tableColWidths[c] - kTableCellPadX * 2.0);
+				const QRectF tb = fm.boundingRect(
+					QRectF(0.0, 0.0, availW, 10000.0),
+					Qt::AlignLeft | Qt::TextWordWrap,
+					node.tableRows[r][c]);
+				maxH = qMax(maxH, std::ceil(tb.height()) + kTableCellPadY * 2.0);
+			}
+			node.tableRowHeights[r] = maxH;
+		}
+		w = 0.0;
+		for( qreal cw : node.tableColWidths ) w += cw;
+		h = 0.0;
+		for( qreal rh : node.tableRowHeights ) h += rh;
+		w = qMax(48.0, w);
+		h = qMax(26.0, h);
 	} else if( node.isImagePreview ) {
 		const QPixmap &pm = loadImageCached(node.imagePath);
 		if( !pm.isNull() && pm.width() > 0 && pm.height() > 0 ) {
@@ -660,14 +867,14 @@ void MindMapView::rebuildLayout()
 void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 {
 	const NodeStyle st = styleForNode(
-		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote, node.isImage, node.isImagePreview);
+		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote, node.isImage, node.isImagePreview, node.isTable);
 
 	//	子へのベジェ曲線接続を先に描く
 	if( !node.collapsed && !node.children.isEmpty() ) {
 		const QPointF p0(node.toggleRect.right(), node.rect.center().y());
 		for( const auto &child : node.children ) {
 			const NodeStyle cst = styleForNode(
-				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote, child->isImage, child->isImagePreview);
+				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote, child->isImage, child->isImagePreview, child->isTable);
 			const QPointF p3(child->rect.left(), child->rect.center().y());
 			const qreal dx = (p3.x() - p0.x()) * 0.5;
 			QPainterPath path(p0);
@@ -690,47 +897,104 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 		}
 
 		const qreal radius = (node.depth == 0) ? 10.0 : 7.0;
-		p.setBrush(bg);
-		p.setPen(QPen(border, penW));
-		p.drawRoundedRect(node.rect, radius, radius);
+		if( node.isTable && !node.tableRows.isEmpty() ) {
+			p.save();
+			QPainterPath clip;
+			clip.addRoundedRect(node.rect, radius, radius);
+			p.setClipPath(clip);
 
-		if( node.isImagePreview ) {
-			const QPixmap &pm = loadImageCached(node.imagePath);
-			if( !pm.isNull() && node.imageDisplaySize.isValid() ) {
-				const QRectF imgRect(
-					node.rect.left() + kImagePad,
-					node.rect.top() + kImagePad,
-					node.imageDisplaySize.width(),
-					node.imageDisplaySize.height());
-				p.save();
-				QPainterPath clip;
-				clip.addRoundedRect(imgRect, 4.0, 4.0);
-				p.setClipPath(clip);
-				p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-				p.drawPixmap(imgRect, pm, QRectF(pm.rect()));
-				p.restore();
+			const int nRows = static_cast<int>(node.tableRows.size());
+			const int nCols = static_cast<int>(node.tableColWidths.size());
+			QFont bodyFont = font();
+			QFont headerFont = bodyFont;
+			headerFont.setBold(true);
+
+			qreal y = node.rect.top();
+			for( int r = 0; r < nRows && r < node.tableRowHeights.size(); ++r ) {
+				const qreal rh = node.tableRowHeights[r];
+				const QColor rowBg = (r == 0)
+					? QColor(0xE6, 0xF0, 0xFF)
+					: ((r % 2 == 1) ? Qt::white : QColor(0xF8, 0xFA, 0xFC));
+				p.fillRect(QRectF(node.rect.left(), y, node.rect.width(), rh), rowBg);
+
+				p.setFont(r == 0 ? headerFont : bodyFont);
+				p.setPen(st.text);
+				qreal x = node.rect.left();
+				for( int c = 0; c < nCols; ++c ) {
+					const qreal cw = node.tableColWidths[c];
+					if( c < node.tableRows[r].size() ) {
+						const QRectF cellRect(x + kTableCellPadX, y + kTableCellPadY,
+							cw - kTableCellPadX * 2.0, rh - kTableCellPadY * 2.0);
+						const Qt::Alignment al = (c < node.tableAligns.size())
+							? node.tableAligns[c]
+							: (Qt::AlignLeft | Qt::AlignVCenter);
+						p.drawText(cellRect, al | Qt::TextWordWrap, node.tableRows[r][c]);
+					}
+					x += cw;
+				}
+				y += rh;
+			}
+
+			//	内部罫線
+			p.setPen(QPen(QColor(0xCB, 0xD5, 0xE1), 1.0));
+			qreal ly = node.rect.top();
+			for( int r = 0; r < nRows - 1 && r < node.tableRowHeights.size(); ++r ) {
+				ly += node.tableRowHeights[r];
+				p.drawLine(QPointF(node.rect.left(), ly), QPointF(node.rect.right(), ly));
+			}
+			qreal lx = node.rect.left();
+			for( int c = 0; c < nCols - 1; ++c ) {
+				lx += node.tableColWidths[c];
+				p.drawLine(QPointF(lx, node.rect.top()), QPointF(lx, node.rect.bottom()));
+			}
+			p.restore();
+
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(border, penW));
+			p.drawRoundedRect(node.rect, radius, radius);
+		} else {
+			p.setBrush(bg);
+			p.setPen(QPen(border, penW));
+			p.drawRoundedRect(node.rect, radius, radius);
+
+			if( node.isImagePreview ) {
+				const QPixmap &pm = loadImageCached(node.imagePath);
+				if( !pm.isNull() && node.imageDisplaySize.isValid() ) {
+					const QRectF imgRect(
+						node.rect.left() + kImagePad,
+						node.rect.top() + kImagePad,
+						node.imageDisplaySize.width(),
+						node.imageDisplaySize.height());
+					p.save();
+					QPainterPath clip;
+					clip.addRoundedRect(imgRect, 4.0, 4.0);
+					p.setClipPath(clip);
+					p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+					p.drawPixmap(imgRect, pm, QRectF(pm.rect()));
+					p.restore();
+				} else {
+					p.setFont(font());
+					p.setPen(st.text);
+					const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
+					p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
+						QStringLiteral("(image not found: %1)").arg(node.text));
+				}
 			} else {
-				p.setFont(font());
+				QFont f = font();
+				if( node.depth == 0 ) {
+					f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
+					f.setBold(true);
+				} else if( node.depth == 1 && node.headingLevel > 0 ) {
+					f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
+					f.setBold(true);
+				} else if( node.headingLevel > 0 ) {
+					f.setBold(true);
+				}
+				p.setFont(f);
 				p.setPen(st.text);
 				const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
-				p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
-					QStringLiteral("(image not found: %1)").arg(node.text));
+				p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, node.text);
 			}
-		} else {
-			QFont f = font();
-			if( node.depth == 0 ) {
-				f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
-				f.setBold(true);
-			} else if( node.depth == 1 && node.headingLevel > 0 ) {
-				f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
-				f.setBold(true);
-			} else if( node.headingLevel > 0 ) {
-				f.setBold(true);
-			}
-			p.setFont(f);
-			p.setPen(st.text);
-			const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
-			p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, node.text);
 		}
 	}
 
