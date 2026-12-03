@@ -1140,6 +1140,10 @@ MainWindow::MainWindow(QWidget *parent)
                     edit->setViEnabled(m_viKeybind);
                 if (TextEdit *de = diffEditAt(i))
                     de->setViEnabled(m_viKeybind);
+                if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i)); sp && sp->count() >= 5) {
+                    if (auto *mm = dynamic_cast<MindMapView *>(sp->widget(4)))
+                        mm->setViKeybind(m_viKeybind);
+                }
             }
         }
         statusBar()->showMessage(m_viKeybind ? tr("vi keybind: ON (-- NORMAL --)") : tr("vi keybind: OFF"), 3000);
@@ -1477,6 +1481,13 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         *syncingScroll = false;
     });
     auto *mindMap = new MindMapView(splitter);
+    mindMap->setViKeybind(m_viKeybind);
+    mindMap->setStatusMessageCallback([this](const QString &msg) {
+        if (msg.isEmpty())
+            statusBar()->clearMessage();
+        else
+            statusBar()->showMessage(msg);
+    });
     mindMap->setNodeClickedCallback([edit](int srcLine, bool focusEditor) {
         if (!edit) return;
         const ViewLineMgr &mgr = edit->document()->lineMgr();
@@ -1486,6 +1497,19 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
         if (focusEditor)
             edit->setFocus();
+    });
+    mindMap->setNodeEditedCallback([edit](int srcLine, const QString &newLineText) {
+        if (!edit) return;
+        TextDocument *doc = edit->document();
+        const ViewLineMgr &mgr = doc->lineMgr();
+        if (srcLine < 0 || srcLine >= mgr.lineCount())
+            return;
+        const int startPos = static_cast<int>(mgr.lineStartPos(srcLine));
+        const QString oldLine = doc->findBlockByNumber(srcLine).text();
+        int len = static_cast<int>(oldLine.size());
+        if (len > 0 && oldLine[len - 1] == QChar('\n')) --len;
+        if (len > 0 && oldLine[len - 1] == QChar('\r')) --len;
+        edit->applyPreviewEdit(startPos, startPos + len, newLineText);
     });
     splitter->addWidget(edit);
     splitter->addWidget(preview);

@@ -11,6 +11,8 @@
 #include <functional>
 #include <memory>
 
+class QPlainTextEdit;
+
 class MindMapView : public QWidget
 {
 	Q_OBJECT
@@ -22,7 +24,10 @@ public:
 	void setMarkdown(const QString &markdown, const QString &docTitle, const QString &baseDir = QString());
 	void setActiveLine(int srcLine);
 	void resetView();
+	void setViKeybind(bool enabled) { m_viKeybind = enabled; }
 	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }
+	void setNodeEditedCallback(std::function<void(int, const QString &)> cb) { m_onNodeEdited = std::move(cb); }
+	void setStatusMessageCallback(std::function<void(const QString &)> cb) { m_onStatusMessage = std::move(cb); }
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
@@ -35,11 +40,14 @@ protected:
 	void keyPressEvent(QKeyEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
+	bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
 	struct Node {
 		Node *parent = nullptr;
 		QString text;
+		QString rawPrefix;
+		QString rawContent;
 		QString collapseKey;
 		int srcLine = -1;
 		int headingLevel = 0;	//	1..6 (0 = non-heading)
@@ -81,6 +89,8 @@ private:
 	void selectNode(Node *node, bool notifyEditor, bool focusEditor = false);
 	void toggleNode(Node *node);
 	void ensureNodeVisible(const Node &node);
+	void startInlineEdit(Node *node);
+	void finishInlineEdit(bool commit);
 	QPointF widgetToScene(const QPointF &pt) const;
 
 	std::shared_ptr<Node> m_root;
@@ -91,6 +101,12 @@ private:
 	const QPixmap &loadImageCached(const QString &path) const;
 	int m_activeLine = -1;
 	QString m_currentKey;
+	bool m_viKeybind = false;
+	QPlainTextEdit *m_inlineEdit = nullptr;
+	int m_editingSrcLine = -1;
+	QString m_editingPrefix;
+	QString m_editingOrigContent;
+	bool m_finishingEdit = false;
 	qreal m_zoom = 1.0;
 	QPointF m_pan = QPointF(32.0, 32.0);
 	bool m_panInitialized = false;
@@ -101,4 +117,6 @@ private:
 	Node *m_pressedNode = nullptr;
 	Node *m_pressedToggle = nullptr;
 	std::function<void(int, bool)> m_onNodeClicked;
+	std::function<void(int, const QString &)> m_onNodeEdited;
+	std::function<void(const QString &)> m_onStatusMessage;
 };

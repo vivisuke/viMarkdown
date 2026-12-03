@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QWheelEvent>
@@ -349,6 +350,16 @@ QString cleanInlineMarkdown(QString s)
 	s.replace(reCode, QStringLiteral("\\1"));
 	return s.trimmed();
 }
+QString extractPrefix(const QString &line, const QString &parsed)
+{
+	qsizetype end = line.size();
+	while( end > 0 && (line[end - 1] == QChar(' ') || line[end - 1] == QChar('\t')) )
+		--end;
+	if( parsed.isEmpty() )
+		return line.left(end);
+	const qsizetype prefLen = end - parsed.size();
+	return (prefLen > 0) ? line.left(prefLen) : QString();
+}
 } // namespace
 
 MindMapView::MindMapView(QWidget *parent)
@@ -356,6 +367,16 @@ MindMapView::MindMapView(QWidget *parent)
 {
 	setMouseTracking(true);
 	setFocusPolicy(Qt::StrongFocus);
+	m_inlineEdit = new QPlainTextEdit(this);
+	m_inlineEdit->hide();
+	m_inlineEdit->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+	m_inlineEdit->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	m_inlineEdit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_inlineEdit->setTabChangesFocus(false);
+	m_inlineEdit->installEventFilter(this);
+	m_inlineEdit->setStyleSheet(QStringLiteral(
+		"QPlainTextEdit { background: #FFFFFF; color: #1F2937; border: 2px solid #2563EB; "
+		"border-radius: 6px; padding: 3px 6px; }"));
 }
 
 const QPixmap &MindMapView::loadImageCached(const QString &path) const
@@ -486,6 +507,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			auto n = std::make_shared<Node>();
 			n->text = cleanInlineMarkdown(parsed);
 			if( n->text.isEmpty() ) n->text = QStringLiteral("(Heading)");
+			n->rawPrefix = extractPrefix(line, parsed);
+			n->rawContent = parsed;
 			n->srcLine = ln;
 			n->headingLevel = hLevel;
 			currentHeadingParent()->children.append(n);
@@ -502,6 +525,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			n->isCheckbox = true;
 			n->checked = checked;
 			n->text = (checked ? QStringLiteral("☑ ") : QStringLiteral("☐ ")) + cleanInlineMarkdown(parsed);
+			n->rawPrefix = extractPrefix(line, parsed);
+			n->rawContent = parsed;
 			n->srcLine = ln;
 			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
 			parent->children.append(n);
@@ -516,6 +541,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			n->isList = true;
 			n->text = cleanInlineMarkdown(parsed);
 			if( n->text.isEmpty() ) n->text = QStringLiteral("...");
+			n->rawPrefix = extractPrefix(line, parsed);
+			n->rawContent = parsed;
 			n->srcLine = ln;
 			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
 			parent->children.append(n);
@@ -528,6 +555,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			if( !cleaned.isEmpty() ) {
 				auto n = std::make_shared<Node>();
 				n->text = cleaned;
+				n->rawPrefix = extractPrefix(line, parsed);
+				n->rawContent = parsed;
 				n->srcLine = ln;
 				n->isQuote = true;
 				Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
@@ -603,6 +632,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		if( !cleaned.isEmpty() ) {
 			auto n = std::make_shared<Node>();
 			n->text = cleaned;
+			n->rawPrefix = extractPrefix(line, trimmed);
+			n->rawContent = trimmed;
 			n->srcLine = ln;
 			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
 			parent->children.append(n);
@@ -1080,7 +1111,7 @@ void MindMapView::paintEvent(QPaintEvent *event)
 	hf.setPointSizeF(8.5);
 	p.setFont(hf);
 	p.setPen(QColor(0x88, 0x88, 0x88));
-	const QString info = QStringLiteral("MindMap  %1%   (Arrows: Move, Space: Fold, Enter: Edit, Drag: Pan, Ctrl+Wheel: Zoom)")
+	const QString info = QStringLiteral("MindMap  %1%   (Arrows: Move, F2: Edit, Space: Fold, Drag: Pan, Ctrl+Wheel: Zoom)")
 		.arg(qRound(m_zoom * 100.0));
 	p.drawText(rect().adjusted(8, 0, -10, -6), Qt::AlignRight | Qt::AlignBottom, info);
 }
@@ -1207,8 +1238,123 @@ void MindMapView::toggleNode(Node *node)
 	update();
 }
 
+void MindMapView::startInlineEdit(Node *node)
+{
+	if( !m_inlineEdit || !node )
+		return;
+	if( node->srcLine < 0 || node->isGroupDummy || node->isImagePreview || node->isImage || node->isTable || node->isCode )
+		return;
+
+	ensureNodeVisible(*node);
+	update();
+
+	m_editingSrcLine = node->srcLine;
+	m_editingPrefix = node->rawPrefix;
+	m_editingOrigContent = node->rawContent;
+
+	const QPointF topLeft = node->rect.topLeft() * m_zoom + m_pan;
+	const QSizeF sz = node->rect.size() * m_zoom;
+	int editW = qMax(240, static_cast<int>(std::ceil(sz.width())) + 24);
+	int editH = qMax(54, static_cast<int>(std::ceil(sz.height())) + 18);
+	int editX = static_cast<int>(std::floor(topLeft.x()));
+	int editY = static_cast<int>(std::floor(topLeft.y()));
+	if( editX + editW > width() - 8 )
+		editW = qMax(160, width() - 8 - editX);
+	editX = qBound(4, editX, qMax(4, width() - editW - 4));
+	editY = qBound(4, editY, qMax(4, height() - editH - 4));
+
+	QFont f = font();
+	if( node->depth == 0 ) {
+		f.setPointSizeF(qMax(11.0, (f.pointSizeF() + 2.0) * qBound(0.75, m_zoom, 1.5)));
+		f.setBold(true);
+	} else {
+		f.setPointSizeF(qMax(9.0, f.pointSizeF() * qBound(0.75, m_zoom, 1.5)));
+		if( node->headingLevel > 0 )
+			f.setBold(true);
+	}
+	m_inlineEdit->setFont(f);
+	m_inlineEdit->setGeometry(editX, editY, editW, editH);
+	m_inlineEdit->setPlainText(m_editingOrigContent);
+	m_inlineEdit->selectAll();
+	m_inlineEdit->show();
+	m_inlineEdit->raise();
+	m_inlineEdit->setFocus();
+
+	if( m_onStatusMessage ) {
+		m_onStatusMessage(m_viKeybind
+			? QStringLiteral("Enter: Newline, Esc / Ctrl+Enter: Commit")
+			: QStringLiteral("Enter: Commit, Shift+Enter: Newline, Esc: Cancel"));
+	}
+}
+
+void MindMapView::finishInlineEdit(bool commit)
+{
+	if( m_finishingEdit || !m_inlineEdit || !m_inlineEdit->isVisible() )
+		return;
+	m_finishingEdit = true;
+	const int srcLine = m_editingSrcLine;
+	const QString prefix = m_editingPrefix;
+	const QString origContent = m_editingOrigContent;
+	const QString newContent = m_inlineEdit->toPlainText();
+	m_editingSrcLine = -1;
+	m_editingPrefix.clear();
+	m_editingOrigContent.clear();
+	m_inlineEdit->hide();
+	setFocus(Qt::OtherFocusReason);
+	if( m_onStatusMessage )
+		m_onStatusMessage(QString());
+
+	if( commit && srcLine >= 0 && newContent != origContent && m_onNodeEdited ) {
+		m_onNodeEdited(srcLine, prefix + newContent);
+		if( m_root ) {
+			if( Node *updated = findNodeByLine(*m_root, srcLine) ) {
+				m_currentKey = updated->collapseKey;
+				m_activeLine = srcLine;
+				ensureNodeVisible(*updated);
+			}
+		}
+	}
+	m_finishingEdit = false;
+	update();
+}
+
+bool MindMapView::eventFilter(QObject *obj, QEvent *event)
+{
+	if( obj == m_inlineEdit ) {
+		if( event->type() == QEvent::KeyPress ) {
+			auto *ke = static_cast<QKeyEvent *>(event);
+			if( ke->key() == Qt::Key_Escape ) {
+				finishInlineEdit(m_viKeybind);
+				return true;
+			}
+			if( ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter ) {
+				const Qt::KeyboardModifiers mods = ke->modifiers();
+				if( (mods & Qt::ControlModifier) != 0 ) {
+					finishInlineEdit(true);
+					return true;
+				}
+				if( m_viKeybind ) {
+					//	vi モード時: Enter はそのまま改行
+					return false;
+				}
+				if( (mods & Qt::ShiftModifier) != 0 ) {
+					//	非 vi モード時: Shift+Enter は改行
+					return false;
+				}
+				finishInlineEdit(true);
+				return true;
+			}
+		} else if( event->type() == QEvent::FocusOut ) {
+			finishInlineEdit(true);
+		}
+	}
+	return QWidget::eventFilter(obj, event);
+}
+
 void MindMapView::mousePressEvent(QMouseEvent *event)
 {
+	if( m_inlineEdit && m_inlineEdit->isVisible() )
+		finishInlineEdit(true);
 	setFocus(Qt::MouseFocusReason);
 	if( event->button() == Qt::LeftButton ) {
 		const QPointF scenePt = widgetToScene(event->position());
@@ -1384,6 +1530,10 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		}
 		event->accept();
 		return;
+	case Qt::Key_F2:
+		startInlineEdit(cur);
+		event->accept();
+		return;
 	case Qt::Key_Space:
 		if( !cur->children.isEmpty() ) {
 			toggleNode(cur);
@@ -1423,6 +1573,8 @@ void MindMapView::focusOutEvent(QFocusEvent *event)
 
 void MindMapView::wheelEvent(QWheelEvent *event)
 {
+	if( m_inlineEdit && m_inlineEdit->isVisible() )
+		finishInlineEdit(true);
 	const QPoint numDeg = event->angleDelta();
 	if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
 		const int dy = numDeg.y();
