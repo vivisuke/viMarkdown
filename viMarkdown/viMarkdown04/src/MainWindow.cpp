@@ -1579,7 +1579,9 @@ void MainWindow::updateMindMapForTab(QWidget *tab)
         const int idx = m_tabWidget->indexOf(tab);
         if (idx >= 0) docTitle = m_tabWidget->tabText(idx);
     }
-    mm->setMarkdown(edit->toPlainText(), docTitle);
+    const QString fp = splitter->property(PROP_FILE_PATH).toString();
+    const QString baseDir = fp.isEmpty() ? QDir::currentPath() : QFileInfo(fp).absolutePath();
+    mm->setMarkdown(edit->toPlainText(), docTitle, baseDir);
     const int ln = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
     mm->setActiveLine(ln);
 }

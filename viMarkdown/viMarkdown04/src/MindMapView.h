@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QHash>
+#include <QPixmap>
 #include <QPointF>
 #include <QRectF>
 #include <QSet>
@@ -17,7 +19,7 @@ public:
 	explicit MindMapView(QWidget *parent = nullptr);
 	~MindMapView() override = default;
 
-	void setMarkdown(const QString &markdown, const QString &docTitle);
+	void setMarkdown(const QString &markdown, const QString &docTitle, const QString &baseDir = QString());
 	void setActiveLine(int srcLine);
 	void resetView();
 	void setNodeClickedCallback(std::function<void(int)> cb) { m_onNodeClicked = std::move(cb); }
@@ -44,6 +46,11 @@ private:
 		bool checked = false;
 		bool isCode = false;
 		bool isQuote = false;
+		bool isImage = false;
+		bool isImagePreview = false;
+		bool isGroupDummy = false;
+		QString imagePath;
+		QSizeF imageDisplaySize;
 		bool collapsed = false;
 		int hiddenCount = 0;
 		QRectF rect;
@@ -63,6 +70,10 @@ private:
 
 	std::shared_ptr<Node> m_root;
 	QSet<QString> m_collapsedKeys;
+	QSet<QString> m_expandedImageKeys;
+	QString m_baseDir;
+	mutable QHash<QString, QPixmap> m_imageCache;
+	const QPixmap &loadImageCached(const QString &path) const;
 	int m_activeLine = -1;
 	qreal m_zoom = 1.0;
 	QPointF m_pan = QPointF(32.0, 32.0);

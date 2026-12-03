@@ -1,17 +1,23 @@
 #include "MindMapView.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
+#include <QUrl>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 
 namespace {
 constexpr qreal kMaxNodeTextWidth = 260.0;
+constexpr qreal kMaxImageWidth = 320.0;
+constexpr qreal kMaxImageHeight = 220.0;
+constexpr qreal kImagePad = 6.0;
 constexpr qreal kNodePadX = 12.0;
 constexpr qreal kNodePadY = 6.0;
 constexpr qreal kNodeGapX = 48.0;
@@ -27,11 +33,19 @@ struct NodeStyle {
 	qreal penW = 1.4;
 };
 
-NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote)
+NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote, bool isImage, bool isImagePreview)
 {
 	if( depth == 0 ) {
 		return { QColor(0x1E, 0x3A, 0x5F), QColor(0x1E, 0x3A, 0x5F), Qt::white,
 				 QColor(0x64, 0x74, 0x8B), QColor(0x47, 0x55, 0x69), 2.0 };
+	}
+	if( isImagePreview ) {
+		return { Qt::white, QColor(0x06, 0xB6, 0xD4), QColor(0x64, 0x74, 0x8B),
+				 QColor(0x06, 0xB6, 0xD4), QColor(0x06, 0xB6, 0xD4), 1.4 };
+	}
+	if( isImage ) {
+		return { QColor(0xEC, 0xFE, 0xFF), QColor(0x06, 0xB6, 0xD4), QColor(0x16, 0x4E, 0x63),
+				 QColor(0x06, 0xB6, 0xD4), QColor(0x06, 0xB6, 0xD4), 1.5 };
 	}
 	if( headingLevel == 1 || headingLevel == 2 ) {
 		return { QColor(0xDB, 0xEA, 0xFE), QColor(0x3B, 0x82, 0xF6), QColor(0x1E, 0x29, 0x3B),
@@ -162,6 +176,42 @@ bool parseQuoteLine(const QString &line, QString &outText)
 	return false;
 }
 
+bool parseImageLine(const QString &line, QString &outAlt, QString &outSrc)
+{
+	static const QRegularExpression reImgLine(QStringLiteral(R"(^\s*!\[([^\]]*)\]\((.+)\)\s*$)"));
+	const QRegularExpressionMatch m = reImgLine.match(line);
+	if( !m.hasMatch() )
+		return false;
+	outAlt = m.captured(1).trimmed();
+	QString rawTarget = m.captured(2).trimmed();
+	if( rawTarget.startsWith(QChar('<')) ) {
+		const qsizetype closeAngle = rawTarget.indexOf(QChar('>'));
+		if( closeAngle > 1 )
+			rawTarget = rawTarget.mid(1, closeAngle - 1).trimmed();
+	} else {
+		//	"title" や 'title' が後ろに付いていれば取り除く
+		const qsizetype sp = rawTarget.indexOf(QRegularExpression(QStringLiteral(R"(\s+["'])")));
+		if( sp > 0 )
+			rawTarget = rawTarget.left(sp).trimmed();
+	}
+	outSrc = rawTarget;
+	return !outSrc.isEmpty();
+}
+
+QString resolveImagePath(const QString &src, const QString &baseDir)
+{
+	if( src.isEmpty() )
+		return QString();
+	if( src.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive) )
+		return QUrl(src).toLocalFile();
+	QFileInfo fi(src);
+	if( fi.isAbsolute() )
+		return fi.absoluteFilePath();
+	if( !baseDir.isEmpty() )
+		return QDir(baseDir).absoluteFilePath(src);
+	return QDir::current().absoluteFilePath(src);
+}
+
 bool isHorizontalRule(const QString &line)
 {
 	const QString t = line.trimmed();
@@ -208,8 +258,20 @@ MindMapView::MindMapView(QWidget *parent)
 	setFocusPolicy(Qt::ClickFocus);
 }
 
-void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle)
+const QPixmap &MindMapView::loadImageCached(const QString &path) const
 {
+	auto it = m_imageCache.constFind(path);
+	if( it != m_imageCache.constEnd() )
+		return it.value();
+	QPixmap pm;
+	if( !path.isEmpty() && QFileInfo::exists(path) )
+		pm.load(path);
+	return m_imageCache.insert(path, pm).value();
+}
+
+void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, const QString &baseDir)
+{
+	m_baseDir = baseDir;
 	auto virtualRoot = std::make_shared<Node>();
 	virtualRoot->text = docTitle.isEmpty() ? QStringLiteral("Document") : docTitle;
 	virtualRoot->srcLine = -1;
@@ -345,6 +407,26 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle)
 			continue;
 		}
 
+		QString imgAlt, imgSrc;
+		if( parseImageLine(line, imgAlt, imgSrc) ) {
+			auto n = std::make_shared<Node>();
+			n->isImage = true;
+			n->srcLine = ln;
+			const QString label = !imgAlt.isEmpty() ? imgAlt : QFileInfo(imgSrc).fileName();
+			n->text = QStringLiteral("[%1]").arg(label.isEmpty() ? QStringLiteral("image") : label);
+
+			auto imgChild = std::make_shared<Node>();
+			imgChild->isImagePreview = true;
+			imgChild->srcLine = ln;
+			imgChild->imagePath = resolveImagePath(imgSrc, m_baseDir);
+			imgChild->text = imgSrc;
+			n->children.append(imgChild);
+
+			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+			parent->children.append(n);
+			continue;
+		}
+
 		const QString cleaned = cleanInlineMarkdown(trimmed);
 		if( !cleaned.isEmpty() ) {
 			auto n = std::make_shared<Node>();
@@ -363,10 +445,53 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle)
 		m_root = virtualRoot;
 	}
 
+	//	同一親の配下で本文ノードが 2 つ以上連続する場合は、-/+ のみを持つダミーノード配下へまとめる
+	auto isPlainBody = [](const Node &n) {
+		return n.headingLevel == 0 && !n.isList && !n.isCheckbox && !n.isCode
+			&& !n.isQuote && !n.isImage && !n.isImagePreview && !n.isGroupDummy
+			&& n.children.isEmpty();
+	};
+	std::function<void(Node &)> groupConsecutiveBody = [&](Node &node) {
+		for( auto &child : node.children )
+			groupConsecutiveBody(*child);
+
+		QVector<std::shared_ptr<Node>> grouped;
+		grouped.reserve(node.children.size());
+		int i = 0;
+		while( i < node.children.size() ) {
+			if( !isPlainBody(*node.children[i]) ) {
+				grouped.append(node.children[i]);
+				++i;
+				continue;
+			}
+			int j = i + 1;
+			while( j < node.children.size() && isPlainBody(*node.children[j]) )
+				++j;
+			if( j - i >= 2 ) {
+				auto dummy = std::make_shared<Node>();
+				dummy->isGroupDummy = true;
+				dummy->srcLine = -1;
+				dummy->text = QStringLiteral("(body)");
+				for( int k = i; k < j; ++k )
+					dummy->children.append(node.children[k]);
+				grouped.append(dummy);
+			} else {
+				grouped.append(node.children[i]);
+			}
+			i = j;
+		}
+		node.children = std::move(grouped);
+	};
+	if( m_root )
+		groupConsecutiveBody(*m_root);
+
 	//	各ノードへ安定キーを割り当て、既存の折り畳み状態を復元
 	std::function<void(Node &, const QString &)> assignKeys = [&](Node &node, const QString &prefix) {
 		node.collapseKey = prefix + QLatin1Char('/') + QString::number(node.headingLevel) + QLatin1Char(':') + node.text;
-		node.collapsed = m_collapsedKeys.contains(node.collapseKey);
+		if( node.isImage )
+			node.collapsed = !m_expandedImageKeys.contains(node.collapseKey);
+		else
+			node.collapsed = m_collapsedKeys.contains(node.collapseKey);
 		for( int i = 0; i < node.children.size(); ++i )
 			assignKeys(*node.children[i], node.collapseKey + QLatin1Char('#') + QString::number(i));
 	};
@@ -405,7 +530,7 @@ int MindMapView::countDescendants(const Node &node) const
 {
 	int total = 0;
 	for( const auto &child : node.children )
-		total += 1 + countDescendants(*child);
+		total += (child->isGroupDummy ? 0 : 1) + countDescendants(*child);
 	return total;
 }
 
@@ -415,23 +540,58 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 	node.branchIndex = branchIdx;
 	node.hiddenCount = node.collapsed ? countDescendants(node) : 0;
 
-	QFont f = font();
-	if( depth == 0 ) {
-		f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
-		f.setBold(true);
-	} else if( depth == 1 && node.headingLevel > 0 ) {
-		f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
-		f.setBold(true);
-	} else if( node.headingLevel > 0 ) {
-		f.setBold(true);
+	qreal w = 48.0;
+	qreal h = 26.0;
+	if( node.isGroupDummy ) {
+		h = kToggleRadius * 2.0;
+		if( node.collapsed ) {
+			const QString badge = QStringLiteral("+%1").arg(node.hiddenCount);
+			QFont bf = font();
+			bf.setPointSizeF(8.5);
+			bf.setBold(true);
+			w = qMax(kToggleRadius * 2.0, QFontMetricsF(bf).horizontalAdvance(badge) + 10.0);
+		} else {
+			w = kToggleRadius * 2.0;
+		}
+	} else if( node.isImagePreview ) {
+		const QPixmap &pm = loadImageCached(node.imagePath);
+		if( !pm.isNull() && pm.width() > 0 && pm.height() > 0 ) {
+			QSizeF sz(pm.width(), pm.height());
+			if( sz.width() > kMaxImageWidth || sz.height() > kMaxImageHeight )
+				sz.scale(kMaxImageWidth, kMaxImageHeight, Qt::KeepAspectRatio);
+			node.imageDisplaySize = sz;
+			w = std::ceil(sz.width()) + kImagePad * 2.0;
+			h = std::ceil(sz.height()) + kImagePad * 2.0;
+		} else {
+			node.imageDisplaySize = QSizeF();
+			const QFontMetricsF fm(font());
+			const QString errText = QStringLiteral("(image not found: %1)").arg(node.text);
+			const QRectF tb = fm.boundingRect(
+				QRectF(0.0, 0.0, kMaxNodeTextWidth, 10000.0),
+				Qt::AlignLeft | Qt::TextWordWrap,
+				errText);
+			w = qMax(80.0, std::ceil(tb.width()) + kNodePadX * 2.0);
+			h = qMax(26.0, std::ceil(tb.height()) + kNodePadY * 2.0);
+		}
+	} else {
+		QFont f = font();
+		if( depth == 0 ) {
+			f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
+			f.setBold(true);
+		} else if( depth == 1 && node.headingLevel > 0 ) {
+			f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
+			f.setBold(true);
+		} else if( node.headingLevel > 0 ) {
+			f.setBold(true);
+		}
+		const QFontMetricsF fm(f);
+		const QRectF textBounds = fm.boundingRect(
+			QRectF(0.0, 0.0, kMaxNodeTextWidth, 10000.0),
+			Qt::AlignLeft | Qt::TextWordWrap,
+			node.text);
+		w = qMax(48.0, std::ceil(textBounds.width()) + kNodePadX * 2.0);
+		h = qMax(26.0, std::ceil(textBounds.height()) + kNodePadY * 2.0);
 	}
-	const QFontMetricsF fm(f);
-	const QRectF textBounds = fm.boundingRect(
-		QRectF(0.0, 0.0, kMaxNodeTextWidth, 10000.0),
-		Qt::AlignLeft | Qt::TextWordWrap,
-		node.text);
-	const qreal w = qMax(48.0, std::ceil(textBounds.width()) + kNodePadX * 2.0);
-	const qreal h = qMax(26.0, std::ceil(textBounds.height()) + kNodePadY * 2.0);
 	node.rect = QRectF(0.0, 0.0, w, h);
 
 	if( node.children.isEmpty() || node.collapsed ) {
@@ -453,9 +613,11 @@ void MindMapView::positionNode(Node &node, qreal x, qreal yTop)
 	const qreal nodeY = yTop + (node.subtreeHeight - node.rect.height()) * 0.5;
 	node.rect.moveTo(x, nodeY);
 
-	if( !node.children.isEmpty() ) {
+	if( node.isGroupDummy ) {
+		node.toggleRect = node.rect;
+	} else if( !node.children.isEmpty() ) {
 		const qreal cy = node.rect.center().y();
-		if( node.collapsed ) {
+		if( node.collapsed && !node.isImage ) {
 			const QString badge = QStringLiteral("+%1").arg(node.hiddenCount);
 			QFont bf = font();
 			bf.setPointSizeF(8.5);
@@ -478,7 +640,9 @@ void MindMapView::positionNode(Node &node, qreal x, qreal yTop)
 		childrenTotalH += node.children[i]->subtreeHeight;
 	}
 	qreal curY = yTop + (node.subtreeHeight - childrenTotalH) * 0.5;
-	const qreal childX = node.toggleRect.right() + kNodeGapX - (kToggleRadius * 2.0 + 4.0);
+	const qreal childX = node.isGroupDummy
+		? (node.toggleRect.right() + kNodeGapX * 0.7)
+		: (node.toggleRect.right() + kNodeGapX - (kToggleRadius * 2.0 + 4.0));
 	for( auto &child : node.children ) {
 		positionNode(*child, childX, curY);
 		curY += child->subtreeHeight + kNodeGapY;
@@ -496,14 +660,14 @@ void MindMapView::rebuildLayout()
 void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 {
 	const NodeStyle st = styleForNode(
-		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote);
+		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote, node.isImage, node.isImagePreview);
 
 	//	子へのベジェ曲線接続を先に描く
 	if( !node.collapsed && !node.children.isEmpty() ) {
 		const QPointF p0(node.toggleRect.right(), node.rect.center().y());
 		for( const auto &child : node.children ) {
 			const NodeStyle cst = styleForNode(
-				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote);
+				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote, child->isImage, child->isImagePreview);
 			const QPointF p3(child->rect.left(), child->rect.center().y());
 			const qreal dx = (p3.x() - p0.x()) * 0.5;
 			QPainterPath path(p0);
@@ -514,35 +678,61 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 		}
 	}
 
-	//	ノード本体
-	const bool isActive = (m_activeLine >= 0 && node.srcLine == m_activeLine);
-	const QColor bg = st.bg;
-	QColor border = st.border;
-	qreal penW = st.penW;
-	if( isActive ) {
-		border = QColor(0x25, 0x63, 0xEB);
-		penW = 2.6;
-	}
+	//	ノード本体（ダミーグループノードはボタンのみ描画）
+	if( !node.isGroupDummy ) {
+		const bool isActive = (m_activeLine >= 0 && node.srcLine == m_activeLine && !node.isImagePreview);
+		const QColor bg = st.bg;
+		QColor border = st.border;
+		qreal penW = st.penW;
+		if( isActive ) {
+			border = QColor(0x25, 0x63, 0xEB);
+			penW = 2.6;
+		}
 
-	const qreal radius = (node.depth == 0) ? 10.0 : 7.0;
-	p.setBrush(bg);
-	p.setPen(QPen(border, penW));
-	p.drawRoundedRect(node.rect, radius, radius);
+		const qreal radius = (node.depth == 0) ? 10.0 : 7.0;
+		p.setBrush(bg);
+		p.setPen(QPen(border, penW));
+		p.drawRoundedRect(node.rect, radius, radius);
 
-	QFont f = font();
-	if( node.depth == 0 ) {
-		f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
-		f.setBold(true);
-	} else if( node.depth == 1 && node.headingLevel > 0 ) {
-		f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
-		f.setBold(true);
-	} else if( node.headingLevel > 0 ) {
-		f.setBold(true);
+		if( node.isImagePreview ) {
+			const QPixmap &pm = loadImageCached(node.imagePath);
+			if( !pm.isNull() && node.imageDisplaySize.isValid() ) {
+				const QRectF imgRect(
+					node.rect.left() + kImagePad,
+					node.rect.top() + kImagePad,
+					node.imageDisplaySize.width(),
+					node.imageDisplaySize.height());
+				p.save();
+				QPainterPath clip;
+				clip.addRoundedRect(imgRect, 4.0, 4.0);
+				p.setClipPath(clip);
+				p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+				p.drawPixmap(imgRect, pm, QRectF(pm.rect()));
+				p.restore();
+			} else {
+				p.setFont(font());
+				p.setPen(st.text);
+				const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
+				p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
+					QStringLiteral("(image not found: %1)").arg(node.text));
+			}
+		} else {
+			QFont f = font();
+			if( node.depth == 0 ) {
+				f.setPointSizeF(qMax(12.0, f.pointSizeF() + 3.0));
+				f.setBold(true);
+			} else if( node.depth == 1 && node.headingLevel > 0 ) {
+				f.setPointSizeF(qMax(10.5, f.pointSizeF() + 1.0));
+				f.setBold(true);
+			} else if( node.headingLevel > 0 ) {
+				f.setBold(true);
+			}
+			p.setFont(f);
+			p.setPen(st.text);
+			const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
+			p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, node.text);
+		}
 	}
-	p.setFont(f);
-	p.setPen(st.text);
-	const QRectF textRect = node.rect.adjusted(kNodePadX, kNodePadY, -kNodePadX, -kNodePadY);
-	p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, node.text);
 
 	//	ノード右端の折り畳みボタン
 	if( !node.children.isEmpty() && node.toggleRect.isValid() ) {
@@ -556,7 +746,13 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 		bf.setBold(true);
 		p.setFont(bf);
 		p.setPen(node.collapsed ? Qt::white : btnColor);
-		const QString label = node.collapsed ? QStringLiteral("+%1").arg(node.hiddenCount) : QStringLiteral("−");
+		QString label;
+		if( !node.collapsed )
+			label = QStringLiteral("−");
+		else if( node.isImage )
+			label = QStringLiteral("+");
+		else
+			label = QStringLiteral("+%1").arg(node.hiddenCount);
 		p.drawText(node.toggleRect, Qt::AlignCenter, label);
 	}
 
@@ -612,7 +808,7 @@ MindMapView::Node *MindMapView::hitTestToggle(Node &node, const QPointF &scenePt
 
 MindMapView::Node *MindMapView::hitTestNode(Node &node, const QPointF &scenePt)
 {
-	if( node.rect.contains(scenePt) )
+	if( !node.isGroupDummy && node.rect.contains(scenePt) )
 		return &node;
 	if( !node.collapsed ) {
 		for( auto &child : node.children ) {
@@ -681,10 +877,17 @@ void MindMapView::mouseReleaseEvent(QMouseEvent *event)
 		if( !wasMoved ) {
 			if( toggle ) {
 				toggle->collapsed = !toggle->collapsed;
-				if( toggle->collapsed )
-					m_collapsedKeys.insert(toggle->collapseKey);
-				else
-					m_collapsedKeys.remove(toggle->collapseKey);
+				if( toggle->isImage ) {
+					if( toggle->collapsed )
+						m_expandedImageKeys.remove(toggle->collapseKey);
+					else
+						m_expandedImageKeys.insert(toggle->collapseKey);
+				} else {
+					if( toggle->collapsed )
+						m_collapsedKeys.insert(toggle->collapseKey);
+					else
+						m_collapsedKeys.remove(toggle->collapseKey);
+				}
 				rebuildLayout();
 				update();
 			} else if( node && node->srcLine >= 0 && m_onNodeClicked ) {
