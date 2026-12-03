@@ -22,7 +22,7 @@ public:
 	void setMarkdown(const QString &markdown, const QString &docTitle, const QString &baseDir = QString());
 	void setActiveLine(int srcLine);
 	void resetView();
-	void setNodeClickedCallback(std::function<void(int)> cb) { m_onNodeClicked = std::move(cb); }
+	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
@@ -32,9 +32,13 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+	void focusInEvent(QFocusEvent *event) override;
+	void focusOutEvent(QFocusEvent *event) override;
 
 private:
 	struct Node {
+		Node *parent = nullptr;
 		QString text;
 		QString collapseKey;
 		int srcLine = -1;
@@ -71,6 +75,12 @@ private:
 	void drawSubtree(QPainter &p, const Node &node) const;
 	Node *hitTestToggle(Node &node, const QPointF &scenePt);
 	Node *hitTestNode(Node &node, const QPointF &scenePt);
+	Node *findNodeByKey(Node &node, const QString &key, bool visibleOnly) const;
+	Node *findNodeByLine(Node &node, int srcLine) const;
+	void collectVisibleNodes(Node &node, QVector<Node *> &out) const;
+	void selectNode(Node *node, bool notifyEditor, bool focusEditor = false);
+	void toggleNode(Node *node);
+	void ensureNodeVisible(const Node &node);
 	QPointF widgetToScene(const QPointF &pt) const;
 
 	std::shared_ptr<Node> m_root;
@@ -80,6 +90,7 @@ private:
 	mutable QHash<QString, QPixmap> m_imageCache;
 	const QPixmap &loadImageCached(const QString &path) const;
 	int m_activeLine = -1;
+	QString m_currentKey;
 	qreal m_zoom = 1.0;
 	QPointF m_pan = QPointF(32.0, 32.0);
 	bool m_panInitialized = false;
@@ -89,5 +100,5 @@ private:
 	QPointF m_dragStartPan;
 	Node *m_pressedNode = nullptr;
 	Node *m_pressedToggle = nullptr;
-	std::function<void(int)> m_onNodeClicked;
+	std::function<void(int, bool)> m_onNodeClicked;
 };

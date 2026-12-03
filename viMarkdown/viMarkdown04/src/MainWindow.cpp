@@ -1477,14 +1477,15 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         *syncingScroll = false;
     });
     auto *mindMap = new MindMapView(splitter);
-    mindMap->setNodeClickedCallback([edit](int srcLine) {
+    mindMap->setNodeClickedCallback([edit](int srcLine, bool focusEditor) {
         if (!edit) return;
         const ViewLineMgr &mgr = edit->document()->lineMgr();
-        if (srcLine < 0 || srcLine >= mgr.lineCount())
-            return;
-        const int pos = static_cast<int>(mgr.lineStartPos(srcLine));
-        edit->setCursorPosition(pos);
-        edit->setFocus();
+        if (srcLine >= 0 && srcLine < mgr.lineCount()) {
+            const int pos = static_cast<int>(mgr.lineStartPos(srcLine));
+            edit->setCursorPosition(pos);
+        }
+        if (focusEditor)
+            edit->setFocus();
     });
     splitter->addWidget(edit);
     splitter->addWidget(preview);
@@ -1760,11 +1761,19 @@ void MainWindow::onSwitchPane()
     TextEdit *edit = currentTextEdit();
     TextEdit *diffEdit = currentDiffEdit();
     MarkdownPreview *preview = currentPreviewEdit();
+    MindMapView *mindMap = currentMindMapView();
     QWidget *fw = QApplication::focusWidget();
     const bool focusInEdit = edit && fw && (fw == edit || edit->isAncestorOf(fw));
     if (diffEdit && diffEdit->isVisible()) {
         if (focusInEdit)
             diffEdit->setFocus();
+        else if (edit)
+            edit->setFocus();
+        return;
+    }
+    if (mindMap && mindMap->isVisible()) {
+        if (focusInEdit)
+            mindMap->setFocus();
         else if (edit)
             edit->setFocus();
         return;

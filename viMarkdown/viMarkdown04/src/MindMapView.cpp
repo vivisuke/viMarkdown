@@ -2,8 +2,10 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QFocusEvent>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -353,7 +355,7 @@ MindMapView::MindMapView(QWidget *parent)
 	: QWidget(parent)
 {
 	setMouseTracking(true);
-	setFocusPolicy(Qt::ClickFocus);
+	setFocusPolicy(Qt::StrongFocus);
 }
 
 const QPixmap &MindMapView::loadImageCached(const QString &path) const
@@ -655,18 +657,26 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	if( m_root )
 		groupConsecutiveBody(*m_root);
 
-	//	各ノードへ安定キーを割り当て、既存の折り畳み状態を復元
-	std::function<void(Node &, const QString &)> assignKeys = [&](Node &node, const QString &prefix) {
+	//	各ノードへ安定キーと親ポインタを割り当て、既存の折り畳み状態を復元
+	std::function<void(Node &, Node *, const QString &)> assignKeys = [&](Node &node, Node *parentNode, const QString &prefix) {
+		node.parent = parentNode;
 		node.collapseKey = prefix + QLatin1Char('/') + QString::number(node.headingLevel) + QLatin1Char(':') + node.text;
 		if( node.isImage )
 			node.collapsed = !m_expandedImageKeys.contains(node.collapseKey);
 		else
 			node.collapsed = m_collapsedKeys.contains(node.collapseKey);
 		for( int i = 0; i < node.children.size(); ++i )
-			assignKeys(*node.children[i], node.collapseKey + QLatin1Char('#') + QString::number(i));
+			assignKeys(*node.children[i], &node, node.collapseKey + QLatin1Char('#') + QString::number(i));
 	};
-	if( m_root )
-		assignKeys(*m_root, QString());
+	if( m_root ) {
+		assignKeys(*m_root, nullptr, QString());
+		if( m_currentKey.isEmpty() || !findNodeByKey(*m_root, m_currentKey, false) ) {
+			if( Node *byLine = (m_activeLine >= 0) ? findNodeByLine(*m_root, m_activeLine) : nullptr )
+				m_currentKey = byLine->collapseKey;
+			else
+				m_currentKey = m_root->collapseKey;
+		}
+	}
 
 	rebuildLayout();
 	if( !m_panInitialized ) {
@@ -681,6 +691,10 @@ void MindMapView::setActiveLine(int srcLine)
 	if( m_activeLine == srcLine )
 		return;
 	m_activeLine = srcLine;
+	if( !hasFocus() && m_root && srcLine >= 0 ) {
+		if( Node *n = findNodeByLine(*m_root, srcLine) )
+			m_currentKey = n->collapseKey;
+	}
 	update();
 }
 
@@ -886,17 +900,24 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 	}
 
 	//	ノード本体（ダミーグループノードはボタンのみ描画）
+	const bool isCurrent = (!m_currentKey.isEmpty() && node.collapseKey == m_currentKey);
 	if( !node.isGroupDummy ) {
-		const bool isActive = (m_activeLine >= 0 && node.srcLine == m_activeLine && !node.isImagePreview);
+		const bool isActive = isCurrent
+			|| (m_currentKey.isEmpty() && m_activeLine >= 0 && node.srcLine == m_activeLine && !node.isImagePreview);
 		const QColor bg = st.bg;
 		QColor border = st.border;
 		qreal penW = st.penW;
 		if( isActive ) {
 			border = QColor(0x25, 0x63, 0xEB);
-			penW = 2.6;
+			penW = hasFocus() ? 2.8 : 2.2;
 		}
 
 		const qreal radius = (node.depth == 0) ? 10.0 : 7.0;
+		if( isActive && hasFocus() ) {
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QColor(0x3B, 0x82, 0xF6, 0x55), 5.5));
+			p.drawRoundedRect(node.rect.adjusted(-1.5, -1.5, 1.5, 1.5), radius + 1.5, radius + 1.5);
+		}
 		if( node.isTable && !node.tableRows.isEmpty() ) {
 			p.save();
 			QPainterPath clip;
@@ -1000,8 +1021,13 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 
 	//	ノード右端の折り畳みボタン
 	if( !node.children.isEmpty() && node.toggleRect.isValid() ) {
-		const QColor btnColor = st.toggle;
-		p.setPen(QPen(btnColor, 1.4));
+		if( node.isGroupDummy && isCurrent ) {
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(hasFocus() ? QColor(0x3B, 0x82, 0xF6, 0x66) : QColor(0x25, 0x63, 0xEB, 0x44), 4.5));
+			p.drawRoundedRect(node.toggleRect.adjusted(-1.5, -1.5, 1.5, 1.5), kToggleRadius + 1.5, kToggleRadius + 1.5);
+		}
+		const QColor btnColor = (node.isGroupDummy && isCurrent) ? QColor(0x25, 0x63, 0xEB) : st.toggle;
+		p.setPen(QPen(btnColor, (node.isGroupDummy && isCurrent) ? 2.2 : 1.4));
 		p.setBrush(node.collapsed ? btnColor : Qt::white);
 		p.drawRoundedRect(node.toggleRect, kToggleRadius, kToggleRadius);
 
@@ -1042,12 +1068,19 @@ void MindMapView::paintEvent(QPaintEvent *event)
 		p.restore();
 	}
 
+	//	フォーカス時は外周にさりげないフォーカス枠を表示
+	if( hasFocus() ) {
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(QColor(0x3B, 0x82, 0xF6), 2.0));
+		p.drawRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0));
+	}
+
 	//	右下に小さくズーム率と操作ヒント
 	QFont hf = font();
 	hf.setPointSizeF(8.5);
 	p.setFont(hf);
 	p.setPen(QColor(0x88, 0x88, 0x88));
-	const QString info = QStringLiteral("MindMap  %1%   (Drag: Pan, Ctrl+Wheel: Zoom, DblClick: Reset, Ctrl+F12: Exit)")
+	const QString info = QStringLiteral("MindMap  %1%   (Arrows: Move, Space: Fold, Enter: Edit, Drag: Pan, Ctrl+Wheel: Zoom)")
 		.arg(qRound(m_zoom * 100.0));
 	p.drawText(rect().adjusted(8, 0, -10, -6), Qt::AlignRight | Qt::AlignBottom, info);
 }
@@ -1083,8 +1116,100 @@ MindMapView::Node *MindMapView::hitTestNode(Node &node, const QPointF &scenePt)
 	return nullptr;
 }
 
+MindMapView::Node *MindMapView::findNodeByKey(Node &node, const QString &key, bool visibleOnly) const
+{
+	if( node.collapseKey == key )
+		return &node;
+	if( !visibleOnly || !node.collapsed ) {
+		for( const auto &child : node.children ) {
+			if( Node *hit = findNodeByKey(*child, key, visibleOnly) )
+				return hit;
+		}
+	}
+	return nullptr;
+}
+
+MindMapView::Node *MindMapView::findNodeByLine(Node &node, int srcLine) const
+{
+	if( !node.isGroupDummy && !node.isImagePreview && node.srcLine == srcLine )
+		return &node;
+	if( !node.collapsed ) {
+		for( const auto &child : node.children ) {
+			if( Node *hit = findNodeByLine(*child, srcLine) )
+				return hit;
+		}
+	}
+	return nullptr;
+}
+
+void MindMapView::collectVisibleNodes(Node &node, QVector<Node *> &out) const
+{
+	out.append(&node);
+	if( !node.collapsed ) {
+		for( const auto &child : node.children )
+			collectVisibleNodes(*child, out);
+	}
+}
+
+void MindMapView::ensureNodeVisible(const Node &node)
+{
+	const QRectF r = node.rect;
+	if( !r.isValid() )
+		return;
+	const qreal margin = 28.0;
+	const qreal left = r.left() * m_zoom + m_pan.x();
+	const qreal right = r.right() * m_zoom + m_pan.x();
+	const qreal top = r.top() * m_zoom + m_pan.y();
+	const qreal bottom = r.bottom() * m_zoom + m_pan.y();
+	if( left < margin )
+		m_pan.rx() += (margin - left);
+	else if( right > width() - margin )
+		m_pan.rx() -= (right - (width() - margin));
+	if( top < margin )
+		m_pan.ry() += (margin - top);
+	else if( bottom > height() - margin )
+		m_pan.ry() -= (bottom - (height() - margin));
+}
+
+void MindMapView::selectNode(Node *node, bool notifyEditor, bool focusEditor)
+{
+	if( !node )
+		return;
+	m_currentKey = node->collapseKey;
+	if( node->srcLine >= 0 )
+		m_activeLine = node->srcLine;
+	ensureNodeVisible(*node);
+	update();
+	if( notifyEditor && m_onNodeClicked && (node->srcLine >= 0 || focusEditor) )
+		m_onNodeClicked(node->srcLine, focusEditor);
+}
+
+void MindMapView::toggleNode(Node *node)
+{
+	if( !node || node->children.isEmpty() )
+		return;
+	node->collapsed = !node->collapsed;
+	if( node->isImage ) {
+		if( node->collapsed )
+			m_expandedImageKeys.remove(node->collapseKey);
+		else
+			m_expandedImageKeys.insert(node->collapseKey);
+	} else {
+		if( node->collapsed )
+			m_collapsedKeys.insert(node->collapseKey);
+		else
+			m_collapsedKeys.remove(node->collapseKey);
+	}
+	rebuildLayout();
+	//	折り畳みでカレントノードが隠れた場合はトグルしたノードをカレントにする
+	if( m_root && !m_currentKey.isEmpty() && !findNodeByKey(*m_root, m_currentKey, true) )
+		m_currentKey = node->collapseKey;
+	update();
+}
+
 void MindMapView::mousePressEvent(QMouseEvent *event)
 {
+	setFocus(Qt::MouseFocusReason);
 	if( event->button() == Qt::LeftButton ) {
 		const QPointF scenePt = widgetToScene(event->position());
 		m_pressedToggle = m_root ? hitTestToggle(*m_root, scenePt) : nullptr;
@@ -1140,24 +1265,11 @@ void MindMapView::mouseReleaseEvent(QMouseEvent *event)
 
 		if( !wasMoved ) {
 			if( toggle ) {
-				toggle->collapsed = !toggle->collapsed;
-				if( toggle->isImage ) {
-					if( toggle->collapsed )
-						m_expandedImageKeys.remove(toggle->collapseKey);
-					else
-						m_expandedImageKeys.insert(toggle->collapseKey);
-				} else {
-					if( toggle->collapsed )
-						m_collapsedKeys.insert(toggle->collapseKey);
-					else
-						m_collapsedKeys.remove(toggle->collapseKey);
-				}
-				rebuildLayout();
-				update();
-			} else if( node && node->srcLine >= 0 && m_onNodeClicked ) {
-				m_activeLine = node->srcLine;
-				update();
-				m_onNodeClicked(node->srcLine);
+				toggleNode(toggle);
+				if( toggle->isGroupDummy )
+					selectNode(toggle, false, false);
+			} else if( node ) {
+				selectNode(node, true, false);
 			}
 		}
 		event->accept();
@@ -1170,13 +1282,143 @@ void MindMapView::mouseDoubleClickEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
 		const QPointF scenePt = widgetToScene(event->position());
-		if( !m_root || (!hitTestToggle(*m_root, scenePt) && !hitTestNode(*m_root, scenePt)) ) {
+		if( m_root ) {
+			if( Node *hit = hitTestNode(*m_root, scenePt) ) {
+				selectNode(hit, true, true);
+				event->accept();
+				return;
+			}
+		}
+		if( !m_root || !hitTestToggle(*m_root, scenePt) ) {
 			resetView();
 			event->accept();
 			return;
 		}
 	}
 	QWidget::mouseDoubleClickEvent(event);
+}
+
+void MindMapView::keyPressEvent(QKeyEvent *event)
+{
+	if( !m_root ) {
+		QWidget::keyPressEvent(event);
+		return;
+	}
+	Node *cur = m_currentKey.isEmpty() ? nullptr : findNodeByKey(*m_root, m_currentKey, true);
+	if( !cur )
+		cur = m_root.get();
+
+	switch( event->key() ) {
+	case Qt::Key_Right:
+		if( !cur->children.isEmpty() ) {
+			if( cur->collapsed )
+				toggleNode(cur);
+			selectNode(cur->children.first().get(), true, false);
+		}
+		event->accept();
+		return;
+	case Qt::Key_Left:
+		if( cur->parent )
+			selectNode(cur->parent, true, false);
+		event->accept();
+		return;
+	case Qt::Key_Up:
+	case Qt::Key_Down: {
+		const bool down = (event->key() == Qt::Key_Down);
+		Node *target = nullptr;
+		//	まず同じ親内の前後兄弟へ移動
+		if( cur->parent ) {
+			const auto &sibs = cur->parent->children;
+			for( int i = 0; i < sibs.size(); ++i ) {
+				if( sibs[i].get() == cur ) {
+					const int nextIdx = down ? (i + 1) : (i - 1);
+					if( nextIdx >= 0 && nextIdx < sibs.size() )
+						target = sibs[nextIdx].get();
+					break;
+				}
+			}
+		}
+		//	兄弟端に到達した場合は、同じ深さの可視ノードから上下直近を探す
+		if( !target ) {
+			QVector<Node *> vis;
+			collectVisibleNodes(*m_root, vis);
+			const qreal curY = cur->rect.center().y();
+			qreal bestDist = 1e18;
+			for( Node *cand : vis ) {
+				if( cand == cur || cand->depth != cur->depth )
+					continue;
+				const qreal cy = cand->rect.center().y();
+				const qreal diff = down ? (cy - curY) : (curY - cy);
+				if( diff > 0.5 && diff < bestDist ) {
+					bestDist = diff;
+					target = cand;
+				}
+			}
+		}
+		if( target )
+			selectNode(target, true, false);
+		event->accept();
+		return;
+	}
+	case Qt::Key_Home:
+		if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
+			selectNode(m_root.get(), true, false);
+		} else if( cur->parent && !cur->parent->children.isEmpty() ) {
+			selectNode(cur->parent->children.first().get(), true, false);
+		}
+		event->accept();
+		return;
+	case Qt::Key_End:
+		if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
+			Node *target = cur;
+			while( !target->collapsed && !target->children.isEmpty() )
+				target = target->children.last().get();
+			if( target == cur ) {
+				target = m_root.get();
+				while( !target->collapsed && !target->children.isEmpty() )
+					target = target->children.last().get();
+			}
+			selectNode(target, true, false);
+		} else if( cur->parent && !cur->parent->children.isEmpty() ) {
+			selectNode(cur->parent->children.last().get(), true, false);
+		}
+		event->accept();
+		return;
+	case Qt::Key_Space:
+		if( !cur->children.isEmpty() ) {
+			toggleNode(cur);
+			ensureNodeVisible(*cur);
+			update();
+		}
+		event->accept();
+		return;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+		selectNode(cur, true, true);
+		event->accept();
+		return;
+	default:
+		break;
+	}
+	QWidget::keyPressEvent(event);
+}
+
+void MindMapView::focusInEvent(QFocusEvent *event)
+{
+	QWidget::focusInEvent(event);
+	if( m_root && (m_currentKey.isEmpty() || !findNodeByKey(*m_root, m_currentKey, true)) ) {
+		if( Node *byLine = (m_activeLine >= 0) ? findNodeByLine(*m_root, m_activeLine) : nullptr )
+			m_currentKey = byLine->collapseKey;
+		else
+			m_currentKey = m_root->collapseKey;
+	}
+	update();
+}
+
+void MindMapView::focusOutEvent(QFocusEvent *event)
+{
+	QWidget::focusOutEvent(event);
+	update();
 }
 
 void MindMapView::wheelEvent(QWheelEvent *event)
