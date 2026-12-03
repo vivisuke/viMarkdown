@@ -15,7 +15,8 @@ ReplaceDialog::ReplaceDialog(const QStringList &hist, const QStringList &replace
 	//QStringList history = settings.value("search/history").toStringList();
     ui->searchCB->clear();
 	ui->searchCB->addItems(hist);
-	ui->searchCB->lineEdit()->selectAll();
+	if( auto *le = ui->searchCB->lineEdit() )
+		le->selectAll();
     ui->replaceCB->clear();
 	ui->replaceCB->addItems(replace);
 	ui->ignoreCase->setCheckState(g.m_ignoreCase ? Qt::Checked : Qt::Unchecked);
@@ -30,10 +31,18 @@ ReplaceDialog::ReplaceDialog(const QStringList &hist, const QStringList &replace
 	connect(ui->regexp, &QCheckBox::checkStateChanged, this, &ReplaceDialog::onRegexpChanged);
 	QShortcut *undoShortcut = new QShortcut(QKeySequence::Undo, this);
 		connect(undoShortcut, &QShortcut::activated, this, [this]() {
-		    emit do_undo(); 
+		    if( auto *le = qobject_cast<QLineEdit*>(focusWidget()) ) {
+		        le->undo();
+		        return;
+		    }
+		    emit do_undo();
 		});
 	QShortcut *redoShortcut = new QShortcut(QKeySequence::Redo, this);
 		connect(redoShortcut, &QShortcut::activated, this, [this]() {
+		    if( auto *le = qobject_cast<QLineEdit*>(focusWidget()) ) {
+		        le->redo();
+		        return;
+		    }
 		    emit do_redo();
 		});
 }
@@ -66,7 +75,6 @@ void ReplaceDialog::onReplaceAll() {
 }
 void ReplaceDialog::onIgnoreCaseChanged(Qt::CheckState state) {
 	g.m_ignoreCase = state == Qt::Checked;
-	qDebug() << "g.m_ignoreCase = " << g.m_ignoreCase;
 }
 void ReplaceDialog::onRegexpChanged(Qt::CheckState state) {
 	g.m_regexp = state == Qt::Checked;

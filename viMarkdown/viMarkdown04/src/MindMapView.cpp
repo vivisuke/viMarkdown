@@ -1299,15 +1299,17 @@ void MindMapView::startInlineEdit(Node *node)
 {
 	if( !m_inlineEdit || !node )
 		return;
-	if( node->srcLine < 0 || node->isGroupDummy || node->isImagePreview || node->isImage || node->isTable || node->isCode )
+	const bool isVirtualRoot = (node->depth == 0 && node->srcLine < 0);
+	if( (!isVirtualRoot && node->srcLine < 0) || node->isGroupDummy || node->isImagePreview || node->isImage || node->isTable || node->isCode )
 		return;
 
 	ensureNodeVisible(*node);
 	update();
 
+	m_editingVirtualRoot = isVirtualRoot;
 	m_editingSrcLine = node->srcLine;
-	m_editingPrefix = node->rawPrefix;
-	m_editingOrigContent = node->rawContent;
+	m_editingPrefix = isVirtualRoot ? QStringLiteral("# ") : node->rawPrefix;
+	m_editingOrigContent = isVirtualRoot ? node->text : node->rawContent;
 
 	const QPointF topLeft = node->rect.topLeft() * m_zoom + m_pan;
 	const QSizeF sz = node->rect.size() * m_zoom;
@@ -1349,10 +1351,12 @@ void MindMapView::finishInlineEdit(bool commit)
 	if( m_finishingEdit || !m_inlineEdit || !m_inlineEdit->isVisible() )
 		return;
 	m_finishingEdit = true;
+	const bool isVirtualRoot = m_editingVirtualRoot;
 	const int srcLine = m_editingSrcLine;
 	const QString prefix = m_editingPrefix;
 	const QString origContent = m_editingOrigContent;
 	const QString newContent = m_inlineEdit->toPlainText();
+	m_editingVirtualRoot = false;
 	m_editingSrcLine = -1;
 	m_editingPrefix.clear();
 	m_editingOrigContent.clear();
@@ -1361,13 +1365,26 @@ void MindMapView::finishInlineEdit(bool commit)
 	if( m_onStatusMessage )
 		m_onStatusMessage(QString());
 
-	if( commit && srcLine >= 0 && newContent != origContent && m_onNodeEdited ) {
-		m_onNodeEdited(srcLine, prefix + newContent);
-		if( m_root ) {
-			if( Node *updated = findNodeByLine(*m_root, srcLine) ) {
-				m_currentKey = updated->collapseKey;
-				m_activeLine = srcLine;
-				ensureNodeVisible(*updated);
+	if( commit && m_onNodeEdited ) {
+		if( isVirtualRoot ) {
+			if( !newContent.trimmed().isEmpty() && newContent != origContent ) {
+				m_onNodeEdited(-1, prefix + newContent);
+				if( m_root ) {
+					Node *updated = findNodeByLine(*m_root, 0);
+					if( !updated ) updated = m_root.get();
+					m_currentKey = updated->collapseKey;
+					if( updated->srcLine >= 0 ) m_activeLine = updated->srcLine;
+					ensureNodeVisible(*updated);
+				}
+			}
+		} else if( srcLine >= 0 && newContent != origContent ) {
+			m_onNodeEdited(srcLine, prefix + newContent);
+			if( m_root ) {
+				if( Node *updated = findNodeByLine(*m_root, srcLine) ) {
+					m_currentKey = updated->collapseKey;
+					m_activeLine = srcLine;
+					ensureNodeVisible(*updated);
+				}
 			}
 		}
 	}

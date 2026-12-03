@@ -54,12 +54,7 @@ void UserAuthDialog::updateMessLabel() {
 		ui->messLabel->setText(tr("If you purchased a license, authenticate as Commercial use."));
 }
 void UserAuthDialog::accept() {
-	//	undone; 商用利用の場合は、パスワードチェック
-	//if( ユーザタイプが商用利用 && パスワードが不正 ) {
-	//	パスワードが不正な旨の警告表示
-	//	return;
-	//}
-	//	undone: ユーザタイプ保存
+	//	パスワード照合と設定保存は呼び出し元（MainWindow::onAction_UserAuth）で行う
 	if( ui->radioButton_student->isChecked() )
 		g.m_userType = UT_STUDENT;
 	else if( ui->radioButton_noncommercial->isChecked() )

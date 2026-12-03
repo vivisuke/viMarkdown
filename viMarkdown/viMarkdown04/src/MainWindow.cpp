@@ -1502,7 +1502,14 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (!edit) return;
         TextDocument *doc = edit->document();
         const ViewLineMgr &mgr = doc->lineMgr();
-        if (srcLine < 0 || srcLine >= mgr.lineCount())
+        if (srcLine < 0) {
+            const QString insertText = (doc->characterCount() == 0)
+                ? newLineText
+                : (newLineText + QLatin1Char('\n'));
+            edit->applyPreviewEdit(0, 0, insertText);
+            return;
+        }
+        if (srcLine >= mgr.lineCount())
             return;
         const int startPos = static_cast<int>(mgr.lineStartPos(srcLine));
         const QString oldLine = doc->findBlockByNumber(srcLine).text();

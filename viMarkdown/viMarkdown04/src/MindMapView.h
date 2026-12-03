@@ -109,6 +109,7 @@ private:
 	bool m_viKeybind = false;
 	QPlainTextEdit *m_inlineEdit = nullptr;
 	int m_editingSrcLine = -1;
+	bool m_editingVirtualRoot = false;
 	QString m_editingPrefix;
 	QString m_editingOrigContent;
 	bool m_finishingEdit = false;

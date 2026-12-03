@@ -17,7 +17,6 @@ SettingsDialog::SettingsDialog(QWidget *parent, int page)
     }
 	//ui->treeWidget->setCurrentItem(ui->treeWidget->topLevelItem(page));
 	//ui->stackedWidget->setCurrentWidget(ui->page_6); // General
-	QSettings settings;
 	ui->editorFontSize->setValue(g.m_editorFontSize);
 	ui->previewFontSize->setValue(g.m_previewFontSize);
 	ui->autoSvgCompleter->setChecked(g.m_auto_svg_completer);
@@ -25,7 +24,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, int page)
 	ui->numLowFire->setValue(g.m_numOfLowFire);
 	ui->numHighFire->setValue(g.m_numOfHighFire);
 	ui->defaultDir->setText(g.m_defaultDir);
-	ui->firstDayOfWeekCB->setCurrentIndex(g.m_firstDayOfWeek - 1);
+	ui->firstDayOfWeekCB->setCurrentIndex(qBound(1, g.m_firstDayOfWeek, 7) - 1);
 	updateColorButtons();
 	//QColor color("#800000");
 	connect(ui->defaultDirPB, &QPushButton::clicked, this, &SettingsDialog::onDefaultDir);
@@ -158,13 +157,20 @@ void SettingsDialog::updateColorButtons() {
 }
 
 void SettingsDialog::accept() {
-	auto path = ui->defaultDir->text();
+	auto path = ui->defaultDir->text().trimmed();
 	QDir dir(path);
     if (!path.isEmpty() && !dir.exists()) {
         QMessageBox::warning(
             this,
             tr("Error"),
             tr("The specified directory does not exist:\n'%1'\n").arg(path));
+        return;
+    }
+    if (ui->numLowFire->value() > ui->numHighFire->value()) {
+        QMessageBox::warning(
+            this,
+            tr("Error"),
+            tr("Low Fire threshold must be less than or equal to High Fire threshold."));
         return;
     }
 	QSettings settings;
@@ -174,12 +180,12 @@ void SettingsDialog::accept() {
 	settings.setValue(KEY_NUM_HIGH_FIRE, ui->numHighFire->value());
 	settings.setValue(KEY_AUTO_SVG_CMPL, g.m_auto_svg_completer = ui->autoSvgCompleter->isChecked());
 	settings.setValue(KEY_ALL_COMPLETED_STAR, g.m_allCompletedStar = ui->allCompletedStar->isChecked());
-	settings.setValue(KEY_DEFAULT_DIR, g.m_defaultDir = ui->defaultDir->text());
-	settings.setValue(KEY_FIRST_DAY_OF_WEEK, g.m_firstDayOfWeek = ui->firstDayOfWeekCB->currentIndex()+1);
+	settings.setValue(KEY_DEFAULT_DIR, g.m_defaultDir = path);
+	settings.setValue(KEY_FIRST_DAY_OF_WEEK, g.m_firstDayOfWeek = qBound(1, ui->firstDayOfWeekCB->currentIndex() + 1, 7));
 	QDialog::accept();
 }
 void SettingsDialog::pickColor(QColor &targetColor, const QString &title) {
-	QColor selectedColor = QColorDialog::getColor(targetColor, this, QString("Select %1 Color").arg(title));
+	QColor selectedColor = QColorDialog::getColor(targetColor, this, tr("Select %1 Color").arg(title));
 	if (selectedColor.isValid()) {
 		targetColor = selectedColor;
 		updateColorButtons();
@@ -237,19 +243,19 @@ void SettingsDialog::onCSVHeaderColorButtonClicked() {
 	pickColor(g.m_CSVHeaderColor, "CSV Header");
 }
 void SettingsDialog::onCSVZebraColor1ButtonClicked() {
-	pickColor(g.m_CSVZebraColor1, "CSV Zebra-1 ");
+	pickColor(g.m_CSVZebraColor1, "CSV Zebra-1");
 }
 void SettingsDialog::onCSVZebraColor2ButtonClicked() {
-	pickColor(g.m_CSVZebraColor2, "CSV Zebra-2 ");
+	pickColor(g.m_CSVZebraColor2, "CSV Zebra-2");
 }
 void SettingsDialog::onQuoteColorButtonClicked() {
-	pickColor(g.m_quoteColor, "Quote ");
+	pickColor(g.m_quoteColor, "Quote");
 }
 void SettingsDialog::onCodeBlockColorButtonClicked() {
-	pickColor(g.m_codeBlockColor, "Code Block ");
+	pickColor(g.m_codeBlockColor, "Code Block");
 }
 void SettingsDialog::onKeisenBlockColorButtonClicked() {
-	pickColor(g.m_keisenBlockColor, "Keisen Block ");
+	pickColor(g.m_keisenBlockColor, "Keisen Block");
 }
 void SettingsDialog::onCompletedColorButtonClicked() {
 	pickColor(g.m_completedColor, "Completed");
