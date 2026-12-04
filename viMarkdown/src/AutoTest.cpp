@@ -468,26 +468,29 @@ void MainWindow::do_test(DocWidget *docWidget, int type) {
 				break;
 		}
 		BlockData *data = getBlockData(block1);
-		int k = 0;
-		for(int i = 0; i < data->m_charFlags.size(); ++i) {		//	buf1: 非表示部分を削除
-			if( data->m_charFlags[i] == PCF_VISIBLE ) {
-				buf1[k++] = buf1[i];
-			} else if(data->m_charFlags[i] == PCF_CELL_SEPARATOR) {
-				buf1[k++] = u' ';
+		if( ASSERT(data != nullptr, block1.blockNumber()) &&
+			ASSERT_EQ((int)data->m_charFlags.size(), (int)buf1.size(), block1.blockNumber()) )
+		{
+			int k = 0;
+			for(int i = 0; i < data->m_charFlags.size(); ++i) {		//	buf1: 非表示部分を削除
+				if( data->m_charFlags[i] == PCF_VISIBLE ) {
+					buf1[k++] = buf1[i];
+				} else if(data->m_charFlags[i] == PCF_CELL_SEPARATOR) {
+					buf1[k++] = u' ';
+				}
 			}
-		}
-		buf1.resize(k);
-		buf2.remove(QChar(CODE_IMAGE));
-		static QRegularExpression allspc("^ +$");
-		if( !allspc.match(buf1).hasMatch() ) {	//	空白以外を含んでいる
-			if( table != nullptr ) {
-				//	テーブル行：buf1 の空白はセル区切り由来のみ。先頭の空セル分の空白は buf2 の連結空白と対応するため、末尾の区切り分だけを落とす
-				if( buf1.endsWith(u' ') )
-					buf1.chop(1);
-			} else
-				buf1 = buf1.trimmed();
-		}
-		ASSERT_EQ( buf1, buf2, block1.blockNumber());
+			buf1.resize(k);
+			buf2.remove(QChar(CODE_IMAGE));
+			static QRegularExpression allspc("^ +$");
+			if( !allspc.match(buf1).hasMatch() ) {	//	空白以外を含んでいる
+				if( table != nullptr ) {
+					//	テーブル行：buf1 の空白はセル区切り由来のみ。先頭の空セル分の空白は buf2 の連結空白と対応するため、末尾の区切り分だけを落とす
+					if( buf1.endsWith(u' ') )
+						buf1.chop(1);
+				} else
+					buf1 = buf1.trimmed();
+			}
+			ASSERT_EQ( buf1, buf2, block1.blockNumber());
 		//if( ASSERT_EQ( buf1.trimmed(), buf2, block1.blockNumber()) )	//	表示テキストが一致した場合
 		{
 			if( type == TEST_EtoP_CUR_SYNC ) {
@@ -622,6 +625,7 @@ void MainWindow::do_test(DocWidget *docWidget, int type) {
 					++k;
 				}
 			}
+		}
 		}
 		block1 = block1.next();
 		if( !listStrings.isEmpty() ) {
@@ -4636,6 +4640,72 @@ const QList<ViTestCase> viTestCases = {
 	        ":2,999d", "┃line 1\n"
 	    }
 	},
+	// ------------------------------------------------------------------
+	//	対称性・Markdown固有テスト拡充（Muse 提案 / #1748）
+	// ------------------------------------------------------------------
+	{ "Delete to first non-blank (d^)",
+	    "  abc┃def\n",
+	    {
+	        "d^", "  ┃def\n",
+	        "d^", "  ┃def\n",	// 既に最初の非空白文字にいる場合は不変
+	        "u",  "  abc┃def\n"
+	    }
+	},
+	{ "Change to EOF (cG)",
+	    "line 1\nli┃ne 2\nline 3\n",
+	    {
+	        "cGNEW", "line 1\nNE┃W\n"
+	    }
+	},
+	{ "Change to top of file (cgg)",
+	    "line 1\nli┃ne 2\nline 3\n",
+	    {
+	        "cggTOP", "TO┃P\nline 3\n"
+	    }
+	},
+	{ "Change by repeat find (c;)",
+	    "┃a-b-c-d\n",
+	    {
+	        "f-",  "a┃-b-c-d\n",
+	        "l",   "a-┃b-c-d\n",
+	        "c;X", "a-┃Xc-d\n",
+	        "l",   "a-X┃c-d\n",
+	        "c;Y", "a-X┃Yd\n"
+	    }
+	},
+	{ "Yank forward till char (yt)",
+	    "┃abc:def\n",
+	    {
+	        "yt:", "┃abc:def\n",
+	        "$",   "abc:de┃f\n",
+	        "p",   "abc:defab┃c\n"
+	    }
+	},
+	{ "Open line on Markdown checkbox (- [ ] and - [x])",
+	    "- [ ] ┃task1\n",
+	    {
+	        "otask2", "- [ ] task1\n- [ ] task┃2\n",
+	        "o",      "- [ ] task1\n- [ ] task2\n┃\n"	// 空のまま抜けると自動挿入された "- [ ] " は消去される
+	    }
+	},
+	{ "Open line on indented checked checkbox (  - [x])",
+	    "  - [x] ┃done\n",
+	    {
+	        "onext", "  - [x] done\n  - [x] nex┃t\n"
+	    }
+	},
+	{ "Join Japanese lines (J and 3J)",
+	    "┃あいう\nえおか\nきくけ\n",
+	    {
+	        "J", "あいう┃ えおか\nきくけ\n"
+	    }
+	},
+	{ "Join Japanese lines with spaces (3J)",
+	    "┃日本語  \n  テスト\n末尾\n",
+	    {
+	        "3J", "日本語┃ テスト 末尾\n"
+	    }
+	},
 };
 QString removeCursor(const QString &src, int &pos, int &anchor) {
 	QString dst;
@@ -5947,8 +6017,11 @@ void MainWindow::onAction_TestDiff() {
 	MarkdownEditor *diffview = docWidget->m_diffview;
 	const QString savedPrefix = m_prefixLabel ? m_prefixLabel->text() : QString();
 	const QString savedCmdText = m_cmdLine ? m_cmdLine->text() : QString();
-	const QPointer<QWidget> savedPrevFocus = gvi.m_prevFocusWidget;
-	MarkdownEditor *savedGviEditor = gvi.m_editor;
+	const ViStatus savedGvi = gvi;
+	gvi = ViStatus();
+	gvi.m_currentMode = ViMode::Normal;
+	gvi.m_vMode = u' ';
+	gvi.m_editor = editor;
 	auto runDiffAction = [&](const QString &act, QString &error) -> bool {
 		if( !act.isEmpty() ) {
 			MarkdownEditor *ptr = editor;
@@ -5967,6 +6040,7 @@ void MainWindow::onAction_TestDiff() {
 				}
 				if( ch == u'v' && idx + 1 < act.size() ) {
 					ptr->setFocus();
+					gvi.m_editor = ptr;
 					QTextCursor cur = ptr->textCursor();
 					for(int k = idx + 1; k < act.size(); ++k)
 						do_viCmd(act[k], cur);
@@ -5978,6 +6052,10 @@ void MainWindow::onAction_TestDiff() {
 		return do_action(editor, diffview, act, error);
 	};
 	for(const auto &tc: g_diffTestCase) {
+		gvi = ViStatus();
+		gvi.m_currentMode = ViMode::Normal;
+		gvi.m_vMode = u' ';
+		gvi.m_editor = editor;
 		//	期待値の自己整合性チェック（lint）。不正なケースは実行しない
 		QString lintError;
 		bool lintOK = tc.size() >= 3 && (tc.size() - 3) % 3 == 0;
@@ -6038,8 +6116,7 @@ void MainWindow::onAction_TestDiff() {
 	}
 	if( m_prefixLabel ) m_prefixLabel->setText(savedPrefix);
 	if( m_cmdLine ) m_cmdLine->setText(savedCmdText);
-	gvi.m_prevFocusWidget = savedPrevFocus;
-	gvi.m_editor = savedGviEditor;
+	gvi = savedGvi;
 	const double successRate = total_tested > 0 ? (100.0 - total_failed * 100.0 / total_tested) : 0.0;
 	QString mess = QString("\n\nTotal: %1 failed / %2 tested. (Success:%3%)")
 					.arg(total_failed).arg(total_tested).arg(successRate, 0, 'f', 1);
