@@ -3722,6 +3722,39 @@ const QVector<ViTestCase> kViTestCases = {
 			"u",  "‖「あいう\nえおか」末尾\n",
 		}
 	},
+	{ "Find char full-width (f/F) - Fullwidth ASCII, space & Japanese punctuation",
+		"‖あ、い（う）え。１ａ　終\n",
+		{
+			"f,", "あ‖、い（う）え。１ａ　終\n",
+			"f(", "あ、い‖（う）え。１ａ　終\n",
+			"f)", "あ、い（う‖）え。１ａ　終\n",
+			"f.", "あ、い（う）え‖。１ａ　終\n",
+			"f1", "あ、い（う）え。‖１ａ　終\n",
+			"fa", "あ、い（う）え。１‖ａ　終\n",
+			"f ", "あ、い（う）え。１ａ‖　終\n",
+			"F,", "あ‖、い（う）え。１ａ　終\n",
+		}
+	},
+	{ "Find char full-width (f/;/,) - Japanese brackets [ and ]",
+		"‖あ「い」う【え】お\n",
+		{
+			"f[", "あ‖「い」う【え】お\n",
+			";",  "あ「い」う‖【え】お\n",
+			",",  "あ‖「い」う【え】お\n",
+			"f]", "あ「い‖」う【え】お\n",
+			";",  "あ「い」う【え‖】お\n",
+		}
+	},
+	{ "Till char full-width (t/T/;/,) and operator (dt)",
+		"‖あいう、えおか、きくけ。\n",
+		{
+			"t,",  "あい‖う、えおか、きくけ。\n",
+			";",   "あいう、えお‖か、きくけ。\n",
+			"T,",  "あいう、‖えおか、きくけ。\n",
+			"dt.", "あいう、‖。\n",
+			"u",   "あいう、‖えおか、きくけ。\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)

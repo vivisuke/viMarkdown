@@ -228,6 +228,35 @@ TextDocument::pos_t findMatchingBracket(const TextDocument &doc, TextDocument::p
 	return pos;
 }
 
+bool findCharMatches(QChar docCh, QChar target)
+{
+	if( docCh == target )
+		return true;
+	const ushort t = target.unicode();
+	const ushort d = docCh.unicode();
+	if( t == ' ' )
+		return d == 0x3000;	//	全角スペース
+	if( t >= 0x21 && t <= 0x7E ) {
+		if( d == static_cast<ushort>(t + 0xFEE0) )
+			return true;	//	全角 ASCII（！〜～：英数字・括弧・記号全般）
+		switch( t ) {
+		case ',': return d == 0x3001;	//	、
+		case '.': return d == 0x3002;	//	。
+		case '[': return d == 0x300C || d == 0x300E || d == 0x3010 || d == 0x3014;	//	「『【〔
+		case ']': return d == 0x300D || d == 0x300F || d == 0x3011 || d == 0x3015;	//	」』】〕
+		case '<': return d == 0x3008 || d == 0x300A;	//	〈《
+		case '>': return d == 0x3009 || d == 0x300B;	//	〉》
+		case '"': return d == 0x201C || d == 0x201D;	//	“”
+		case '\'': return d == 0x2018 || d == 0x2019;	//	‘’
+		case '-': return d == 0x30FC || d == 0x2015 || d == 0x2010;	//	ー―‐
+		case '~': return d == 0x301C;	//	〜
+		case '\\': return d == 0xFFE5;	//	￥
+		default: break;
+		}
+	}
+	return false;
+}
+
 QString lineTextWithoutNl(const TextDocument &doc, int ln)
 {
 	QString s = doc.findBlockByNumber(ln).text();
@@ -821,10 +850,10 @@ bool ViEngine::computeMotionTarget(
 		TextDocument::pos_t p = pos;
 		int found = 0;
 		TextDocument::pos_t startIdx = pos + (fwd ? 1 : -1);
-		if( isRepeat && till && startIdx >= lineStart && startIdx < lineEnd && doc->characterAt(startIdx) == m_lastFindChar )
+		if( isRepeat && till && startIdx >= lineStart && startIdx < lineEnd && findCharMatches(doc->characterAt(startIdx), m_lastFindChar) )
 			startIdx += (fwd ? 1 : -1);
 		for( TextDocument::pos_t i = startIdx; i >= lineStart && i < lineEnd; i += (fwd ? 1 : -1) ) {
-			if( doc->characterAt(i) == m_lastFindChar ) {
+			if( findCharMatches(doc->characterAt(i), m_lastFindChar) ) {
 				p = i;
 				if( ++found == count ) break;
 			}
