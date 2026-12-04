@@ -278,6 +278,11 @@ int parseExLineSpec(const QString &text, qsizetype &ix, int curLine, int totalLi
 	} else if( text[ix] == QChar('$') ) {
 		base = totalLines;
 		++ix;
+	} else if( text[ix] == QChar('\'') && ix + 1 < text.size() ) {
+		const TextDocument::pos_t mp = doc.markPos(text[ix + 1]);
+		if( mp < 0 ) return -1;
+		base = doc.lineMgr().lineAtPos(mp) + 1;
+		ix += 2;
 	} else if( text[ix].isDigit() ) {
 		qsizetype s = ix;
 		while( ix < text.size() && text[ix].isDigit() ) ++ix;
@@ -788,6 +793,8 @@ bool ViEngine::computeMotionTarget(
 		const bool hasCount = (m_repeatCount > 0 || m_opCount > 1);
 		const int targetLn = hasCount ? qBound(0, count - 1, effLines - 1) : (effLines - 1);
 		outPos = firstNonBlankPos(*doc, targetLn);
+		if( !forOperator )
+			doc->setMark(QChar('\''), pos);
 		outLinewise = true;
 		return true;
 	}
@@ -826,6 +833,8 @@ bool ViEngine::computeMotionTarget(
 	}
 	case '%':
 		outPos = findMatchingBracket(*doc, pos);
+		if( !forOperator && outPos != pos )
+			doc->setMark(QChar('\''), pos);
 		outInclusive = true;
 		return true;
 	case 'f':
@@ -1154,7 +1163,8 @@ bool ViEngine::search(TextEdit *edit, const QString &pattern, bool forward, int 
 	if( fullText.isEmpty() )
 		return false;
 
-	TextDocument::pos_t cur = edit->textCursor().position();
+	const TextDocument::pos_t origPos = edit->textCursor().position();
+	TextDocument::pos_t cur = origPos;
 	bool wrapped = false;
 	for( int k = 0; k < qMax(1, count); ++k ) {
 		qsizetype foundPos = -1;
@@ -1195,6 +1205,7 @@ bool ViEngine::search(TextEdit *edit, const QString &pattern, bool forward, int 
 		cur = static_cast<TextDocument::pos_t>(foundPos);
 	}
 
+	doc->setMark(QChar('\''), origPos);
 	if( doc->lineMgr().unfoldContaining(doc->lineMgr().lineAtPos(cur)) )
 		edit->refreshAfterFold();
 	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
@@ -1551,6 +1562,48 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		const QChar reg = m_register;
 		resetPending();
 
+		if( pref == QChar('m') ) {
+			if( ch >= QChar('a') && ch <= QChar('z') )
+				edit->document()->setMark(ch, edit->textCursor().position());
+			discardCurrentCmd();
+			return true;
+		}
+		if( pref == QChar('\'') || pref == QChar('`') ) {
+			const bool linewise = (pref == QChar('\''));
+			const QChar markKey = (ch == QChar('\'') || ch == QChar('`')) ? QChar('\'') : ch;
+			TextDocument *doc = edit->document();
+			const TextDocument::pos_t mp = doc->markPos(markKey);
+			if( mp >= 0 ) {
+				const ViewLineMgr &mgr = doc->lineMgr();
+				const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine)
+					? m_visualCursor : edit->textCursor().position();
+				const int targetLn = mgr.lineAtPos(mp);
+				TextDocument::pos_t target = linewise ? firstNonBlankPos(*doc, targetLn) : mp;
+				if( !linewise && op.isNull() ) {
+					const TextDocument::pos_t ls = mgr.lineStartPos(targetLn);
+					const TextDocument::pos_t le = mgr.lineEndPos(targetLn);
+					if( target > ls && target >= le )
+						target = le - 1;
+				}
+				if( !op.isNull() ) {
+					applyOperatorRange(edit, op, curPos, target, linewise, false, reg);
+				} else {
+					doc->setMark(QChar('\''), curPos);
+					if( doc->lineMgr().unfoldContaining(targetLn) )
+						edit->refreshAfterFold();
+					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+						m_visualCursor = target;
+						updateVisualSelection(edit);
+					} else {
+						TextCursor c = edit->textCursor();
+						c.setPosition(target);
+						edit->setTextCursor(c);
+					}
+				}
+			}
+			discardCurrentCmd();
+			return true;
+		}
 		if( pref == QChar('r') ) {
 			const bool isEnter = (key == Qt::Key_Return || key == Qt::Key_Enter || ch == QChar('\n'));
 			if( isEnter || (!ch.isNull() && ch >= QChar(0x20) && ch != QChar(0x7f)) ) {
@@ -1610,9 +1663,11 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				if( !op.isNull() ) {
 					applyOperatorRange(edit, op, edit->textCursor().position(), target, true, false, reg);
 				} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					doc->setMark(QChar('\''), m_visualCursor);
 					m_visualCursor = target;
 					updateVisualSelection(edit);
 				} else {
+					doc->setMark(QChar('\''), edit->textCursor().position());
 					TextCursor c = edit->textCursor();
 					c.setPosition(target);
 					edit->setTextCursor(c);
@@ -1874,7 +1929,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			return true;
 		}
 		if( effCh == QChar('g') || effCh == QChar('f') || effCh == QChar('F') || effCh == QChar('t') || effCh == QChar('T')
-			|| effCh == QChar('[') || effCh == QChar(']') ) {
+			|| effCh == QChar('[') || effCh == QChar(']') || effCh == QChar('\'') || effCh == QChar('`') ) {
 			m_prefix = effCh;
 			return true;
 		}
@@ -1892,7 +1947,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 
 	//	モーション単体（Normal / Keisen / Visual 共通）
 	if( effCh == QChar('g') || effCh == QChar('f') || effCh == QChar('F') || effCh == QChar('t') || effCh == QChar('T')
-		|| effCh == QChar('[') || effCh == QChar(']') || ((m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && effCh == QChar('z')) ) {
+		|| effCh == QChar('[') || effCh == QChar(']') || effCh == QChar('\'') || effCh == QChar('`')
+		|| ((m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && effCh == QChar('z')) ) {
 		m_prefix = effCh;
 		return true;
 	}
@@ -2099,6 +2155,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		m_repeatCount = 0;
 		return true;
 	case '"':
+	case 'm':
 	case 'r':
 	case 'Z':
 		m_prefix = effCh;

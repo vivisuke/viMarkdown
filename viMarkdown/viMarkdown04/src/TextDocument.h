@@ -26,7 +26,29 @@ class TextDocument
 public:
 	typedef LineMgr::pos_t pos_t;
 
-	TextDocument() : m_undoMgr(this) {}
+	TextDocument() : m_undoMgr(this) { clearMarks(); }
+
+	//	マーク管理（'a'〜'z'、および直前ジャンプ元 '\'' / '`'。未設定は -1）
+	void setMark(QChar name, pos_t pos) {
+		const pos_t clamped = (pos < 0) ? -1 : qBound(static_cast<pos_t>(0), pos, static_cast<pos_t>(m_lineMgr.size()));
+		if( name >= QChar('a') && name <= QChar('z') )
+			m_marks[name.unicode() - 'a'] = clamped;
+		else if( name == QChar('\'') || name == QChar('`') )
+			m_prevJumpPos = clamped;
+	}
+	pos_t markPos(QChar name) const {
+		pos_t p = -1;
+		if( name >= QChar('a') && name <= QChar('z') )
+			p = m_marks[name.unicode() - 'a'];
+		else if( name == QChar('\'') || name == QChar('`') )
+			p = m_prevJumpPos;
+		if( p < 0 ) return -1;
+		return qBound(static_cast<pos_t>(0), p, static_cast<pos_t>(m_lineMgr.size()));
+	}
+	void clearMarks() {
+		for( pos_t &m : m_marks ) m = -1;
+		m_prevJumpPos = -1;
+	}
 
 	//	文字・テキスト取得
 	int characterCount() const { return (int)m_lineMgr.size(); }	//	実文字数（'\n' を含む）
@@ -159,5 +181,7 @@ private:
 	ViewLineMgr m_lineMgr;
 	QVector<TextCursor*> m_cursors;
 	UndoMgr m_undoMgr;
+	pos_t m_marks[26];
+	pos_t m_prevJumpPos = -1;
 	bool m_modified = false;
 };

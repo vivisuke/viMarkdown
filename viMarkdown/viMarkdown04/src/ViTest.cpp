@@ -3808,6 +3808,53 @@ const QVector<ViTestCase> kViTestCases = {
 			"\"+p",   "hello worldhe\n‖hello worldhe\n",
 		}
 	},
+	{ "Marks (ma, `a, 'a, ``, '') - set and jump",
+		"  abc‖def\n  ghi\n  jkl\n",
+		{
+			"ma", "  abc‖def\n  ghi\n  jkl\n",
+			"G",  "  abcdef\n  ghi\n  ‖jkl\n",
+			"'a", "  ‖abcdef\n  ghi\n  jkl\n",
+			"''", "  abcdef\n  ghi\n  ‖jkl\n",
+			"`a", "  abc‖def\n  ghi\n  jkl\n",
+			"``", "  abcdef\n  ghi\n  ‖jkl\n",
+		}
+	},
+	{ "Marks track edits (insert, delete, undo)",
+		"line1\n  ab‖cd\nline3\n",
+		{
+			"ma",   "line1\n  ab‖cd\nline3\n",
+			"gg",   "‖line1\n  abcd\nline3\n",
+			"Onew", "ne‖w\nline1\n  abcd\nline3\n",
+			"`a",   "new\nline1\n  ab‖cd\nline3\n",
+			"ggdd", "‖line1\n  abcd\nline3\n",
+			"`a",   "line1\n  ab‖cd\nline3\n",
+			"u",    "‖new\nline1\n  abcd\nline3\n",
+			"`a",   "new\nline1\n  ab‖cd\nline3\n",
+		}
+	},
+	{ "Marks with operator (d'a linewise)",
+		"‖line1\nline2\nline3\nline4\n",
+		{
+			"jjma",  "line1\nline2\n‖line3\nline4\n",
+			"ggd'a", "‖line4\n",
+			"u",     "‖line1\nline2\nline3\nline4\n",
+		}
+	},
+	{ "Marks with operator (d`a charwise)",
+		"ab‖cdefgh\n",
+		{
+			"llma", "abcd‖efgh\n",
+			"0d`a", "‖efgh\n",
+		}
+	},
+	{ "Marks in Ex range (:'a,'bd)",
+		"‖line1\nline2\nline3\nline4\n",
+		{
+			"jma",     "line1\n‖line2\nline3\nline4\n",
+			"jmb",     "line1\nline2\n‖line3\nline4\n",
+			":'a,'bd", "line1\n‖line4\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
