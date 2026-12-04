@@ -1130,6 +1130,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_cmdLine->hide();
     m_cmdLine->installEventFilter(this);
     statusBar()->addPermanentWidget(m_cmdLine, 1);
+    setupEncodingCombo();
     connect(m_cmdLine, &QLineEdit::textChanged, this, &MainWindow::onViCmdLineTextChanged);
     connect(m_cmdLine, &QLineEdit::returnPressed, this, &MainWindow::onViCmdLineReturn);
 
@@ -1751,6 +1752,7 @@ void MainWindow::onCurrentTabChanged(int index)
             m_actMindMapMode->setChecked(false);
         }
         updateUndoRedoEnabled();
+        updateEncodingCombo();
         setFocus();
         return;
     }
@@ -1771,6 +1773,7 @@ void MainWindow::onCurrentTabChanged(int index)
     }
     setWindowTitle(m_tabWidget->tabText(index) + QStringLiteral(" - viMarkdown ") + VER_STR);
     updateUndoRedoEnabled();
+    updateEncodingCombo();
     if (QWidget *w = m_tabWidget->widget(index)) {
         const QString fp = w->property(PROP_FILE_PATH).toString();
         if (!fp.isEmpty())
@@ -1781,6 +1784,58 @@ void MainWindow::onCurrentTabChanged(int index)
             syncKeisenActionsFromVi(edit->viEngine()->mode() == ViMode::Keisen, edit->viEngine()->isKeisenThick());
         edit->setFocus();
     }
+}
+
+void MainWindow::setupEncodingCombo()
+{
+    m_encodingCombo = new QComboBox(this);
+    m_encodingCombo->setFrame(false);
+    m_encodingCombo->setFocusPolicy(Qt::NoFocus);	//	エディタからフォーカスを奪わない
+    m_encodingCombo->setStyleSheet(QStringLiteral("QComboBox { background: transparent; padding: 0px 5px; }"));
+    m_encodingCombo->addItem(QStringLiteral("UTF-8"),              static_cast<int>(QStringConverter::Utf8) * 2);
+    m_encodingCombo->addItem(QStringLiteral("UTF-8 with BOM"),     static_cast<int>(QStringConverter::Utf8) * 2 + 1);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 LE"),          static_cast<int>(QStringConverter::Utf16LE) * 2);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 LE with BOM"), static_cast<int>(QStringConverter::Utf16LE) * 2 + 1);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 BE"),          static_cast<int>(QStringConverter::Utf16BE) * 2);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 BE with BOM"), static_cast<int>(QStringConverter::Utf16BE) * 2 + 1);
+    statusBar()->addPermanentWidget(m_encodingCombo);
+    connect(m_encodingCombo, &QComboBox::activated, this, &MainWindow::onEncodingChanged);
+}
+
+void MainWindow::updateEncodingCombo()
+{
+    if (!m_encodingCombo)
+        return;
+    QWidget *tab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
+    m_encodingCombo->setEnabled(tab != nullptr);
+    if (!tab)
+        return;
+    const auto encoding = tab->property(PROP_ENCODING).isValid()
+        ? static_cast<QStringConverter::Encoding>(tab->property(PROP_ENCODING).toInt())
+        : QStringConverter::Utf8;
+    const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
+        ? tab->property(PROP_WITH_BOM).toBool()
+        : false;
+    const int data = static_cast<int>(encoding) * 2 + (withBOM ? 1 : 0);
+    int ix = m_encodingCombo->findData(data);
+    if (ix < 0)
+        ix = 0;
+    const QSignalBlocker sb(m_encodingCombo);
+    m_encodingCombo->setCurrentIndex(ix);
+}
+
+void MainWindow::onEncodingChanged(int ix)
+{
+    if (!m_encodingCombo || !m_tabWidget)
+        return;
+    QWidget *tab = m_tabWidget->currentWidget();
+    if (!tab)
+        return;
+    const int data = m_encodingCombo->itemData(ix).toInt();
+    const auto encoding = static_cast<QStringConverter::Encoding>(data / 2);
+    const bool withBOM = (data & 1) != 0;
+    tab->setProperty(PROP_ENCODING, static_cast<int>(encoding));
+    tab->setProperty(PROP_WITH_BOM, withBOM);
 }
 
 void MainWindow::updateTabTitle(QWidget *tab)
@@ -2913,6 +2968,7 @@ bool MainWindow::openFile(const QString &filePath)
         activeTab->setProperty(PROP_WITH_BOM, withBOM);
         activeTab->setProperty(PROP_USE_CRLF, useCRLF);
     }
+    updateEncodingCombo();
 
     edit->setMarkdownHighlight(isMarkdown);
     edit->setPlainText(text);

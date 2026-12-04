@@ -81,6 +81,9 @@ private:
     void onViCmdLineReturn();
     void cancelViIncSearch();
     void onCurrentTabChanged(int index);
+    void setupEncodingCombo();
+    void updateEncodingCombo();
+    void onEncodingChanged(int ix);
     void updateTabTitle(QWidget *tab);
     void onSwitchToAltFile();
     void onSwitchPane();
@@ -184,6 +187,7 @@ private:
     QTimer *m_diffTimer = nullptr;
     QPointer<QWidget> m_pendingDiffTab;
     QLineEdit *m_cmdLine = nullptr;
+    QComboBox *m_encodingCombo = nullptr;
     QComboBox *m_searchCB = nullptr;
     QAction *m_actIgnoreCase = nullptr;
     QAction *m_actRegExp = nullptr;
