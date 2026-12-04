@@ -164,14 +164,45 @@ TextDocument::pos_t findMatchingBracket(const TextDocument &doc, TextDocument::p
 
 	auto matchOf = [](QChar c, QChar &other, int &dir) -> bool {
 		switch( c.unicode() ) {
-		case '(': other = ')'; dir = 1; return true;
-		case ')': other = '('; dir = -1; return true;
-		case '[': other = ']'; dir = 1; return true;
-		case ']': other = '['; dir = -1; return true;
-		case '{': other = '}'; dir = 1; return true;
-		case '}': other = '{'; dir = -1; return true;
-		case '<': other = '>'; dir = 1; return true;
-		case '>': other = '<'; dir = -1; return true;
+		case '(': other = QChar(')'); dir = 1; return true;
+		case ')': other = QChar('('); dir = -1; return true;
+		case '[': other = QChar(']'); dir = 1; return true;
+		case ']': other = QChar('['); dir = -1; return true;
+		case '{': other = QChar('}'); dir = 1; return true;
+		case '}': other = QChar('{'); dir = -1; return true;
+		case '<': other = QChar('>'); dir = 1; return true;
+		case '>': other = QChar('<'); dir = -1; return true;
+		//	全角括弧類
+		case 0xFF08: other = QChar(0xFF09); dir = 1; return true;	//	（）
+		case 0xFF09: other = QChar(0xFF08); dir = -1; return true;
+		case 0x300C: other = QChar(0x300D); dir = 1; return true;	//	「」
+		case 0x300D: other = QChar(0x300C); dir = -1; return true;
+		case 0x300E: other = QChar(0x300F); dir = 1; return true;	//	『』
+		case 0x300F: other = QChar(0x300E); dir = -1; return true;
+		case 0x3010: other = QChar(0x3011); dir = 1; return true;	//	【】
+		case 0x3011: other = QChar(0x3010); dir = -1; return true;
+		case 0x3014: other = QChar(0x3015); dir = 1; return true;	//	〔〕
+		case 0x3015: other = QChar(0x3014); dir = -1; return true;
+		case 0xFF3B: other = QChar(0xFF3D); dir = 1; return true;	//	［］
+		case 0xFF3D: other = QChar(0xFF3B); dir = -1; return true;
+		case 0xFF5B: other = QChar(0xFF5D); dir = 1; return true;	//	｛｝
+		case 0xFF5D: other = QChar(0xFF5B); dir = -1; return true;
+		case 0xFF1C: other = QChar(0xFF1E); dir = 1; return true;	//	＜＞
+		case 0xFF1E: other = QChar(0xFF1C); dir = -1; return true;
+		case 0x3008: other = QChar(0x3009); dir = 1; return true;	//	〈〉
+		case 0x3009: other = QChar(0x3008); dir = -1; return true;
+		case 0x300A: other = QChar(0x300B); dir = 1; return true;	//	《》
+		case 0x300B: other = QChar(0x300A); dir = -1; return true;
+		case 0x3016: other = QChar(0x3017); dir = 1; return true;	//	〖〗
+		case 0x3017: other = QChar(0x3016); dir = -1; return true;
+		case 0x3018: other = QChar(0x3019); dir = 1; return true;	//	〘〙
+		case 0x3019: other = QChar(0x3018); dir = -1; return true;
+		case 0x301A: other = QChar(0x301B); dir = 1; return true;	//	〚〛
+		case 0x301B: other = QChar(0x301A); dir = -1; return true;
+		case 0x201C: other = QChar(0x201D); dir = 1; return true;	//	“”
+		case 0x201D: other = QChar(0x201C); dir = -1; return true;
+		case 0x2018: other = QChar(0x2019); dir = 1; return true;	//	‘’
+		case 0x2019: other = QChar(0x2018); dir = -1; return true;
 		default: return false;
 		}
 	};

@@ -142,24 +142,48 @@ bool readTextFileWithMeta(const QString &filePath, QString &content,
     file.close();
 
     withBOM = false;
-    const auto bomEnc = QStringConverter::encodingForData(raw);
-    if (bomEnc.has_value()) {
-        encoding = bomEnc.value();
+    encoding = QStringConverter::Utf8;
+    qsizetype dataStart = 0;
+
+    if (raw.size() >= 3 && raw.startsWith("\xEF\xBB\xBF")) {
         withBOM = true;
-        QStringDecoder dec(encoding);
-        content = dec(raw);
-    } else {
-        QStringDecoder utf8Dec(QStringConverter::Utf8);
-        QString decoded = utf8Dec(raw);
-        if (!utf8Dec.hasError()) {
-            encoding = QStringConverter::Utf8;
-            content = decoded;
-        } else {
-            encoding = QStringConverter::System;
-            QStringDecoder sysDec(encoding);
-            content = sysDec(raw);
+        encoding = QStringConverter::Utf8;
+        dataStart = 3;
+    } else if (raw.size() >= 2 && raw.startsWith("\xFF\xFE")) {
+        withBOM = true;
+        encoding = QStringConverter::Utf16LE;
+        dataStart = 2;
+    } else if (raw.size() >= 2 && raw.startsWith("\xFE\xFF")) {
+        withBOM = true;
+        encoding = QStringConverter::Utf16BE;
+        dataStart = 2;
+    } else if (raw.size() >= 2 && (raw.size() % 2) == 0) {
+        //	BOM なし UTF-16LE / UTF-16BE の自動判定：
+        //	NUL バイトが奇数番目に偏っていれば UTF-16LE、偶数番目に偏っていれば UTF-16BE
+        const qsizetype sampleLen = qMin<qsizetype>(raw.size(), 4096);
+        int evenNul = 0, oddNul = 0;
+        for (qsizetype i = 0; i + 1 < sampleLen; i += 2) {
+            if (raw[i] == '\0') ++evenNul;
+            if (raw[i + 1] == '\0') ++oddNul;
         }
+        if (oddNul > 0 && evenNul == 0)
+            encoding = QStringConverter::Utf16LE;
+        else if (evenNul > 0 && oddNul == 0)
+            encoding = QStringConverter::Utf16BE;
+        else if (oddNul >= 4 && oddNul > evenNul * 4)
+            encoding = QStringConverter::Utf16LE;
+        else if (evenNul >= 4 && evenNul > oddNul * 4)
+            encoding = QStringConverter::Utf16BE;
     }
+
+    QStringDecoder decoder(encoding);
+    QString decoded = decoder.decode(QByteArrayView(raw).sliced(dataStart));
+    if (!withBOM && encoding == QStringConverter::Utf8 && decoder.hasError()) {
+        encoding = QStringConverter::System;
+        QStringDecoder sysDec(encoding);
+        decoded = sysDec.decode(QByteArrayView(raw).sliced(dataStart));
+    }
+    content = decoded;
     useCRLF = content.contains(QStringLiteral("\r\n"));
     content.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     content.replace(QChar('\r'), QChar('\n'));
