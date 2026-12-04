@@ -3618,6 +3618,72 @@ const QVector<ViTestCase> kViTestCases = {
 			"gb3\x1bl", "a‖bcdef\n",
 		}
 	},
+	// ------------------------------------------------------------------
+	//	対称性・Markdown固有テスト拡充（Muse 提案 / #0242）
+	// ------------------------------------------------------------------
+	{ "Delete to first non-blank (d^)",
+		"  abc‖def\n",
+		{
+			"d^", "  ‖def\n",
+			"d^", "  ‖def\n",	// 既に最初の非空白文字にいる場合は不変
+			"u",  "  ‖abcdef\n"
+		}
+	},
+	{ "Change to EOF (cG)",
+		"line 1\nli‖ne 2\nline 3\n",
+		{
+			"cGNEW", "line 1\nNE‖W\n"
+		}
+	},
+	{ "Change to top of file (cgg)",
+		"line 1\nli‖ne 2\nline 3\n",
+		{
+			"cggTOP", "TO‖P\nline 3\n"
+		}
+	},
+	{ "Change by repeat find (c;)",
+		"‖a-b-c-d\n",
+		{
+			"f-",  "a‖-b-c-d\n",
+			"l",   "a-‖b-c-d\n",
+			"c;X", "a-‖Xc-d\n",
+			"l",   "a-X‖c-d\n",
+			"c;Y", "a-X‖Yd\n"
+		}
+	},
+	{ "Yank forward till char (yt)",
+		"‖abc:def\n",
+		{
+			"yt:", "‖abc:def\n",
+			"$",   "abc:de‖f\n",
+			"p",   "abc:defab‖c\n"
+		}
+	},
+	{ "Open line on Markdown checkbox (- [ ] and - [x])",
+		"- [ ] ‖task1\n",
+		{
+			"otask2", "- [ ] task1\n- [ ] task‖2\n",
+			"o",      "- [ ] task1\n- [ ] task2\n‖\n"	// 空のまま抜けると自動挿入された "- [ ] " は消去される
+		}
+	},
+	{ "Open line on indented checked checkbox (  - [x])",
+		"  - [x] ‖done\n",
+		{
+			"onext", "  - [x] done\n  - [ ] nex‖t\n"
+		}
+	},
+	{ "Join Japanese lines (J and 3J)",
+		"‖あいう\nえおか\nきくけ\n",
+		{
+			"J", "あいう‖ えおか\nきくけ\n"
+		}
+	},
+	{ "Join Japanese lines with spaces (3J)",
+		"‖日本語  \n  テスト\n末尾\n",
+		{
+			"3J", "日本語 ‖ テスト 末尾\n"
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
@@ -3809,7 +3875,7 @@ void do_test_vi(MainWindow *mw)
 				}
 				if( trySendSpecialToken(&edit, cmd, i) )
 					continue;
-				if( edit.viEngine()->mode() == ViMode::Normal && (ch == QChar(':') || ch == QChar('/') || ch == QChar('?')) ) {
+				if( i == 0 && edit.viEngine()->mode() == ViMode::Normal && (ch == QChar(':') || ch == QChar('/') || ch == QChar('?')) ) {
 					const QString body = cmd.mid(i + 1);
 					if( ch == QChar(':') ) {
 						ViEngine::ExCallbacks cb;
