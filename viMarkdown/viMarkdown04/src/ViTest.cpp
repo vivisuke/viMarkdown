@@ -3684,6 +3684,44 @@ const QVector<ViTestCase> kViTestCases = {
 			"3J", "日本語 ‖ テスト 末尾\n"
 		}
 	},
+	{ "Matching full-width parentheses (%) - Nested",
+		"‖あ（い（う）え）お\n",
+		{
+			"%",   "あ（い（う）え‖）お\n",
+			"%",   "あ‖（い（う）え）お\n",
+			"ll%", "あ（い（う‖）え）お\n",
+			"%",   "あ（い‖（う）え）お\n",
+		}
+	},
+	{ "Matching full-width corner brackets (%) - 「」 and 『』",
+		"‖「あ『い』う」\n",
+		{
+			"%",   "「あ『い』う‖」\n",
+			"%",   "‖「あ『い』う」\n",
+			"ll%", "「あ『い‖』う」\n",
+			"%",   "「あ‖『い』う」\n",
+		}
+	},
+	{ "Matching full-width brackets (%) - Various pairs",
+		"‖【見出し】〔注〕［角］｛波｝＜山＞〈小〉\n",
+		{
+			"%",  "【見出し‖】〔注〕［角］｛波｝＜山＞〈小〉\n",
+			"l%", "【見出し】〔注‖〕［角］｛波｝＜山＞〈小〉\n",
+			"l%", "【見出し】〔注〕［角‖］｛波｝＜山＞〈小〉\n",
+			"l%", "【見出し】〔注〕［角］｛波‖｝＜山＞〈小〉\n",
+			"l%", "【見出し】〔注〕［角］｛波｝＜山‖＞〈小〉\n",
+			"l%", "【見出し】〔注〕［角］｛波｝＜山＞〈小‖〉\n",
+		}
+	},
+	{ "Matching full-width brackets (%) - Multiline and d%",
+		"‖「あいう\nえおか」末尾\n",
+		{
+			"%",  "「あいう\nえおか‖」末尾\n",
+			"%",  "‖「あいう\nえおか」末尾\n",
+			"d%", "‖末尾\n",
+			"u",  "‖「あいう\nえおか」末尾\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
