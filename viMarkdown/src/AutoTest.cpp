@@ -1042,7 +1042,7 @@ void MainWindow::run_previewTestScript(const QString &script) {
 // viコマンド自動テスト用のテストケース構造体
 struct ViTestCase {
     QString m_name;			// テスト名
-    QString m_initialText;	// 初期テキスト（'┃' がカーソル位置）
+    QString m_initialText;	// 初期テキスト（'‖' がカーソル位置）
     QStringList m_steps;	//	{viコマンド列, コマンド実行後テキスト（'|' がカーソル位置）}...
 };
 
@@ -1050,595 +1050,595 @@ const QList<ViTestCase> viTestCases = {
 #if 1
 #if 0
     { "Basic i command",
-        "┃\n",
+        "‖\n",
         {
-            "iabc", "ab┃c\n",
+            "iabc", "ab‖c\n",
         }
     },
 #endif
 #if 0
-    { "Insert with count ([num]i)", "┃\n",
+    { "Insert with count ([num]i)", "‖\n",
         {
-            "3ix", "xx┃x\n", // 1文字の複数回挿入（'xxx' を挿入後、Escで2番目の 'x' にスナップ）
-            "u", "┃\n", // undoして元に戻す
-            "3iabc", "abcabcab┃c\n", // 複数文字の複数回挿入（'abcabcabc' を挿入後、Escで最後の 'c' にスナップ）
-            "u", "┃\n", // undoして元に戻す
-            "1iabc", "ab┃c\n" // カウントが 1 の場合の挙動（通常の i と同一）
+            "3ix", "xx‖x\n", // 1文字の複数回挿入（'xxx' を挿入後、Escで2番目の 'x' にスナップ）
+            "u", "‖\n", // undoして元に戻す
+            "3iabc", "abcabcab‖c\n", // 複数文字の複数回挿入（'abcabcabc' を挿入後、Escで最後の 'c' にスナップ）
+            "u", "‖\n", // undoして元に戻す
+            "1iabc", "ab‖c\n" // カウントが 1 の場合の挙動（通常の i と同一）
         }
     },
 #endif
 #if 0
     { "Basic ex command",
-        "li┃ne1\nline2\nline3\n",
+        "li‖ne1\nline2\nline3\n",
         {
-            ":2", "line1\n┃line2\nline3\n", // 2行目行頭に移動
+            ":2", "line1\n‖line2\nline3\n", // 2行目行頭に移動
         }
     },
 #endif
-	//{ "Move cursor right",	"h┃ello\n", {"l", "he┃llo\n", "l", "hel┃lo\n", "l", "hell┃o\n", } },
-	//{ "Move cursor left",	"h┃ello\n", {"h", "┃hello\n", "h", "┃hello\n", } },
-	//{ "Visual mode",		"h┃ello\n", {"v", "h《┃e》llo\n", "l", "h《e┃l》lo\n", } },
+	//{ "Move cursor right",	"h‖ello\n", {"l", "he‖llo\n", "l", "hel‖lo\n", "l", "hell‖o\n", } },
+	//{ "Move cursor left",	"h‖ello\n", {"h", "‖hello\n", "h", "‖hello\n", } },
+	//{ "Visual mode",		"h‖ello\n", {"v", "h《‖e》llo\n", "l", "h《e‖l》lo\n", } },
 #if 1		//	h j k l
 	// 下移動 (j) の基本動作と最終行での境界制御
     { "Move cursor down (j)",
-        "a┃bc\ndef\nghi\n",
+        "a‖bc\ndef\nghi\n",
         {
-            "j", "abc\nd┃ef\nghi\n", // 2行目の同じ列に移動
-            "j", "abc\ndef\ng┃hi\n", // 3行目の同じ列に移動
-            "j", "abc\ndef\nghi\n┃"  // 改行によって作られた4行目（空行）に移動
+            "j", "abc\nd‖ef\nghi\n", // 2行目の同じ列に移動
+            "j", "abc\ndef\ng‖hi\n", // 3行目の同じ列に移動
+            "j", "abc\ndef\nghi\n‖"  // 改行によって作られた4行目（空行）に移動
         }
     },
     // 上移動 (k) の基本動作と先頭行での境界制御
     { "Move cursor up (k)",
-        "abc\ndef\ng┃hi\n",
+        "abc\ndef\ng‖hi\n",
         {
-            "k", "abc\nd┃ef\nghi\n", // 2行目の同じ列に移動
-            "k", "a┃bc\ndef\nghi\n", // 1行目の同じ列に移動
-            "k", "a┃bc\ndef\nghi\n"  // 先頭行のため上移動しない
+            "k", "abc\nd‖ef\nghi\n", // 2行目の同じ列に移動
+            "k", "a‖bc\ndef\nghi\n", // 1行目の同じ列に移動
+            "k", "a‖bc\ndef\nghi\n"  // 先頭行のため上移動しない
         }
     },
     // 短い行を通過する際の「列位置の記憶（カラムメモリ）」の検証
     // ※ 1行目の4文字目（index 3）からスタートし、短い2行目を通過して、3行目で元の4文字目に復帰するかをテストします。
     { "Move vertically through short lines (Column Memory)",
-        "lin┃e1\nab\nline3\n",
+        "lin‖e1\nab\nline3\n",
         {
-            "j", "line1\na┃b\nline3\n",  // 2行目が短いため、一時的に2行目の末尾（index 1）に移動
-            "j", "line1\nab\nlin┃e3\n",  // 3行目に降りると、元の列位置（index 3）に復帰する
-            "k", "line1\na┃b\nline3\n",  // 再び2行目の末尾に制限される
-            "k", "lin┃e1\nab\nline3\n"   // 1行目に戻ると、元の列位置（index 3）に完全復帰する
+            "j", "line1\na‖b\nline3\n",  // 2行目が短いため、一時的に2行目の末尾（index 1）に移動
+            "j", "line1\nab\nlin‖e3\n",  // 3行目に降りると、元の列位置（index 3）に復帰する
+            "k", "line1\na‖b\nline3\n",  // 再び2行目の末尾に制限される
+            "k", "lin‖e1\nab\nline3\n"   // 1行目に戻ると、元の列位置（index 3）に完全復帰する
         }
     },
     // h と l が行境界（改行）を越えて回り込まないかの検証
     { "h and l boundaries (No wrapping)",
-        "abc\n┃def\nghi\n",
+        "abc\n‖def\nghi\n",
         {
-            "h", "abc\n┃def\nghi\n", // 行頭のため、h を押しても前の行の末尾に回り込まない
-            "l", "abc\nd┃ef\nghi\n",
-            "l", "abc\nde┃f\nghi\n", // 'f' はこの行の実質的な末尾（改行 \n の直前）
-            "l", "abc\nde┃f\nghi\n"  // 行末のため、l を押しても次の行の先頭に回り込まない
+            "h", "abc\n‖def\nghi\n", // 行頭のため、h を押しても前の行の末尾に回り込まない
+            "l", "abc\nd‖ef\nghi\n",
+            "l", "abc\nde‖f\nghi\n", // 'f' はこの行の実質的な末尾（改行 \n の直前）
+            "l", "abc\nde‖f\nghi\n"  // 行末のため、l を押しても次の行の先頭に回り込まない
         }
     },
     // カウント付き右移動 (nl) と行末でのクランプ処理
     { "Move right with count (nl)",
-        "h┃ello world\n", // 'e' (index 1) からスタート
+        "h‖ello world\n", // 'e' (index 1) からスタート
         {
-            "3l", "hell┃o world\n", // 3文字右へ -> 'o' (index 4)
-            "5l", "hello wor┃ld\n", // 5文字右へ -> 'l' (index 9)
-            "5l", "hello worl┃d\n"  // 5文字右へ -> 行末の 'd' (index 10) でクランプされて止まる
+            "3l", "hell‖o world\n", // 3文字右へ -> 'o' (index 4)
+            "5l", "hello wor‖ld\n", // 5文字右へ -> 'l' (index 9)
+            "5l", "hello worl‖d\n"  // 5文字右へ -> 行末の 'd' (index 10) でクランプされて止まる
         }
     },
     // カウント付き左移動 (nh) と行頭でのクランプ処理
     { "Move left with count (nh)",
-        "hello wor┃ld\n", // 'l' (index 9) からスタート
+        "hello wor‖ld\n", // 'l' (index 9) からスタート
         {
-            "4h", "hello┃ world\n", // 4文字左へ -> 半角スペース (index 5)
-            "10h", "┃hello world\n"  // 10文字左へ -> 行頭の 'h' (index 0) でクランプされて止まる
+            "4h", "hello‖ world\n", // 4文字左へ -> 半角スペース (index 5)
+            "10h", "‖hello world\n"  // 10文字左へ -> 行頭の 'h' (index 0) でクランプされて止まる
         }
     },
     // カウント付き下移動 (nj) と最終行でのクランプ処理
     { "Move down with count (nj)",
-        "a┃bc\ndef\nghi\njkl\n", // 1行目の 'b' (line 0, index 1) からスタート
+        "a‖bc\ndef\nghi\njkl\n", // 1行目の 'b' (line 0, index 1) からスタート
         {
-            "2j", "abc\ndef\ng┃hi\njkl\n", // 2行下へ -> 3行目の 'h' (line 2, index 1)
-            "5j", "abc\ndef\nghi\njkl\n┃"  // 5行下へ -> 末尾改行による5行目（空行）へ移動して止まる
+            "2j", "abc\ndef\ng‖hi\njkl\n", // 2行下へ -> 3行目の 'h' (line 2, index 1)
+            "5j", "abc\ndef\nghi\njkl\n‖"  // 5行下へ -> 末尾改行による5行目（空行）へ移動して止まる
         }
     },
     // カウント付き上移動 (nk) と先頭行でのクランプ処理
     { "Move up with count (nk)",
-        "abc\ndef\nghi\nj┃kl\n", // 4行目の 'k' (line 3, index 1) からスタート
+        "abc\ndef\nghi\nj‖kl\n", // 4行目の 'k' (line 3, index 1) からスタート
         {
-            "2k", "abc\nd┃ef\nghi\njkl\n", // 2行上へ -> 2行目の 'e' (line 1, index 1)
-            "5k", "a┃bc\ndef\nghi\njkl\n"  // 5行上へ -> 先頭行の 'b' (line 0, index 1) でクランプされて止まる
+            "2k", "abc\nd‖ef\nghi\njkl\n", // 2行上へ -> 2行目の 'e' (line 1, index 1)
+            "5k", "a‖bc\ndef\nghi\njkl\n"  // 5行上へ -> 先頭行の 'b' (line 0, index 1) でクランプされて止まる
         }
     },
 #endif
 #if 1		//	w
     { "Move forward word (w) - Basic spacing",
-        "┃abc def ghi",
+        "‖abc def ghi",
         {
-            "w", "abc ┃def ghi", // 次の単語 "def" の先頭へ移動
-            "w", "abc def ┃ghi", // 次の単語 "ghi" の先頭へ移動
-            "w", "abc def gh┃i"  // これ以上単語がないため、ファイル末尾の文字 'i' で停止
+            "w", "abc ‖def ghi", // 次の単語 "def" の先頭へ移動
+            "w", "abc def ‖ghi", // 次の単語 "ghi" の先頭へ移動
+            "w", "abc def gh‖i"  // これ以上単語がないため、ファイル末尾の文字 'i' で停止
         }
     },
     { "Move forward word (w) - Across lines and empty lines",
-        "┃abc\n  def\n\nghi",
+        "‖abc\n  def\n\nghi",
         {
-            "w", "abc\n  ┃def\n\nghi",
-            "w", "abc\n  def\n┃\nghi", // ← 2回目は空行の先頭で止まる（Vimの正しい挙動）
-            "w", "abc\n  def\n\n┃ghi", // ← 3回目で ghi の先頭へ移動
-            "w", "abc\n  def\n\ngh┃i"  // ← 4回目で末尾クランプ
+            "w", "abc\n  ‖def\n\nghi",
+            "w", "abc\n  def\n‖\nghi", // ← 2回目は空行の先頭で止まる（Vimの正しい挙動）
+            "w", "abc\n  def\n\n‖ghi", // ← 3回目で ghi の先頭へ移動
+            "w", "abc\n  def\n\ngh‖i"  // ← 4回目で末尾クランプ
         }
     },
     { "Move forward word (w) - Across lines and empty lines(2)",
-        "┃abc\n\n\ndef\n",
+        "‖abc\n\n\ndef\n",
         {
-            "w", "abc\n┃\n\ndef\n", // ← 1回目は空行の先頭で止まる（Vimの正しい挙動）
-            "w", "abc\n\n┃\ndef\n", // ← 2回目も空行の先頭で止まる（Vimの正しい挙動）
-            "w", "abc\n\n\n┃def\n", // ← 3回目で def の先頭へ移動
+            "w", "abc\n‖\n\ndef\n", // ← 1回目は空行の先頭で止まる（Vimの正しい挙動）
+            "w", "abc\n\n‖\ndef\n", // ← 2回目も空行の先頭で止まる（Vimの正しい挙動）
+            "w", "abc\n\n\n‖def\n", // ← 3回目で def の先頭へ移動
         }
     },
     { "Move forward word (w) - Punctuation boundaries",
-        "┃abc.def!ghi",
+        "‖abc.def!ghi",
         {
-            "w", "abc┃.def!ghi", // 記号 "." の先頭で停止
-            "w", "abc.┃def!ghi", // 次の英数字単語 "def" の先頭へ
-            "w", "abc.def┃!ghi", // 記号 "!" の先頭で停止
-            "w", "abc.def!┃ghi", // 次の英数字単語 "ghi" の先頭へ
-            "w", "abc.def!gh┃i"  // ファイル末尾の文字 'i' で停止
+            "w", "abc‖.def!ghi", // 記号 "." の先頭で停止
+            "w", "abc.‖def!ghi", // 次の英数字単語 "def" の先頭へ
+            "w", "abc.def‖!ghi", // 記号 "!" の先頭で停止
+            "w", "abc.def!‖ghi", // 次の英数字単語 "ghi" の先頭へ
+            "w", "abc.def!gh‖i"  // ファイル末尾の文字 'i' で停止
         }
     },
     { "Move forward multiple words (num w) - Basic counts",
-        "┃abc def ghi jkl mno",
+        "‖abc def ghi jkl mno",
         {
-            "2w", "abc def ┃ghi jkl mno", // 2単語分移動して "ghi" の先頭へ
-            "2w", "abc def ghi jkl ┃mno", // さらに2単語分移動して "mno" の先頭へ
-            "3w", "abc def ghi jkl mn┃o"  // 3単語分移動（足りないためファイル末尾の文字 'o' で停止）
+            "2w", "abc def ‖ghi jkl mno", // 2単語分移動して "ghi" の先頭へ
+            "2w", "abc def ghi jkl ‖mno", // さらに2単語分移動して "mno" の先頭へ
+            "3w", "abc def ghi jkl mn‖o"  // 3単語分移動（足りないためファイル末尾の文字 'o' で停止）
         }
     },
     { "Word motion and gg (2w, gg, 3w)",
-        "┃abc def\nxyz hoge\n",
+        "‖abc def\nxyz hoge\n",
         {
-            "2w", "abc def\n┃xyz hoge\n", // 'a' から 2w 移動して 'x' へ
-            "gg", "┃abc def\nxyz hoge\n", // gg でファイルの先頭 ('a') へ戻る
-            "3w", "abc def\nxyz ┃hoge\n"  // 'a' から 3w 移動して 'h' (hoge の頭) へ
+            "2w", "abc def\n‖xyz hoge\n", // 'a' から 2w 移動して 'x' へ
+            "gg", "‖abc def\nxyz hoge\n", // gg でファイルの先頭 ('a') へ戻る
+            "3w", "abc def\nxyz ‖hoge\n"  // 'a' から 3w 移動して 'h' (hoge の頭) へ
         }
     },
     { "Move forward word (w) - Japanese word classes",
-        "┃日本語ひらがなカタカナ。漢字",
+        "‖日本語ひらがなカタカナ。漢字",
         {
-            "w", "日本語┃ひらがなカタカナ。漢字", // 漢字「日本語」を飛び越え、ひらがな「ひ」の先頭へ
-            "w", "日本語ひらがな┃カタカナ。漢字", // ひらがな「ひらがな」を飛び越え、カタカナ「カ」の先頭へ
-            "w", "日本語ひらがなカタカナ┃。漢字", // カタカナ「カタカナ」を飛び越え、記号「。」の先頭へ
-            "w", "日本語ひらがなカタカナ。┃漢字", // 記号「。」を飛び越え、次の漢字「漢」の先頭へ
-            "w", "日本語ひらがなカタカナ。漢┃字"  // 次の単語がないため、ファイル末尾の文字 '字' で停止
+            "w", "日本語‖ひらがなカタカナ。漢字", // 漢字「日本語」を飛び越え、ひらがな「ひ」の先頭へ
+            "w", "日本語ひらがな‖カタカナ。漢字", // ひらがな「ひらがな」を飛び越え、カタカナ「カ」の先頭へ
+            "w", "日本語ひらがなカタカナ‖。漢字", // カタカナ「カタカナ」を飛び越え、記号「。」の先頭へ
+            "w", "日本語ひらがなカタカナ。‖漢字", // 記号「。」を飛び越え、次の漢字「漢」の先頭へ
+            "w", "日本語ひらがなカタカナ。漢‖字"  // 次の単語がないため、ファイル末尾の文字 '字' で停止
         }
     },
     { "Move forward word (w) - Japanese mixed with alphanumeric and spaces",
-        "┃日本語 abc カタカナ 123。ひらがな",
+        "‖日本語 abc カタカナ 123。ひらがな",
         {
-            "w", "日本語 ┃abc カタカナ 123。ひらがな", // スペースをスキップし、半角英字 "abc" の先頭へ
-            "w", "日本語 abc ┃カタカナ 123。ひらがな", // スペースをスキップし、カタカナ "カタカナ" の先頭へ
-            "w", "日本語 abc カタカナ ┃123。ひらがな", // スペースをスキップし、半角数字 "123" の先頭へ
-            "w", "日本語 abc カタカナ 123┃。ひらがな", // スペース無しでの文字種変更を検知し、記号 "。" の先頭へ
-            "w", "日本語 abc カタカナ 123。┃ひらがな", // スペース無しでの文字種変更を検知し、ひらがな "ひらがな" の先頭へ
-            "w", "日本語 abc カタカナ 123。ひらが┃な"  // 次の単語がないため、末尾の文字 'な' で停止
+            "w", "日本語 ‖abc カタカナ 123。ひらがな", // スペースをスキップし、半角英字 "abc" の先頭へ
+            "w", "日本語 abc ‖カタカナ 123。ひらがな", // スペースをスキップし、カタカナ "カタカナ" の先頭へ
+            "w", "日本語 abc カタカナ ‖123。ひらがな", // スペースをスキップし、半角数字 "123" の先頭へ
+            "w", "日本語 abc カタカナ 123‖。ひらがな", // スペース無しでの文字種変更を検知し、記号 "。" の先頭へ
+            "w", "日本語 abc カタカナ 123。‖ひらがな", // スペース無しでの文字種変更を検知し、ひらがな "ひらがな" の先頭へ
+            "w", "日本語 abc カタカナ 123。ひらが‖な"  // 次の単語がないため、末尾の文字 'な' で停止
         }
     },
     { "Move right/left (l/h) - Over emoji (surrogate pair)",
-        "┃a😀b\n",
+        "‖a😀b\n",
         {
-            "l", "a┃😀b\n", // 絵文字（サロゲートペア）の先頭へ
-            "l", "a😀┃b\n", // 絵文字を1文字として越える
-            "h", "a┃😀b\n"  // 絵文字の先頭へ戻る
+            "l", "a‖😀b\n", // 絵文字（サロゲートペア）の先頭へ
+            "l", "a😀‖b\n", // 絵文字を1文字として越える
+            "h", "a‖😀b\n"  // 絵文字の先頭へ戻る
         }
     },
     { "Delete character (x) - Emoji (surrogate pair)",
-        "a┃😀b\n",
+        "a‖😀b\n",
         {
-            "x", "a┃b\n" // 絵文字全体が1文字として削除される
+            "x", "a‖b\n" // 絵文字全体が1文字として削除される
         }
     },
     { "Move forward word (w) - Across emoji",
-        "┃a😀b c\n",
+        "‖a😀b c\n",
         {
-            "w", "a┃😀b c\n",
-            "w", "a😀┃b c\n",
-            "w", "a😀b ┃c\n"
+            "w", "a‖😀b c\n",
+            "w", "a😀‖b c\n",
+            "w", "a😀b ‖c\n"
         }
     },
 #endif
 #if 1		//	e
     { "Move to end of word (e) - Basic spacing",
-        "┃abc def ghi",
+        "‖abc def ghi",
         {
-            "e", "ab┃c def ghi", // 現在の単語 "abc" の末尾 "c" へ移動
-            "e", "abc de┃f ghi", // 次の単語 "def" の末尾 "f" へ移動
-            "e", "abc def gh┃i"  // 次の単語 "ghi" の末尾 "i" へ移動
+            "e", "ab‖c def ghi", // 現在の単語 "abc" の末尾 "c" へ移動
+            "e", "abc de‖f ghi", // 次の単語 "def" の末尾 "f" へ移動
+            "e", "abc def gh‖i"  // 次の単語 "ghi" の末尾 "i" へ移動
         }
     },
     { "Move to end of word (e) - Across lines and empty lines",
-        "┃abc\n  def\n\nghi",
+        "‖abc\n  def\n\nghi",
         {
-            "e", "ab┃c\n  def\n\nghi", // 現在の単語 "abc" の末尾 "c" へ移動
-            "e", "abc\n  de┃f\n\nghi", // 改行とインデントをスキップし、"def" の末尾 "f" へ
-            "e", "abc\n  def\n\ngh┃i"  // 空行をスキップし、"ghi" の末尾 "i" へ
+            "e", "ab‖c\n  def\n\nghi", // 現在の単語 "abc" の末尾 "c" へ移動
+            "e", "abc\n  de‖f\n\nghi", // 改行とインデントをスキップし、"def" の末尾 "f" へ
+            "e", "abc\n  def\n\ngh‖i"  // 空行をスキップし、"ghi" の末尾 "i" へ
         }
     },
     { "Move to end of word (e) - Punctuation boundaries",
-        "┃abc.def!ghi",
+        "‖abc.def!ghi",
         {
-            "e", "ab┃c.def!ghi", // 現在の単語 "abc" の末尾 "c" へ移動
-            "e", "abc┃.def!ghi", // 記号 "." の末尾（記号自身）へ移動
-            "e", "abc.de┃f!ghi", // 次の単語 "def" の末尾 "f" へ移動
-            "e", "abc.def┃!ghi", // 記号 "!" の末尾（記号自身）へ移動
-            "e", "abc.def!gh┃i"  // 次の単語 "ghi" の末尾 "i" へ移動
+            "e", "ab‖c.def!ghi", // 現在の単語 "abc" の末尾 "c" へ移動
+            "e", "abc‖.def!ghi", // 記号 "." の末尾（記号自身）へ移動
+            "e", "abc.de‖f!ghi", // 次の単語 "def" の末尾 "f" へ移動
+            "e", "abc.def‖!ghi", // 記号 "!" の末尾（記号自身）へ移動
+            "e", "abc.def!gh‖i"  // 次の単語 "ghi" の末尾 "i" へ移動
         }
     },
     { "Move to end of multiple words (num e) - Basic counts",
-        "┃abc def ghi jkl mno",
+        "‖abc def ghi jkl mno",
         {
-            "2e", "abc de┃f ghi jkl mno", // 2単語分移動して "def" の末尾 "f" へ
-            "2e", "abc def ghi jk┃l mno", // さらに2単語分移動して "jkl" の末尾 "l" へ
-            "3e", "abc def ghi jkl mn┃o"  // 3単語分移動（足りないためファイル末尾の文字 'o' で停止）
+            "2e", "abc de‖f ghi jkl mno", // 2単語分移動して "def" の末尾 "f" へ
+            "2e", "abc def ghi jk‖l mno", // さらに2単語分移動して "jkl" の末尾 "l" へ
+            "3e", "abc def ghi jkl mn‖o"  // 3単語分移動（足りないためファイル末尾の文字 'o' で停止）
         }
     },
     { "Move to end of word (e) - Japanese word classes",
-        "┃日本語ひらがなカタカナ。漢字",
+        "‖日本語ひらがなカタカナ。漢字",
         {
-            "e", "日本┃語ひらがなカタカナ。漢字", // 漢字「日本語」の末尾「語」へ
-            "e", "日本語ひらが┃なカタカナ。漢字", // ひらがな「ひらがな」の末尾「な」へ
-            "e", "日本語ひらがなカタカ┃ナ。漢字", // カタカナ「カタカナ」の末尾「ナ」へ
-            "e", "日本語ひらがなカタカナ┃。漢字", // 記号「。」の末尾（記号自身）へ
-            "e", "日本語ひらがなカタカナ。漢┃字"  // 漢字「漢字」の末尾「字」へ
+            "e", "日本‖語ひらがなカタカナ。漢字", // 漢字「日本語」の末尾「語」へ
+            "e", "日本語ひらが‖なカタカナ。漢字", // ひらがな「ひらがな」の末尾「な」へ
+            "e", "日本語ひらがなカタカ‖ナ。漢字", // カタカナ「カタカナ」の末尾「ナ」へ
+            "e", "日本語ひらがなカタカナ‖。漢字", // 記号「。」の末尾（記号自身）へ
+            "e", "日本語ひらがなカタカナ。漢‖字"  // 漢字「漢字」の末尾「字」へ
         }
     },
     { "Move to end of word (e) - Japanese mixed with alphanumeric and spaces",
-        "┃日本語 abc カタカナ 123。ひらがな",
+        "‖日本語 abc カタカナ 123。ひらがな",
         {
-            "e", "日本┃語 abc カタカナ 123。ひらがな", // 漢字「日本語」の末尾「語」へ
-            "e", "日本語 ab┃c カタカナ 123。ひらがな", // 半角英字 "abc" の末尾 "c" へ
-            "e", "日本語 abc カタカ┃ナ 123。ひらがな", // カタカナ "カタカナ" の末尾 "ナ" へ
-            "e", "日本語 abc カタカナ 12┃3。ひらがな", // 半角数字 "123" の末尾 "3" へ
-            "e", "日本語 abc カタカナ 123┃。ひらがな", // 記号 "。" の末尾（記号自身）へ
-            "e", "日本語 abc カタカナ 123。ひらが┃な"  // ひらがな "ひらがな" の末尾 "な" へ
+            "e", "日本‖語 abc カタカナ 123。ひらがな", // 漢字「日本語」の末尾「語」へ
+            "e", "日本語 ab‖c カタカナ 123。ひらがな", // 半角英字 "abc" の末尾 "c" へ
+            "e", "日本語 abc カタカ‖ナ 123。ひらがな", // カタカナ "カタカナ" の末尾 "ナ" へ
+            "e", "日本語 abc カタカナ 12‖3。ひらがな", // 半角数字 "123" の末尾 "3" へ
+            "e", "日本語 abc カタカナ 123‖。ひらがな", // 記号 "。" の末尾（記号自身）へ
+            "e", "日本語 abc カタカナ 123。ひらが‖な"  // ひらがな "ひらがな" の末尾 "な" へ
         }
     },
 #endif
 #if 1
     { "Move backward word (b) - Basic spacing",
-        "abc def gh┃i",
+        "abc def gh‖i",
         {
-            "b", "abc def ┃ghi", // 現在の単語 "ghi" の先頭へ移動
-            "b", "abc ┃def ghi", // 前の単語 "def" の先頭へ移動
-            "b", "┃abc def ghi"  // 前の単語 "abc" の先頭へ移動
+            "b", "abc def ‖ghi", // 現在の単語 "ghi" の先頭へ移動
+            "b", "abc ‖def ghi", // 前の単語 "def" の先頭へ移動
+            "b", "‖abc def ghi"  // 前の単語 "abc" の先頭へ移動
         }
     },
     { "Move backward word (b) - Across lines and empty lines",
-        "abc\n  def\n\ngh┃i",
+        "abc\n  def\n\ngh‖i",
         {
-            "b", "abc\n  def\n\n┃ghi", // 現在の単語 "ghi" の先頭へ移動
-            "b", "abc\n  def\n┃\nghi", // 空行をスキップしない
-            "b", "abc\n  ┃def\n\nghi", // 前の単語 "def" の先頭へ移動
-            "b", "┃abc\n  def\n\nghi"  // インデントと改行をスキップし、前の単語 "abc" の先頭へ移動
+            "b", "abc\n  def\n\n‖ghi", // 現在の単語 "ghi" の先頭へ移動
+            "b", "abc\n  def\n‖\nghi", // 空行をスキップしない
+            "b", "abc\n  ‖def\n\nghi", // 前の単語 "def" の先頭へ移動
+            "b", "‖abc\n  def\n\nghi"  // インデントと改行をスキップし、前の単語 "abc" の先頭へ移動
         }
     },
     { "Move backward word (b) - Punctuation boundaries",
-        "abc.def!gh┃i",
+        "abc.def!gh‖i",
         {
-            "b", "abc.def!┃ghi", // 現在の単語 "ghi" の先頭へ移動
-            "b", "abc.def┃!ghi", // 記号 "!" の先頭（記号自身）へ移動
-            "b", "abc.┃def!ghi", // 前の単語 "def" の先頭へ移動
-            "b", "abc┃.def!ghi", // 記号 "." の先頭（記号自身）へ移動
-            "b", "┃abc.def!ghi"  // 前の単語 "abc" の先頭へ移動
+            "b", "abc.def!‖ghi", // 現在の単語 "ghi" の先頭へ移動
+            "b", "abc.def‖!ghi", // 記号 "!" の先頭（記号自身）へ移動
+            "b", "abc.‖def!ghi", // 前の単語 "def" の先頭へ移動
+            "b", "abc‖.def!ghi", // 記号 "." の先頭（記号自身）へ移動
+            "b", "‖abc.def!ghi"  // 前の単語 "abc" の先頭へ移動
         }
     },
     { "Move backward multiple words (num b) - Basic counts",
-        "abc def ghi jkl mn┃o",
+        "abc def ghi jkl mn‖o",
         {
-            "2b", "abc def ghi ┃jkl mno", // 2単語分戻って "jkl" の先頭へ（1b目で "mno" の先頭、2b目で "jkl" の先頭）
-            "2b", "abc ┃def ghi jkl mno", // さらに2単語分戻って "def" の先頭へ
-            "3b", "┃abc def ghi jkl mno"  // 3単語分戻る（足りないためファイル先頭の文字 'a' で停止）
+            "2b", "abc def ghi ‖jkl mno", // 2単語分戻って "jkl" の先頭へ（1b目で "mno" の先頭、2b目で "jkl" の先頭）
+            "2b", "abc ‖def ghi jkl mno", // さらに2単語分戻って "def" の先頭へ
+            "3b", "‖abc def ghi jkl mno"  // 3単語分戻る（足りないためファイル先頭の文字 'a' で停止）
         }
     },
     { "Move backward word (b) - Japanese word classes",
-        "日本語ひらがなカタカナ。漢┃字",
+        "日本語ひらがなカタカナ。漢‖字",
         {
-            "b", "日本語ひらがなカタカナ。┃漢字", // 漢字「漢字」の先頭「漢」へ
-            "b", "日本語ひらがなカタカナ┃。漢字", // 記号「。」の先頭（記号自身）へ
-            "b", "日本語ひらがな┃カタカナ。漢字", // カタカナ「カタカナ」の先頭「カ」へ
-            "b", "日本語┃ひらがなカタカナ。漢字", // ひらがな「ひらがな」の先頭「ひ」へ
-            "b", "┃日本語ひらがなカタカナ。漢字"  // 漢字「日本語」の先頭「日」へ
+            "b", "日本語ひらがなカタカナ。‖漢字", // 漢字「漢字」の先頭「漢」へ
+            "b", "日本語ひらがなカタカナ‖。漢字", // 記号「。」の先頭（記号自身）へ
+            "b", "日本語ひらがな‖カタカナ。漢字", // カタカナ「カタカナ」の先頭「カ」へ
+            "b", "日本語‖ひらがなカタカナ。漢字", // ひらがな「ひらがな」の先頭「ひ」へ
+            "b", "‖日本語ひらがなカタカナ。漢字"  // 漢字「日本語」の先頭「日」へ
         }
     },
     { "Move backward word (b) - Japanese mixed with alphanumeric and spaces",
-        "日本語 abc カタカナ 123。ひらが┃な",
+        "日本語 abc カタカナ 123。ひらが‖な",
         {
-            "b", "日本語 abc カタカナ 123。┃ひらがな", // ひらがな「ひらがな」の先頭「ひ」へ
-            "b", "日本語 abc カタカナ 123┃。ひらがな", // 記号 "。" の先頭（記号自身）へ
-            "b", "日本語 abc カタカナ ┃123。ひらがな", // 半角数字 "123" の先頭 "1" へ
-            "b", "日本語 abc ┃カタカナ 123。ひらがな", // カタカナ "カタカナ" の先頭 "カ" へ
-            "b", "日本語 ┃abc カタカナ 123。ひらがな", // 半角英字 "abc" の先頭 "a" へ
-            "b", "┃日本語 abc カタカナ 123。ひらがな"  // 漢字「日本語」の先頭「日」へ
+            "b", "日本語 abc カタカナ 123。‖ひらがな", // ひらがな「ひらがな」の先頭「ひ」へ
+            "b", "日本語 abc カタカナ 123‖。ひらがな", // 記号 "。" の先頭（記号自身）へ
+            "b", "日本語 abc カタカナ ‖123。ひらがな", // 半角数字 "123" の先頭 "1" へ
+            "b", "日本語 abc ‖カタカナ 123。ひらがな", // カタカナ "カタカナ" の先頭 "カ" へ
+            "b", "日本語 ‖abc カタカナ 123。ひらがな", // 半角英字 "abc" の先頭 "a" へ
+            "b", "‖日本語 abc カタカナ 123。ひらがな"  // 漢字「日本語」の先頭「日」へ
         }
     },
 #endif
 #if 1
     // 基本的な空白区切り（wと同様の動作をするケース）
     { "Move forward WORD (W) - Basic spacing",
-        "┃abc def ghi",
+        "‖abc def ghi",
         {
-            "W", "abc ┃def ghi", // 次のWORD "def" の先頭へ移動
-            "W", "abc def ┃ghi", // 次のWORD "ghi" の先頭へ移動
-            "W", "abc def gh┃i"  // これ以上WORDがないため、ファイル末尾の文字 'i' で停止
+            "W", "abc ‖def ghi", // 次のWORD "def" の先頭へ移動
+            "W", "abc def ‖ghi", // 次のWORD "ghi" の先頭へ移動
+            "W", "abc def gh‖i"  // これ以上WORDがないため、ファイル末尾の文字 'i' で停止
         }
     },
     // 記号ハンドリング（Wコマンドの真価：記号をスキップせずWORDの一部とする）
     { "Move forward WORD (W) - Punctuation handling",
-        "┃foo-bar.baz qux",
+        "‖foo-bar.baz qux",
         {
             // w コマンドなら「-」や「.」の場所で止まりますが、W は空白まで一気にジャンプします
-            "W", "foo-bar.baz ┃qux", // 記号を含む "foo-bar.baz" を1つのWORDとして扱い、次の "qux" の先頭へ
-            "W", "foo-bar.baz qu┃x"  // これ以上WORDがないため、末尾の文字 'x' で停止
+            "W", "foo-bar.baz ‖qux", // 記号を含む "foo-bar.baz" を1つのWORDとして扱い、次の "qux" の先頭へ
+            "W", "foo-bar.baz qu‖x"  // これ以上WORDがないため、末尾の文字 'x' で停止
         }
     },
     // 連続する空白と記号が混在するケース
     { "Move forward WORD (W) - Mixed punctuation and spacing",
-        "┃a.b   c,d.e!  f",
+        "‖a.b   c,d.e!  f",
         {
-            "W", "a.b   ┃c,d.e!  f", // 複数の空白をスキップし、記号混じりの "c,d.e!" の先頭へ
-            "W", "a.b   c,d.e!  ┃f", // "f" の先頭へ
-            "W", "a.b   c,d.e!  ┃f"  // これ以上WORDがないため、末尾の文字 'f' で停止
+            "W", "a.b   ‖c,d.e!  f", // 複数の空白をスキップし、記号混じりの "c,d.e!" の先頭へ
+            "W", "a.b   c,d.e!  ‖f", // "f" の先頭へ
+            "W", "a.b   c,d.e!  ‖f"  // これ以上WORDがないため、末尾の文字 'f' で停止
         }
     },
     // 基本的な空白区切り（eと同様の動作をするケース）
     { "Move to end of WORD (E) - Basic spacing",
-        "┃abc def ghi",
+        "‖abc def ghi",
         {
-            "E", "ab┃c def ghi", // 現在のWORD "abc" の末尾 'c' へ移動
-            "E", "abc de┃f ghi", // 次のWORD "def" の末尾 'f' へ移動
-            "E", "abc def gh┃i", // 次のWORD "ghi" の末尾 'i' へ移動
-            "E", "abc def gh┃i"  // これ以上WORDがないため、末尾の文字 'i' で停止
+            "E", "ab‖c def ghi", // 現在のWORD "abc" の末尾 'c' へ移動
+            "E", "abc de‖f ghi", // 次のWORD "def" の末尾 'f' へ移動
+            "E", "abc def gh‖i", // 次のWORD "ghi" の末尾 'i' へ移動
+            "E", "abc def gh‖i"  // これ以上WORDがないため、末尾の文字 'i' で停止
         }
     },
     // 記号ハンドリング（Eコマンドの真価：記号をスキップして全体の末尾へ）
     { "Move to end of WORD (E) - Punctuation handling",
-        "┃foo-bar.baz qux",
+        "‖foo-bar.baz qux",
         {
             // e コマンドなら "foo" の末尾 'o' や "bar" の末尾 'r' で止まりますが、E は一気に 'z' まで進みます
-            "E", "foo-bar.ba┃z qux", // 記号を含む "foo-bar.baz" 全体の末尾 'z' へ移動
-            "E", "foo-bar.baz qu┃x"  // 次のWORD "qux" の末尾 'x' へ移動
+            "E", "foo-bar.ba‖z qux", // 記号を含む "foo-bar.baz" 全体の末尾 'z' へ移動
+            "E", "foo-bar.baz qu‖x"  // 次のWORD "qux" の末尾 'x' へ移動
         }
     },
     // WORDの途中から開始するケース
     { "Move to end of WORD (E) - Starting inside a WORD",
-        "fo┃o-bar.baz   qux",
+        "fo‖o-bar.baz   qux",
         {
-            "E", "foo-bar.ba┃z   qux", // 現在のWORD "foo-bar.baz" の末尾 'z' へ移動
-            "E", "foo-bar.baz   qu┃x"  // 空白をスキップし、次のWORD "qux" の末尾 'x' へ移動
+            "E", "foo-bar.ba‖z   qux", // 現在のWORD "foo-bar.baz" の末尾 'z' へ移動
+            "E", "foo-bar.baz   qu‖x"  // 空白をスキップし、次のWORD "qux" の末尾 'x' へ移動
         }
     },
     // 基本的な空白区切り（bと同様の動作をするケース）
     { "Move backward WORD (B) - Basic spacing",
-        "abc def gh┃i",
+        "abc def gh‖i",
         {
-            "B", "abc def ┃ghi", // 現在のWORD "ghi" の先頭 'g' へ移動
-            "B", "abc ┃def ghi", // 前のWORD "def" の先頭 'd' へ移動
-            "B", "┃abc def ghi", // 前のWORD "abc" の先頭 'a' へ移動
-            "B", "┃abc def ghi"  // これ以上戻れないため、先頭の文字 'a' で停止
+            "B", "abc def ‖ghi", // 現在のWORD "ghi" の先頭 'g' へ移動
+            "B", "abc ‖def ghi", // 前のWORD "def" の先頭 'd' へ移動
+            "B", "‖abc def ghi", // 前のWORD "abc" の先頭 'a' へ移動
+            "B", "‖abc def ghi"  // これ以上戻れないため、先頭の文字 'a' で停止
         }
     },
     // 記号ハンドリング（Bコマンドの真価：記号をスキップして全体の先頭へ）
     { "Move backward WORD (B) - Punctuation handling",
-        "foo-bar.baz qu┃x",
+        "foo-bar.baz qu‖x",
         {
             // b コマンドなら "baz" や "bar" の先頭や記号部分で細かく止まりますが、B は一気に 'f' まで戻ります
-            "B", "foo-bar.baz ┃qux", // 現在のWORD "qux" の先頭 'q' へ移動
-            "B", "┃foo-bar.baz qux"  // 空白をスキップし、前のWORD "foo-bar.baz" 全体の先頭 'f' へ移動
+            "B", "foo-bar.baz ‖qux", // 現在のWORD "qux" の先頭 'q' へ移動
+            "B", "‖foo-bar.baz qux"  // 空白をスキップし、前のWORD "foo-bar.baz" 全体の先頭 'f' へ移動
         }
     },
     // すでにWORDの先頭にいる状態から開始するケース
     { "Move backward WORD (B) - Starting at the start of a WORD",
-        "foo-bar.baz   ┃qux",
+        "foo-bar.baz   ‖qux",
         {
-            "B", "┃foo-bar.baz   qux" // すでに "qux" の先頭にいるため、空白をスキップして前のWORD "foo-bar.baz" の先頭 'f' へ移動
+            "B", "‖foo-bar.baz   qux" // すでに "qux" の先頭にいるため、空白をスキップして前のWORD "foo-bar.baz" の先頭 'f' へ移動
         }
     },
 #endif
 	{ "Move to start of line (0)",
-        "abc d┃ef\n  ghi\n\n",
+        "abc d‖ef\n  ghi\n\n",
         {
-            "0", "┃abc def\n  ghi\n\n", // 1行目の絶対行頭（カラム0）に移動
-            "j", "abc def\n┃  ghi\n\n", // 2行目の絶対行頭（カラム0）へ移動（縦移動のカラムメモリ検証）
-            "l", "abc def\n ┃ ghi\n\n", // 右に1文字移動（1つ目のスペース）
-            "l", "abc def\n  ┃ghi\n\n", // 右に1文字移動（2つ目のスペース）
-            "0", "abc def\n┃  ghi\n\n", // インデントを無視して絶対行頭（カラム0）に戻る
-            "j", "abc def\n  ghi\n┃\n",  // 3行目の空行に移動
-            "0", "abc def\n  ghi\n┃\n"   // 空行で実行しても安全にその場にとどまる
+            "0", "‖abc def\n  ghi\n\n", // 1行目の絶対行頭（カラム0）に移動
+            "j", "abc def\n‖  ghi\n\n", // 2行目の絶対行頭（カラム0）へ移動（縦移動のカラムメモリ検証）
+            "l", "abc def\n ‖ ghi\n\n", // 右に1文字移動（1つ目のスペース）
+            "l", "abc def\n  ‖ghi\n\n", // 右に1文字移動（2つ目のスペース）
+            "0", "abc def\n‖  ghi\n\n", // インデントを無視して絶対行頭（カラム0）に戻る
+            "j", "abc def\n  ghi\n‖\n",  // 3行目の空行に移動
+            "0", "abc def\n  ghi\n‖\n"   // 空行で実行しても安全にその場にとどまる
         }
     },
 	{ "Move to first non-blank character (^)",
-        "abc d┃ef\n  ghi\n\n",
+        "abc d‖ef\n  ghi\n\n",
         {
-            "^", "┃abc def\n  ghi\n\n", // 1行目の先頭文字（スペース無しの場合は絶対行頭）に移動
-            "j", "abc def\n┃  ghi\n\n", // 2行目の絶対行頭に移動（カラム0）
-            "^", "abc def\n  ┃ghi\n\n", // 2行目のインデントを考慮した最初の非空白文字 'g' に移動
-            "j", "abc def\n  ghi\n┃\n",  // 3行目の空行に移動
-            "^", "abc def\n  ghi\n┃\n"   // 空行で実行しても安全にとどまる
+            "^", "‖abc def\n  ghi\n\n", // 1行目の先頭文字（スペース無しの場合は絶対行頭）に移動
+            "j", "abc def\n‖  ghi\n\n", // 2行目の絶対行頭に移動（カラム0）
+            "^", "abc def\n  ‖ghi\n\n", // 2行目のインデントを考慮した最初の非空白文字 'g' に移動
+            "j", "abc def\n  ghi\n‖\n",  // 3行目の空行に移動
+            "^", "abc def\n  ghi\n‖\n"   // 空行で実行しても安全にとどまる
         }
     },
 	{ "Move to end of line ($) and EOL memory",
-        "a┃bc\n  defgh\n\nij\n",
+        "a‖bc\n  defgh\n\nij\n",
         {
-            "$", "ab┃c\n  defgh\n\nij\n", // 1行目の末尾 'c' に移動
-            "j", "abc\n  defg┃h\n\nij\n", // 2行目の末尾 'h' に移動（スナップ先の長さが変わっても末尾を維持）
-            "j", "abc\n  defgh\n┃\nij\n",  // 3行目の空行に移動
-            "j", "abc\n  defgh\n\ni┃j\n",  // 4行目の末尾 'j' に移動（空行を跨いでも行末維持メモリが継続しているか）
-            "0", "abc\n  defgh\n\n┃ij\n",  // 4行目の絶対行頭 'i' に移動（カラムメモリが 0 に上書きされる）
-            "k", "abc\n  defgh\n┃\nij\n",  // 3行目の空行に戻る
-            "k", "abc\n┃  defgh\n\nij\n"   // 2行目のカラム0（1つ目のスペース）に戻る（行末維持が解除されているか）
+            "$", "ab‖c\n  defgh\n\nij\n", // 1行目の末尾 'c' に移動
+            "j", "abc\n  defg‖h\n\nij\n", // 2行目の末尾 'h' に移動（スナップ先の長さが変わっても末尾を維持）
+            "j", "abc\n  defgh\n‖\nij\n",  // 3行目の空行に移動
+            "j", "abc\n  defgh\n\ni‖j\n",  // 4行目の末尾 'j' に移動（空行を跨いでも行末維持メモリが継続しているか）
+            "0", "abc\n  defgh\n\n‖ij\n",  // 4行目の絶対行頭 'i' に移動（カラムメモリが 0 に上書きされる）
+            "k", "abc\n  defgh\n‖\nij\n",  // 3行目の空行に戻る
+            "k", "abc\n‖  defgh\n\nij\n"   // 2行目のカラム0（1つ目のスペース）に戻る（行末維持が解除されているか）
         }
     },
 	{ "Move to end of line with count (<num>$) and EOL memory",
-        "a┃bc\n  defgh\n\nij\n",
+        "a‖bc\n  defgh\n\nij\n",
         {
-            "2$", "abc\n  defg┃h\n\nij\n", // 2$: 1行下（2行目）の末尾 'h' に移動
-            "k", "ab┃c\n  defgh\n\nij\n",  // k: 1行目の末尾 'c' に戻る（行末維持メモリが機能しているか）
-            "4$", "abc\n  defgh\n\ni┃j\n",  // 4$: 3行下（4行目）の末尾 'j' に移動（空行を跨ぐ）
-            "0", "abc\n  defgh\n\n┃ij\n",  // 0: 4行目の絶対行頭 'i' に移動（行末維持メモリが解除される）
-            "k", "abc\n  defgh\n┃\nij\n",  // k: 3行目の空行に戻る
-            "k", "abc\n┃  defgh\n\nij\n",  // k: 2行目のカラム0（1つ目のスペース）に戻る（行末維持が解除されていることの確認）
-            "1$", "abc\n  defg┃h\n\nij\n", // 1$: 現在行（2行目）の末尾 'h' に移動（$ と同等）
-            "10$", "abc\n  defgh\n\ni┃j\n", // 10$: 範囲外の大きなカウントは最終行（4行目）の末尾 'j' で止まる？
+            "2$", "abc\n  defg‖h\n\nij\n", // 2$: 1行下（2行目）の末尾 'h' に移動
+            "k", "ab‖c\n  defgh\n\nij\n",  // k: 1行目の末尾 'c' に戻る（行末維持メモリが機能しているか）
+            "4$", "abc\n  defgh\n\ni‖j\n",  // 4$: 3行下（4行目）の末尾 'j' に移動（空行を跨ぐ）
+            "0", "abc\n  defgh\n\n‖ij\n",  // 0: 4行目の絶対行頭 'i' に移動（行末維持メモリが解除される）
+            "k", "abc\n  defgh\n‖\nij\n",  // k: 3行目の空行に戻る
+            "k", "abc\n‖  defgh\n\nij\n",  // k: 2行目のカラム0（1つ目のスペース）に戻る（行末維持が解除されていることの確認）
+            "1$", "abc\n  defg‖h\n\nij\n", // 1$: 現在行（2行目）の末尾 'h' に移動（$ と同等）
+            "10$", "abc\n  defgh\n\ni‖j\n", // 10$: 範囲外の大きなカウントは最終行（4行目）の末尾 'j' で止まる？
         }
     },
 	{ "Move to end of last line with excessive count (<num>$)",
-       "┃aaa\nbbb\n",
+       "‖aaa\nbbb\n",
        {
-           "3$", "aaa\nbb┃b\n", // 3$: カウント(3)が行数(2)を超過 → 最終行の末尾文字 'b' に移動（v0.3 #0803）
-           "0", "aaa\n┃bbb\n",  // 0: 最終行の行頭に戻る
-           "9$", "aaa\nbb┃b\n", // 9$: 大きなカウントでも最終行の末尾文字 'b' で止まる
+           "3$", "aaa\nbb‖b\n", // 3$: カウント(3)が行数(2)を超過 → 最終行の末尾文字 'b' に移動（v0.3 #0803）
+           "0", "aaa\n‖bbb\n",  // 0: 最終行の行頭に戻る
+           "9$", "aaa\nbb‖b\n", // 9$: 大きなカウントでも最終行の末尾文字 'b' で止まる
        }
     },
 	{ "Move to end of last line with excessive count (<num>$) - three lines",
-	       "┃aaa\nbbb\nccc\n",
+	       "‖aaa\nbbb\nccc\n",
 	       {
-	           "2$", "aaa\nbb┃b\nccc\n", // 2$: 範囲内。2行目の末尾 'b' に移動
-	           "0", "aaa\n┃bbb\nccc\n",  // 0: 2行目の行頭に戻る
-	           "4$", "aaa\nbbb\ncc┃c\n", // 4$: カウント(4)が行数(3)を超過 → 最終行の末尾文字 'c' に移動
+	           "2$", "aaa\nbb‖b\nccc\n", // 2$: 範囲内。2行目の末尾 'b' に移動
+	           "0", "aaa\n‖bbb\nccc\n",  // 0: 2行目の行頭に戻る
+	           "4$", "aaa\nbbb\ncc‖c\n", // 4$: カウント(4)が行数(3)を超過 → 最終行の末尾文字 'c' に移動
 	       }
 	},
 	{ "Jump to matching bracket (%) - Basic and Search",
-        "┃(abc [def] {ghi})\n",
+        "‖(abc [def] {ghi})\n",
         {
-            "%", "(abc [def] {ghi}┃)\n", // 外側の '(' から対応する ')' にジャンプ
-            "%", "┃(abc [def] {ghi})\n", // ')' から対応する '(' に戻る
-            "l", "(┃abc [def] {ghi})\n", // カーソルを1文字右（'a'）に移動
-            "%", "(abc [def┃] {ghi})\n", // 右側にある最初の括弧 '[' を自動検知し、そのペア ']' にジャンプ
-            "%", "(abc ┃[def] {ghi})\n", // ']' からペアである '[' に戻る
-            "l", "(abc [┃def] {ghi})\n", // カーソルを 'd' に移動
-            "%", "(abc ┃[def] {ghi})\n", // 右側で最初に見つかる括弧 ']' を検知し、そのペアである '[' にジャンプ（Vim標準挙動）
-            "%", "(abc [def┃] {ghi})\n"  // '[' から再びペアである ']' に戻る
+            "%", "(abc [def] {ghi}‖)\n", // 外側の '(' から対応する ')' にジャンプ
+            "%", "‖(abc [def] {ghi})\n", // ')' から対応する '(' に戻る
+            "l", "(‖abc [def] {ghi})\n", // カーソルを1文字右（'a'）に移動
+            "%", "(abc [def‖] {ghi})\n", // 右側にある最初の括弧 '[' を自動検知し、そのペア ']' にジャンプ
+            "%", "(abc ‖[def] {ghi})\n", // ']' からペアである '[' に戻る
+            "l", "(abc [‖def] {ghi})\n", // カーソルを 'd' に移動
+            "%", "(abc ‖[def] {ghi})\n", // 右側で最初に見つかる括弧 ']' を検知し、そのペアである '[' にジャンプ（Vim標準挙動）
+            "%", "(abc [def‖] {ghi})\n"  // '[' から再びペアである ']' に戻る
         }
     },
 	{ "Jump to matching bracket (%) - Nested",
-        "┃(abc (def) ghi)\n",
+        "‖(abc (def) ghi)\n",
         {
-            "%", "(abc (def) ghi┃)\n", // 外側の '(' から、正しく「外側の ')'」にジャンプできるか
-            "%", "┃(abc (def) ghi)\n", // 外側の ')' から、正しく「外側の '('」に戻れるか
+            "%", "(abc (def) ghi‖)\n", // 外側の '(' から、正しく「外側の ')'」にジャンプできるか
+            "%", "‖(abc (def) ghi)\n", // 外側の ')' から、正しく「外側の '('」に戻れるか
         }
     },
     { "Jump to matching bracket (%) - Inner Nested",
-        "(abc ┃(def) ghi)\n",
+        "(abc ‖(def) ghi)\n",
         {
-            "%", "(abc (def┃) ghi)\n", // 内側の '(' から、正しく「内側の ')'」にジャンプできるか（外側を無視）
-            "%", "(abc ┃(def) ghi)\n"  // 内側の ')' から、正しく「内側の '('」に戻れるか
+            "%", "(abc (def‖) ghi)\n", // 内側の '(' から、正しく「内側の ')'」にジャンプできるか（外側を無視）
+            "%", "(abc ‖(def) ghi)\n"  // 内側の ')' から、正しく「内側の '('」に戻れるか
         }
     },
     { "Find character (f and F) - Basic and Boundary",
-        "┃abc def abc def\n",
+        "‖abc def abc def\n",
         {
-            "fa", "abc def ┃abc def\n", // 現在地 'a' の次の 'a'（カラム8）にジャンプ
-            "fd", "abc def abc ┃def\n", // カムラ8より右側にある最初の 'd'（カラム12）にジャンプ
-            "Fa", "abc def ┃abc def\n", // カラム12より左側にある最初の 'a'（カラム8）にジャンプ
-            "Fb", "a┃bc def abc def\n", // カラム8より左側にある最初の 'b'（カラム1）にジャンプ
-            "fx", "a┃bc def abc def\n", // 'x' は存在しないのでカーソルは移動しない
-            "Fy", "a┃bc def abc def\n"  // 'y' は存在しないのでカーソルは移動しない
+            "fa", "abc def ‖abc def\n", // 現在地 'a' の次の 'a'（カラム8）にジャンプ
+            "fd", "abc def abc ‖def\n", // カムラ8より右側にある最初の 'd'（カラム12）にジャンプ
+            "Fa", "abc def ‖abc def\n", // カラム12より左側にある最初の 'a'（カラム8）にジャンプ
+            "Fb", "a‖bc def abc def\n", // カラム8より左側にある最初の 'b'（カラム1）にジャンプ
+            "fx", "a‖bc def abc def\n", // 'x' は存在しないのでカーソルは移動しない
+            "Fy", "a‖bc def abc def\n"  // 'y' は存在しないのでカーソルは移動しない
         }
     },
     { "Find character (f and F) - Line limitation",
-        "┃abc\ndef\n",
+        "‖abc\ndef\n",
         {
-            "fd", "┃abc\ndef\n", // 'd' は次の行にあるため、f コマンドは移動しない（行を跨がない）
-            "j",  "abc\n┃def\n", // 2行目の先頭 'd' に移動
-            "ff", "abc\nde┃f\n", // 同一行内の 'f' にジャンプ
-            "Fa", "abc\nde┃f\n"  // 'a' は前の行にあるため、F コマンドは移動しない（行を跨がない）
+            "fd", "‖abc\ndef\n", // 'd' は次の行にあるため、f コマンドは移動しない（行を跨がない）
+            "j",  "abc\n‖def\n", // 2行目の先頭 'd' に移動
+            "ff", "abc\nde‖f\n", // 同一行内の 'f' にジャンプ
+            "Fa", "abc\nde‖f\n"  // 'a' は前の行にあるため、F コマンドは移動しない（行を跨がない）
         }
     },
     { "Find character with count ([num]f and [num]F)",
-        "┃abc abc abc abc\n",
+        "‖abc abc abc abc\n",
         {
-            "2fa", "abc abc ┃abc abc\n", // カラム0から、2番目の 'a'（カラム8）にジャンプ
-            "2fa", "abc abc ┃abc abc\n", // カラム8から右側には 'a' が1つ（カラム12）しか無いため、2回に満たず「移動しない」
-            "1fa", "abc abc abc ┃abc\n", // カラム8から、1番目の 'a'（カラム12）にジャンプ
-            "3Fa", "┃abc abc abc abc\n", // カラム12から、左に向かって3番目の 'a'（カラム0）にジャンプ
-            "4Fa", "┃abc abc abc abc\n"  // カラム0から左側には 'a' が存在しないため「移動しない」
+            "2fa", "abc abc ‖abc abc\n", // カラム0から、2番目の 'a'（カラム8）にジャンプ
+            "2fa", "abc abc ‖abc abc\n", // カラム8から右側には 'a' が1つ（カラム12）しか無いため、2回に満たず「移動しない」
+            "1fa", "abc abc abc ‖abc\n", // カラム8から、1番目の 'a'（カラム12）にジャンプ
+            "3Fa", "‖abc abc abc abc\n", // カラム12から、左に向かって3番目の 'a'（カラム0）にジャンプ
+            "4Fa", "‖abc abc abc abc\n"  // カラム0から左側には 'a' が存在しないため「移動しない」
         }
     },
     { "Find till character (t and T) - Basic and Count",
-        "┃abc def abc def\n",
+        "‖abc def abc def\n",
         {
-            "td",  "abc┃ def abc def\n", // 次の 'd'（カラム4）の「手前」（カラム3：スペース）にジャンプ
-            "tb",  "abc def ┃abc def\n", // 次の 'b'（カラム9）の「手前」（カラム8：'a'）にジャンプ
-            "2td", "abc def ┃abc def\n", // カラム8から右側に 'd' は1つしかないため、2回に満たず「移動しない」
-            "1td", "abc def abc┃ def\n", // カラム8から、1番目の 'd'（カラム12）の「手前」（カラム11：スペース）にジャンプ
-            "Ta",  "abc def a┃bc def\n", // カラム11から、左の 'a'（カラム8）の「直後」（カラム9：'b'）にジャンプ
-            "2Ta", "a┃bc def abc def\n", // カラム9から、左に2番目の 'a'（カラム0）の「直後」（カラム1：'b'）にジャンプ
-            "tx",  "a┃bc def abc def\n", // 'x' は存在しないので移動しない
-            "Ty",  "a┃bc def abc def\n"  // 'y' は存在しないので移動しない
+            "td",  "abc‖ def abc def\n", // 次の 'd'（カラム4）の「手前」（カラム3：スペース）にジャンプ
+            "tb",  "abc def ‖abc def\n", // 次の 'b'（カラム9）の「手前」（カラム8：'a'）にジャンプ
+            "2td", "abc def ‖abc def\n", // カラム8から右側に 'd' は1つしかないため、2回に満たず「移動しない」
+            "1td", "abc def abc‖ def\n", // カラム8から、1番目の 'd'（カラム12）の「手前」（カラム11：スペース）にジャンプ
+            "Ta",  "abc def a‖bc def\n", // カラム11から、左の 'a'（カラム8）の「直後」（カラム9：'b'）にジャンプ
+            "2Ta", "a‖bc def abc def\n", // カラム9から、左に2番目の 'a'（カラム0）の「直後」（カラム1：'b'）にジャンプ
+            "tx",  "a‖bc def abc def\n", // 'x' は存在しないので移動しない
+            "Ty",  "a‖bc def abc def\n"  // 'y' は存在しないので移動しない
         }
     },
     { "Find till character (t and T) - Line limitation",
-        "┃abc\ndef\n",
+        "‖abc\ndef\n",
         {
-            "td", "┃abc\ndef\n", // 'd' は次の行にあるため、t コマンドは移動しない
-            "j",  "abc\n┃def\n", // 2行目の先頭 'd' に移動
-            "tf", "abc\nd┃ef\n", // 同一行内の 'f' の「手前」である 'e' にジャンプ
-            "Ta", "abc\nd┃ef\n"  // 'a' は前の行にあるため、T コマンドは移動しない
+            "td", "‖abc\ndef\n", // 'd' は次の行にあるため、t コマンドは移動しない
+            "j",  "abc\n‖def\n", // 2行目の先頭 'd' に移動
+            "tf", "abc\nd‖ef\n", // 同一行内の 'f' の「手前」である 'e' にジャンプ
+            "Ta", "abc\nd‖ef\n"  // 'a' は前の行にあるため、T コマンドは移動しない
         }
     },
     { "Repeat find character (; and ,)",
-        "┃abc def abc def\n",
+        "‖abc def abc def\n",
         {
-            "fd", "abc ┃def abc def\n", // まず 'd' を前方検索（カラム4へ移動。これが「最後の検索」になる）
-            ";",  "abc def abc ┃def\n", // 正方向（前方）に繰り返し検索（カラム12へ移動）
-            ",",  "abc ┃def abc def\n", // 逆方向（後方）に繰り返し検索（カラム4へ移動）
-            ";",  "abc def abc ┃def\n", // もう一度正方向に検索（カラム12へ移動）
-            "2,", "abc def abc ┃def\n", // 逆方向に2回繰り返し（カラム12から左に 'd' は1つしかないため「移動しない」）
-            "1,", "abc ┃def abc def\n", // 逆方向に1回繰り返し（カラム4へ移動）
-            "Fa", "┃abc def abc def\n", // 今度は 'a' を後方検索（カラム0へ移動。これで「最後の検索」が上書きされる）
-            "l",  "a┃bc def abc def\n", // 通常移動 'l' を実行（これで検索レジスタが壊れないことを確認）
-            ";",  "┃abc def abc def\n", // 最後の検索 'Fa' を同じ方向（後方）に繰り返し（カラム0へ移動）
-            ",",  "abc def ┃abc def\n", // 最後の検索 'Fa' を逆方向（前方）に繰り返し（カラム8へ移動）
-            "2;", "abc def ┃abc def\n"  // 同じ方向（後方）に2回繰り返し（カラム8から左に 'a' は1つしかないため「移動しない」）
+            "fd", "abc ‖def abc def\n", // まず 'd' を前方検索（カラム4へ移動。これが「最後の検索」になる）
+            ";",  "abc def abc ‖def\n", // 正方向（前方）に繰り返し検索（カラム12へ移動）
+            ",",  "abc ‖def abc def\n", // 逆方向（後方）に繰り返し検索（カラム4へ移動）
+            ";",  "abc def abc ‖def\n", // もう一度正方向に検索（カラム12へ移動）
+            "2,", "abc def abc ‖def\n", // 逆方向に2回繰り返し（カラム12から左に 'd' は1つしかないため「移動しない」）
+            "1,", "abc ‖def abc def\n", // 逆方向に1回繰り返し（カラム4へ移動）
+            "Fa", "‖abc def abc def\n", // 今度は 'a' を後方検索（カラム0へ移動。これで「最後の検索」が上書きされる）
+            "l",  "a‖bc def abc def\n", // 通常移動 'l' を実行（これで検索レジスタが壊れないことを確認）
+            ";",  "‖abc def abc def\n", // 最後の検索 'Fa' を同じ方向（後方）に繰り返し（カラム0へ移動）
+            ",",  "abc def ‖abc def\n", // 最後の検索 'Fa' を逆方向（前方）に繰り返し（カラム8へ移動）
+            "2;", "abc def ‖abc def\n"  // 同じ方向（後方）に2回繰り返し（カラム8から左に 'a' は1つしかないため「移動しない」）
         }
     },
     { "Basic + command",
-        "first┃ line\n"
+        "first‖ line\n"
         "second line\n",
         {
             "+", "first line\n"
-                 "┃second line\n",       // 次の行の先頭に移動
+                 "‖second line\n",       // 次の行の先頭に移動
         }
     },
     { "+ command with indentation (skips whitespace)",
         "first line\n"
-        "  ┃second line\n"
+        "  ‖second line\n"
         "    third line\n",
         {
             "+", "first line\n"
                  "  second line\n"
-                 "    ┃third line\n",     // インデントの空白をスキップして 't' の上に移動
+                 "    ‖third line\n",     // インデントの空白をスキップして 't' の上に移動
         }
     },
     { "+ command with count (2+)",
-        "┃line1\n"
+        "‖line1\n"
         "line2\n"
         "line3\n"
         "line4\n",
         {
             "2+", "line1\n"
                   "line2\n"
-                  "┃line3\n"            // 2行下の行頭に移動
+                  "‖line3\n"            // 2行下の行頭に移動
                   "line4\n",
         }
     },
     { "+ command at the last line",
         "first line\n"
-        "sec┃ond line",
+        "sec‖ond line",
         {
             "+", "first line\n"
-                 "sec┃ond line",       // 最終行では移動しない
+                 "sec‖ond line",       // 最終行では移動しない
         }
     },
     // =========================================================================
@@ -1646,19 +1646,19 @@ const QList<ViTestCase> viTestCases = {
     // =========================================================================
     { "Basic - command",
         "first line\n"
-        "sec┃ond line\n",
+        "sec‖ond line\n",
         {
-            "-", "┃first line\n"        // 前の行の先頭に移動
+            "-", "‖first line\n"        // 前の行の先頭に移動
                  "second line\n",
         }
     },
     { "- command with indentation (skips whitespace)",
         "    first line\n"
         "  second line\n"
-        "thi┃rd line\n",
+        "thi‖rd line\n",
         {
             "-", "    first line\n"
-                 "  ┃second line\n"      // インデントの空白をスキップして 's' の上に移動
+                 "  ‖second line\n"      // インデントの空白をスキップして 's' の上に移動
                  "third line\n",
         }
     },
@@ -1666,19 +1666,19 @@ const QList<ViTestCase> viTestCases = {
         "line1\n"
         "line2\n"
         "line3\n"
-        "li┃ne4\n",
+        "li‖ne4\n",
         {
             "2-", "line1\n"
-                  "┃line2\n"            // 2行上の行頭に移動
+                  "‖line2\n"            // 2行上の行頭に移動
                   "line3\n"
                   "line4\n",
         }
     },
     { "- command at the first line",
-        "fi┃rst line\n"
+        "fi‖rst line\n"
         "second line\n",
         {
-            "-", "fi┃rst line\n"        // 1行目では移動しない
+            "-", "fi‖rst line\n"        // 1行目では移動しない
                  "second line\n",
         }
     },
@@ -1686,39 +1686,39 @@ const QList<ViTestCase> viTestCases = {
     // G / gg (Line Jump) Commands
     // -------------------------------------------------------------------------
     { "Basic G command (jump to last line)",
-        "┃first line\n"
+        "‖first line\n"
         "second line\n"
         "third line\n",
         {
             "G", "first line\n"
                  "second line\n"
-                 "┃third line\n",
+                 "‖third line\n",
         }
     },
     { "G command with indentation (skips leading whitespace)",
-        "first ┃line\n"
+        "first ‖line\n"
         "second line\n"
         "    third indented line\n",
         {
             "G", "first line\n"
                  "second line\n"
-                 "    ┃third indented line\n",
+                 "    ‖third indented line\n",
         }
     },
     { "G command on the last line (stays at last line)",
         "first line\n"
-        "second ┃line\n",
+        "second ‖line\n",
         {
             "G", "first line\n"
-                 "┃second line\n",
+                 "‖second line\n",
         }
     },
     { "Basic gg command (jump to first line)",
         "first line\n"
         "second line\n"
-        "thi┃rd line\n",
+        "thi‖rd line\n",
         {
-            "gg", "┃first line\n"
+            "gg", "‖first line\n"
                   "second line\n"
                   "third line\n",
         }
@@ -1726,27 +1726,27 @@ const QList<ViTestCase> viTestCases = {
     { "gg command with indentation (skips leading whitespace)",
         "    first indented line\n"
         "second line\n"
-        "thi┃rd line\n",
+        "thi‖rd line\n",
         {
-            "gg", "    ┃first indented line\n"
+            "gg", "    ‖first indented line\n"
                   "second line\n"
                   "third line\n",
         }
     },
     { "gg command on the first line (stays at first line)",
-        "first ┃line\n"
+        "first ‖line\n"
         "second line\n",
         {
-            "gg", "┃first line\n"
+            "gg", "‖first line\n"
                   "second line\n",
         }
     },
     { "1G command (jump to first line)",
         "first line\n"
         "second line\n"
-        "thi┃rd line\n",
+        "thi‖rd line\n",
         {
-            "1G", "┃first line\n"
+            "1G", "‖first line\n"
                   "second line\n"
                   "third line\n",
         }
@@ -1755,44 +1755,44 @@ const QList<ViTestCase> viTestCases = {
         "first line\n"
         "second line\n"
         "third line\n"
-        "fou┃rth line\n",
+        "fou‖rth line\n",
         {
             "2G", "first line\n"
-                  "┃second line\n"
+                  "‖second line\n"
                   "third line\n"
                   "fourth line\n",
         }
     },
     { "[num]G exceeding line count (clamps to last line)",
-        "┃first line\n"
+        "‖first line\n"
         "second line\n"
         "third line\n",
         {
             "100G", "first line\n"
                     "second line\n"
-                    "┃third line\n",
+                    "‖third line\n",
         }
     },
     { "[num]gg (jump to specific line with gg)",
-        "┃first line\n"
+        "‖first line\n"
         "second line\n"
         "third line\n"
         "fourth line\n",
         {
             "3gg", "first line\n"
                    "second line\n"
-                   "┃third line\n"
+                   "‖third line\n"
                    "fourth line\n",
         }
     },
     { "[num]gg exceeding line count (clamps to last line)",
-        "┃first line\n"
+        "‖first line\n"
         "second line\n"
         "third line\n",
         {
             "50gg", "first line\n"
                     "second line\n"
-                    "┃third line\n",
+                    "‖third line\n",
         }
     },
     // =========================================================================
@@ -1800,85 +1800,85 @@ const QList<ViTestCase> viTestCases = {
     // =========================================================================
     { "d+ command (deletes current and next line)",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n"
         "fourth\n",
         {
             "d+", "first\n"
-                  "┃fourth\n",          // second と third の計2行を削除 (dj と同等)
+                  "‖fourth\n",          // second と third の計2行を削除 (dj と同等)
         }
     },
     { "d- command (deletes current and previous line)",
         "first\n"
         "second\n"
-        "thi┃rd\n"
+        "thi‖rd\n"
         "fourth\n",
         {
             "d-", "first\n"
-                  "┃fourth\n",          // third と second の計2行を削除 (dk と同等)
+                  "‖fourth\n",          // third と second の計2行を削除 (dk と同等)
         }
     },
 #if 1
     { "Delete character under cursor (x) - Basic",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "x", "a┃c\n", // 'b' を削除、カーソルは右隣の文字 'c' へ移動
-            "x", "┃a\n"   // 'c' を削除。行末の文字だったため、カーソルは左の 'a' に後退（\nには乗らない）
+            "x", "a‖c\n", // 'b' を削除、カーソルは右隣の文字 'c' へ移動
+            "x", "‖a\n"   // 'c' を削除。行末の文字だったため、カーソルは左の 'a' に後退（\nには乗らない）
         }
     },
     { "Delete multiple characters (num x) - With count",
-        "┃abcdef\n",
+        "‖abcdef\n",
         {
-            "3x", "┃def\n", // 3文字（a, b, c）を削除、カーソルは 'd' へ
-            "5x", "┃\n"     // 残り3文字に対して5文字削除を指定。行を越えて削除せず、空行（┃\n）に
+            "3x", "‖def\n", // 3文字（a, b, c）を削除、カーソルは 'd' へ
+            "5x", "‖\n"     // 残り3文字に対して5文字削除を指定。行を越えて削除せず、空行（‖\n）に
         }
     },
     { "Anchor test",
-        "┃abcdef\n",
+        "‖abcdef\n",
         {
-            "vl", "《a┃b》cdef\n",	// a, b 選択、カーソルは b 位置
-            "x", "┃cdef\n",     		// 被選択 a, b が削除される
-            "u", "┃abcdef\n",
-            "3lvh", "ab《┃cd》ef\n",	// d まで移動し cd 選択、カーソルは c 位置
-            "x", "ab┃ef\n",     		// 被選択 cd が削除される
+            "vl", "《a‖b》cdef\n",	// a, b 選択、カーソルは b 位置
+            "x", "‖cdef\n",     		// 被選択 a, b が削除される
+            "u", "‖abcdef\n",
+            "3lvh", "ab《‖cd》ef\n",	// d まで移動し cd 選択、カーソルは c 位置
+            "x", "ab‖ef\n",     		// 被選択 cd が削除される
         }
     },
     { "Delete character before cursor (X) - Basic",
-        "abc┃d\n",
+        "abc‖d\n",
         {
-            "X", "ab┃d\n", // 'c' を削除、カーソルはそのまま 'd' を維持
-            "X", "a┃d\n",  // 'b' を削除、カーソルはそのまま 'd' を維持
-            "X", "┃d\n",   // 'a' を削除。これ以上左に文字がないため、カーソルは 'd'（行頭）へ
-            "X", "┃d\n"    // 行頭での実行。削除されず、状態とカーソル位置を維持（0158の検証）
+            "X", "ab‖d\n", // 'c' を削除、カーソルはそのまま 'd' を維持
+            "X", "a‖d\n",  // 'b' を削除、カーソルはそのまま 'd' を維持
+            "X", "‖d\n",   // 'a' を削除。これ以上左に文字がないため、カーソルは 'd'（行頭）へ
+            "X", "‖d\n"    // 行頭での実行。削除されず、状態とカーソル位置を維持（0158の検証）
         }
     },
     { "Delete character before cursor (X) - Japanese",
-        "あいう┃え\n",
+        "あいう‖え\n",
         {
-            "X", "あい┃え\n", // 'う' を削除、カーソルはそのまま 'え' を維持
-            "X", "あ┃え\n",  // 'い' を削除、カーソルはそのまま 'え' を維持
-            "X", "┃え\n",   // 'あ' を削除。行頭になったため、カーソルは 'え'（行頭）へ
-            "X", "┃え\n"    // 行頭での実行。日本語でも何も起こらないことを確認
+            "X", "あい‖え\n", // 'う' を削除、カーソルはそのまま 'え' を維持
+            "X", "あ‖え\n",  // 'い' を削除、カーソルはそのまま 'え' を維持
+            "X", "‖え\n",   // 'あ' を削除。行頭になったため、カーソルは 'え'（行頭）へ
+            "X", "‖え\n"    // 行頭での実行。日本語でも何も起こらないことを確認
         }
     },
     { "Delete character before cursor (X) - Count",
-        "abcde┃f\n",
+        "abcde‖f\n",
         {
-            "2X", "abc┃f\n", // 'd', 'e' の2文字を削除、カーソルはそのまま 'f' を維持
-            "5X", "┃f\n"     // 5文字の削除を試みるが、存在する3文字のみ削除して行頭に留まる
+            "2X", "abc‖f\n", // 'd', 'e' の2文字を削除、カーソルはそのまま 'f' を維持
+            "5X", "‖f\n"     // 5文字の削除を試みるが、存在する3文字のみ削除して行頭に留まる
         }
     },
     { "Delete character under cursor (x) - Japanese",
-	    "あ┃いうえ\n",
+	    "あ‖いうえ\n",
 	    {
-	        "x", "あ┃うえ\n",  // 日本語1文字削除
-	        "2x", "┃あ\n"      // count付き日本語削除
+	        "x", "あ‖うえ\n",  // 日本語1文字削除
+	        "2x", "‖あ\n"      // count付き日本語削除
 	    }
 	},
 	{ "Delete character under cursor (x) - Empty line",
-	    "abc\n┃\ndef\n",
+	    "abc\n‖\ndef\n",
 	    {
-	        "x", "abc\n┃\ndef\n"  // 空行でxは何もしない（またはSPR #174相当）
+	        "x", "abc\n‖\ndef\n"  // 空行でxは何もしない（またはSPR #174相当）
 	    }
 	},
 #endif
@@ -1886,819 +1886,819 @@ const QList<ViTestCase> viTestCases = {
     // D (Delete to end of line) Commands
     // -------------------------------------------------------------------------
     { "Basic D command (delete from cursor to end of line)",
-        "first ┃second third\n"
+        "first ‖second third\n"
         "second line\n",
         {
-            "D", "first┃ \n" // 末尾の空白文字の上にカーソルが乗る
+            "D", "first‖ \n" // 末尾の空白文字の上にカーソルが乗る
                  "second line\n",
         }
     },
     { "D command in middle of word",
-        "abc┃def ghi\n"
+        "abc‖def ghi\n"
         "next line\n",
         {
-            "D", "ab┃c\n"
+            "D", "ab‖c\n"
                  "next line\n",
         }
     },
     { "D command at start of line (clears line content, keeps newline)",
-        "┃first line\n"
+        "‖first line\n"
         "second line\n",
         {
-            "D", "┃\n"
+            "D", "‖\n"
                  "second line\n",
         }
     },
     { "D command at end of line (deletes last character)",
-        "first lin┃e\n"
+        "first lin‖e\n"
         "second line\n",
         {
-            "D", "first li┃n\n"
+            "D", "first li‖n\n"
                  "second line\n",
         }
     },
     { "D command on empty line (no-op)",
         "first line\n"
-        "┃\n"
+        "‖\n"
         "third line\n",
         {
             "D", "first line\n"
-                 "┃\n"
+                 "‖\n"
                  "third line\n",
         }
     },
     { "D command with Japanese multibyte characters",
-        "あいう┃えおかき\n"
+        "あいう‖えおかき\n"
         "二行目\n",
         {
-            "D", "あい┃う\n"
+            "D", "あい‖う\n"
                  "二行目\n",
         }
     },
     { "D command undo",
-        "first ┃second third\n"
+        "first ‖second third\n"
         "second line\n",
         {
-            "D", "first┃ \n"
+            "D", "first‖ \n"
                  "second line\n",
-            "u", "first ┃second third\n"
+            "u", "first ‖second third\n"
                  "second line\n",
         }
     },
     { "D command repeat with dot",
-        "abc┃def\n"
+        "abc‖def\n"
         "123456\n",
         {
-            "D", "ab┃c\n"
+            "D", "ab‖c\n"
                  "123456\n",
             "j", "abc\n"
-                 "12┃3456\n", // j移動後のカーソル位置（カラム2）
+                 "12‖3456\n", // j移動後のカーソル位置（カラム2）
             ".", "abc\n"
-                 "1┃2\n",
+                 "1‖2\n",
         }
     },
     { "D command with count (2D: deletes current cursor to next line end)",
-        "first ┃second\n"
+        "first ‖second\n"
         "third fourth\n"
         "fifth line\n",
         {
-            "2D", "first┃ \n"
+            "2D", "first‖ \n"
                   "fifth line\n",
         }
     },
     //----------------------------------------------------------------------
     // 基本動作: 小文字は大文字に、大文字は小文字に変換され、カーソルが右へ進む
     { "Toggle case (~) - Basic",
-        "┃hello\n",
+        "‖hello\n",
         {
-            "~", "H┃ello\n", // 'h' -> 'H', カーソルは右隣の 'e' へ
-            "~", "HE┃llo\n", // 'e' -> 'E', カーソルは右隣の 'l' へ
-            "~", "HEL┃lo\n"  // 'l' -> 'L', カーソルは右隣の 'l' へ
+            "~", "H‖ello\n", // 'h' -> 'H', カーソルは右隣の 'e' へ
+            "~", "HE‖llo\n", // 'e' -> 'E', カーソルは右隣の 'l' へ
+            "~", "HEL‖lo\n"  // 'l' -> 'L', カーソルは右隣の 'l' へ
         }
     },
     // 大文字から小文字への変換
     { "Toggle case (~) - Uppercase to lowercase",
-        "┃WORLD\n",
+        "‖WORLD\n",
         {
-            "~", "w┃ORLD\n", // 'W' -> 'w'
-            "~", "wo┃RLD\n"  // 'O' -> 'o'
+            "~", "w‖ORLD\n", // 'W' -> 'w'
+            "~", "wo‖RLD\n"  // 'O' -> 'o'
         }
     },
     // 行末での挙動: 変換されるが、改行(\n)には乗らないためカーソルはその文字に留まる
     { "Toggle case (~) - End of line",
-        "a┃b\n",
+        "a‖b\n",
         {
-            "~", "a┃B\n",   // 'b' -> 'B' に変換されるが、行末のため 'B' の位置に留まる
-            "~", "a┃b\n"    // 再び実行すると 'b' に戻り、カーソルは留まる
+            "~", "a‖B\n",   // 'b' -> 'B' に変換されるが、行末のため 'B' の位置に留まる
+            "~", "a‖b\n"    // 再び実行すると 'b' に戻り、カーソルは留まる
         }
     },
     // 記号・数字・空白: 大文字小文字がない文字は変化せず、カーソルのみ右へ進む
     { "Toggle case (~) - Non-alphabet characters",
-        "┃1. a\n",
+        "‖1. a\n",
         {
-            "~", "1┃. a\n", // 数字 '1' は不変、カーソルは '.' へ
-            "~", "1.┃ a\n", // 記号 '.' は不変、カーソルは ' ' へ
-            "~", "1. ┃a\n", // 空白 ' ' は不変、カーソルは 'a' へ
-            "~", "1. ┃A\n"  // 'a' -> 'A'、行末のため 'A' に留まる
+            "~", "1‖. a\n", // 数字 '1' は不変、カーソルは '.' へ
+            "~", "1.‖ a\n", // 記号 '.' は不変、カーソルは ' ' へ
+            "~", "1. ‖a\n", // 空白 ' ' は不変、カーソルは 'a' へ
+            "~", "1. ‖A\n"  // 'a' -> 'A'、行末のため 'A' に留まる
         }
     },
     // 日本語（マルチバイト文字）: 変化せずカーソルのみ右へ進む
     { "Toggle case (~) - Multibyte characters",
-        "┃あa\n",
+        "‖あa\n",
         {
-            "~", "あ┃a\n", // 'あ' は不変、カーソルは 'a' へ
-            "~", "あ┃A\n"  // 'a' -> 'A'、行末のため留まる
+            "~", "あ‖a\n", // 'あ' は不変、カーソルは 'a' へ
+            "~", "あ‖A\n"  // 'a' -> 'A'、行末のため留まる
         }
     },
     // カウント付き実行 ([num]~)
     { "Toggle case (~) - With count",
-        "┃hello world\n",
+        "‖hello world\n",
         {
-            "3~", "HEL┃lo world\n", // 3文字反転してカーソルは4文字目 'l' へ
-            "2~", "HELLO┃ world\n"  // 2文字反転してカーソルは空白 ' ' へ
+            "3~", "HEL‖lo world\n", // 3文字反転してカーソルは4文字目 'l' へ
+            "2~", "HELLO‖ world\n"  // 2文字反転してカーソルは空白 ' ' へ
         }
     },
     // カウントが行末を超える場合: 行末の文字まで反転して、行末文字でストップする
     { "Toggle case (~) - Count exceeds line end",
-        "he┃llo\n",
+        "he‖llo\n",
         {
-            "10~", "heLL┃O\n" // 行末まで全て反転し、最後の文字 'O' に留まる
+            "10~", "heLL‖O\n" // 行末まで全て反転し、最後の文字 'O' に留まる
         }
     },
     // 空行での挙動: 何も起きない（No-op）
     { "Toggle case (~) - Empty line",
-        "┃\n",
+        "‖\n",
         {
-            "~", "┃\n"
+            "~", "‖\n"
         }
     },
     // ドットリピート (.)
     { "Toggle case (~) - Dot repeat",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "~", "A┃bc\n",
-            ".", "AB┃c\n",
-            ".", "AB┃C\n" // 行末に到達
+            "~", "A‖bc\n",
+            ".", "AB‖c\n",
+            ".", "AB‖C\n" // 行末に到達
         }
     },
     // Undo / Redo
     { "Toggle case (~) - Undo and Redo",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "~", "A┃bc\n",
-            "u", "┃abc\n" // Undo で実行前の位置 (col 0) に戻る
+            "~", "A‖bc\n",
+            "u", "‖abc\n" // Undo で実行前の位置 (col 0) に戻る
         }
     },
     //----------------------------------------------------------------------
-	{ "Basic i command", "┃\n",
+	{ "Basic i command", "‖\n",
         {
-            "iabc", "ab┃c\n", // 空行での基本挿入（Escにより末尾の 'c' から1文字左にスナップ）
+            "iabc", "ab‖c\n", // 空行での基本挿入（Escにより末尾の 'c' から1文字左にスナップ）
         }
     },
-    { "Insert in middle of line", "ab┃c\n",
+    { "Insert in middle of line", "ab‖c\n",
         {
-            "ixyz", "abxy┃zc\n", // 文字の間での挿入（'c' の手前に 'xyz' を挿入し、Escで 'z' の上にスナップ）
+            "ixyz", "abxy‖zc\n", // 文字の間での挿入（'c' の手前に 'xyz' を挿入し、Escで 'z' の上にスナップ）
         }
     },
-    { "Insert with count ([num]i)", "┃\n",
+    { "Insert with count ([num]i)", "‖\n",
         {
-            "3ix", "xx┃x\n", // 1文字の複数回挿入（'xxx' を挿入後、Escで2番目の 'x' にスナップ）
-            "u", "┃\n", // undoして元に戻す
-            "3iabc", "abcabcab┃c\n", // 複数文字の複数回挿入（'abcabcabc' を挿入後、Escで最後の 'c' にスナップ）
-            "u", "┃\n", // undoして元に戻す
-            "1iabc", "ab┃c\n" // カウントが 1 の場合の挙動（通常の i と同一）
+            "3ix", "xx‖x\n", // 1文字の複数回挿入（'xxx' を挿入後、Escで2番目の 'x' にスナップ）
+            "u", "‖\n", // undoして元に戻す
+            "3iabc", "abcabcab‖c\n", // 複数文字の複数回挿入（'abcabcabc' を挿入後、Escで最後の 'c' にスナップ）
+            "u", "‖\n", // undoして元に戻す
+            "1iabc", "ab‖c\n" // カウントが 1 の場合の挙動（通常の i と同一）
         }
     },
-    { "Insert with count in middle of line", "de┃f\n",
+    { "Insert with count in middle of line", "de‖f\n",
         {
-            "2ix", "dex┃xf\n", // 文字の間での複数回挿入（'f' の手前に 'xx' を挿入し、Escで2番目の 'x' にスナップ）
+            "2ix", "dex‖xf\n", // 文字の間での複数回挿入（'f' の手前に 'xx' を挿入し、Escで2番目の 'x' にスナップ）
         }
     },
-    { "Basic a command", "┃\n",
+    { "Basic a command", "‖\n",
         {
-            "aabc", "ab┃c\n", // 空行での追加（右側に文字がないためiと同様の挙動、Escで 'c' から1文字左にスナップ）
+            "aabc", "ab‖c\n", // 空行での追加（右側に文字がないためiと同様の挙動、Escで 'c' から1文字左にスナップ）
         }
     },
-    { "Append in middle of line", "ab┃c\n",
+    { "Append in middle of line", "ab‖c\n",
         {
-            "axyz", "abcxy┃z\n", // 文字の後ろへの追加（'c' の後ろに 'xyz' を追加し、Escで 'z' の上にスナップ）
+            "axyz", "abcxy‖z\n", // 文字の後ろへの追加（'c' の後ろに 'xyz' を追加し、Escで 'z' の上にスナップ）
         }
     },
-    { "Append with count ([num]a)", "┃\n",
+    { "Append with count ([num]a)", "‖\n",
         {
-            "3ax", "xx┃x\n", // 空行での複数回追加
-            "u", "┃\n", // undoして元に戻す
-            "2axyz", "xyzxy┃z\n" // 空行での複数文字の複数回追加（'xyzxyz' を追加後、Escで最後の 'z' にスナップ）
+            "3ax", "xx‖x\n", // 空行での複数回追加
+            "u", "‖\n", // undoして元に戻す
+            "2axyz", "xyzxy‖z\n" // 空行での複数文字の複数回追加（'xyzxyz' を追加後、Escで最後の 'z' にスナップ）
         }
     },
-    { "Append with count in middle of line", "a┃b\n",
+    { "Append with count in middle of line", "a‖b\n",
         {
-            "2axyz", "abxyzxy┃z\n", // 文字の後ろへの複数回追加（'b' の後ろに 'xyzxyz' を追加し、Escで最後の 'z' にスナップ）
+            "2axyz", "abxyzxy‖z\n", // 文字の後ろへの複数回追加（'b' の後ろに 'xyzxyz' を追加し、Escで最後の 'z' にスナップ）
         }
     },
-    { "Basic I command", "  abc┃ def\n",
+    { "Basic I command", "  abc‖ def\n",
         {
-            "Ixyz", "  xy┃zabc def\n", // インデントを考慮し、最初の非空白文字 'a' の手前に 'xyz' を挿入（Escで 'z' にスナップ）
+            "Ixyz", "  xy‖zabc def\n", // インデントを考慮し、最初の非空白文字 'a' の手前に 'xyz' を挿入（Escで 'z' にスナップ）
         }
     },
-    { "I command without leading spaces", "abc┃ def\n",
+    { "I command without leading spaces", "abc‖ def\n",
         {
-            "Ixyz", "xy┃zabc def\n", // 先頭にスペースがない場合は絶対行頭に挿入
+            "Ixyz", "xy‖zabc def\n", // 先頭にスペースがない場合は絶対行頭に挿入
         }
     },
-    { "I command with count ([num]I)", "  ab┃c\n",
+    { "I command with count ([num]I)", "  ab‖c\n",
         {
-            "3Ix", "  xx┃xabc\n", // インデント手前に 'xxx' を挿入後、Escで3番目の 'x' にスナップ
-            "u", "  ┃abc\n", // undoして「編集開始位置である 'a'（カラム2）」にカーソルが戻る（Vim標準挙動！）
-            "2Ixyz", "  xyzxy┃zabc\n" // インデント手前に 'xyzxyz' を挿入後、Escで最後の 'z' にスナップ
+            "3Ix", "  xx‖xabc\n", // インデント手前に 'xxx' を挿入後、Escで3番目の 'x' にスナップ
+            "u", "  ‖abc\n", // undoして「編集開始位置である 'a'（カラム2）」にカーソルが戻る（Vim標準挙動！）
+            "2Ixyz", "  xyzxy‖zabc\n" // インデント手前に 'xyzxyz' を挿入後、Escで最後の 'z' にスナップ
         }
     },
-    { "Basic A command", "ab┃c\n",
+    { "Basic A command", "ab‖c\n",
         {
-            "Axyz", "abcxy┃z\n", // 行末の後ろに 'xyz' を追加（Escで 'z' にスナップ）
+            "Axyz", "abcxy‖z\n", // 行末の後ろに 'xyz' を追加（Escで 'z' にスナップ）
         }
     },
-    { "A command on empty line", "┃\n",
+    { "A command on empty line", "‖\n",
         {
-            "Axyz", "xy┃z\n", // 空行での挙動（i や a と同様に絶対行頭に挿入される）
+            "Axyz", "xy‖z\n", // 空行での挙動（i や a と同様に絶対行頭に挿入される）
         }
     },
-    { "A command with count ([num]A)", "ab┃c\n",
+    { "A command with count ([num]A)", "ab‖c\n",
         {
-            "3Ax", "abcxx┃x\n", // 行末の後ろに 'xxx' を追加後、Escで3番目の 'x' にスナップ
-            "u", "ab┃c\n", // undoして元のテキスト（"abc"）に戻り、カーソルは行末の 'c' にスナップ（Vim標準挙動）
-            "2Axyz", "abcxyzxy┃z\n" // 行末の後ろに 'xyzxyz' を追加後、Escで最後の 'z' にスナップ
+            "3Ax", "abcxx‖x\n", // 行末の後ろに 'xxx' を追加後、Escで3番目の 'x' にスナップ
+            "u", "ab‖c\n", // undoして元のテキスト（"abc"）に戻り、カーソルは行末の 'c' にスナップ（Vim標準挙動）
+            "2Axyz", "abcxyzxy‖z\n" // 行末の後ろに 'xyzxyz' を追加後、Escで最後の 'z' にスナップ
         }
     },
     { "Basic s command",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "sxyz", "axy┃zc\n", // 1文字置換して挿入（Escにより末尾の 'z' から1文字左にスナップ）
+            "sxyz", "axy‖zc\n", // 1文字置換して挿入（Escにより末尾の 'z' から1文字左にスナップ）
         }
     },
     { "s command with count",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "2sxyz", "axy┃z\n",  // カウント指定：2文字（bc）を置換して挿入
+            "2sxyz", "axy‖z\n",  // カウント指定：2文字（bc）を置換して挿入
         }
     },
     { "s command with large count",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "5sxyz", "axy┃z\n",  // 範囲外のカウント：行末を超える場合は行末まで削除して置換
+            "5sxyz", "axy‖z\n",  // 範囲外のカウント：行末を超える場合は行末まで削除して置換
         }
     },
     { "s command at end of line",
-        "ab┃c\n",
+        "ab‖c\n",
         {
-            "sxyz", "abxy┃z\n", // 行末の1文字を置換して挿入（削除後に末尾へ挿入）
+            "sxyz", "abxy‖z\n", // 行末の1文字を置換して挿入（削除後に末尾へ挿入）
         }
     },
     { "s command on empty line",
-        "┃\n",
+        "‖\n",
         {
-            "sxyz", "xy┃z\n",   // 空行での置換（削除するものがないため、実質的に i コマンドと同様の挙動）
+            "sxyz", "xy‖z\n",   // 空行での置換（削除するものがないため、実質的に i コマンドと同様の挙動）
         }
     },
     { "Basic C command",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "Cxyz", "axy┃z\n", // カーソル位置（b）から行末までを置換して挿入
+            "Cxyz", "axy‖z\n", // カーソル位置（b）から行末までを置換して挿入
         }
     },
     { "C command at start of line",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "Cxyz", "xy┃z\n", // 行頭での挙動（行全体の置換）
+            "Cxyz", "xy‖z\n", // 行頭での挙動（行全体の置換）
         }
     },
     { "C command at end of line",
-        "ab┃c\n",
+        "ab‖c\n",
         {
-            "Cxyz", "abxy┃z\n", // 行末1文字での挙動
+            "Cxyz", "abxy‖z\n", // 行末1文字での挙動
         }
     },
     { "C command on empty line",
-        "┃\n",
+        "‖\n",
         {
-            "Cxyz", "xy┃z\n", // 空行での挙動（削除なしで挿入モードに移行）
+            "Cxyz", "xy‖z\n", // 空行での挙動（削除なしで挿入モードに移行）
         }
     },
     { "C command with count",
-        "a┃bc\ndef\nghi\n",
+        "a‖bc\ndef\nghi\n",
         {
-            "2Cxyz", "axy┃z\nghi\n", // 2行分（現在の行のカーソルから次の行の末尾まで）を削除して置換
+            "2Cxyz", "axy‖z\nghi\n", // 2行分（現在の行のカーソルから次の行の末尾まで）を削除して置換
         }
     },
     // -------------------------------------------------------------------------
     // o / O (Open line) Commands
     // -------------------------------------------------------------------------
     { "Basic o command (open line below)",
-        "first ┃line\n"
+        "first ‖line\n"
         "second line\n",
         {
             "o", "first line\n"
-                 "┃\n"
+                 "‖\n"
                  "second line\n",
         }
     },
     { "Basic O command (open line above)",
         "first line\n"
-        "second ┃line\n",
+        "second ‖line\n",
         {
             "O", "first line\n"
-                 "┃\n"
+                 "‖\n"
                  "second line\n",
         }
     },
     { "o command at the last line",
         "first line\n"
-        "last ┃line\n",
+        "last ‖line\n",
         {
             "o", "first line\n"
                  "last line\n"
-                 "┃\n",
+                 "‖\n",
         }
     },
     { "O command at the first line",
-        "first ┃line\n"
+        "first ‖line\n"
         "second line\n",
         {
-            "O", "┃\n"
+            "O", "‖\n"
                  "first line\n"
                  "second line\n",
         }
     },
     { "o command with whitespace autoindent",
-        "    first indented ┃line\n"
+        "    first indented ‖line\n"
         "second line\n",
         {
             "oX", "    first indented line\n"
-                 "    ┃X\n" // 挿入文字最後の文字の上にカーソル
+                 "    ‖X\n" // 挿入文字最後の文字の上にカーソル
                  "second line\n",
         }
     },
     { "O command with whitespace autoindent",
         "first line\n"
-        "    second indented ┃line\n",
+        "    second indented ‖line\n",
         {
             "OX", "first line\n"
-                 "    ┃X\n" // 4つ目の空白文字の上にカーソル
+                 "    ‖X\n" // 4つ目の空白文字の上にカーソル
                  "    second indented line\n",
         }
     },
     { "o command with Markdown list item (- hoge)",
-        "- first ┃item\n"
+        "- first ‖item\n"
         "- second item\n",
         {
             "oXXX", "- first item\n"
-                 "- XX┃X\n" // 末尾文字の上にカーソル
+                 "- XX‖X\n" // 末尾文字の上にカーソル
                  "- second item\n",
         }
     },
     { "O command with Markdown list item (- hoge)",
         "- first item\n"
-        "- second ┃item\n",
+        "- second ‖item\n",
         {
             "OXXX", "- first item\n"
-                 "- XX┃X\n" // 末尾文字の上にカーソル
+                 "- XX‖X\n" // 末尾文字の上にカーソル
                  "- second item\n",
         }
     },
     { "o command with nested Markdown list item (  - child)",
-        "  - nested ┃child\n"
+        "  - nested ‖child\n"
         "next line\n",
         {
             "oXYZ", "  - nested child\n"
-                 "  - XY┃Z\n" // 末尾の空白文字の上にカーソル
+                 "  - XY‖Z\n" // 末尾の空白文字の上にカーソル
                  "next line\n",
         }
     },
     { "O command with nested Markdown list item (  - child)",
         "first line\n"
-        "  - nested ┃child\n",
+        "  - nested ‖child\n",
         {
             "OXYZ", "first line\n"
-                 "  - XY┃Z\n" // 末尾の空白文字の上にカーソル
+                 "  - XY‖Z\n" // 末尾の空白文字の上にカーソル
                  "  - nested child\n",
         }
     },
     { "o command undo",
-        "- item ┃one\n"
+        "- item ‖one\n"
         "- item two\n",
         {
             "oX", "- item one\n"
-                 "- ┃X\n"
+                 "- ‖X\n"
                  "- item two\n",
-            "u", "- item on┃e\n" // Undo後は直前行の末尾文字（'e'）の上に着地する
+            "u", "- item on‖e\n" // Undo後は直前行の末尾文字（'e'）の上に着地する
                  "- item two\n",
         }
     },
     //----------------------------------------------------------------------
 	// --- 1. 基本動作（行結合・空白挿入・インデント削除） ---
     { "Join lines (J) - Basic",
-        "┃hello\nworld\n",
+        "‖hello\nworld\n",
         {
-            "J", "hello┃ world\n" // 2行をスペース1つ挟んで結合し、結合位置へカーソル移動
+            "J", "hello‖ world\n" // 2行をスペース1つ挟んで結合し、結合位置へカーソル移動
         }
     },
     { "Join lines (J) - Trim indentation",
-        "┃foo\n    bar\n\tbaz\n",
+        "‖foo\n    bar\n\tbaz\n",
         {
-            "J", "foo┃ bar\n\tbaz\n", // 次行の先頭スペースを除去してスペース1つで結合
-            "J", "foo bar┃ baz\n"     // 次行の先頭タブを除去してスペース1つで結合
+            "J", "foo‖ bar\n\tbaz\n", // 次行の先頭スペースを除去してスペース1つで結合
+            "J", "foo bar‖ baz\n"     // 次行の先頭タブを除去してスペース1つで結合
         }
     },
     { "Join lines (J) - Trailing space on first line",
-        "┃hello \nworld\n",
+        "‖hello \nworld\n",
         {
-            "J", "hello┃ world\n" // 前行末尾に空白がある場合、余分な空白は追加せず既存空白の位置にカーソル
+            "J", "hello‖ world\n" // 前行末尾に空白がある場合、余分な空白は追加せず既存空白の位置にカーソル
         }
     },
     // --- 2. 空行との結合 ---
     { "Join lines (J) - Next line is empty",
-        "┃first\n\nsecond\n",
+        "‖first\n\nsecond\n",
         {
-            "J", "first┃\nsecond\n" // 次の空行を削除して結合（余分な空白は付与しない）
+            "J", "first‖\nsecond\n" // 次の空行を削除して結合（余分な空白は付与しない）
         }
     },
     { "Join lines (J) - Current line is empty",
-        "┃\n  second\n",
+        "‖\n  second\n",
         {
-            "J", "┃second\n" // 現在の空行と次行のインデントを詰めて結合
+            "J", "‖second\n" // 現在の空行と次行のインデントを詰めて結合
         }
     },
     // --- 3. 連続結合・カウント指定 ---
     { "Join lines (J) - Consecutive joins",
-        "┃line1\nline2\nline3\n",
+        "‖line1\nline2\nline3\n",
         {
-            "J", "line1┃ line2\nline3\n", // 1行目と2行目を結合
-            "J", "line1 line2┃ line3\n"  // 続けて3行目を結合
+            "J", "line1‖ line2\nline3\n", // 1行目と2行目を結合
+            "J", "line1 line2‖ line3\n"  // 続けて3行目を結合
         }
     },
     { "Join lines (J) - With count (3J)",
-        "┃line1\nline2\nline3\nline4\n",
+        "‖line1\nline2\nline3\nline4\n",
         {
-            "3J", "line1┃ line2 line3\nline4\n" // 3行まとめて結合（カーソルは最初の結合点）
+            "3J", "line1‖ line2 line3\nline4\n" // 3行まとめて結合（カーソルは最初の結合点）
         }
     },
     { "Join lines (J) - Count exceeds buffer lines",
-        "┃line1\nline2\nline3\n",
+        "‖line1\nline2\nline3\n",
         {
-            "10J", "line1┃ line2 line3" // バッファ終端まで結合して停止（カーソルは最初の結合点）
+            "10J", "line1‖ line2 line3" // バッファ終端まで結合して停止（カーソルは最初の結合点）
         }
     },
     // --- 4. 境界値（最終行・1行バッファ：末尾改行なしでテスト） ---
     { "Join lines (J) - Last line (No-op)",
-        "line1\n┃line2",
+        "line1\n‖line2",
         {
-            "J", "line1\n┃line2" // 最終行では何も起きず状態を維持
+            "J", "line1\n‖line2" // 最終行では何も起きず状態を維持
         }
     },
     { "Join lines (J) - Single line buffer (No-op)",
-        "┃single line",
+        "‖single line",
         {
-            "J", "┃single line" // 1行のみのバッファでは何もしない
+            "J", "‖single line" // 1行のみのバッファでは何もしない
         }
     },
     // --- 5. ドットリピート & Undo ---
     { "Join lines (J) - Dot repeat",
-        "┃1\n2\n3\n4\n",
+        "‖1\n2\n3\n4\n",
         {
-            "J", "1┃ 2\n3\n4\n", // 1行目と2行目を結合
-            ".", "1 2┃ 3\n4\n"   // ドットリピートで3行目を結合
+            "J", "1‖ 2\n3\n4\n", // 1行目と2行目を結合
+            ".", "1 2‖ 3\n4\n"   // ドットリピートで3行目を結合
         }
     },
     { "Join lines (J) - Undo",
-        "┃foo\nbar\n",
+        "‖foo\nbar\n",
         {
-            "J", "foo┃ bar\n", // 結合
-            "u", "fo┃o\nbar\n"  // アンドゥで元の行の末尾文字位置に復元
+            "J", "foo‖ bar\n", // 結合
+            "u", "fo‖o\nbar\n"  // アンドゥで元の行の末尾文字位置に復元
         }
     },
     // Indent (>>) and Unindent (<<)
     // --- >> 基本動作 ---
     { "Indent line (>>) - Basic",
-        "┃hello\n",
+        "‖hello\n",
         {
-            ">>", "  ┃hello\n" // 半角スペース2個挿入、カーソルは最初の非空白文字へ
+            ">>", "  ‖hello\n" // 半角スペース2個挿入、カーソルは最初の非空白文字へ
         }
     },
     { "Indent line (>>) - Cursor in middle of line",
-        "he┃llo\n",
+        "he‖llo\n",
         {
-            ">>", "  ┃hello\n" // 行の途中にカーソルがあっても非空白文字の先頭へ移動
+            ">>", "  ‖hello\n" // 行の途中にカーソルがあっても非空白文字の先頭へ移動
         }
     },
     { "Indent line (>>) - Preserve existing indent",
-        "  ┃hello\n",
+        "  ‖hello\n",
         {
-            ">>", "    ┃hello\n" // 2スペースから4スペースへ追加インデント
+            ">>", "    ‖hello\n" // 2スペースから4スペースへ追加インデント
         }
     },
 
     // --- >> カウント付き ---
     { "Indent line with count (2>>)",
-        "┃aaa\nbbb\nccc\n",
+        "‖aaa\nbbb\nccc\n",
         {
-            "2>>", "  ┃aaa\n  bbb\nccc\n" // カレント行と次行の計2行をインデント
+            "2>>", "  ‖aaa\n  bbb\nccc\n" // カレント行と次行の計2行をインデント
         }
     },
     { "Indent line with count (3>>)",
-        "aaa\n┃bbb\nccc\nddd\n",
+        "aaa\n‖bbb\nccc\nddd\n",
         {
-            "3>>", "aaa\n  ┃bbb\n  ccc\n  ddd\n" // カレント行から3行インデント
+            "3>>", "aaa\n  ‖bbb\n  ccc\n  ddd\n" // カレント行から3行インデント
         }
     },
 
     // --- >> Undo / Redo ---
     { "Indent line (>>) - Undo and Redo",
-        "┃hello\n",
+        "‖hello\n",
         {
-            ">>", "  ┃hello\n",
-            "u",  "┃hello\n",   // Undoで元の位置に戻る
-            "U",  "  ┃hello\n"  // Redoで再びインデント
+            ">>", "  ‖hello\n",
+            "u",  "‖hello\n",   // Undoで元の位置に戻る
+            "U",  "  ‖hello\n"  // Redoで再びインデント
         }
     },
     { "Indent line with count (2>>) - Undo and Redo",
-        "┃aaa\nbbb\n",
+        "‖aaa\nbbb\n",
         {
-            "2>>", "  ┃aaa\n  bbb\n",
-            "u",   "┃aaa\nbbb\n",
-            "U",   "  ┃aaa\n  bbb\n"
+            "2>>", "  ‖aaa\n  bbb\n",
+            "u",   "‖aaa\nbbb\n",
+            "U",   "  ‖aaa\n  bbb\n"
         }
     },
 
     // --- >> ドットリピート ---
     { "Indent line (>>) - Dot repeat",
-        "┃hello\n",
+        "‖hello\n",
         {
-            ">>", "  ┃hello\n",
-            ".",  "    ┃hello\n" // 同じ行でドットリピートしてさらにインデント
+            ">>", "  ‖hello\n",
+            ".",  "    ‖hello\n" // 同じ行でドットリピートしてさらにインデント
         }
     },
 
     // --- << 基本動作 ---
     { "Unindent line (<<) - Basic",
-        "  ┃hello\n",
+        "  ‖hello\n",
         {
-            "<<", "┃hello\n" // 半角スペース2個削除
+            "<<", "‖hello\n" // 半角スペース2個削除
         }
     },
     { "Unindent line (<<) - Already at column 0 (No-op)",
-        "┃hello\n",
+        "‖hello\n",
         {
-            "<<", "┃hello\n" // インデントがない場合は何も変化しない
+            "<<", "‖hello\n" // インデントがない場合は何も変化しない
         }
     },
     { "Unindent line (<<) - Odd spaces (1 space left)",
-        " ┃hello\n",
+        " ‖hello\n",
         {
-            "<<", "┃hello\n" // インデント幅（2）未満のスペース（1個）はすべて削除されて0個に
+            "<<", "‖hello\n" // インデント幅（2）未満のスペース（1個）はすべて削除されて0個に
         }
     },
     { "Unindent line (<<) - Deep indent",
-        "    ┃hello\n",
+        "    ‖hello\n",
         {
-            "<<", "  ┃hello\n" // 4スペースから2スペースへ
+            "<<", "  ‖hello\n" // 4スペースから2スペースへ
         }
     },
 
     // --- << カウント付き ---
     { "Unindent line with count (2<<)",
-        "    ┃aaa\n  bbb\nccc\n",
+        "    ‖aaa\n  bbb\nccc\n",
         {
-            "2<<", "  ┃aaa\nbbb\nccc\n" // 2行まとめてアンインデント
+            "2<<", "  ‖aaa\nbbb\nccc\n" // 2行まとめてアンインデント
         }
     },
 
     // --- << Undo / Redo ---
     { "Unindent line (<<) - Undo and Redo",
-        "  ┃hello\n",
+        "  ‖hello\n",
         {
-            "<<", "┃hello\n",
-            "u",  "  ┃hello\n",
-            "U",  "┃hello\n"
+            "<<", "‖hello\n",
+            "u",  "  ‖hello\n",
+            "U",  "‖hello\n"
         }
     },
     { "Unindent line with count (2<<) - Undo and Redo",
-        "  ┃aaa\n  bbb\n",
+        "  ‖aaa\n  bbb\n",
         {
-            "2<<", "┃aaa\nbbb\n",
-            "u",   "  ┃aaa\n  bbb\n",
-            "U",   "┃aaa\nbbb\n"
+            "2<<", "‖aaa\nbbb\n",
+            "u",   "  ‖aaa\n  bbb\n",
+            "U",   "‖aaa\nbbb\n"
         }
     },
     //----------------------------------------------------------------------
 	// 1. 単純な dw
     { "Delete word (dw) - Basic",
-        "┃abc def ghi\n",
+        "‖abc def ghi\n",
         {
-            "dw", "┃def ghi\n", // "abc " を削除、カーソルは "def" の先頭へ
-            "dw", "┃ghi\n"     // "def " を削除、カーソルは "ghi" の先頭へ
+            "dw", "‖def ghi\n", // "abc " を削除、カーソルは "def" の先頭へ
+            "dw", "‖ghi\n"     // "def " を削除、カーソルは "ghi" の先頭へ
         }
     },
     // 2. <num>dw, d<num>w, <num>d<num>w
     { "Delete word with counts (2dw, d2w, 2d2w)",
-        "┃w1 w2 w3 w4 w5 w6 w7 w8 w9\n",
+        "‖w1 w2 w3 w4 w5 w6 w7 w8 w9\n",
         {
-            "2dw",  "┃w3 w4 w5 w6 w7 w8 w9\n", // 2単語 ("w1 w2 ") を削除
-            "d2w",  "┃w5 w6 w7 w8 w9\n",       // 2単語 ("w3 w4 ") を削除
-            "2d2w", "┃w9\n"                   // 2×2=4単語 ("w5 w6 w7 w8 ") を削除
+            "2dw",  "‖w3 w4 w5 w6 w7 w8 w9\n", // 2単語 ("w1 w2 ") を削除
+            "d2w",  "‖w5 w6 w7 w8 w9\n",       // 2単語 ("w3 w4 ") を削除
+            "2d2w", "‖w9\n"                   // 2×2=4単語 ("w5 w6 w7 w8 ") を削除
         }
     },
     // 3. 行末単語の dw
     { "Delete word at end of line (dw)",
-        "hello ┃world\n",
+        "hello ‖world\n",
         {
-            "dw", "hello┃ \n" // "world" を削除。改行(\n)は削除されないが、カーソルはひとつ左に移動
+            "dw", "hello‖ \n" // "world" を削除。改行(\n)は削除されないが、カーソルはひとつ左に移動
         }
     },
     // 4. 改行にカーソルがある場合の dw
     { "Delete word on newline (dw)",
-        "first\n┃\nsecond\n",
+        "first\n‖\nsecond\n",
         {
-            "dw", "first\n┃second\n" // 改行文字(\n)自体が削除され、下の行と連結される
+            "dw", "first\n‖second\n" // 改行文字(\n)自体が削除され、下の行と連結される
         }
     },
     // 5. 行をまたぐ <num>dw
     { "Delete words across lines (<num>dw)",
-        "┃foo bar\nbaz qux\n",
+        "‖foo bar\nbaz qux\n",
         {
-            "3dw", "┃qux\n" // 1:"foo ", 2:"bar\n", 3:"baz " の計3単語分を削除して改行を跨ぐ
+            "3dw", "‖qux\n" // 1:"foo ", 2:"bar\n", 3:"baz " の計3単語分を削除して改行を跨ぐ
         }
     },
     { "Basic dd command",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n",
         {
             "dd", "first\n"
-                  "┃third\n",         // カレント行を削除し、次行の行頭へ移動
+                  "‖third\n",         // カレント行を削除し、次行の行頭へ移動
         }
     },
     { "dd at the last line",
         "first\n"
         "second\n"
-        "thi┃rd\n",
+        "thi‖rd\n",
         {
             "dd", "first\n"
-                  "┃second\n",        // 最終行削除時は直前行の行頭へ移動
+                  "‖second\n",        // 最終行削除時は直前行の行頭へ移動
         }
     },
     { "dd at the last line without trailing newline",
         "first\n"
         "second\n"
-        "thi┃rd",
+        "thi‖rd",
         {
             "dd", "first\n"
-                  "┃second\n",          // 末尾改行がない最終行の削除
+                  "‖second\n",          // 末尾改行がない最終行の削除
         }
     },
     { "dd on single line document",
-        "hel┃lo\n",
+        "hel‖lo\n",
         {
-            "dd", "┃",                // 1行のみの文書で dd した場合は空文書
+            "dd", "‖",                // 1行のみの文書で dd した場合は空文書
         }
     },
     { "dd with count (3dd)",
-        "┃line1\n"
+        "‖line1\n"
         "line2\n"
         "line3\n"
         "line4\n",
         {
-            "3dd", "┃line4\n",        // 3行削除（※本体の SPR 0404 修正でパスするようになります）
+            "3dd", "‖line4\n",        // 3行削除（※本体の SPR 0404 修正でパスするようになります）
         }
     },
     { "dd with count exceeding remaining lines",
         "line1\n"
-        "li┃ne2\n"
+        "li‖ne2\n"
         "line3\n",
         {
-            "5dd", "┃line1\n",        // 残り行数以上は末尾まで削除し直前行へ
+            "5dd", "‖line1\n",        // 残り行数以上は末尾まで削除し直前行へ
         }
     },
     { "dd repeat with dot",
-        "┃line1\n"
+        "‖line1\n"
         "line2\n"
         "line3\n",
         {
-            "dd", "┃line2\n"
+            "dd", "‖line2\n"
                   "line3\n",
-            ".",  "┃line3\n",         // '.' でカレント行の削除を繰り返し
+            ".",  "‖line3\n",         // '.' でカレント行の削除を繰り返し
         }
     },
     { "dd undo",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n",
         {
             "dd", "first\n"
-                  "┃third\n",
+                  "‖third\n",
             "u",  "first\n"
-                  "┃second\n"
+                  "‖second\n"
                   "third\n",          // Undo で元の行・先頭位置が復元される
         }
     },
     { "dd with count undo",
-        "┃line1\n"
+        "‖line1\n"
         "line2\n"
         "line3\n"
         "line4\n",
         {
-            "3dd", "┃line4\n",
-            "u",   "┃line1\n"
+            "3dd", "‖line4\n",
+            "u",   "‖line1\n"
                    "line2\n"
                    "line3\n"
                    "line4\n",
         }
     },
     { "dd and put (paste linewise)",
-        "fi┃rst\n"
+        "fi‖rst\n"
         "second\n"
         "third\n",
         {
-            "dd", "┃second\n"
+            "dd", "‖second\n"
                   "third\n",
             "p",  "second\n"
-                  "┃first\n"
+                  "‖first\n"
                   "third\n",          // 削除行を下に行単位でペースト
         }
     },
     //
     { "dw and put (characterwise p)",
-        "a ┃word in line\n",
+        "a ‖word in line\n",
         {
-            "dw", "a ┃in line\n",
-            "p",  "a iword┃ n line\n",
+            "dw", "a ‖in line\n",
+            "p",  "a iword‖ n line\n",
         }
     },
     { "dw and Put (characterwise P)",
-        "a ┃word in line\n",
+        "a ‖word in line\n",
         {
-            "dw", "a ┃in line\n",
-            "P",  "a word┃ in line\n",
+            "dw", "a ‖in line\n",
+            "P",  "a word‖ in line\n",
         }
     },
     { "de and put (characterwise p)",
-        "┃abc def\n",
+        "‖abc def\n",
         {
-            "de", "┃ def\n",
-            "l",  " ┃def\n",
-            "p",  " dab┃cef\n",          // 'd' の後ろに "abc" が入り、'c' の上にカーソル
+            "de", "‖ def\n",
+            "l",  " ‖def\n",
+            "p",  " dab‖cef\n",          // 'd' の後ろに "abc" が入り、'c' の上にカーソル
         }
     },
     // =========================================================================
     //  dh (左方向・文字単位削除)
     // =========================================================================
     { "Basic dh command",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "dh", "┃bc\n",              // カーソル手前の 'a' を削除（カーソルは 'b' の上）
+            "dh", "‖bc\n",              // カーソル手前の 'a' を削除（カーソルは 'b' の上）
         }
     },
     { "dh at the beginning of line",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "dh", "┃abc\n",             // 行頭では何も削除されない
+            "dh", "‖abc\n",             // 行頭では何も削除されない
         }
     },
     { "dh with count (3dh)",
-        "abcd┃efg\n",
+        "abcd‖efg\n",
         {
-            "3dh", "a┃efg\n",           // 手前の 'b', 'c', 'd' の3文字を削除
+            "3dh", "a‖efg\n",           // 手前の 'b', 'c', 'd' の3文字を削除
         }
     },
     { "dh with double count (2d2h = 4 characters)",
-        "abcdef┃g\n",
+        "abcdef‖g\n",
         {
-            "2d2h", "ab┃g\n",           // 手前の 2x2=4 文字 ('c', 'd', 'e', 'f') を削除
+            "2d2h", "ab‖g\n",           // 手前の 2x2=4 文字 ('c', 'd', 'e', 'f') を削除
         }
     },
     //  dl (右方向・文字単位削除 / x と同等)
     // =========================================================================
     { "Basic dl command",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "dl", "a┃c\n",              // カレント文字 'b' を削除
+            "dl", "a‖c\n",              // カレント文字 'b' を削除
         }
     },
     { "dl with count (3dl)",
-        "a┃bcdefg\n",
+        "a‖bcdefg\n",
         {
-            "3dl", "a┃efg\n",           // 'b', 'c', 'd' の3文字を削除
+            "3dl", "a‖efg\n",           // 'b', 'c', 'd' の3文字を削除
         }
     },
     { "dl with double count (3d2l = 6 characters)",
-        "a┃bcdefghijk\n",
+        "a‖bcdefghijk\n",
         {
-            "3d2l", "a┃hijk\n",         // 3x2=6 文字 ('b'〜'g') を削除
+            "3d2l", "a‖hijk\n",         // 3x2=6 文字 ('b'〜'g') を削除
         }
     },
     { "dl at the end of line",
-        "ab┃c\n",
+        "ab‖c\n",
         {
-            "dl", "a┃b\n",              // 行末文字 'c' を削除（カーソルは1つ左の 'b' にスナップ）
+            "dl", "a‖b\n",              // 行末文字 'c' を削除（カーソルは1つ左の 'b' にスナップ）
         }
     },
     // =========================================================================
@@ -2706,28 +2706,28 @@ const QList<ViTestCase> viTestCases = {
     // =========================================================================
     { "Basic dj command (deletes 2 lines: current and below)",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n"
         "fourth\n",
         {
             "dj", "first\n"
-                  "┃fourth\n",          // second と third の計2行を削除
+                  "‖fourth\n",          // second と third の計2行を削除
         }
     },
     { "dj with count (d2j = deletes 3 lines)",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n"
         "fourth\n"
         "fifth\n",
         {
             "d2j", "first\n"
-                   "┃fifth\n",          // second, third, fourth の計3行（カレント+2行）を削除
+                   "‖fifth\n",          // second, third, fourth の計3行（カレント+2行）を削除
         }
     },
     { "dj with double count (2d2j = 4 lines down, deletes 5 lines)",
         "line1\n"
-        "li┃ne2\n"
+        "li‖ne2\n"
         "line3\n"
         "line4\n"
         "line5\n"
@@ -2735,15 +2735,15 @@ const QList<ViTestCase> viTestCases = {
         "line7\n",
         {
             "2d2j", "line1\n"
-                    "┃line7\n",         // line2〜line6 の計5行（カレント+4行）を削除
+                    "‖line7\n",         // line2〜line6 の計5行（カレント+4行）を削除
         }
     },
     { "dj at the last line",
         "first\n"
-        "sec┃ond",
+        "sec‖ond",
         {
             "dj", "first\n"
-                  "sec┃ond",          // 下に行がないため何も削除されない
+                  "sec‖ond",          // 下に行がないため何も削除されない
         }
     },
     // =========================================================================
@@ -2752,29 +2752,29 @@ const QList<ViTestCase> viTestCases = {
     { "Basic dk command (deletes 2 lines: current and above)",
         "first\n"
         "second\n"
-        "thi┃rd\n"
+        "thi‖rd\n"
         "fourth\n",
         {
             "dk", "first\n"
-                  "┃fourth\n",          // third と second の計2行を削除（カーソルは繰り上がった fourth の行頭）
+                  "‖fourth\n",          // third と second の計2行を削除（カーソルは繰り上がった fourth の行頭）
         }
     },
     { "dk with count (d2k = deletes 3 lines)",
         "first\n"
         "second\n"
         "third\n"
-        "fou┃rth\n"
+        "fou‖rth\n"
         "fifth\n",
         {
             "d2k", "first\n"
-                   "┃fifth\n",          // fourth, third, second の計3行（カレント+上2行）を削除
+                   "‖fifth\n",          // fourth, third, second の計3行（カレント+上2行）を削除
         }
     },
     { "dk at the first line",
-        "fi┃rst\n"
+        "fi‖rst\n"
         "second\n",
         {
-            "dk", "fi┃rst\n"
+            "dk", "fi‖rst\n"
                   "second\n",           // 上に行がないため何も削除されない
         }
     },
@@ -2783,865 +2783,865 @@ const QList<ViTestCase> viTestCases = {
     // =========================================================================
     { "dj undo",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n"
         "fourth\n",
         {
             "dj", "first\n"
-                  "┃fourth\n",
+                  "‖fourth\n",
             "u",  "first\n"
-                  "┃second\n"          // Undo で2行とも一度に復元
+                  "‖second\n"          // Undo で2行とも一度に復元
                   "third\n"
                   "fourth\n",
         }
     },
     { "3d2l undo",
-        "a┃bcdefghijk\n",
+        "a‖bcdefghijk\n",
         {
-            "3d2l", "a┃hijk\n",
-            "u",    "a┃bcdefghijk\n",   // Undo で6文字まとめて復元
+            "3d2l", "a‖hijk\n",
+            "u",    "a‖bcdefghijk\n",   // Undo で6文字まとめて復元
         }
     },
     // --- 行単位削除（dd）後の P（上に行挿入） ---
     { "dd and Put (paste linewise above)",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n",
         {
             "dd", "first\n"
-                  "┃third\n",
+                  "‖third\n",
             "P",  "first\n"
-                  "┃second\n"          // 挿入された second 行の行頭
+                  "‖second\n"          // 挿入された second 行の行頭
                   "third\n",
         }
     },
     { "2dd and Put (paste linewise above)",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n"
         "fourth\n",
         {
             "2dd", "first\n"
-                   "┃fourth\n",          // "second\nthird\n" の2行を削除（カーソルは fourth の行頭）
+                   "‖fourth\n",          // "second\nthird\n" の2行を削除（カーソルは fourth の行頭）
             "P",   "first\n"
-                   "┃second\n"          // fourth の上に2行ペースト（カーソルは挿入先頭行の行頭）
+                   "‖second\n"          // fourth の上に2行ペースト（カーソルは挿入先頭行の行頭）
                    "third\n"
                    "fourth\n",
         }
     },
     { "2dd and put (paste linewise below)",
         "first\n"
-        "sec┃ond\n"
+        "sec‖ond\n"
         "third\n"
         "fourth\n",
         {
             "2dd", "first\n"
-                   "┃fourth\n",          // "second\nthird\n" の2行を削除
+                   "‖fourth\n",          // "second\nthird\n" の2行を削除
             "p",   "first\n"
                    "fourth\n"
-                   "┃second\n"          // fourth の下に2行ペースト（カーソルは挿入先頭行の行頭）
+                   "‖second\n"          // fourth の下に2行ペースト（カーソルは挿入先頭行の行頭）
                    "third\n",
         }
     },
     //	x and .
     { "Delete and .(x <move> .)",
-        "a┃bc def\n",
+        "a‖bc def\n",
         {
-            "x",	"a┃c def\n",		// "b" を削除
-            "w",	"ac ┃def\n",		// 移動が成功しているか？
-            ".",	"ac ┃ef\n", 		// "d" も削除
+            "x",	"a‖c def\n",		// "b" を削除
+            "w",	"ac ‖def\n",		// 移動が成功しているか？
+            ".",	"ac ‖ef\n", 		// "d" も削除
         }
     },
     //	dw and .
     { "Delete word and .(dw <move> .)",
-        "┃abc def ghi j\n",
+        "‖abc def ghi j\n",
         {
-            "dw", "┃def ghi j\n",		// "abc" を削除
-            "w",     "def ┃ghi j\n",	// 移動が成功しているか？
-            ".",	 "def ┃j\n", 		// "ghi" も削除
+            "dw", "‖def ghi j\n",		// "abc" を削除
+            "w",     "def ‖ghi j\n",	// 移動が成功しているか？
+            ".",	 "def ‖j\n", 		// "ghi" も削除
         }
     },
     //	cw
     { "Change word (cw) - Basic",
-        "┃abc def ghi\n",
+        "‖abc def ghi\n",
         {
-            "cwxyz", "xy┃z def ghi\n",  // "abc" を "xyz" に置換
-            "w",     "xyz ┃def ghi\n",  // 移動が成功しているか？
-            ".",	 "xyz xy┃z ghi\n",  // "def" も "xyz" に置換
+            "cwxyz", "xy‖z def ghi\n",  // "abc" を "xyz" に置換
+            "w",     "xyz ‖def ghi\n",  // 移動が成功しているか？
+            ".",	 "xyz xy‖z ghi\n",  // "def" も "xyz" に置換
         }
     },
     { "Change word (cw) - Undo",
-        "┃abc def\n",
+        "‖abc def\n",
         {
-            "cwxyz", "xy┃z def\n",  // "abc" を "xyz" に置換
-            "u",     "┃abc def\n",
+            "cwxyz", "xy‖z def\n",  // "abc" を "xyz" に置換
+            "u",     "‖abc def\n",
         }
     },
     // cw 詳細ケース：#if 0 で無効化されていたものを 2026-11-03 に有効化（期待値は実 Vim 9.1 で検証済み）
     { "Change word (cw) - Basic (delete only)",
-        "┃abc def ghi\n",
+        "‖abc def ghi\n",
         {
-            "cw", "┃ def ghi\n"  // "abc" のみを削除（空白は残る）
+            "cw", "‖ def ghi\n"  // "abc" のみを削除（空白は残る）
         }
     },
 
     // 2. 単語の途中からの cw
     { "Change word (cw) - From middle of word",
-        "he┃llo world\n",
+        "he‖llo world\n",
         {
-            "cw", "h┃e world\n"  // "llo" のみを削除（空白は残る）
+            "cw", "h‖e world\n"  // "llo" のみを削除（空白は残る）
         }
     },
 
     // 3. 1文字だけの単語での cw
     { "Change word (cw) - Single character word",
-        "┃a b c\n",
+        "‖a b c\n",
         {
-            "cw", "┃ b c\n"      // "a" のみを削除（空白は残る）
+            "cw", "‖ b c\n"      // "a" のみを削除（空白は残る）
         }
     },
 
     // 4. 空白（スペース）上からの cw
     // （単語ではなく空白上で cw を実行した場合は、次の単語の手前までの空白が削除される）
     { "Change word (cw) - On whitespace",
-        "abc  ┃  def\n",
+        "abc  ‖  def\n",
         {
-            "cw", "abc ┃ def\n"  // カーソル位置以降の空白を削除
+            "cw", "abc ‖ def\n"  // カーソル位置以降の空白を削除
         }
     },
 
     // 5. 記号と単語の混在（記号の連続も単語扱い）
     { "Change word (cw) - Punctuation and symbols",
-        "┃foo->bar = 1;\n",
+        "‖foo->bar = 1;\n",
         {
-            "cw", "┃->bar = 1;\n" // "foo" のみを削除
+            "cw", "‖->bar = 1;\n" // "foo" のみを削除
         }
     },
     { "Change word (cw) - On symbols",
-        "foo┃->bar = 1;\n",
+        "foo‖->bar = 1;\n",
         {
-            "cw", "fo┃obar = 1;\n" // "->" のみを削除
+            "cw", "fo‖obar = 1;\n" // "->" のみを削除
         }
     },
 
     // 6. 単語の直後に記号が続く場合
     { "Change word (cw) - Word followed by punctuation",
-        "┃hello, world\n",
+        "‖hello, world\n",
         {
-            "cw", "┃, world\n"   // "hello" のみを削除
+            "cw", "‖, world\n"   // "hello" のみを削除
         }
     },
 
     // 7. 行末の単語での cw
     { "Change word (cw) - End of line word",
-        "foo ┃bar\nnext\n",
+        "foo ‖bar\nnext\n",
         {
-            "cw", "foo┃ \nnext\n" // "bar" を削除（改行は残る）
+            "cw", "foo‖ \nnext\n" // "bar" を削除（改行は残る）
         }
     },
     // 1. cw で単語を置換し、次の単語へ移動してドットリピート (.)
     { "Change word (cw) and repeat with dot (.)",
-        "┃foo bar baz\n",
+        "‖foo bar baz\n",
         {
-            "cwnew", "ne┃w bar baz\n", // "foo" を "new" に変更（Escでカーソルは末尾の'w'へ）
-            "w",          "new ┃bar baz\n", // 次の単語 "bar" の先頭へ移動
-            ".",          "new ne┃w baz\n"  // "bar" が "new" に置換される
+            "cwnew", "ne‖w bar baz\n", // "foo" を "new" に変更（Escでカーソルは末尾の'w'へ）
+            "w",          "new ‖bar baz\n", // 次の単語 "bar" の先頭へ移動
+            ".",          "new ne‖w baz\n"  // "bar" が "new" に置換される
         }
     },
 
     // 2. 文字数の異なる単語に対するドットリピート（短い単語 → 長い単語）
     { "Change word (cw) - Repeat on different length word",
-        "┃a very_long_word end\n",
+        "‖a very_long_word end\n",
         {
-            "cwtarget", "targe┃t very_long_word end\n", // 1文字の "a" を "target" に置換
-            "w",             "target ┃very_long_word end\n",  // 長い単語の先頭へ移動
-            ".",             "target targe┃t end\n"           // 長い単語全体が "target" に置換される
+            "cwtarget", "targe‖t very_long_word end\n", // 1文字の "a" を "target" に置換
+            "w",             "target ‖very_long_word end\n",  // 長い単語の先頭へ移動
+            ".",             "target targe‖t end\n"           // 長い単語全体が "target" に置換される
         }
     },
 
     // 3. 単語の途中からの cw をドットリピート
     // (ドットリピート時もカーソル位置から単語末尾までを置換)
     { "Change word (cw) - Repeat from middle of word",
-        "he┃llo world\n",
+        "he‖llo world\n",
         {
-            "cwy", "he┃y world\n", // "llo" を "y" に置換
-            "w",        "hey ┃world\n",
-            "l",        "hey w┃orld\n", // "world" の途中に移動
-            ".",        "hey w┃y\n"     // "orld" が "y" に置換される
+            "cwy", "he‖y world\n", // "llo" を "y" に置換
+            "w",        "hey ‖world\n",
+            "l",        "hey w‖orld\n", // "world" の途中に移動
+            ".",        "hey w‖y\n"     // "orld" が "y" に置換される
         }
     },
 
     // 4. 文字を入力せずにEscした場合（単語の削除操作としてリピート）
     { "Change word (cw) - Empty change repeated",
-        "┃abc def ghi\n",
+        "‖abc def ghi\n",
         {
-            "cw", "┃ def ghi\n", // 何も入力せずにEsc（単語のみ削除）
-            "w",       " ┃def ghi\n", // 次の単語へ移動
-            ".",       "┃  ghi\n"     // "def" が削除される
+            "cw", "‖ def ghi\n", // 何も入力せずにEsc（単語のみ削除）
+            "w",       " ‖def ghi\n", // 次の単語へ移動
+            ".",       "‖  ghi\n"     // "def" が削除される
         }
     },
 
     //----------------------------------------------------------------------
     // --- 1. 基本動作 (cc / S での行置換) ---
     { "Change line (cc) - Basic",
-        "┃old line\n",
+        "‖old line\n",
         {
-            "ccnew line", "new lin┃e\n"
+            "ccnew line", "new lin‖e\n"
         }
     },
     { "Substitute line (S) - Basic",
-        "┃old line\n",
+        "‖old line\n",
         {
-            "Snew line", "new lin┃e\n"
+            "Snew line", "new lin‖e\n"
         }
     },
 
     // --- 2. カーソルが行の途中にある場合（行全体の変更） ---
     { "Change line (cc) - Cursor in middle of line",
-        "foo ┃bar baz\n",
+        "foo ‖bar baz\n",
         {
-            "cctest", "tes┃t\n"
+            "cctest", "tes‖t\n"
         }
     },
 
     // --- 3. インデントの保持（Autoindent 挙動） ---
     { "Change line (cc) - Preserve leading whitespace",
-        "    ┃indented text\n",
+        "    ‖indented text\n",
         {
-            "cchello", "    hell┃o\n"
+            "cchello", "    hell‖o\n"
         }
     },
     { "Substitute line (S) - Preserve tab indentation",
-        "\t┃tab indented\n",
+        "\t‖tab indented\n",
         {
-            "Shello", "\thell┃o\n"
+            "Shello", "\thell‖o\n"
         }
     },
 
     // --- 4. 空行での実行 ---
     { "Change line (cc) - On empty line",
-        "line1\n┃\nline3\n",
+        "line1\n‖\nline3\n",
         {
-            "ccinserted", "line1\ninserte┃d\nline3\n"
+            "ccinserted", "line1\ninserte‖d\nline3\n"
         }
     },
 
     // --- 5. カウント指定 (2cc / 3S: 複数行を1行に置換) ---
     // ※ viMarkdown 側の「[count]行削除」ロジック修正後にパスします
     { "Change line (cc) - With count (2cc)",
-        "┃line1\nline2\nline3\n",
+        "‖line1\nline2\nline3\n",
         {
-            "2ccreplaced", "replace┃d\nline3\n"
+            "2ccreplaced", "replace‖d\nline3\n"
         }
     },
     { "Substitute line (S) - With count (3S)",
-        "┃line1\nline2\nline3\nline4\n",
+        "‖line1\nline2\nline3\nline4\n",
         {
-            "3Snew", "ne┃w\nline4\n"
+            "3Snew", "ne‖w\nline4\n"
         }
     },
 
     // --- 6. ドットリピート (.) 連携 ---
     { "Change line (cc) - Dot repeat",
-        "┃first\nsecond\nthird\n",
+        "‖first\nsecond\nthird\n",
         {
-            "ccchanged", "change┃d\nsecond\nthird\n"
+            "ccchanged", "change‖d\nsecond\nthird\n"
         }
     },
 
     // --- 7. Undo / Redo 連携 ---
     { "Change line (cc) - Undo and Redo",
-        "┃original text\n",
+        "‖original text\n",
         {
-            "ccupdated", "update┃d\n",
-            "u",             "┃original text\n",
-            "U",             "update┃d\n"
+            "ccupdated", "update‖d\n",
+            "u",             "‖original text\n",
+            "U",             "update‖d\n"
         }
     },
     //----------------------------------------------------------------------
     // 基本動作: 1行ヤンクして下に貼り付け (yy -> p)
     // ※ yy 実行直後はカーソル位置もテキストも変化しない
     { "Yank line (yy) - Basic and put below (p)",
-        "┃first\nsecond\n",
+        "‖first\nsecond\n",
         {
-            "yy", "┃first\nsecond\n", // テキストもカーソルも不変
-            "p",  "first\n┃first\nsecond\n" // 下の行に貼り付けられ、カーソルは新しい行へ
+            "yy", "‖first\nsecond\n", // テキストもカーソルも不変
+            "p",  "first\n‖first\nsecond\n" // 下の行に貼り付けられ、カーソルは新しい行へ
         }
     },
     // 1行ヤンクして上に貼り付け (yy -> P)
     { "Yank line (yy) - Put above (P)",
-        "first\n┃second\n",
+        "first\n‖second\n",
         {
-            "yy", "first\n┃second\n",
-            "P",  "first\n┃second\nsecond\n" // ※実装に応じて "first\n ┃second\nsecond\n"
+            "yy", "first\n‖second\n",
+            "P",  "first\n‖second\nsecond\n" // ※実装に応じて "first\n ‖second\nsecond\n"
         }
     },
     // 行の途中にカーソルがあっても行全体をヤンクし、カーソル位置が動かないこと
     { "Yank line (yy) - Cursor in middle of line",
-        "he┃llo\nworld\n",
+        "he‖llo\nworld\n",
         {
-            "yy", "he┃llo\nworld\n", // 行の途中でも行全体がヤンクされ、カーソルは 'l' のまま
-            "p",  "hello\n┃hello\nworld\n"
+            "yy", "he‖llo\nworld\n", // 行の途中でも行全体がヤンクされ、カーソルは 'l' のまま
+            "p",  "hello\n‖hello\nworld\n"
         }
     },
     // 最終行でのヤンクと貼り付け
     { "Yank line (yy) - At last line",
-        "first\n┃last\n",
+        "first\n‖last\n",
         {
-            "yy", "first\n┃last\n",
-            "p",  "first\nlast\n┃last\n"
+            "yy", "first\n‖last\n",
+            "p",  "first\nlast\n‖last\n"
         }
     },
     // カウント付きヤンク (2yy)
     { "Yank line (yy) - With count (2yy)",
-        "┃line1\nline2\nline3\n",
+        "‖line1\nline2\nline3\n",
         {
-            "2yy", "┃line1\nline2\nline3\n", // 2行分ヤンク
-            "p",   "line1\n┃line1\nline2\nline2\nline3\n" // 下に2行貼り付け
+            "2yy", "‖line1\nline2\nline3\n", // 2行分ヤンク
+            "p",   "line1\n‖line1\nline2\nline2\nline3\n" // 下に2行貼り付け
         }
     },
     // 空行のヤンクと貼り付け
     { "Yank line (yy) - Empty line",
-        "first\n┃\nthird\n",
+        "first\n‖\nthird\n",
         {
-            "yy", "first\n┃\nthird\n",
-            "p",  "first\n\n┃\nthird\n"
+            "yy", "first\n‖\nthird\n",
+            "p",  "first\n\n‖\nthird\n"
         }
     },
     // インデントを持つ行のヤンクと貼り付け
     // ※ linewise put は通常、貼り付けた行のインデント先頭（非空白文字）にカーソルが乗る
     { "Yank line (yy) - Preserve indentation",
-        "┃  indented\nnext\n",
+        "‖  indented\nnext\n",
         {
-            "yy", "┃  indented\nnext\n",
-            "p",  "  indented\n  ┃indented\nnext\n"
+            "yy", "‖  indented\nnext\n",
+            "p",  "  indented\n  ‖indented\nnext\n"
         }
     },
     // ドットリピート (.) の対象外（ヤンクはテキストを変更しないため、直前の変更を繰り返す）
     // 例: dd で削除した後、yy して . を押しても、yy ではなく dd が繰り返される
     { "Yank line (yy) - Does not overwrite dot repeat",
-        "┃line1\nline2\nline3\nline4\n",
+        "‖line1\nline2\nline3\nline4\n",
         {
-            "dd", "┃line2\nline3\nline4\n", // 1行削除（直前の変更は dd）
-            "yy", "┃line2\nline3\nline4\n", // ヤンク（変更ではない）
-            ".",  "┃line3\nline4\n"        // . は yy ではなく直前の dd が実行される
+            "dd", "‖line2\nline3\nline4\n", // 1行削除（直前の変更は dd）
+            "yy", "‖line2\nline3\nline4\n", // ヤンク（変更ではない）
+            ".",  "‖line3\nline4\n"        // . は yy ではなく直前の dd が実行される
         }
     },
 
     // Y コマンド（標準 vi / Vim では yy と同一の行ヤンク）
     { "Yank line (Y) - Basic",
-        "┃alpha\nbeta\n",
+        "‖alpha\nbeta\n",
         {
-            "Y", "┃alpha\nbeta\n", // yy と同じくテキスト・カーソル不変
-            "p", "alpha\n┃alpha\nbeta\n"
+            "Y", "‖alpha\nbeta\n", // yy と同じくテキスト・カーソル不変
+            "p", "alpha\n‖alpha\nbeta\n"
         }
     },
     // Y コマンドのカウント付き (2Y)
     { "Yank line (Y) - With count (2Y)",
-        "┃one\ntwo\nthree\n",
+        "‖one\ntwo\nthree\n",
         {
-            "2Y", "┃one\ntwo\nthree\n",
-            "p",  "one\n┃one\ntwo\ntwo\nthree\n"
+            "2Y", "‖one\ntwo\nthree\n",
+            "p",  "one\n‖one\ntwo\ntwo\nthree\n"
         }
     },
     // Y コマンド（末尾改行のない EOF 行での行ヤンク）
     { "Yank line (Y) - At EOF line without trailing newline",
-        "alpha\n┃beta", // beta の末尾に \n がない状態
+        "alpha\n‖beta", // beta の末尾に \n がない状態
         {
-            "Y", "alpha\n┃beta", // ヤンク後もテキスト・カーソル位置は不変
-            "p", "alpha\nbeta\n┃beta\n" // 下に新しい行としてペーストされ、末尾に改行が付与される
+            "Y", "alpha\n‖beta", // ヤンク後もテキスト・カーソル位置は不変
+            "p", "alpha\nbeta\n‖beta\n" // 下に新しい行としてペーストされ、末尾に改行が付与される
         }
     },
     // Y コマンド（空の EOF 行での行ヤンク）
     { "Yank line (Y) - Empty EOF line",
-        "alpha\n┃",
+        "alpha\n‖",
         {
-            "Y", "alpha\n┃",       // テキスト・カーソル位置は不変（バッファには "\n" が入る）
-            "p", "alpha\n\n┃\n"      // 下に空行が挿入され、カーソルは新しく作られた空行へ
+            "Y", "alpha\n‖",       // テキスト・カーソル位置は不変（バッファには "\n" が入る）
+            "p", "alpha\n\n‖\n"      // 下に空行が挿入され、カーソルは新しく作られた空行へ
         }
     },
     // Y コマンド（完全に空のファイルでの行ヤンク）
     { "Yank line (Y) - Completely empty document",
-        "┃",
+        "‖",
         {
-            "Y", "┃",              // バッファには "\n" が入る
-            "p", "\n┃\n"             // 下に空行が挿入される（結果として2行の空行になる）
+            "Y", "‖",              // バッファには "\n" が入る
+            "p", "\n‖\n"             // 下に空行が挿入される（結果として2行の空行になる）
         }
     },
     // 途中行をヤンクし、末尾改行のない EOF 行で linewise p するテスト
     { "Linewise put (p) - At EOF line without trailing newline",
-        "┃abc\nxyz",   // 1行目にカーソルがあり、最終行(xyz)には末尾改行がない
+        "‖abc\nxyz",   // 1行目にカーソルがあり、最終行(xyz)には末尾改行がない
         {
-            "Y", "┃abc\nxyz",      // 1行目を linewise ヤンク
-            "j", "abc\n┃xyz",      // EOF 行へ移動
-            "p", "abc\nxyz\n┃abc\n"  // xyz の下に新しい行として貼り付けられ、カーソルは新行へ
+            "Y", "‖abc\nxyz",      // 1行目を linewise ヤンク
+            "j", "abc\n‖xyz",      // EOF 行へ移動
+            "p", "abc\nxyz\n‖abc\n"  // xyz の下に新しい行として貼り付けられ、カーソルは新行へ
         }
     },
     { "Yank word (yw) - Paste after cursor",
-        "┃foo bar\n",
+        "‖foo bar\n",
         {
-            "yw", "┃foo bar\n", // テキスト・カーソル不変（"foo " がヤンクされる）
-            "w",  "foo ┃bar\n",
-            "p",  "foo bfoo┃ ar\n" // カーソルはペーストした最終文字（空白）へ
+            "yw", "‖foo bar\n", // テキスト・カーソル不変（"foo " がヤンクされる）
+            "w",  "foo ‖bar\n",
+            "p",  "foo bfoo‖ ar\n" // カーソルはペーストした最終文字（空白）へ
         }
     },
     { "Yank to end of word (ye) - Paste after cursor",
-        "┃foo bar\n",
+        "‖foo bar\n",
         {
-            "ye", "┃foo bar\n", // テキスト・カーソル不変（"foo" がヤンクされる）
-            "w",  "foo ┃bar\n",
-            "p",  "foo bfo┃oar\n" // カーソルはペーストした最終文字へ
+            "ye", "‖foo bar\n", // テキスト・カーソル不変（"foo" がヤンクされる）
+            "w",  "foo ‖bar\n",
+            "p",  "foo bfo‖oar\n" // カーソルはペーストした最終文字へ
         }
     },
     { "Yank to end of line (y$) - Paste after cursor",
-        "foo ┃bar\n",
+        "foo ‖bar\n",
         {
-            "y$", "foo ┃bar\n", // テキスト・カーソル不変（"bar" がヤンクされる）
-            "0",  "┃foo bar\n",
-            "p",  "fba┃roo bar\n" // カーソルはペーストした最終文字へ
+            "y$", "foo ‖bar\n", // テキスト・カーソル不変（"bar" がヤンクされる）
+            "0",  "‖foo bar\n",
+            "p",  "fba‖roo bar\n" // カーソルはペーストした最終文字へ
         }
     },
 	//	s で改行を挿入し、. で繰り返す (#1279)
 	{ "Substitute newline and dot repeat (s <CR> .)",
-	    "┃abc\ndef\n",
+	    "‖abc\ndef\n",
 	    {
-	        "s\n", "\n┃bc\ndef\n",   // "a" を改行に置換（Esc後カーソルは "bc" の行頭）
-	        ".",   "\n\n┃c\ndef\n",   // 移動せず . → "b" も改行に置換されるはず
-	        "j",   "\n\nc\n┃def\n",   // "def" の行頭へ移動
-	        ".",   "\n\nc\n\n┃ef\n",  // . → "d" も改行に置換されるはず
+	        "s\n", "\n‖bc\ndef\n",   // "a" を改行に置換（Esc後カーソルは "bc" の行頭）
+	        ".",   "\n\n‖c\ndef\n",   // 移動せず . → "b" も改行に置換されるはず
+	        "j",   "\n\nc\n‖def\n",   // "def" の行頭へ移動
+	        ".",   "\n\nc\n\n‖ef\n",  // . → "d" も改行に置換されるはず
 	    }
 	},
 	{ "Substitute text+newline and dot repeat (s X<CR> .)",
-	    "┃abc\ndef\n",
+	    "‖abc\ndef\n",
 	    {
-	        "sX\n", "X\n┃bc\ndef\n",  // "a" を "X\n" に置換（Esc後カーソルは "bc" の行頭）
-	        "j",    "X\nbc\n┃def\n",  // "def" の行頭へ移動
-	        ".",    "X\nbc\nX\n┃ef\n",  // . → "d" が "X\n" に置換されるはず
+	        "sX\n", "X\n‖bc\ndef\n",  // "a" を "X\n" に置換（Esc後カーソルは "bc" の行頭）
+	        "j",    "X\nbc\n‖def\n",  // "def" の行頭へ移動
+	        ".",    "X\nbc\nX\n‖ef\n",  // . → "d" が "X\n" に置換されるはず
 	    }
 	},
     //----------------------------------------------------------------------
     // --- カウント指定の文字単位ペースト (<num>p / <num>P) ---
     { "characterwise put with count (3p)",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "x",  "a┃c\n",              // 'b' を削除
-            "3p", "acbb┃b\n",           // 'c' の後ろに 'b' を3回ペースト（期待値を修正）
+            "x",  "a‖c\n",              // 'b' を削除
+            "3p", "acbb‖b\n",           // 'c' の後ろに 'b' を3回ペースト（期待値を修正）
         }
     },
     { "characterwise Put with count (3P)",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "x",  "a┃c\n",              // 'b' を削除
-            "3P", "abb┃bc\n",           // 'c' の手前に 'b' を3回ペースト。最後の 'b' の上
+            "x",  "a‖c\n",              // 'b' を削除
+            "3P", "abb‖bc\n",           // 'c' の手前に 'b' を3回ペースト。最後の 'b' の上
         }
     },
 
     // --- カウント指定の行単位ペースト (<num>p / <num>P) ---
 
     { "linewise put with count (3p)",
-        "fi┃rst\n"
+        "fi‖rst\n"
         "second\n",
         {
-            "dd", "┃second\n",
+            "dd", "‖second\n",
             "3p", "second\n"
-                  "┃first\n"           // 最初に挿入された行の行頭
+                  "‖first\n"           // 最初に挿入された行の行頭
                   "first\n"
                   "first\n",
         }
     },
     { "linewise Put with count (3P)",
         "first\n"
-        "sec┃ond\n",
+        "sec‖ond\n",
         {
-            "dd", "┃first\n",
-            "3P", "┃second\n"          // 最初に挿入された行の行頭
+            "dd", "‖first\n",
+            "3P", "‖second\n"          // 最初に挿入された行の行頭
                   "second\n"
                   "second\n"
                   "first\n",
         }
     },
     { "Basic r command",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "rx", "a┃xc\n",         // 'b' を 'x' に置換（カーソルは置換した文字の上）
+            "rx", "a‖xc\n",         // 'b' を 'x' に置換（カーソルは置換した文字の上）
         }
     },
     { "r command at the end of line",
-        "ab┃c\n",
+        "ab‖c\n",
         {
-            "rx", "ab┃x\n",         // 行末文字 'c' を 'x' に置換
+            "rx", "ab‖x\n",         // 行末文字 'c' を 'x' に置換
         }
     },
     { "r command with count",
-        "a┃bcde\n",
+        "a‖bcde\n",
         {
-            "3rx", "axx┃xe\n",      // 'b', 'c', 'd' の3文字を 'x' に置換（カーソルは置換した最後の文字の上）
+            "3rx", "axx‖xe\n",      // 'b', 'c', 'd' の3文字を 'x' に置換（カーソルは置換した最後の文字の上）
         }
     },
     { "r command with Enter (replace with newline)",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "r\n", "a\n┃c\n",       // 'b' を改行に置換
+            "r\n", "a\n‖c\n",       // 'b' を改行に置換
         }
     },
     { "r command repeat with dot",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "rx",  "┃xbc\n",        // 1文字目を 'x' に置換
-            "l.",  "x┃xc\n",        // 右に移動して '.' で同じ置換を繰り返し
+            "rx",  "‖xbc\n",        // 1文字目を 'x' に置換
+            "l.",  "x‖xc\n",        // 右に移動して '.' で同じ置換を繰り返し
         }
     },
     { "r command undo",
-        "a┃bc\n",
+        "a‖bc\n",
         {
-            "rx", "a┃xc\n",         // 置換
-            "u",  "a┃bc\n",         // Undo で元に戻る
+            "rx", "a‖xc\n",         // 置換
+            "u",  "a‖bc\n",         // Undo で元に戻る
         }
     },
     { "r command with count undo",
-        "a┃bcde\n",
+        "a‖bcde\n",
         {
-            "3rx", "axx┃xe\n",      // 3文字置換
-            "u",   "a┃bcde\n",      // Undo で3文字とも一度に戻る
+            "3rx", "axx‖xe\n",      // 3文字置換
+            "u",   "a‖bcde\n",      // Undo で3文字とも一度に戻る
         }
     },
     { "r command multibyte character",
-        "あ┃いう\n",
+        "あ‖いう\n",
         {
-            "rえ", "あ┃えう\n",     // マルチバイト文字の置換
+            "rえ", "あ‖えう\n",     // マルチバイト文字の置換
         }
     },
     //----------------------------------------------------------------------
     // --- 1. 基本的な 1 文字削除 (x) の Undo / Redo ---
     { "Undo/Redo - Character delete (x)",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "x", "┃bc\n",  // 'a' を削除
-            "u", "┃abc\n", // アンドゥで復元（カーソルは元の位置へ）
-            "U", "┃bc\n"   // リドゥで再度削除
+            "x", "‖bc\n",  // 'a' を削除
+            "u", "‖abc\n", // アンドゥで復元（カーソルは元の位置へ）
+            "U", "‖bc\n"   // リドゥで再度削除
         }
     },
     // --- 2. 単語削除 (dw) の Undo / Redo ---
     { "Undo/Redo - Delete word (dw)",
-        "┃foo bar baz\n",
+        "‖foo bar baz\n",
         {
-            "dw", "┃bar baz\n", // "foo " を削除
-            "u",  "┃foo bar baz\n", // アンドゥで "foo " が復元
-            "U",  "┃bar baz\n"      // リドゥで再び削除
+            "dw", "‖bar baz\n", // "foo " を削除
+            "u",  "‖foo bar baz\n", // アンドゥで "foo " が復元
+            "U",  "‖bar baz\n"      // リドゥで再び削除
         }
     },
     // --- 3. 行削除 (dd) の Undo / Redo ---
     { "Undo/Redo - Delete line (dd)",
-        "line1\n┃line2\nline3\n",
+        "line1\n‖line2\nline3\n",
         {
-            "dd", "line1\n┃line3\n",      // 2行目を削除
-            "u",  "line1\n┃line2\nline3\n", // アンドゥで行が復元
-            "U",  "line1\n┃line3\n"       // リドゥで再び削除
+            "dd", "line1\n‖line3\n",      // 2行目を削除
+            "u",  "line1\n‖line2\nline3\n", // アンドゥで行が復元
+            "U",  "line1\n‖line3\n"       // リドゥで再び削除
         }
     },
 #if 0		//	NPTF for v0.3, v0.4
     // --- 4. 行結合 (J) の Undo / Redo ---
     { "Undo/Redo - Join lines (J)",
-        "┃hello\nworld\n",
+        "‖hello\nworld\n",
         {
-            "J", "hello┃ world\n", // 行結合
-            "u", "┃hello\nworld\n", // アンドゥで元の2行に分割復元
-            "U", "hello┃ world\n"  // リドゥで再度結合
+            "J", "hello‖ world\n", // 行結合
+            "u", "‖hello\nworld\n", // アンドゥで元の2行に分割復元
+            "U", "hello‖ world\n"  // リドゥで再度結合
         }
     },
 #endif
 
     // --- 5. 複数回の連続 Undo と 連続 Redo ---
     { "Undo/Redo - Multiple steps",
-        "┃abcde\n",
+        "‖abcde\n",
         {
-            "x", "┃bcde\n", // 1回目削除 ('a')
-            "x", "┃cde\n",  // 2回目削除 ('b')
-            "x", "┃de\n",   // 3回目削除 ('c')
-            "u", "┃cde\n",  // 1段階戻る
-            "u", "┃bcde\n", // 2段階戻る
-            "u", "┃abcde\n",// 初期状態まで戻る
-            "U", "┃bcde\n", // 1段階進む
-            "U", "┃cde\n",  // 2段階進む
-            "U", "┃de\n"    // 3段階進む（最新へ）
+            "x", "‖bcde\n", // 1回目削除 ('a')
+            "x", "‖cde\n",  // 2回目削除 ('b')
+            "x", "‖de\n",   // 3回目削除 ('c')
+            "u", "‖cde\n",  // 1段階戻る
+            "u", "‖bcde\n", // 2段階戻る
+            "u", "‖abcde\n",// 初期状態まで戻る
+            "U", "‖bcde\n", // 1段階進む
+            "U", "‖cde\n",  // 2段階進む
+            "U", "‖de\n"    // 3段階進む（最新へ）
         }
     },
     // --- 6. Undo 後に新しい編集を行った場合の履歴破棄（新しいブランチ） ---
     { "Undo/Redo - Branching history",
-        "┃abcdef\n",
+        "‖abcdef\n",
         {
-            "x", "┃bcdef\n", // 'a' を削除
-            "u", "┃abcdef\n", // アンドゥで戻る
-            "dw", "┃\n",     // アンドゥした状態で別の編集 (行全体を単語削除)
-            "U", "┃\n"       // 元の 'a' 削除のリドゥ履歴は破棄されているため変化なし
+            "x", "‖bcdef\n", // 'a' を削除
+            "u", "‖abcdef\n", // アンドゥで戻る
+            "dw", "‖\n",     // アンドゥした状態で別の編集 (行全体を単語削除)
+            "U", "‖\n"       // 元の 'a' 削除のリドゥ履歴は破棄されているため変化なし
         }
     },
     // --- 7. 境界値（履歴の最古・最新での No-op） ---
     { "Undo/Redo - Initial state undo (No-op)",
-        "┃initial text\n",
+        "‖initial text\n",
         {
-            "u", "┃initial text\n" // 変更履歴がない状態での Undo は何も起きない
+            "u", "‖initial text\n" // 変更履歴がない状態での Undo は何も起きない
         }
     },
     { "Undo/Redo - Latest state redo (No-op)",
-        "┃abc\n",
+        "‖abc\n",
         {
-            "x", "┃bc\n",
-            "U", "┃bc\n" // 最新状態での Redo は何も起きない
+            "x", "‖bc\n",
+            "U", "‖bc\n" // 最新状態での Redo は何も起きない
         }
     },
     // --- 8. カウント指定 (2u, 2U) ※対応している場合 ---
     { "Undo/Redo - With count (2u, 2U)",
-        "┃12345\n",
+        "‖12345\n",
         {
-            "x",  "┃2345\n", // '1' 削除
-            "x",  "┃345\n",  // '2' 削除
-            "2u", "┃12345\n", // 2回分まとめてアンドゥ
-            "2U", "┃345\n"   // 2回分まとめてリドゥ
+            "x",  "‖2345\n", // '1' 削除
+            "x",  "‖345\n",  // '2' 削除
+            "2u", "‖12345\n", // 2回分まとめてアンドゥ
+            "2U", "‖345\n"   // 2回分まとめてリドゥ
         }
     },
     //--------------------------------------------------------------------------
     //  検索 (/, ?, n, N)  ── SPR #1204
     { "Search forward (/) - Basic",
-        "c┃at dog cat\n"
+        "c‖at dog cat\n"
         "bird cat fish\n"
         "dog bird\n",
         {
-            "/cat", "cat dog ┃cat\nbird cat fish\ndog bird\n",	// カーソル位置より後方の最初のマッチ先頭へ
-            "/fish", "cat dog cat\nbird cat ┃fish\ndog bird\n",	// 続けて別パターンを検索
+            "/cat", "cat dog ‖cat\nbird cat fish\ndog bird\n",	// カーソル位置より後方の最初のマッチ先頭へ
+            "/fish", "cat dog cat\nbird cat ‖fish\ndog bird\n",	// 続けて別パターンを検索
         }
     },
     { "Search forward (/) - Wrap around",
         "cat dog bird\n"
-        "fish c┃at\n",
+        "fish c‖at\n",
         {
-            "/cat", "┃cat dog bird\nfish cat\n",	// 後方にマッチが無いので文書先頭に折り返す
+            "/cat", "‖cat dog bird\nfish cat\n",	// 後方にマッチが無いので文書先頭に折り返す
         }
     },
     { "Search forward (/) - Not found",
-        "abc┃ def\n"
+        "abc‖ def\n"
         "ghi\n",
         {
-            "/xyz", "abc┃ def\nghi\n",	// マッチなし：カーソルは移動しない
+            "/xyz", "abc‖ def\nghi\n",	// マッチなし：カーソルは移動しない
         }
     },
     { "Search backward (?) - Basic",
         "cat dog cat\n"
-        "bird cat ┃fish\n",
+        "bird cat ‖fish\n",
         {
-            "?cat", "cat dog cat\nbird ┃cat fish\n",	// カーソル位置より前方の最後のマッチ先頭へ
+            "?cat", "cat dog cat\nbird ‖cat fish\n",	// カーソル位置より前方の最後のマッチ先頭へ
         }
     },
     { "Search backward (?) - Wrap around",
-        "┃cat dog\n"
+        "‖cat dog\n"
         "bird fish\n",
         {
-            "?fish", "cat dog\nbird ┃fish\n",	// 前方にマッチが無いので文書末尾に折り返す
+            "?fish", "cat dog\nbird ‖fish\n",	// 前方にマッチが無いので文書末尾に折り返す
         }
     },
     { "Search (/) - Case insensitive",
-        "d┃og\n"
+        "d‖og\n"
         "Cat bird\n",
         {
-            "/cat", "dog\n┃Cat bird\n",	// 実装は CaseInsensitiveOption 固定（大文字小文字を区別しない）
+            "/cat", "dog\n‖Cat bird\n",	// 実装は CaseInsensitiveOption 固定（大文字小文字を区別しない）
         }
     },
     { "Search (/) - Regular expression",
-        "d┃og\n"
+        "d‖og\n"
         "c4t bird\n",
         {
-            "/c.t", "dog\n┃c4t bird\n",	// パターンは正規表現として解釈される
+            "/c.t", "dog\n‖c4t bird\n",	// パターンは正規表現として解釈される
         }
     },
     { "Search (/) - Empty pattern reuses last pattern",
-        "c┃at dog cat\n"
+        "c‖at dog cat\n"
         "bird cat fish\n",
         {
-            "/cat", "cat dog ┃cat\nbird cat fish\n",
-            "l", "cat dog c┃at\nbird cat fish\n",
-            "/", "cat dog cat\nbird ┃cat fish\n",	// 空パターンは前回パターン "cat" を再利用
+            "/cat", "cat dog ‖cat\nbird cat fish\n",
+            "l", "cat dog c‖at\nbird cat fish\n",
+            "/", "cat dog cat\nbird ‖cat fish\n",	// 空パターンは前回パターン "cat" を再利用
         }
     },
     { "Search with count (2/) - Second match",
-        "c┃at dog cat\n"
+        "c‖at dog cat\n"
         "bird cat fish\n",
         {
-            "2/cat", "cat dog cat\nbird ┃cat fish\n",	// カウント分だけマッチを進む
+            "2/cat", "cat dog cat\nbird ‖cat fish\n",	// カウント分だけマッチを進む
         }
     },
     { "Search (/) - Japanese text",
-        "あ┃いう\n"
+        "あ‖いう\n"
         "かきく あい\n",
         {
-            "/あい", "あいう\nかきく ┃あい\n",	// マルチバイト文字の検索
+            "/あい", "あいう\nかきく ‖あい\n",	// マルチバイト文字の検索
         }
     },
     { "Repeat search (n/N) - After forward search",
-        "c┃at dog cat\n"
+        "c‖at dog cat\n"
         "bird cat fish\n",
         {
-            "/cat", "cat dog ┃cat\nbird cat fish\n",
-            "n", "cat dog cat\nbird ┃cat fish\n",	// 同方向の次のマッチへ
-            "N", "cat dog ┃cat\nbird cat fish\n",	// 逆方向へ戻る
+            "/cat", "cat dog ‖cat\nbird cat fish\n",
+            "n", "cat dog cat\nbird ‖cat fish\n",	// 同方向の次のマッチへ
+            "N", "cat dog ‖cat\nbird cat fish\n",	// 逆方向へ戻る
         }
     },
     { "Repeat search (n/N) - After backward search",
         "cat dog cat\n"
-        "bird cat ┃fish\n",
+        "bird cat ‖fish\n",
         {
-            "?cat", "cat dog cat\nbird ┃cat fish\n",
-            "n", "cat dog ┃cat\nbird cat fish\n",	// 後方検索の同方向＝前のマッチへ
-            "N", "cat dog cat\nbird ┃cat fish\n",	// 逆方向へ戻る
+            "?cat", "cat dog cat\nbird ‖cat fish\n",
+            "n", "cat dog ‖cat\nbird cat fish\n",	// 後方検索の同方向＝前のマッチへ
+            "N", "cat dog cat\nbird ‖cat fish\n",	// 逆方向へ戻る
         }
     },
     { "Repeat search (n) - Wrap around",
-        "c┃at dog cat\n"
+        "c‖at dog cat\n"
         "bird\n",
         {
-            "/cat", "cat dog ┃cat\nbird\n",
-            "n", "┃cat dog cat\nbird\n",	// 最後のマッチから先頭のマッチへ折り返す（do_find の wrapscan 前提・要確認）
+            "/cat", "cat dog ‖cat\nbird\n",
+            "n", "‖cat dog cat\nbird\n",	// 最後のマッチから先頭のマッチへ折り返す（do_find の wrapscan 前提・要確認）
         }
     },
     { "Visual mode",
-		"h┃ello\n",
+		"h‖ello\n",
 		{
-			"v", "h《┃e》llo\n",
-			"l", "h《e┃l》lo\n",
+			"v", "h《‖e》llo\n",
+			"l", "h《e‖l》lo\n",
 		}
 	},
 	{ "Visual - select and delete (d)",
-		"┃abcdef\n",
+		"‖abcdef\n",
 		{
-			"vl", "《a┃b》cdef\n",
-			"l", "《ab┃c》def\n",
-			"d", "┃def\n",
+			"vl", "《a‖b》cdef\n",
+			"l", "《ab‖c》def\n",
+			"d", "‖def\n",
 		}
 	},
 #if 0	//	v0.3 ではNPTF, v0.4 以降で対応するはず
 	{ "Visual - swap anchor (o)",
-		"┃abcdef\n",
+		"‖abcdef\n",
 		{
-			"vl", "《a┃b》cdef\n",
-			"o", "《┃ab》cdef\n",
-			"o", "《a┃b》cdef\n",
-			"d", "┃cdef\n",
+			"vl", "《a‖b》cdef\n",
+			"o", "《‖ab》cdef\n",
+			"o", "《a‖b》cdef\n",
+			"d", "‖cdef\n",
 		}
 	},
 #endif
 	{ "Visual - word select (e) and delete",
-		"┃foo bar baz\n",
+		"‖foo bar baz\n",
 		{
-			"ve", "《fo┃o》 bar baz\n",
-			"d", "┃ bar baz\n",
+			"ve", "《fo‖o》 bar baz\n",
+			"d", "‖ bar baz\n",
 		}
 	},
 	{ "Visual - count and delete (x)",
-		"┃abcdef\n",
+		"‖abcdef\n",
 		{
-			"v3l", "《abc┃d》ef\n",
-			"x", "┃ef\n",
+			"v3l", "《abc‖d》ef\n",
+			"x", "‖ef\n",
 		}
 	},
 	{ "Visual - across lines (j) and delete",
-		"┃ab\ncd\n",
+		"‖ab\ncd\n",
 		{
-			"vj", "《ab\n┃c》d\n",
-			"d", "┃d\n",
+			"vj", "《ab\n‖c》d\n",
+			"d", "‖d\n",
 		}
 	},
 	{ "Visual - $ and 0",
-		"abc┃def\n",
+		"abc‖def\n",
 		{
-			"v$", "abc《de┃f》\n",
-			"0", "《┃abcd》ef\n",		// アンカーは d に固定、選択は [a..d] に戻る
-			"d", "┃ef\n",
+			"v$", "abc《de‖f》\n",
+			"0", "《‖abcd》ef\n",		// アンカーは d に固定、選択は [a..d] に戻る
+			"d", "‖ef\n",
 		}
 	},
 	{ "Visual - yank and paste",
-		"┃abc def\n",
+		"‖abc def\n",
 		{
-			"vey", "┃abc def\n",
-			"w", "abc ┃def\n",
-			"p", "abc dab┃cef\n",
-			//"p", "abc dab┃c ef\n",
+			"vey", "‖abc def\n",
+			"w", "abc ‖def\n",
+			"p", "abc dab‖cef\n",
+			//"p", "abc dab‖c ef\n",
 		}
 	},
 	{ "Visual - change (c) and undo",		//	v0.3 #1336
-		"┃abcdef\n",
+		"‖abcdef\n",
 		{
-			"vl", "《a┃b》cdef\n",
-			"l", "《ab┃c》def\n",
-			"cXY", "X┃Ydef\n",		//	選択削除＋XY入力、Escで Y にスナップ
-			"u", "┃abcdef\n",		//	u 1回で削除＋挿入がまるごと復元される
-			"U", "XY┃def\n",		//	redo で再適用される
+			"vl", "《a‖b》cdef\n",
+			"l", "《ab‖c》def\n",
+			"cXY", "X‖Ydef\n",		//	選択削除＋XY入力、Escで Y にスナップ
+			"u", "‖abcdef\n",		//	u 1回で削除＋挿入がまるごと復元される
+			"U", "XY‖def\n",		//	redo で再適用される
 		}
 	},
 	// ------------------------------------------------------------------
 	//	Visual 逆方向選択 追加分（v0.3 #1370、期待値は実 Vim 9.1 で検証済み）
 	{ "Visual - backward char (h) and delete",
-		"abc┃def\n",
+		"abc‖def\n",
 		{
-			"vh", "ab《┃cd》ef\n",	// アンカー d を含む逆方向選択
-			"d", "ab┃ef\n",
+			"vh", "ab《‖cd》ef\n",	// アンカー d を含む逆方向選択
+			"d", "ab‖ef\n",
 		}
 	},
 	{ "Visual - backward word (b) and delete",
-		"foo bar ┃baz\n",
+		"foo bar ‖baz\n",
 		{
-			"vb", "foo 《┃bar b》az\n",
-			"d", "foo ┃az\n",
+			"vb", "foo 《‖bar b》az\n",
+			"d", "foo ‖az\n",
 		}
 	},
 	{ "Visual - backward WORD (B) and delete",
-		"aaa bbb.┃ccc\n",
+		"aaa bbb.‖ccc\n",
 		{
-			"vB", "aaa 《┃bbb.c》cc\n",
-			"d", "aaa ┃cc\n",
+			"vB", "aaa 《‖bbb.c》cc\n",
+			"d", "aaa ‖cc\n",
 		}
 	},
 	{ "Visual - backward to line start (0) and delete",
-		"abc┃def\n",
+		"abc‖def\n",
 		{
-			"v0", "《┃abcd》ef\n",
-			"d", "┃ef\n",
+			"v0", "《‖abcd》ef\n",
+			"d", "‖ef\n",
 		}
 	},
 	{ "Visual - backward to first non-blank (^) and delete",
-		"  ab┃cd\n",
+		"  ab‖cd\n",
 		{
-			"v^", "  《┃abc》d\n",
-			"d", "  ┃d\n",
+			"v^", "  《‖abc》d\n",
+			"d", "  ‖d\n",
 		}
 	},
 	{ "Visual - backward yank and paste",
-		"abc┃def\n",
+		"abc‖def\n",
 		{
-			"vh", "ab《┃cd》ef\n",
-			"y", "ab┃cdef\n",	// yank 後カーソルは選択開始位置へ
-			"p", "abcc┃ddef\n",
+			"vh", "ab《‖cd》ef\n",
+			"y", "ab‖cdef\n",	// yank 後カーソルは選択開始位置へ
+			"p", "abcc‖ddef\n",
 		}
 	},
 	{ "Visual - backward change (c) with typing",
-		"abc┃def\n",
+		"abc‖def\n",
 		{
-			"vh", "ab《┃cd》ef\n",
-			"cXY", "abX┃Yef\n",
+			"vh", "ab《‖cd》ef\n",
+			"cXY", "abX‖Yef\n",
 		}
 	},
 	{ "Visual - backward across lines (k) and delete",
 		"one\n"
-		"t┃wo\n"
+		"t‖wo\n"
 		"three\n",
 		{
-			"vk", "o《┃ne\ntw》o\nthree\n",
-			"d", "o┃o\nthree\n",
+			"vk", "o《‖ne\ntw》o\nthree\n",
+			"d", "o‖o\nthree\n",
 		}
 	},
 	{ "Visual - backward count (2h) and delete (x)",
-		"abcde┃f\n",
+		"abcde‖f\n",
 		{
-			"v2h", "abc《┃def》\n",
-			"x", "ab┃c\n",
+			"v2h", "abc《‖def》\n",
+			"x", "ab‖c\n",
 		}
 	},
 
@@ -3652,61 +3652,61 @@ const QList<ViTestCase> viTestCases = {
 
 
 	{ "Visual - backward find (F) and delete",
-		"a.b.┃c\n",
+		"a.b.‖c\n",
 		{
-			"vF.", "a.b《┃.c》\n",
-			"d", "a.┃b\n",
+			"vF.", "a.b《‖.c》\n",
+			"d", "a.‖b\n",
 		}
 	},
 	{ "Visual - shrink selection (h) and delete",
-		"┃abcdef\n",
+		"‖abcdef\n",
 		{
-			"v2l", "《ab┃c》def\n",
-			"h", "《a┃b》cdef\n",	// アンカー固定のまま選択が縮む
-			"d", "┃cdef\n",
+			"v2l", "《ab‖c》def\n",
+			"h", "《a‖b》cdef\n",	// アンカー固定のまま選択が縮む
+			"d", "‖cdef\n",
 		}
 	},
 	{ "Visual - backward till (T) single char and delete",
-		"a.b.┃c\n",
+		"a.b.‖c\n",
 		{
-			"vT.", "a.b.《┃c》\n",	// 移動量ゼロでもアンカーの1文字が選択される
-			"d", "a.b┃.\n",
+			"vT.", "a.b.《‖c》\n",	// 移動量ゼロでもアンカーの1文字が選択される
+			"d", "a.b‖.\n",
 		}
 	},
 	// ------------------------------------------------------------------
 	{ "dG with trailing newline (empty EOF line)",
 	    "one\n"
-	    "t┃wo\n"
+	    "t‖wo\n"
 	    "three\n",
 	    {
-	        "dG", "┃one\n"          // 自行から最終行まで削除。末尾の空行ブロックを含めて正しく処理されること
+	        "dG", "‖one\n"          // 自行から最終行まで削除。末尾の空行ブロックを含めて正しく処理されること
 	    }
 	},
 	{ "dG on last line with trailing newline (empty EOF line)",
 	    "one\n"
 	    "two\n"
-	    "th┃ree\n",
+	    "th‖ree\n",
 	    {
 	        "dG", "one\n"
-	              "┃two\n"          // 最終行のみ削除され、カーソルは直前行の行頭へ
+	              "‖two\n"          // 最終行のみ削除され、カーソルは直前行の行頭へ
 	    }
 	},
 	{ "dG on last line from line head with trailing newline (empty EOF line)",
 	    "one\n"
 	    "two\n"
-	    "┃three\n",
+	    "‖three\n",
 	    {
 	        "dG", "one\n"
-	              "┃two\n"          // 最終行の先頭からでも最終行が削除され、カーソルは直前行の行頭へ
+	              "‖two\n"          // 最終行の先頭からでも最終行が削除され、カーソルは直前行の行頭へ
 	    }
 	},
 	{ "dG on last indented line from first non-blank with trailing newline (empty EOF line)",
 	    "one\n"
 	    "two\n"
-	    "  ┃three\n",
+	    "  ‖three\n",
 	    {
 	        "dG", "one\n"
-	              "┃two\n"          // 字下げした最終行でも、最初の非空白文字位置から最終行が削除されること
+	              "‖two\n"          // 字下げした最終行でも、最初の非空白文字位置から最終行が削除されること
 	    }
 	},
 	// ------------------------------------------------------------------
@@ -3714,996 +3714,996 @@ const QList<ViTestCase> viTestCases = {
 	// ------------------------------------------------------------------
 	{ "No trailing newline - dd on middle line",
 	    "one\n"
-	    "t┃wo\n"
+	    "t‖wo\n"
 	    "three",
 	    {
 	        "dd", "one\n"
-	              "┃three"          // 中間行を削除しても末尾改行なしは維持される
+	              "‖three"          // 中間行を削除しても末尾改行なしは維持される
 	    }
 	},
 	{ "No trailing newline - D on last line",
 	    "first\n"
-	    "sec┃ond",
+	    "sec‖ond",
 	    {
 	        "D", "first\n"
-	             "se┃c"             // 行末まで削除、カーソルは残った最終文字へ
+	             "se‖c"             // 行末まで削除、カーソルは残った最終文字へ
 	    }
 	},
 	{ "No trailing newline - dw on last word",
 	    "first\n"
-	    "foo ┃bar",
+	    "foo ‖bar",
 	    {
 	        "dw", "first\n"
-	              "foo┃ "           // 最後の単語を削除（削除対象の改行は存在しない）
+	              "foo‖ "           // 最後の単語を削除（削除対象の改行は存在しない）
 	    }
 	},
 	{ "No trailing newline - dw across newline into last line",
-	    "ab┃c\n"
+	    "ab‖c\n"
 	    "def",
 	    {
-	        "dw", "a┃b\ndef"
+	        "dw", "a‖b\ndef"
 	    }
 	},
 	// 演算子＋大文字モーション（v0.3 #1366、#1364 の再発防止。期待値は実 Vim 9.1 で検証済み）
 	{ "Delete WORD (dW) - Basic",
-	    "┃abc def ghi\n",
+	    "‖abc def ghi\n",
 	    {
-	        "dW", "┃def ghi\n", // "abc " を削除、カーソルは "def" の先頭へ
-	        "dW", "┃ghi\n"      // "def " を削除、カーソルは "ghi" の先頭へ
+	        "dW", "‖def ghi\n", // "abc " を削除、カーソルは "def" の先頭へ
+	        "dW", "‖ghi\n"      // "def " を削除、カーソルは "ghi" の先頭へ
 	    }
 	},
 	{ "Delete WORD (dW) - WORD with symbols",
-	    "┃foo-bar.baz qux xyz\n",
+	    "‖foo-bar.baz qux xyz\n",
 	    {
-	        "dW", "┃qux xyz\n", // 記号を含む "foo-bar.baz " を1つのWORDとして削除
-	        "dW", "┃xyz\n"       // "qux " を削除
+	        "dW", "‖qux xyz\n", // 記号を含む "foo-bar.baz " を1つのWORDとして削除
+	        "dW", "‖xyz\n"       // "qux " を削除
 	    }
 	},
 	{ "Delete to end of WORD (dE) - Basic",
-	    "┃abc def ghi\n",
+	    "‖abc def ghi\n",
 	    {
-	        "dE", "┃ def ghi\n", // "abc" を削除（空白は残る）
-	        "dE", "┃ ghi\n"      // 先頭の空白＋"def" を削除
+	        "dE", "‖ def ghi\n", // "abc" を削除（空白は残る）
+	        "dE", "‖ ghi\n"      // 先頭の空白＋"def" を削除
 	    }
 	},
 	{ "Delete to end of WORD (dE) - WORD with symbols",
-	    "┃foo-bar.baz qux\n",
+	    "‖foo-bar.baz qux\n",
 	    {
-	        "dE", "┃ qux\n" // "foo-bar.baz" 全体を1つのWORDとして削除（空白は残る）
+	        "dE", "‖ qux\n" // "foo-bar.baz" 全体を1つのWORDとして削除（空白は残る）
 	    }
 	},
 	{ "Delete WORD backwards (dB) - Basic",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "dB", "abc ┃ghi\n", // "def " を削除、カーソルは "ghi" の先頭へ
-	        "dB", "┃ghi\n"      // "abc " を削除
+	        "dB", "abc ‖ghi\n", // "def " を削除、カーソルは "ghi" の先頭へ
+	        "dB", "‖ghi\n"      // "abc " を削除
 	    }
 	},
 	{ "Delete WORD backwards (dB) - WORD with symbols",
-	    "foo-bar.baz ┃qux\n",
+	    "foo-bar.baz ‖qux\n",
 	    {
-	        "dB", "┃qux\n" // "foo-bar.baz " を1つのWORDとして削除
+	        "dB", "‖qux\n" // "foo-bar.baz " を1つのWORDとして削除
 	    }
 	},
 	{ "Change WORD (cW) - Basic",
-	    "┃abc def ghi\n",
+	    "‖abc def ghi\n",
 	    {
-	        "cW", "┃ def ghi\n" // "abc" のみを削除（空白は残る）
+	        "cW", "‖ def ghi\n" // "abc" のみを削除（空白は残る）
 	    }
 	},
 	//----------------------------------------------------------------------
 	// 演算子＋モーション追加分（v0.3 #1368、期待値は実 Vim 9.1 で検証済み）
 	{ "Delete word backwards (db) - Basic",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "db", "abc ┃ghi\n", // "def " を削除、カーソルは "ghi" の先頭へ
-	        "db", "┃ghi\n"      // "abc " を削除
+	        "db", "abc ‖ghi\n", // "def " を削除、カーソルは "ghi" の先頭へ
+	        "db", "‖ghi\n"      // "abc " を削除
 	    }
 	},
 	{ "Delete word backwards (db) - From middle of word",
-	    "abc de┃f ghi\n",
+	    "abc de‖f ghi\n",
 	    {
-	        "db", "abc ┃f ghi\n" // "de" を削除（単語の途中から先頭まで）
+	        "db", "abc ‖f ghi\n" // "de" を削除（単語の途中から先頭まで）
 	    }
 	},
 	{ "Delete word backwards (db) - Punctuation and symbols",
-	    "foo.bar ┃baz\n",
+	    "foo.bar ‖baz\n",
 	    {
-	        "db", "foo.┃baz\n" // "bar " を削除（"." は別単語として残る）
+	        "db", "foo.‖baz\n" // "bar " を削除（"." は別単語として残る）
 	    }
 	},
 	{ "Change word backwards (cb) - Basic",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "cb", "abc┃ ghi\n" // "def " を削除、カーソルは削除位置の直前へ
+	        "cb", "abc‖ ghi\n" // "def " を削除、カーソルは削除位置の直前へ
 	    }
 	},
 	{ "Change word backwards (cb) - With typing",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "cbxyz", "abc xy┃zghi\n" // "def " を削除し "xyz" を挿入
+	        "cbxyz", "abc xy‖zghi\n" // "def " を削除し "xyz" を挿入
 	    }
 	},
 	{ "Change to end of word (ce) - Basic",
-	    "┃abc def ghi\n",
+	    "‖abc def ghi\n",
 	    {
-	        "ce", "┃ def ghi\n" // "abc" を削除（空白は残る）。cw と同じ結果
+	        "ce", "‖ def ghi\n" // "abc" を削除（空白は残る）。cw と同じ結果
 	    }
 	},
 	{ "Change to end of word (ce) - From middle of word",
-	    "he┃llo world\n",
+	    "he‖llo world\n",
 	    {
-	        "ce", "h┃e world\n" // "llo" を削除。cw と同じ結果
+	        "ce", "h‖e world\n" // "llo" を削除。cw と同じ結果
 	    }
 	},
 	{ "Change to end of word (ce) - Punctuation and symbols",
-	    "┃foo->bar = 1;\n",
+	    "‖foo->bar = 1;\n",
 	    {
-	        "ce", "┃->bar = 1;\n" // "foo" のみを削除
+	        "ce", "‖->bar = 1;\n" // "foo" のみを削除
 	    }
 	},
 	{ "Yank word backwards (yb) - Paste after cursor",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "yb", "abc ┃def ghi\n",     // "def " がヤンクされ、カーソルはヤンク開始位置へ移動
-	        "p",  "abc ddef┃ ef ghi\n"  // カーソルはペーストした最終文字（空白）へ
+	        "yb", "abc ‖def ghi\n",     // "def " がヤンクされ、カーソルはヤンク開始位置へ移動
+	        "p",  "abc ddef‖ ef ghi\n"  // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "Yank word backwards (yb) - Punctuation and symbols",
-	    "foo.bar ┃baz\n",
+	    "foo.bar ‖baz\n",
 	    {
-	        "yb", "foo.┃bar baz\n",     // "bar " がヤンクされ、カーソルはヤンク開始位置へ移動
-	        "p",  "foo.bbar┃ ar baz\n"  // カーソルはペーストした最終文字（空白）へ
+	        "yb", "foo.‖bar baz\n",     // "bar " がヤンクされ、カーソルはヤンク開始位置へ移動
+	        "p",  "foo.bbar‖ ar baz\n"  // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "Delete to line start (d0) - Basic",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "d0", "┃ghi\n" // 行頭からカーソル直前まで（"abc def "）を削除
+	        "d0", "‖ghi\n" // 行頭からカーソル直前まで（"abc def "）を削除
 	    }
 	},
 	{ "Change to line start (c0) - With typing",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "c0xyz", "xy┃zghi\n" // "abc def " を削除し "xyz" を挿入
+	        "c0xyz", "xy‖zghi\n" // "abc def " を削除し "xyz" を挿入
 	    }
 	},
 	{ "Yank to line start (y0) - Paste after cursor",
-	    "abc ┃def ghi\n",
+	    "abc ‖def ghi\n",
 	    {
-	        "y0", "┃abc def ghi\n",     // "abc " がヤンクされ、カーソルは行頭へ移動
-	        "p",  "aabc┃ bc def ghi\n"  // カーソルはペーストした最終文字（空白）へ
+	        "y0", "‖abc def ghi\n",     // "abc " がヤンクされ、カーソルは行頭へ移動
+	        "p",  "aabc‖ bc def ghi\n"  // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "Delete to first line (dgg) - From middle line",
 	    "one\n"
-	    "tw┃o\n"
+	    "tw‖o\n"
 	    "three\n"
 	    "four\n",
 	    {
-	        "dgg", "┃three\n"
+	        "dgg", "‖three\n"
 	               "four\n" // 1〜2行目を行単位で削除、カーソルは残った先頭行の行頭へ
 	    }
 	},
 	{ "Delete to first line (dgg) - From third line",
 	    "one\n"
 	    "two\n"
-	    "thr┃ee\n"
+	    "thr‖ee\n"
 	    "four\n",
 	    {
-	        "dgg", "┃four\n" // 1〜3行目を行単位で削除
+	        "dgg", "‖four\n" // 1〜3行目を行単位で削除
 	    }
 	},
 	{ "Yank to last line (yG) - Paste below",
-	    "┃one\n"
+	    "‖one\n"
 	    "two\n"
 	    "three\n",
 	    {
-	        "yG", "┃one\n"
+	        "yG", "‖one\n"
 	              "two\n"
 	              "three\n",       // テキスト・カーソル不変（1〜3行目が行単位でヤンクされる）
 	        "G",  "one\n"
 	              "two\n"
-	              "┃three\n",
+	              "‖three\n",
 	        "p",  "one\n"
 	              "two\n"
 	              "three\n"
-	              "┃one\n"
+	              "‖one\n"
 	              "two\n"
 	              "three\n"        // 最終行の下に行単位で貼り付け
 	    }
 	},
 	{ "Delete to end of word (de) - Repeated",
-	    "┃abc def ghi\n",
+	    "‖abc def ghi\n",
 	    {
-	        "de", "┃ def ghi\n", // "abc" を削除（空白は残る）
-	        "de", "┃ ghi\n"      // 先頭の空白＋"def" を削除
+	        "de", "‖ def ghi\n", // "abc" を削除（空白は残る）
+	        "de", "‖ ghi\n"      // 先頭の空白＋"def" を削除
 	    }
 	},
 //
 	{ "Change WORD (cW) - WORD with symbols",
-	    "┃foo-bar.baz qux\n",
+	    "‖foo-bar.baz qux\n",
 	    {
-	        "cWxyz", "xy┃z qux\n" // "foo-bar.baz" を削除し "xyz" を挿入
+	        "cWxyz", "xy‖z qux\n" // "foo-bar.baz" を削除し "xyz" を挿入
 	    }
 	},
 	{ "Change to end of WORD (cE) - Basic",
-	    "┃abc def ghi\n",
+	    "‖abc def ghi\n",
 	    {
-	        "cE", "┃ def ghi\n" // "abc" のみを削除（空白は残る）
+	        "cE", "‖ def ghi\n" // "abc" のみを削除（空白は残る）
 	    }
 	},
 	{ "Change to end of WORD (cE) - WORD with symbols",
-	    "┃foo-bar.baz qux\n",
+	    "‖foo-bar.baz qux\n",
 	    {
-	        "cExyz", "xy┃z qux\n" // "foo-bar.baz" を削除し "xyz" を挿入
+	        "cExyz", "xy‖z qux\n" // "foo-bar.baz" を削除し "xyz" を挿入
 	    }
 	},
 	{ "Change WORD backwards (cB) - Basic",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "cB", "abc┃ ghi\n" // "def " を削除、カーソルは削除位置へ
+	        "cB", "abc‖ ghi\n" // "def " を削除、カーソルは削除位置へ
 	    }
 	},
 	{ "Change WORD backwards (cB) - With typing",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "cBxyz", "abc xy┃zghi\n" // "def " を削除し "xyz" を挿入
+	        "cBxyz", "abc xy‖zghi\n" // "def " を削除し "xyz" を挿入
 	    }
 	},
 	{ "Yank WORD (yW) - Paste after cursor",
-	    "┃foo bar\n",
+	    "‖foo bar\n",
 	    {
-	        "yW", "┃foo bar\n",     // テキスト・カーソル不変（"foo " がヤンクされる）
-	        "W",  "foo ┃bar\n",
-	        "p",  "foo bfoo┃ ar\n"  // カーソルはペーストした最終文字（空白）へ
+	        "yW", "‖foo bar\n",     // テキスト・カーソル不変（"foo " がヤンクされる）
+	        "W",  "foo ‖bar\n",
+	        "p",  "foo bfoo‖ ar\n"  // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "Yank WORD (yW) - WORD with symbols",
-	    "┃foo-bar baz\n",
+	    "‖foo-bar baz\n",
 	    {
-	        "yW", "┃foo-bar baz\n",        // "foo-bar " がヤンクされる（yw なら "foo" のみ）
-	        "W",  "foo-bar ┃baz\n",
-	        "p",  "foo-bar bfoo-bar┃ az\n" // カーソルはペーストした最終文字（空白）へ
+	        "yW", "‖foo-bar baz\n",        // "foo-bar " がヤンクされる（yw なら "foo" のみ）
+	        "W",  "foo-bar ‖baz\n",
+	        "p",  "foo-bar bfoo-bar‖ az\n" // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "Yank to end of WORD (yE) - Paste after cursor",
-	    "┃foo bar\n",
+	    "‖foo bar\n",
 	    {
-	        "yE", "┃foo bar\n",     // テキスト不変（"foo" がヤンクされる）
-	        "W",  "foo ┃bar\n",
-	        "p",  "foo bfo┃oar\n"   // カーソルはペーストした最終文字へ
+	        "yE", "‖foo bar\n",     // テキスト不変（"foo" がヤンクされる）
+	        "W",  "foo ‖bar\n",
+	        "p",  "foo bfo‖oar\n"   // カーソルはペーストした最終文字へ
 	    }
 	},
 	{ "Yank to end of WORD (yE) - WORD with symbols",
-	    "┃foo-bar baz\n",
+	    "‖foo-bar baz\n",
 	    {
-	        "yE", "┃foo-bar baz\n",        // "foo-bar" がヤンクされる
-	        "W",  "foo-bar ┃baz\n",
-	        "p",  "foo-bar bfoo-ba┃raz\n"  // カーソルはペーストした最終文字へ
+	        "yE", "‖foo-bar baz\n",        // "foo-bar" がヤンクされる
+	        "W",  "foo-bar ‖baz\n",
+	        "p",  "foo-bar bfoo-ba‖raz\n"  // カーソルはペーストした最終文字へ
 	    }
 	},
 	{ "Yank WORD backwards (yB) - Paste after cursor",
-	    "abc def ┃ghi\n",
+	    "abc def ‖ghi\n",
 	    {
-	        "yB", "abc ┃def ghi\n",     // "def " がヤンクされ、カーソルはヤンク開始位置（"def" の先頭）へ移動
-	        "p",  "abc ddef┃ ef ghi\n"  // カーソルはペーストした最終文字（空白）へ
+	        "yB", "abc ‖def ghi\n",     // "def " がヤンクされ、カーソルはヤンク開始位置（"def" の先頭）へ移動
+	        "p",  "abc ddef‖ ef ghi\n"  // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "Yank WORD backwards (yB) - WORD with symbols",
-	    "foo-bar.baz ┃qux\n",
+	    "foo-bar.baz ‖qux\n",
 	    {
-	        "yB", "┃foo-bar.baz qux\n",        // "foo-bar.baz " がヤンクされ、カーソルは先頭へ移動
-	        "p",  "ffoo-bar.baz┃ oo-bar.baz qux\n" // カーソルはペーストした最終文字（空白）へ
+	        "yB", "‖foo-bar.baz qux\n",        // "foo-bar.baz " がヤンクされ、カーソルは先頭へ移動
+	        "p",  "ffoo-bar.baz‖ oo-bar.baz qux\n" // カーソルはペーストした最終文字（空白）へ
 	    }
 	},
 	{ "No trailing newline - x on last character",
 	    "first\n"
-	    "secon┃d",
+	    "secon‖d",
 	    {
 	        "x", "first\n"
-	             "seco┃n"           // 文書の最終文字を削除、カーソルは新しい最終文字へ
+	             "seco‖n"           // 文書の最終文字を削除、カーソルは新しい最終文字へ
 	    }
 	},
 	{ "No trailing newline - dd last line and p",
 	    "first\n"
-	    "sec┃ond",
+	    "sec‖ond",
 	    {
-	        "dd", "┃first\n",       // 最終行を削除
+	        "dd", "‖first\n",       // 最終行を削除
 	        "p", "first\n"
-	             "┃second\n"        // 行ペーストで最終行が復元される（#1694: ヤンク末尾に改行を保証）
+	             "‖second\n"        // 行ペーストで最終行が復元される（#1694: ヤンク末尾に改行を保証）
 	    }
 	},
 	{ "No trailing newline - undo after dd on last line",
 	    "first\n"
-	    "sec┃ond",
+	    "sec‖ond",
 	    {
-	        "dd", "┃first\n",       // 最終行を削除
+	        "dd", "‖first\n",       // 最終行を削除
 	        "u", "first\n"
-	             "┃second"          // Undo で末尾改行なしの状態が正確に復元される
+	             "‖second"          // Undo で末尾改行なしの状態が正確に復元される
 	    }
 	},
 	{ "No trailing newline - undo after dd on last line (indented)",
 	    "first\n"
-	    "  sec┃ond",
+	    "  sec‖ond",
 	    {
-	        "dd", "┃first\n",       // 最終行を削除
+	        "dd", "‖first\n",       // 最終行を削除
 	        "u", "first\n"
-	             "  ┃second"          // Undo で末尾改行なしの状態が正確に復元される
+	             "  ‖second"          // Undo で末尾改行なしの状態が正確に復元される
 	    }
 	},
 	{ "No trailing newline - dG to end of document",
 	    "one\n"
-	    "t┃wo\n"
+	    "t‖wo\n"
 	    "three",
 	    {
-	        "dG", "┃one\n"          // 自行から文書末尾まで削除
+	        "dG", "‖one\n"          // 自行から文書末尾まで削除
 	    }
 	},
 	{ "No trailing newline - cw on last word",
 	    "first\n"
-	    "foo ┃bar",
+	    "foo ‖bar",
 	    {
 	        "cwxyz", "first\n"
-	                 "foo xy┃z"     // 最後の単語を変更
+	                 "foo xy‖z"     // 最後の単語を変更
 	    }
 	},
 	{ "No trailing newline - >> on last line",
 	    "first\n"
-	    "sec┃ond",
+	    "sec‖ond",
 	    {
 	        ">>", "first\n"
-	              "  ┃second"       // 半角スペース2個挿入、カーソルは最初の非空白文字へ
+	              "  ‖second"       // 半角スペース2個挿入、カーソルは最初の非空白文字へ
 	    }
 	},
 	{ "No trailing newline - yy on last line and p on first line",
 	    "first\n"
-	    "sec┃ond",
+	    "sec‖ond",
 	    {
 	        "yy", "first\n"
-	              "sec┃ond",        // ヤンクのみ（変化なし）
-	        "k", "fir┃st\n"
+	              "sec‖ond",        // ヤンクのみ（変化なし）
+	        "k", "fir‖st\n"
 	             "second",          // 1行目の同じ列へ
 	        "p", "first\n"
-	             "┃second\n"
+	             "‖second\n"
 	             "second"           // 1行目の下に最終行がペーストされる
 	    }
 	},
 	{ "No trailing newline - G and gg",
-	    "┃one\n"
+	    "‖one\n"
 	    "two\n"
 	    "three",
 	    {
 	        "G", "one\n"
 	             "two\n"
-	             "┃three",          // 最終行（改行なし）の行頭へ
-	        "gg", "┃one\n"
+	             "‖three",          // 最終行（改行なし）の行頭へ
+	        "gg", "‖one\n"
 	              "two\n"
 	              "three"           // 先頭行へ戻る
 	    }
 	},
 	// 演算子＋f/t 追加分（v0.3 #1369、期待値は実 Vim 9.1 で検証済み）
 	{ "Delete by find (df) - Basic",
-	    "┃abc.def.ghi\n",
+	    "‖abc.def.ghi\n",
 	    {
-	        "df.", "┃def.ghi\n" // "abc." を削除（対象文字を含む）
+	        "df.", "‖def.ghi\n" // "abc." を削除（対象文字を含む）
 	    }
 	},
 	{ "Delete till (dt) - Basic",
-	    "┃abc.def.ghi\n",
+	    "‖abc.def.ghi\n",
 	    {
-	        "dt.", "┃.def.ghi\n" // "abc" を削除（対象文字は残る）
+	        "dt.", "‖.def.ghi\n" // "abc" を削除（対象文字は残る）
 	    }
 	},
 	{ "Delete by find (df) - With count",
-	    "┃a.b.c.d\n",
+	    "‖a.b.c.d\n",
 	    {
-	        "d2f.", "┃c.d\n" // 2つ目の "." まで削除
+	        "d2f.", "‖c.d\n" // 2つ目の "." まで削除
 	    }
 	},
 	{ "Delete by find (df) - From middle of line",
-	    "abc.┃def.ghi\n",
+	    "abc.‖def.ghi\n",
 	    {
-	        "df.", "abc.┃ghi\n" // "def." を削除
+	        "df.", "abc.‖ghi\n" // "def." を削除
 	    }
 	},
 	{ "Change by find (cf) - With typing",
-	    "┃abc.def\n",
+	    "‖abc.def\n",
 	    {
-	        "cf.X", "┃Xdef\n" // "abc." を削除し "X" を挿入
+	        "cf.X", "‖Xdef\n" // "abc." を削除し "X" を挿入
 	    }
 	},
 	{ "Change till (ct) - With typing",
-	    "┃abc.def\n",
+	    "‖abc.def\n",
 	    {
-	        "ct.XY", "X┃Y.def\n" // "abc" を削除し "XY" を挿入
+	        "ct.XY", "X‖Y.def\n" // "abc" を削除し "XY" を挿入
 	    }
 	},
 	{ "Yank by find (yf) - Paste after cursor char",
-	    "┃abc.def\n",
+	    "‖abc.def\n",
 	    {
-	        "yf.", "┃abc.def\n", // "abc." をヤンク、カーソルは不動
-	        "p",  "aabc┃.bc.def\n" // カーソル文字の直後にペースト
+	        "yf.", "‖abc.def\n", // "abc." をヤンク、カーソルは不動
+	        "p",  "aabc‖.bc.def\n" // カーソル文字の直後にペースト
 	    }
 	},
 	{ "Delete by find backwards (dF) - Basic",
-	    "abc.de┃f\n",
+	    "abc.de‖f\n",
 	    {
-	        "dF.", "abc┃f\n" // ".de" を削除（対象文字を含み、カーソル文字は残る）
+	        "dF.", "abc‖f\n" // ".de" を削除（対象文字を含み、カーソル文字は残る）
 	    }
 	},
 	{ "Delete by find backwards (dF) - Adjacent target",
-	    "abc.┃def\n",
+	    "abc.‖def\n",
 	    {
-	        "dF.", "abc┃def\n" // "." のみを削除
+	        "dF.", "abc‖def\n" // "." のみを削除
 	    }
 	},
 	{ "Delete till backwards (dT) - Basic",
-	    "abc.de┃f\n",
+	    "abc.de‖f\n",
 	    {
-	        "dT.", "abc.┃f\n" // "de" を削除（対象文字もカーソル文字も残る）
+	        "dT.", "abc.‖f\n" // "de" を削除（対象文字もカーソル文字も残る）
 	    }
 	},
 	{ "Change by find backwards (cF) - No typing",
-	    "abc.de┃f\n",
+	    "abc.de‖f\n",
 	    {
-	        "cF.", "ab┃cf\n" // ".de" を削除、カーソルは削除位置の直前へ
+	        "cF.", "ab‖cf\n" // ".de" を削除、カーソルは削除位置の直前へ
 	    }
 	},
 	{ "Yank till backwards (yT) - Paste",
-	    "abc.de┃f\n",
+	    "abc.de‖f\n",
 	    {
-	        "yT.", "abc.┃def\n", // "de" をヤンク、カーソルはヤンク開始位置へ
-	        "p",   "abc.dd┃eef\n"
+	        "yT.", "abc.‖def\n", // "de" をヤンク、カーソルはヤンク開始位置へ
+	        "p",   "abc.dd‖eef\n"
 	    }
 	},
 	{ "Change by find (cf) - Failed find is no-op",
-	    "┃abc def\n",
+	    "‖abc def\n",
 	    {
-	        "cfz", "┃abc def\n", // 対象が無いので何も起きない（挿入モードにも入らない）
-	        "x",   "┃bc def\n"   // 通常モードのままであることの確認
+	        "cfz", "‖abc def\n", // 対象が無いので何も起きない（挿入モードにも入らない）
+	        "x",   "‖bc def\n"   // 通常モードのままであることの確認
 	    }
 	},
 	{ "Delete by find backwards (dF) - Failed find is no-op",
-	    "abc de┃f\n",
+	    "abc de‖f\n",
 	    {
-	        "dFz", "abc de┃f\n",
-	        "x",   "abc d┃e\n"
+	        "dFz", "abc de‖f\n",
+	        "x",   "abc d‖e\n"
 	    }
 	},
 	{ "Delete till (dt) - Adjacent target",
-	    "┃a.c\n",
+	    "‖a.c\n",
 	    {
-	        "dt.", "┃.c\n" // "a" を削除（対象が直後でも1文字消える）
+	        "dt.", "‖.c\n" // "a" を削除（対象が直後でも1文字消える）
 	    }
 	},
 	{ "Delete by repeat find (d;) - Repeat twice",
-	    "┃a.b.c\n",
+	    "‖a.b.c\n",
 	    {
-	        "f.", "a┃.b.c\n",
-	        "0",  "┃a.b.c\n",
-	        "d;", "┃b.c\n",
-	        "d;", "┃c\n"
+	        "f.", "a‖.b.c\n",
+	        "0",  "‖a.b.c\n",
+	        "d;", "‖b.c\n",
+	        "d;", "‖c\n"
 	    }
 	},
 	{ "Delete by find (df) - Target on other line is no-op",
-	    "┃abc\n"
+	    "‖abc\n"
 	    "def\n",
 	    {
-	        "dff", "┃abc\n"
+	        "dff", "‖abc\n"
 	               "def\n" // f は行内のみ検索するので対象なし
 	    }
 	},
 	{ "Yank by find backwards (yF) - Paste",
-	    "abc.de┃f\n",
+	    "abc.de‖f\n",
 	    {
-	        "yF.", "abc┃.def\n", // ".de" をヤンク、カーソルはヤンク開始位置へ
-	        "p",   "abc..d┃edef\n"
+	        "yF.", "abc‖.def\n", // ".de" をヤンク、カーソルはヤンク開始位置へ
+	        "p",   "abc..d‖edef\n"
 	    }
 	},
 	{ "Change till backwards (cT) - With typing",
-	    "abc.de┃f\n",
+	    "abc.de‖f\n",
 	    {
-	        "cT.X", "abc.┃Xf\n" // "de" を削除し "X" を挿入
+	        "cT.X", "abc.‖Xf\n" // "de" を削除し "X" を挿入
 	    }
 	},
 	{ "Delete by find backwards (dF) - With count",
-	    "a.b.┃c\n",
+	    "a.b.‖c\n",
 	    {
-	        "d2F.", "a┃c\n" // 後方2つ目の "." まで削除
+	        "d2F.", "a‖c\n" // 後方2つ目の "." まで削除
 	    }
 	},
 	//	挿入系ドットリピート・undo 単位 追加分（v0.3 #1371、期待値は実 Vim 9.1 で検証済み）
 	{ "Insert repeat (.) - Basic",
-		"┃ab\n"
+		"‖ab\n"
 		"cd\n",
 		{
-			"ix", "┃xab\ncd\n",
-			"j", "xab\n┃cd\n",
-			".", "xab\n┃xcd\n",
+			"ix", "‖xab\ncd\n",
+			"j", "xab\n‖cd\n",
+			".", "xab\n‖xcd\n",
 		}
 	},
 	{ "Insert repeat (.) - Count insert (3i)",
-		"┃\n",
+		"‖\n",
 		{
-			"3ia", "aa┃a\n",
-			".", "aaaa┃aa\n",	// 元のカウントごと繰り返す
+			"3ia", "aa‖a\n",
+			".", "aaaa‖aa\n",	// 元のカウントごと繰り返す
 		}
 	},
 	{ "Insert repeat (.) - Count override (2.)",
-		"┃ab\n",
+		"‖ab\n",
 		{
-			"ix", "┃xab\n",
-			"2.", "x┃xxab\n",
+			"ix", "‖xab\n",
+			"2.", "x‖xxab\n",
 		}
 	},
 	{ "Insert repeat (.) - Append (a)",
-		"┃ab\n"
+		"‖ab\n"
 		"cd\n",
 		{
-			"ax", "a┃xb\ncd\n",
-			"j", "axb\nc┃d\n",
-			".", "axb\ncd┃x\n",
+			"ax", "a‖xb\ncd\n",
+			"j", "axb\nc‖d\n",
+			".", "axb\ncd‖x\n",
 		}
 	},
 	{ "Insert repeat (.) - Change with typing (ce)",
-		"┃foo bar\n"
+		"‖foo bar\n"
 		"baz qux\n",
 		{
-			"ceXY", "X┃Y bar\nbaz qux\n",
-			"j", "XY bar\nb┃az qux\n",
-			".", "XY bar\nbX┃Y qux\n",
+			"ceXY", "X‖Y bar\nbaz qux\n",
+			"j", "XY bar\nb‖az qux\n",
+			".", "XY bar\nbX‖Y qux\n",
 		}
 	},
 	{ "Insert with newline - Single undo unit",
-		"┃\n",
+		"‖\n",
 		{
-			"iab\ncd", "ab\nc┃d\n",
-			"u", "┃\n",	// 改行を含む挿入も u 1回で戻る
-			"U", "ab\nc┃d\n",	// redo のカーソルは挿入文字列の直後。ただし行末に達する場合は最後の文字の上（現行仕様）
+			"iab\ncd", "ab\nc‖d\n",
+			"u", "‖\n",	// 改行を含む挿入も u 1回で戻る
+			"U", "ab\nc‖d\n",	// redo のカーソルは挿入文字列の直後。ただし行末に達する場合は最後の文字の上（現行仕様）
 		}
 	},
 	{ "Undo units - Two insert sessions (different lines)",
-		"┃ab\n"
+		"‖ab\n"
 		"cd\n",
 		{
-			"ix", "┃xab\ncd\n",
-			"j", "xab\n┃cd\n",
-			"iy", "xab\n┃ycd\n",
-			"u", "xab\n┃cd\n",	// 2回目の挿入だけ戻る
-			"u", "┃ab\ncd\n",
+			"ix", "‖xab\ncd\n",
+			"j", "xab\n‖cd\n",
+			"iy", "xab\n‖ycd\n",
+			"u", "xab\n‖cd\n",	// 2回目の挿入だけ戻る
+			"u", "‖ab\ncd\n",
 		}
 	},
 	{ "Undo units - Two insert sessions (same line)",
-		"┃\n",
+		"‖\n",
 		{
-			"ia", "┃a\n",
-			"Ab", "a┃b\n",
-			"u", "┃a\n",	// 同一行でも挿入セッションごとに undo 単位が分かれる
-			"u", "┃\n",
+			"ia", "‖a\n",
+			"Ab", "a‖b\n",
+			"u", "‖a\n",	// 同一行でも挿入セッションごとに undo 単位が分かれる
+			"u", "‖\n",
 		}
 	},
 	{ "Empty insert - Overwrites dot repeat",
-		"┃ab\n",
+		"‖ab\n",
 		{
-			"ix", "┃xab\n",
-			"i", "┃xab\n",	// 空の挿入（何も入れず Esc）
-			".", "┃xab\n",	// 最後の変更が空の挿入になるため . は無動作（Vim 実測）
+			"ix", "‖xab\n",
+			"i", "‖xab\n",	// 空の挿入（何も入れず Esc）
+			".", "‖xab\n",	// 最後の変更が空の挿入になるため . は無動作（Vim 実測）
 		}
 	},
 	{ "Empty insert - No undo step",
-		"┃ab\n",
+		"‖ab\n",
 		{
-			"ix", "┃xab\n",
-			"i", "┃xab\n",
-			"u", "┃ab\n",	// 空の挿入は undo 単位を作らず、x の挿入が戻る
+			"ix", "‖xab\n",
+			"i", "‖xab\n",
+			"u", "‖ab\n",	// 空の挿入は undo 単位を作らず、x の挿入が戻る
 		}
 	},
 	{ "Insert repeat (.) - Open line (o)",
-		"┃one\n"
+		"‖one\n"
 		"two\n",
 		{
-			"oabc", "one\nab┃c\ntwo\n",
-			".", "one\nabc\nab┃c\ntwo\n",
+			"oabc", "one\nab‖c\ntwo\n",
+			".", "one\nabc\nab‖c\ntwo\n",
 		}
 	},
 	//
 		{ "Fold (za) - Fold and unfold a section (v0.3 #1419)",
-		"┃# Sec\n"
+		"‖# Sec\n"
 		"body1\n"
 		"body2\n"
 		"# Sec2\n"
 		"tail\n",
 		{
-			"za", "┃# Sec\n# Sec2\ntail\n",	//	折り畳まれて body1, body2 が見えなくなる
-			"za", "┃# Sec\nbody1\nbody2\n# Sec2\ntail\n",	//	展開されて再び見える
+			"za", "‖# Sec\n# Sec2\ntail\n",	//	折り畳まれて body1, body2 が見えなくなる
+			"za", "‖# Sec\nbody1\nbody2\n# Sec2\ntail\n",	//	展開されて再び見える
 		}
 	},
 	{ "Fold (za) - Nested headings fold together (v0.3 #1419)",
-		"┃# H1\n"
+		"‖# H1\n"
 		"body1\n"
 		"## H2\n"
 		"body2\n"
 		"# H1b\n"
 		"tail\n",
 		{
-			"za", "┃# H1\n# H1b\ntail\n",	//	子見出しごと折り畳まれる
-			"za", "┃# H1\nbody1\n## H2\nbody2\n# H1b\ntail\n",	//	子見出しごと展開される
+			"za", "‖# H1\n# H1b\ntail\n",	//	子見出しごと折り畳まれる
+			"za", "‖# H1\nbody1\n## H2\nbody2\n# H1b\ntail\n",	//	子見出しごと展開される
 		}
 	},
 	{ "Fold (za) - Inner fold survives outer unfold (v0.3 #1419)",
 		"# H1\n"
 		"body1\n"
-		"┃## H2\n"
+		"‖## H2\n"
 		"body2\n"
 		"# H1b\n"
 		"tail\n",
 		{
-			"za", "# H1\nbody1\n┃## H2\n# H1b\ntail\n",	//	H2 を折り畳む（body2 が見えなくなる）
-			"gg", "┃# H1\nbody1\n## H2\n# H1b\ntail\n",	//	先頭へ。body2 は見えないまま
-			"za", "┃# H1\n# H1b\ntail\n",	//	H1 を折り畳む
-			"za", "┃# H1\nbody1\n## H2\n# H1b\ntail\n",	//	H1 を展開しても body2 は見えないまま（H2 の折り畳みが残る）
+			"za", "# H1\nbody1\n‖## H2\n# H1b\ntail\n",	//	H2 を折り畳む（body2 が見えなくなる）
+			"gg", "‖# H1\nbody1\n## H2\n# H1b\ntail\n",	//	先頭へ。body2 は見えないまま
+			"za", "‖# H1\n# H1b\ntail\n",	//	H1 を折り畳む
+			"za", "‖# H1\nbody1\n## H2\n# H1b\ntail\n",	//	H1 を展開しても body2 は見えないまま（H2 の折り畳みが残る）
 		}
 	},
 	{ "Fold (zc/zo) - Close and open (v0.3 #1419)",
-		"┃# Sec\n"
+		"‖# Sec\n"
 		"body1\n"
 		"# Sec2\n"
 		"tail\n",
 		{
-			"zc", "┃# Sec\n# Sec2\ntail\n",
-			"zc", "┃# Sec\n# Sec2\ntail\n",	//	既に折り畳まれている：変化なし
-			"zo", "┃# Sec\nbody1\n# Sec2\ntail\n",
-			"zo", "┃# Sec\nbody1\n# Sec2\ntail\n",	//	既に展開されている：変化なし
+			"zc", "‖# Sec\n# Sec2\ntail\n",
+			"zc", "‖# Sec\n# Sec2\ntail\n",	//	既に折り畳まれている：変化なし
+			"zo", "‖# Sec\nbody1\n# Sec2\ntail\n",
+			"zo", "‖# Sec\nbody1\n# Sec2\ntail\n",	//	既に展開されている：変化なし
 		}
 	},
 	{ "Fold (za) - On a body line does nothing (v0.3 #1419)",
 		"# Sec\n"
-		"bo┃dy1\n"
+		"bo‖dy1\n"
 		"# Sec2\n"
 		"tail\n",
 		{
-			"za", "# Sec\nbo┃dy1\n# Sec2\ntail\n",	//	非見出し行では何も折り畳まれない
+			"za", "# Sec\nbo‖dy1\n# Sec2\ntail\n",	//	非見出し行では何も折り畳まれない
 		}
 	},
 	{ "Fold (za) - Heading without a section does nothing (v0.3 #1419)",
-		"┃# H1\n"
+		"‖# H1\n"
 		"# H2\n"
 		"body\n",
 		{
-			"za", "┃# H1\n# H2\nbody\n",	//	直後が同レベル見出しで、折り畳む範囲が無い
+			"za", "‖# H1\n# H2\nbody\n",	//	直後が同レベル見出しで、折り畳む範囲が無い
 		}
 	},
 	{ "Fold (zM/zR) - Fold all and unfold all (v0.3 #1419)",
-		"┃# H1\n"
+		"‖# H1\n"
 		"body1\n"
 		"# H2\n"
 		"body2",
 		{
-			"zM", "┃# H1\n# H2",
-			"zR", "┃# H1\nbody1\n# H2\nbody2",
+			"zM", "‖# H1\n# H2",
+			"zR", "‖# H1\nbody1\n# H2\nbody2",
 		}
 	},
 	{ "Search (/) - Match in folded region unfolds (v0.3 #1416)",
-		"┃# Sec\n"
+		"‖# Sec\n"
 		"needle line\n"
 		"body\n"
 		"# Sec2\n"
 		"tail\n",
 		{
-			"za", "┃# Sec\n# Sec2\ntail\n",	//	折り畳み。needle line は見えない
-			"/needle", "# Sec\n┃needle line\nbody\n# Sec2\ntail\n",	//	マッチ行が展開され、カーソルはマッチ先頭
+			"za", "‖# Sec\n# Sec2\ntail\n",	//	折り畳み。needle line は見えない
+			"/needle", "# Sec\n‖needle line\nbody\n# Sec2\ntail\n",	//	マッチ行が展開され、カーソルはマッチ先頭
 		}
 	},
 #endif
 //	ex commands
 #if 1
     { "Ex Range - Absolute Line Number (:num)",
-        "line 1\nli┃ne 2\nline 3\nline 4\n",
+        "line 1\nli‖ne 2\nline 3\nline 4\n",
         {
-            ":3", "line 1\nline 2\n┃line 3\nline 4\n", // 3行目の行頭へジャンプ
-            ":1", "┃line 1\nline 2\nline 3\nline 4\n"  // 1行目の行頭へジャンプ
+            ":3", "line 1\nline 2\n‖line 3\nline 4\n", // 3行目の行頭へジャンプ
+            ":1", "‖line 1\nline 2\nline 3\nline 4\n"  // 1行目の行頭へジャンプ
         }
     },
     { "Ex Range - Current Line (:.)",
-        "line 1\nli┃ne 2\nline 3\n",
+        "line 1\nli‖ne 2\nline 3\n",
         {
-            ":.", "line 1\n┃line 2\nline 3\n" // カレント行（2行目）の行頭へジャンプ
+            ":.", "line 1\n‖line 2\nline 3\n" // カレント行（2行目）の行頭へジャンプ
         }
     },
     { "Ex Range - End of File (:$ and :%)",
-        "line 1\nli┃ne 2\nline 3\n",
+        "line 1\nli‖ne 2\nline 3\n",
         {
-            ":$", "line 1\nline 2\n┃line 3\n", // 最終行（3行目）へジャンプ
-            ":%", "line 1\nline 2\n┃line 3\n"  // 全行。範囲のみ指定時は、最後の行（3行目）へジャンプ
+            ":$", "line 1\nline 2\n‖line 3\n", // 最終行（3行目）へジャンプ
+            ":%", "line 1\nline 2\n‖line 3\n"  // 全行。範囲のみ指定時は、最後の行（3行目）へジャンプ
         }
     },
     { "Ex Range - Relative Offsets (:+-)",
-        "line 1\nline 2\nli┃ne 3\nline 4\nline 5\n",
+        "line 1\nline 2\nli‖ne 3\nline 4\nline 5\n",
         {
-            ":+2", "line 1\nline 2\nline 3\nline 4\n┃line 5\n", // '.' 省略の相対移動。現在行(3) + 2 = 5行目へ
-            ":-3", "line 1\n┃line 2\nline 3\nline 4\nline 5\n", // 現在行(5) - 3 = 2行目へ
-            ":-",  "┃line 1\nline 2\nline 3\nline 4\nline 5\n"  // 数値省略時は -1。現在行(2) - 1 = 1行目へ
+            ":+2", "line 1\nline 2\nline 3\nline 4\n‖line 5\n", // '.' 省略の相対移動。現在行(3) + 2 = 5行目へ
+            ":-3", "line 1\n‖line 2\nline 3\nline 4\nline 5\n", // 現在行(5) - 3 = 2行目へ
+            ":-",  "‖line 1\nline 2\nline 3\nline 4\nline 5\n"  // 数値省略時は -1。現在行(2) - 1 = 1行目へ
         }
     },
     { "Ex Range - Forward Pattern Search (:/pat/)",
-        "line 1\nline 2 (TODO)\nli┃ne 3\nline 4 (TODO)\nline 5\n",
+        "line 1\nline 2 (TODO)\nli‖ne 3\nline 4 (TODO)\nline 5\n",
         {
             // 3行目以降で、最初にマッチする行（4行目）へジャンプ
-            ":/TODO/", "line 1\nline 2 (TODO)\nline 3\n┃line 4 (TODO)\nline 5\n" 
+            ":/TODO/", "line 1\nline 2 (TODO)\nline 3\n‖line 4 (TODO)\nline 5\n" 
         }
     },
     { "Ex Range - Backward Pattern Search (:?pat?)",
-        "line 1\nline 2 (TODO)\nline 3\nli┃ne 4 (TODO)\nline 5\n",
+        "line 1\nline 2 (TODO)\nline 3\nli‖ne 4 (TODO)\nline 5\n",
         {
             // 4行目より前で、最初にマッチする行（2行目）へジャンプ
-            ":?TODO?", "line 1\n┃line 2 (TODO)\nline 3\nline 4 (TODO)\nline 5\n" 
+            ":?TODO?", "line 1\n‖line 2 (TODO)\nline 3\nline 4 (TODO)\nline 5\n" 
         }
     },
     { "Ex Range - Semicolon Separator (:;)",
-        "line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
+        "line 1\nli‖ne 2\nline 3\nline 4\nline 5\n",
         {
             // セミコロン区切り：'1' で一度カレント行が1行目に更新され、そこから '+2' されて3行目へジャンプ
-            ":1;+2", "line 1\nline 2\n┃line 3\nline 4\nline 5\n" 
+            ":1;+2", "line 1\nline 2\n‖line 3\nline 4\nline 5\n" 
         }
     },
 #endif
 #if 1
     { "Ex Delete - Current Line (:d)",
-        "line 1\nli┃ne 2\nline 3\n",
+        "line 1\nli‖ne 2\nline 3\n",
         {
-            ":d", "line 1\n┃line 3\n" // 範囲省略時はカレント行（2行目）を削除。カーソルは次の行の先頭へ
+            ":d", "line 1\n‖line 3\n" // 範囲省略時はカレント行（2行目）を削除。カーソルは次の行の先頭へ
         }
     },
     { "Ex Delete - Specific Line (:1d)",
-        "line 1\nli┃ne 2\nline 3\n",
+        "line 1\nli‖ne 2\nline 3\n",
         {
-            ":1d", "┃line 2\nline 3\n" // 指定した1行目を削除。カーソルは新しい1行目（元2行目）の先頭へ
+            ":1d", "‖line 2\nline 3\n" // 指定した1行目を削除。カーソルは新しい1行目（元2行目）の先頭へ
         }
     },
     { "Ex Delete - Range (:1,2d)",
-        "line 1\nline 2\nli┃ne 3\n",
+        "line 1\nline 2\nli‖ne 3\n",
         {
-            ":1,2d", "┃line 3\n" // 1〜2行目を一括削除。カーソルは残った3行目の先頭へ
+            ":1,2d", "‖line 3\n" // 1〜2行目を一括削除。カーソルは残った3行目の先頭へ
         }
     },
     { "Ex Delete - Whole Document (:%d)",
-        "line 1\nli┃ne 2\nline 3\n",
+        "line 1\nli‖ne 2\nline 3\n",
         {
-            //":%d", "┃\n" // バッファ全体のすべての行を削除。Vimの仕様として、中身のない空行が1行だけ残る
-            ":%d", "┃" // バッファ全体のすべての行を削除。viMarkdown はすべて消える
+            //":%d", "‖\n" // バッファ全体のすべての行を削除。Vimの仕様として、中身のない空行が1行だけ残る
+            ":%d", "‖" // バッファ全体のすべての行を削除。viMarkdown はすべて消える
         }
     },
     { "Ex Delete - To EOF (:.,$d)",
-        "line 1\nli┃ne 2\nline 3\n",
+        "line 1\nli‖ne 2\nline 3\n",
         {
-            ":.,$d", "┃line 1\n" // カレント行（2行目）から最終行（3行目）まで削除。下に行がないため、カーソルは1行目へ
+            ":.,$d", "‖line 1\n" // カレント行（2行目）から最終行（3行目）まで削除。下に行がないため、カーソルは1行目へ
         }
     },
 #endif
     { "Ex Substitute - Current Line (:s)",
-	    "┃foo foo\nbar\n",
+	    "‖foo foo\nbar\n",
 	    {
-	        ":s/foo/baz/", "┃baz foo\nbar\n" // カレント行の最初のマッチのみ置換
+	        ":s/foo/baz/", "‖baz foo\nbar\n" // カレント行の最初のマッチのみ置換
 	    }
 	},
 	{ "Ex Substitute - Global Flag (:s/g)",
-	    "┃foo foo foo\nbar\n",
+	    "‖foo foo foo\nbar\n",
 	    {
-	        ":s/foo/baz/g", "┃baz baz baz\nbar\n" // 行内の全マッチを置換
+	        ":s/foo/baz/g", "‖baz baz baz\nbar\n" // 行内の全マッチを置換
 	    }
 	},
 	{ "Ex Substitute - Range (:1,2s)",
-	    "apple\napple\n┃apple\n",
+	    "apple\napple\n‖apple\n",
 	    {
-	        ":1,2s/apple/orange/", "orange\n┃orange\napple\n" // 1〜2行目のみ置換。カーソルは最後に変更された行（2行目）の先頭へ
+	        ":1,2s/apple/orange/", "orange\n‖orange\napple\n" // 1〜2行目のみ置換。カーソルは最後に変更された行（2行目）の先頭へ
 	    }
 	},
 	{ "Ex Substitute - Whole Document (:%s)",
-	    "┃x x\nx x\n",
+	    "‖x x\nx x\n",
 	    {
-	        ":%s/x/y/g", "y y\n┃y y\n" // 全行の全マッチを置換。カーソルは最終行の先頭へ
+	        ":%s/x/y/g", "y y\n‖y y\n" // 全行の全マッチを置換。カーソルは最終行の先頭へ
 	    }
 	},
 	{ "Ex Substitute - Whole Match (&)",
-	    "┃hello world\n",
+	    "‖hello world\n",
 	    {
-	        ":s/world/[&]/", "┃hello [world]\n" // & はマッチ全体に展開される
+	        ":s/world/[&]/", "‖hello [world]\n" // & はマッチ全体に展開される
 	    }
 	},
 	{ "Ex Substitute - Capture Groups",
-	    "┃ab cd\n",
+	    "‖ab cd\n",
 	    {
-	        ":s/(a)(b)/\\2\\1/", "┃ba cd\n" // キャプチャグループの入れ替え（パターンはQt正規表現式）
+	        ":s/(a)(b)/\\2\\1/", "‖ba cd\n" // キャプチャグループの入れ替え（パターンはQt正規表現式）
 	    }
 	},
 	{ "Ex Substitute - No Match",
-	    "abc\nd┃ef\n",
+	    "abc\nd‖ef\n",
 	    {
-	        ":s/zzz/yyy/", "abc\nd┃ef\n" // マッチなし：テキスト・カーソルとも不変
+	        ":s/zzz/yyy/", "abc\nd‖ef\n" // マッチなし：テキスト・カーソルとも不変
 	    }
 	},
 	{ "Ex Substitute - Alternate Delimiter (#)",
-	    "┃a/b\n",
+	    "‖a/b\n",
 	    {
-	        ":s#/#_#", "┃a_b\n" // デリミタに # を使用
+	        ":s#/#_#", "‖a_b\n" // デリミタに # を使用
 	    }
 	},
 	{ "Ex Global - Delete (:g/pat/d)",
-	    "┃keep\nTODO a\nkeep2\nTODO b\n",
+	    "‖keep\nTODO a\nkeep2\nTODO b\n",
 	    {
-	        ":g/TODO/d", "keep\n┃keep2\n" // マッチした行を全て削除。カーソルは残った最終行の先頭へ
+	        ":g/TODO/d", "keep\n‖keep2\n" // マッチした行を全て削除。カーソルは残った最終行の先頭へ
 	    }
 	},
 	{ "Ex Global - Range (:2,3g/pat/d)",
-	    "┃a x\nb x\nc x\nd x\n",
+	    "‖a x\nb x\nc x\nd x\n",
 	    {
-	        ":2,3g/x/d", "a x\n┃d x\n" // 範囲内（2〜3行目）のマッチ行のみ削除
+	        ":2,3g/x/d", "a x\n‖d x\n" // 範囲内（2〜3行目）のマッチ行のみ削除
 	    }
 	},
 	{ "Ex Global - Substitute (:g/pat/s)",
-	    "┃foo a\nbar\nfoo b\n",
+	    "‖foo a\nbar\nfoo b\n",
 	    {
-	        ":g/foo/s/foo/baz/", "baz a\nbar\n┃baz b\n" // マッチした行にだけ置換を適用
+	        ":g/foo/s/foo/baz/", "baz a\nbar\n‖baz b\n" // マッチした行にだけ置換を適用
 	    }
 	},
 	{ "Ex Global - No Match",
-	    "┃abc\ndef\n",
+	    "‖abc\ndef\n",
 	    {
-	        ":g/zzz/d", "┃abc\ndef\n" // マッチなし：不変
+	        ":g/zzz/d", "‖abc\ndef\n" // マッチなし：不変
 	    }
 	},
 	{ "Ex Range - Trailing backslash does not crash (#1449)",
-	    "line 1\nli┃ne 2\nline 3\n",
+	    "line 1\nli‖ne 2\nline 3\n",
 	    {
-	        ":/\\", "line 1\nli┃ne 2\nline 3\n",
-	        ":?a\\", "line 1\nli┃ne 2\nline 3\n"
+	        ":/\\", "line 1\nli‖ne 2\nline 3\n",
+	        ":?a\\", "line 1\nli‖ne 2\nline 3\n"
 	    }
 	},
 	{ "Ex Range - Pattern not found aborts command (#1450)",
-	    "line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
+	    "line 1\nli‖ne 2\nline 3\nline 4\nline 5\n",
 	    {
-	        ":/NO_SUCH_PAT/d", "line 1\nli┃ne 2\nline 3\nline 4\nline 5\n",
-	        ":/NO_SUCH_PAT/+2d", "line 1\nli┃ne 2\nline 3\nline 4\nline 5\n"
+	        ":/NO_SUCH_PAT/d", "line 1\nli‖ne 2\nline 3\nline 4\nline 5\n",
+	        ":/NO_SUCH_PAT/+2d", "line 1\nli‖ne 2\nline 3\nline 4\nline 5\n"
 	    }
 	},
 	{ "Ex Substitute - Undo via UndoMgr (#1451)",
-	    "┃hello world\nhello again\n",
+	    "‖hello world\nhello again\n",
 	    {
-	        "iX", "┃Xhello world\nhello again\n",
-	        ":%s/hello/goodbye_cruel/", "Xgoodbye_cruel world\n┃goodbye_cruel again\n",
-	        "u", "┃Xhello world\nhello again\n",
-	        "u", "┃hello world\nhello again\n"
+	        "iX", "‖Xhello world\nhello again\n",
+	        ":%s/hello/goodbye_cruel/", "Xgoodbye_cruel world\n‖goodbye_cruel again\n",
+	        "u", "‖Xhello world\nhello again\n",
+	        "u", "‖hello world\nhello again\n"
 	    }
 	},
 	// ------------------------------------------------------------------
 	//	優先度高テスト拡充（Gemini 提案）
 	// ------------------------------------------------------------------
 	{ "Empty document - Motions are safe no-ops",
-	    "┃",
+	    "‖",
 	    {
-	        "h", "┃", "l", "┃", "j", "┃", "k", "┃",
-	        "w", "┃", "b", "┃", "e", "┃",
-	        "0", "┃", "^", "┃", "$", "┃", "G", "┃", "gg", "┃"
+	        "h", "‖", "l", "‖", "j", "‖", "k", "‖",
+	        "w", "‖", "b", "‖", "e", "‖",
+	        "0", "‖", "^", "‖", "$", "‖", "G", "‖", "gg", "‖"
 	    }
 	},
 	{ "Empty document - Edits and Ex are safe no-ops",
-	    "┃",
+	    "‖",
 	    {
-	        "x", "┃", "X", "┃", "dd", "┃", "D", "┃", "dw", "┃",
-	        "J", "┃", "~", "┃", "<<", "┃", "rx", "┃", "u", "┃",
-	        "p", "┃", "P", "┃", "/a", "┃", ":d", "┃", ":s/a/b/", "┃", ":%s/a/b/g", "┃"
+	        "x", "‖", "X", "‖", "dd", "‖", "D", "‖", "dw", "‖",
+	        "J", "‖", "~", "‖", "<<", "‖", "rx", "‖", "u", "‖",
+	        "p", "‖", "P", "‖", "/a", "‖", ":d", "‖", ":s/a/b/", "‖", ":%s/a/b/g", "‖"
 	    }
 	},
 	{ "Repeat till (t/T with ; and ,) - Adjacent target advances",
-	    "┃a.b.c.d\n",
+	    "‖a.b.c.d\n",
 	    {
-	        "t.", "┃a.b.c.d\n",		// 既に '.' の1つ手前 'a' に留まる
-	        ";",  "a.┃b.c.d\n",		// ; は現在地直後の '.' を越えて次の '.' の手前 'b' へ進む
-	        ";",  "a.b.┃c.d\n",		// さらに次の '.' の手前 'c' へ
-	        ",",  "a.┃b.c.d\n",		// 逆方向（T. 相当）で前の '.' の直後 'b' へ
-	        ",",  "a.┃b.c.d\n"		// 左にこれ以上 '.' は進めない（先頭 'a' の左に '.' なし）
+	        "t.", "‖a.b.c.d\n",		// 既に '.' の1つ手前 'a' に留まる
+	        ";",  "a.‖b.c.d\n",		// ; は現在地直後の '.' を越えて次の '.' の手前 'b' へ進む
+	        ";",  "a.b.‖c.d\n",		// さらに次の '.' の手前 'c' へ
+	        ",",  "a.‖b.c.d\n",		// 逆方向（T. 相当）で前の '.' の直後 'b' へ
+	        ",",  "a.‖b.c.d\n"		// 左にこれ以上 '.' は進めない（先頭 'a' の左に '.' なし）
 	    }
 	},
 	{ "Repeat till backwards (T with ; and ,)",
-	    "a.b.c.┃d\n",
+	    "a.b.c.‖d\n",
 	    {
-	        "T.", "a.b.c.┃d\n",		// 既に '.' の直後 'd' に留まる
-	        ";",  "a.b.┃c.d\n",		// ; は左の '.' を越えてその前の '.' の直後 'c' へ
-	        ";",  "a.┃b.c.d\n",		// さらに前の '.' の直後 'b' へ
-	        ",",  "a.b.┃c.d\n"		// 逆方向（t. 相当）で次の '.' の手前 'c' へ
+	        "T.", "a.b.c.‖d\n",		// 既に '.' の直後 'd' に留まる
+	        ";",  "a.b.‖c.d\n",		// ; は左の '.' を越えてその前の '.' の直後 'c' へ
+	        ";",  "a.‖b.c.d\n",		// さらに前の '.' の直後 'b' へ
+	        ",",  "a.b.‖c.d\n"		// 逆方向（t. 相当）で次の '.' の手前 'c' へ
 	    }
 	},
 	{ "Ex Substitute - Zero-width anchors (^ and $) and empty replacement",
-	    "┃foo\nbar\n",
+	    "‖foo\nbar\n",
 	    {
-	        ":s/^/pre_/",   "┃pre_foo\nbar\n",
-	        ":s/$/_suf/",   "┃pre_foo_suf\nbar\n",
-	        ":%s/^/  /g",   "  pre_foo_suf\n  ┃bar\n",
-	        ":1s/pre_//g",  "  ┃foo_suf\n  bar\n"
+	        ":s/^/pre_/",   "‖pre_foo\nbar\n",
+	        ":s/$/_suf/",   "‖pre_foo_suf\nbar\n",
+	        ":%s/^/  /g",   "  pre_foo_suf\n  ‖bar\n",
+	        ":1s/pre_//g",  "  ‖foo_suf\n  bar\n"
 	    }
 	},
 	{ "Ex Global - Undo (:g/pat/s and :g/pat/d)",
-	    "┃foo 1\nkeep\nfoo 2\n",
+	    "‖foo 1\nkeep\nfoo 2\n",
 	    {
-	        ":g/foo/s/foo/bar/", "bar 1\nkeep\n┃bar 2\n",
-	        "u",                 "┃foo 1\nkeep\nfoo 2\n",
-	        ":g/foo/d",          "┃keep\n",
-	        "u",                 "foo 1\nkeep\n┃foo 2\n"
+	        ":g/foo/s/foo/bar/", "bar 1\nkeep\n‖bar 2\n",
+	        "u",                 "‖foo 1\nkeep\nfoo 2\n",
+	        ":g/foo/d",          "‖keep\n",
+	        "u",                 "foo 1\nkeep\n‖foo 2\n"
 	    }
 	},
 	{ "Ex Range - Out-of-bounds line numbers (:0, :999, :1,999d)",
-	    "line 1\nli┃ne 2\nline 3\n",
+	    "line 1\nli‖ne 2\nline 3\n",
 	    {
-	        ":0",      "┃line 1\nline 2\nline 3\n",
-	        ":999",    "line 1\nline 2\n┃line 3\n",
-	        ":2,999d", "┃line 1\n"
+	        ":0",      "‖line 1\nline 2\nline 3\n",
+	        ":999",    "line 1\nline 2\n‖line 3\n",
+	        ":2,999d", "‖line 1\n"
 	    }
 	},
 	// ------------------------------------------------------------------
 	//	対称性・Markdown固有テスト拡充（Muse 提案 / #1748）
 	// ------------------------------------------------------------------
 	{ "Delete to first non-blank (d^)",
-	    "  abc┃def\n",
+	    "  abc‖def\n",
 	    {
-	        "d^", "  ┃def\n",
-	        "d^", "  ┃def\n",	// 既に最初の非空白文字にいる場合は不変
-	        "u",  "  abc┃def\n"
+	        "d^", "  ‖def\n",
+	        "d^", "  ‖def\n",	// 既に最初の非空白文字にいる場合は不変
+	        "u",  "  ‖abcdef\n"
 	    }
 	},
 	{ "Change to EOF (cG)",
-	    "line 1\nli┃ne 2\nline 3\n",
+	    "line 1\nli‖ne 2\nline 3\n",
 	    {
-	        "cGNEW", "line 1\nNE┃W\n"
+	        "cGNEW", "line 1\nNE‖W\n"
 	    }
 	},
 	{ "Change to top of file (cgg)",
-	    "line 1\nli┃ne 2\nline 3\n",
+	    "line 1\nli‖ne 2\nline 3\n",
 	    {
-	        "cggTOP", "TO┃P\nline 3\n"
+	        "cggTOP", "TO‖P\nline 3\n"
 	    }
 	},
 	{ "Change by repeat find (c;)",
-	    "┃a-b-c-d\n",
+	    "‖a-b-c-d\n",
 	    {
-	        "f-",  "a┃-b-c-d\n",
-	        "l",   "a-┃b-c-d\n",
-	        "c;X", "a-┃Xc-d\n",
-	        "l",   "a-X┃c-d\n",
-	        "c;Y", "a-X┃Yd\n"
+	        "f-",  "a‖-b-c-d\n",
+	        "l",   "a-‖b-c-d\n",
+	        "c;X", "a-‖Xc-d\n",
+	        "l",   "a-X‖c-d\n",
+	        "c;Y", "a-X‖Yd\n"
 	    }
 	},
 	{ "Yank forward till char (yt)",
-	    "┃abc:def\n",
+	    "‖abc:def\n",
 	    {
-	        "yt:", "┃abc:def\n",
-	        "$",   "abc:de┃f\n",
-	        "p",   "abc:defab┃c\n"
+	        "yt:", "‖abc:def\n",
+	        "$",   "abc:de‖f\n",
+	        "p",   "abc:defab‖c\n"
 	    }
 	},
 	{ "Open line on Markdown checkbox (- [ ] and - [x])",
-	    "- [ ] ┃task1\n",
+	    "- [ ] ‖task1\n",
 	    {
-	        "otask2", "- [ ] task1\n- [ ] task┃2\n",
-	        "o",      "- [ ] task1\n- [ ] task2\n┃\n"	// 空のまま抜けると自動挿入された "- [ ] " は消去される
+	        "otask2", "- [ ] task1\n- [ ] task‖2\n",
+	        "o",      "- [ ] task1\n- [ ] task2\n‖\n"	// 空のまま抜けると自動挿入された "- [ ] " は消去される
 	    }
 	},
 	{ "Open line on indented checked checkbox (  - [x])",
-	    "  - [x] ┃done\n",
+	    "  - [x] ‖done\n",
 	    {
-	        "onext", "  - [x] done\n  - [x] nex┃t\n"
+	        "onext", "  - [x] done\n  - [x] nex‖t\n"
 	    }
 	},
 	{ "Join Japanese lines (J and 3J)",
-	    "┃あいう\nえおか\nきくけ\n",
+	    "‖あいう\nえおか\nきくけ\n",
 	    {
-	        "J", "あいう┃ えおか\nきくけ\n"
+	        "J", "あいう‖ えおか\nきくけ\n"
 	    }
 	},
 	{ "Join Japanese lines with spaces (3J)",
-	    "┃日本語  \n  テスト\n末尾\n",
+	    "‖日本語  \n  テスト\n末尾\n",
 	    {
-	        "3J", "日本語┃ テスト 末尾\n"
+	        "3J", "日本語‖ テスト 末尾\n"
 	    }
 	},
 };
@@ -4713,7 +4713,7 @@ QString removeCursor(const QString &src, int &pos, int &anchor) {
 	pos = 0;
 	anchor = -1;
 	for(auto ch: src) {
-		if( ch == u'┃' ) {
+		if( ch == u'‖' ) {
 			pos = p;
 			if( anchor == pos ) anchor = -1;
 		} else if( ch == u'《' ) {
@@ -4771,10 +4771,10 @@ QString actualText(const QTextCursor& cursor) {
 			hiEnd += (hi + 1 < act.size() && act[hi].isHighSurrogate() && act[hi + 1].isLowSurrogate()) ? 2 : 1;
 		}
 		act.insert(hiEnd, u'》');
-		act.insert(vpos, u'┃');
+		act.insert(vpos, u'‖');
 		act.insert(lo, u'《');
 	} else {
-		act.insert(vpos, u'┃');
+		act.insert(vpos, u'‖');
 	}
 	act.replace('\n', "\\n");
 	return act;
@@ -4806,7 +4806,7 @@ QSet<int> parseFoldMarkers(const QString &src, QString &stripped) {
 	}
 	return hidden;
 }
-//	実際の文書テキストを、非表示行を 『...』 で囲み、カーソル位置に ┃ を挿入した表記で返す（v0.3 #1417）
+//	実際の文書テキストを、非表示行を 『...』 で囲み、カーソル位置に ‖ を挿入した表記で返す（v0.3 #1417）
 QString actualFoldText(const QTextCursor& cursor) {
 	QTextDocument *doc = cursor.document();
 	QStringList lines = doc->toPlainText().split(u'\n');
@@ -4814,7 +4814,7 @@ QString actualFoldText(const QTextCursor& cursor) {
 	int p = 0;
 	for(int i = 0; i < lines.size(); ++i) {
 		if( pos <= p + lines[i].size() ) {
-			lines[i].insert(pos - p, u'┃');
+			lines[i].insert(pos - p, u'‖');
 			break;
 		}
 		p += lines[i].size() + 1;
@@ -4874,7 +4874,7 @@ void MainWindow::onAction_TestViCommands() {
 			++total_tested;
 			do_output(".");
 			QString before = visiblePlainText(cursor.document());
-			before.insert(toVisiblePos(cursor.document(), cursor.position()), u'┃');
+			before.insert(toVisiblePos(cursor.document(), cursor.position()), u'‖');
 			before.replace('\n', "\\n");
 			const QString cmd_text = steps[k];
 			for(int ci = 0; ci < cmd_text.size(); ++ci) {
@@ -5212,24 +5212,24 @@ QStringList g_diffTestCase[] = {
 		"-\n-\n-\n",
 		"R@4:1ia",
 		"!《aaa》\n!《bbb》\n!《ccc》\n",
-		"!《a》┃《》\n-\n-\n",
+		"!《a》‖《》\n-\n-\n",
 		"R@1:2ia",
 		"!《aaa》\n!《bbb》\n!《ccc》\n",
-		"!《aa》┃《》\n-\n-\n",
+		"!《aa》‖《》\n-\n-\n",
 	},
 	{"Insert at line end keeps peer cursor on same line (#1429)",
 		"=abc\n=def\n=ghi\n",
 		"=abc\n=def\n=ghi\n",
 		"R@2:4ix",
-		"=abc\n!《def》┃\n=ghi\n",
-		"=abc\n!《defx》┃\n=ghi\n",
+		"=abc\n!《def》‖\n=ghi\n",
+		"=abc\n!《defx》‖\n=ghi\n",
 	},
 	{"Split line with newline and undo",
 		"=aaa\n+bbb\n=ccc\n",
 		"=aaa\n-\n=ccc\n",
 		"R@3:2i\n",
 		"=aaa\n!《bbb》\n!《ccc》\n",
-		"=aaa\n!《c》\n!┃《cc》\n",
+		"=aaa\n!《c》\n!‖《cc》\n",
 		"Ru",
 		"=aaa\n+bbb\n=ccc\n",
 		"=aaa\n-\n=ccc\n",
@@ -5241,17 +5241,17 @@ QStringList g_diffTestCase[] = {
 		"=aaa\n",
 		"=aaa\n",
 		"R@1:4i XXX\x1b",
-		"!aaa┃《》\n",
-		"!aaa《 XXX》┃\n",
+		"!aaa‖《》\n",
+		"!aaa《 XXX》‖\n",
 	},
 	{"Insert on left vs longer right (#1426, #1428 reversed)",
 		"-\n-\n-\n",
 		"+aaa\n+bbb\n+ccc\n",
 		"L@4:1ia",
-		"!《a》┃《》\n-\n-\n",
+		"!《a》‖《》\n-\n-\n",
 		"!《aaa》\n!《bbb》\n!《ccc》\n",
 		"L@1:2ia",
-		"!《aa》┃《》\n-\n-\n",
+		"!《aa》‖《》\n-\n-\n",
 		"!《aaa》\n!《bbb》\n!《ccc》\n",
 	},
 	{"Multi-step edit with dummy lines and undo",
@@ -5274,15 +5274,15 @@ QStringList g_diffTestCase[] = {
 		"=a\xF0\x9F\x98\x80" "b\n",
 		"=a\xF0\x9F\x98\x80" "b\n",
 		"L@1:3iX\x1b",
-		"!a\xF0\x9F\x98\x80《X┃b》\n",
+		"!a\xF0\x9F\x98\x80《X‖b》\n",
 		"!a\xF0\x9F\x98\x80《b》\n",
 	},
 	{"Uneven modify hunk cursor sync and block reflect (#1446)",
 		"!《AAA》\n!《BBB》\n=CCC\n!《EEE》\n=GGG\n",
 		"!《XXX》《》\n-\n=CCC\n!《FFF》\n=GGG\n",
 		"L@3:1",
-		"!《AAA》\n!《BBB》\n=┃CCC\n!《EEE》\n=GGG\n",
-		"!《XXX》《》\n-\n=┃CCC\n!《FFF》\n=GGG\n",
+		"!《AAA》\n!《BBB》\n=‖CCC\n!《EEE》\n=GGG\n",
+		"!《XXX》《》\n-\n=‖CCC\n!《FFF》\n=GGG\n",
 		"Lb4",
 		"!《AAA》\n!《BBB》\n=CCC\n=EEE\n=GGG\n",
 		"!《XXX》《》\n-\n=CCC\n=EEE\n=GGG\n",
@@ -5334,29 +5334,29 @@ QStringList g_diffTestCase[] = {
 		"=one two three\n=alpha beta\n=last line\n",
 		"=one two three\n=alpha beta\n=last line\n",
 		"Rvw",
-		"=one ┃two three\n=alpha beta\n=last line\n",
-		"=one ┃two three\n=alpha beta\n=last line\n",
+		"=one ‖two three\n=alpha beta\n=last line\n",
+		"=one ‖two three\n=alpha beta\n=last line\n",
 		"Rve",
-		"=one tw┃o three\n=alpha beta\n=last line\n",
-		"=one tw┃o three\n=alpha beta\n=last line\n",
+		"=one tw‖o three\n=alpha beta\n=last line\n",
+		"=one tw‖o three\n=alpha beta\n=last line\n",
 		"Rvb",
-		"=one ┃two three\n=alpha beta\n=last line\n",
-		"=one ┃two three\n=alpha beta\n=last line\n",
+		"=one ‖two three\n=alpha beta\n=last line\n",
+		"=one ‖two three\n=alpha beta\n=last line\n",
 		"R/beta",
-		"=one two three\n=alpha ┃beta\n=last line\n",
-		"=one two three\n=alpha ┃beta\n=last line\n",
+		"=one two three\n=alpha ‖beta\n=last line\n",
+		"=one two three\n=alpha ‖beta\n=last line\n",
 		"R?one",
-		"=┃one two three\n=alpha beta\n=last line\n",
-		"=┃one two three\n=alpha beta\n=last line\n",
+		"=‖one two three\n=alpha beta\n=last line\n",
+		"=‖one two three\n=alpha beta\n=last line\n",
 		"R:3",
-		"=one two three\n=alpha beta\n=┃last line\n",
-		"=one two three\n=alpha beta\n=┃last line\n",
+		"=one two three\n=alpha beta\n=‖last line\n",
+		"=one two three\n=alpha beta\n=‖last line\n",
 		"R:s/last/final/",
-		"=one two three\n=alpha beta\n!┃《last》 line\n",
-		"=one two three\n=alpha beta\n!┃《final》 line\n",
+		"=one two three\n=alpha beta\n!‖《last》 line\n",
+		"=one two three\n=alpha beta\n!‖《final》 line\n",
 		"R:d",
 		"=one two three\n=alpha beta\n+last line\n",
-		"=one two three\n=┃alpha beta\n-\n",
+		"=one two three\n=‖alpha beta\n-\n",
 	},
 	//	優先度高テスト拡充（Gemini 提案）：Rw および日本語・絵文字の単語反映
 	{"Reflect word right-to-left (Rw) and left undo",
@@ -5412,11 +5412,11 @@ void set_text(MarkdownEditor* editor, const QString& text) {
 			QString t2 = t.mid(1);
 			t2.remove(u'《');	//	範囲指定の括弧は文書には入れない
 			t2.remove(u'》');
-			int cix = t2.indexOf(u'┃');
+			int cix = t2.indexOf(u'‖');
 			if( cix >= 0 ) {
 				curPos = cursor.position() + cix;
 				hasCursor = true;
-				t2.remove(u'┃');
+				t2.remove(u'‖');
 			}
 			cursor.insertText(t2);
 		}
@@ -5677,12 +5677,12 @@ static QString diffRowBody(const QString& row) {
 	return body;
 }
 struct DiffExpect {
-	QString plain;					//	《》と┃を取り除いた本文
+	QString plain;					//	《》と‖を取り除いた本文
 	QList<QPair<int, int>> ranges;	//	強調範囲（開始・長さ、いずれもコードポイント単位）
 	QList<int> gaps;				//	欠落位置（コードポイント単位）
-	int cursorCol = -1;				//	┃の UTF-16 オフセット（指定なしは -1）
+	int cursorCol = -1;				//	‖の UTF-16 オフセット（指定なしは -1）
 };
-//	期待値の行本文を解析し、強調範囲・欠落位置・カーソル位置を取り出す。《》や┃が不正な場合は false
+//	期待値の行本文を解析し、強調範囲・欠落位置・カーソル位置を取り出す。《》や‖が不正な場合は false
 static bool parseDiffExpect(const QString& rawBody, DiffExpect& out) {
 	out.cursorCol = -1;
 	QString body;
@@ -5690,8 +5690,8 @@ static bool parseDiffExpect(const QString& rawBody, DiffExpect& out) {
 	int plainIdx = 0;
 	for(int i = 0; i < rawBody.size(); ++i) {
 		QChar c = rawBody[i];
-		if( c == u'┃' ) {
-			if( out.cursorCol >= 0 ) return false;	//	同一行に複数の┃は不可
+		if( c == u'‖' ) {
+			if( out.cursorCol >= 0 ) return false;	//	同一行に複数の‖は不可
 			out.cursorCol = plainIdx;
 		} else {
 			body += c;
@@ -5738,15 +5738,15 @@ static QString stripDiffRanges(const QString& body) {
 			in = true;
 		else if( body[i] == u'》' )
 			in = false;
-		else if( !in && body[i] != u'┃' )
+		else if( !in && body[i] != u'‖' )
 			out += body[i];
 	}
 	return out;
 }
 //	期待値ペアの自己整合性チェック（lint）。不正な場合は false を返し、error に理由を格納する
 static bool lint_diff_pair(const QString& leftText, const QString& rightText, QString& error) {
-	if( leftText.count(u'┃') > 1 || rightText.count(u'┃') > 1 ) {
-		error = QStringLiteral("multiple ┃ cursor markers");
+	if( leftText.count(u'‖') > 1 || rightText.count(u'‖') > 1 ) {
+		error = QStringLiteral("multiple ‖ cursor markers");
 		return false;
 	}
 	auto lrows = splitDiffRows(leftText);
@@ -5781,8 +5781,8 @@ static bool lint_diff_pair(const QString& leftText, const QString& rightText, QS
 				return false;
 			}
 			QString lp = lbody, rp = rbody;
-			lp.remove(u'┃');
-			rp.remove(u'┃');
+			lp.remove(u'‖');
+			rp.remove(u'‖');
 			if( lp != rp ) {
 				error = QString("= lines differ at row %1").arg(r + 1);
 				return false;
@@ -6126,75 +6126,75 @@ void MainWindow::onAction_TestDiff() {
 //----------------------------------------------------------------------
 struct SyncTestCase {
     QString m_name;			// テスト名
-    QString m_initialText;	// 初期テキスト（'┃' がカーソル位置）
+    QString m_initialText;	// 初期テキスト（'‖' がカーソル位置）
     QString m_previewText;	//	EtoP 同期結果
     QString m_editorText;	//	PtoE 同期結果
 };
 QList<SyncTestCase> g_syncTestCase = {
-	{"Basic", "┃Hello\n", "┃Hello\n", "┃Hello\n"},
-	{"Basic > line tail", "Hello┃\n", "Hello┃\n", "Hello┃\n"},
-	{"Bold・中間", "ab **bo┃ld** cd\n", "ab bo┃ld cd\n", "ab **bo┃ld** cd\n"},
-	{"Bold・開始内側", "ab **┃bold** cd\n", "ab ┃bold cd\n", "ab **┃bold** cd\n"},
-	{"Bold・末尾内側", "ab **bold┃** cd\n", "ab bold┃ cd\n", "ab **bold┃** cd\n"},
-	{"Bold・行頭", "**┃bold**\n", "┃bold\n", "**┃bold**\n"},
-	{"Bold・直前", "ab ┃**bold** cd\n", "ab ┃bold cd\n", ""},
-	//{"Bold・直後", "ab **bold**┃ cd\n", "ab bold┃ cd\n", ""},
-	{"Bold・直後", "ab **bold**┃ cd\n", "ab bold┃ cd\n", "ab **bold┃** cd\n"},
-	{"Bold・全体選択", "ab **《bold┃》** cd\n", "ab 《bold┃》 cd\n", "ab **《bold┃》** cd\n"},
-	{"Bold・先頭から選択", "ab **《bold** cd┃》 ef\n", "ab 《bold cd┃》 ef\n", "ab **《bold** cd┃》 ef\n"},
-	{"Bold・末尾まで選択", "a《b **bold┃》** cd\n", "a《b bold┃》 cd\n", "a《b **bold┃》** cd\n"},
-	{"行末空白・空白直前", "ab┃ \ndef\n", "ab┃\ndef\n", "ab ┃\ndef\n"},
-	{"行末空白・空白直後", "ab ┃\ndef\n", "ab┃\ndef\n", "ab ┃\ndef\n"},
-	{"List・1項目先頭", "- ┃hoge\n- fuga\n", "┃hoge\nfuga\n", "- ┃hoge\n- fuga\n"},
-	{"List・1項目中間", "- ho┃ge\n- fuga\n", "ho┃ge\nfuga\n", "- ho┃ge\n- fuga\n"},
-	{"List・2項目先頭", "- hoge\n- ┃fuga\n", "hoge\n┃fuga\n", "- hoge\n- ┃fuga\n"},
-	{"List・2項目末尾", "- hoge\n- fuga┃\n", "hoge\nfuga┃\n", "- hoge\n- fuga┃\n"},
-	{"List・継続行 直前項目", "- ho┃ge\nここが継続行\n- fuga\n", "ho┃ge\nここが継続行\nfuga\n", "- ho┃ge\nここが継続行\n- fuga\n"},
-	{"List・継続行 先頭", "- hoge\n┃ここが継続行\n- fuga\n", "hoge\n┃ここが継続行\nfuga\n", "- hoge\n┃ここが継続行\n- fuga\n"},
-	{"List・継続行 中間", "- hoge\nここが継┃続行\n- fuga\n", "hoge\nここが継┃続行\nfuga\n", "- hoge\nここが継┃続行\n- fuga\n"},
-	{"List・継続行 次項目", "- hoge\nここが継続行\n- ┃fuga\n", "hoge\nここが継続行\n┃fuga\n", "- hoge\nここが継続行\n- ┃fuga\n"},
-	{"List・Bold全体選択", "- **《bold┃》** cd\n", "《bold┃》 cd\n", "- **《bold┃》** cd\n"},
-	{"List・Bold直後", "- **bold**┃ cd\n", "bold┃ cd\n", "- **bold┃** cd\n"},
-	{"List・2行目 先頭", "- hoge\n┃-fuga\n", "hoge\n┃-fuga\n", "- hoge\n┃-fuga\n"},
-	{"List・2行目 -直後", "- hoge\n-┃fuga\n", "hoge\n-┃fuga\n", "- hoge\n-┃fuga\n"},
-	{"List・2行目 f直後", "- hoge\n-f┃uga\n", "hoge\n-f┃uga\n", "- hoge\n-f┃uga\n"},
-	{"List・2行目 u直後", "- hoge\n-fu┃ga\n", "hoge\n-fu┃ga\n", "- hoge\n-fu┃ga\n"},
-	{"List・2行目 末尾", "- hoge\n-fuga┃\n", "hoge\n-fuga┃\n", "- hoge\n-fuga┃\n"},
-	{"Heading・空白0・行頭", "┃## hoge\n", "┃hoge\n", "## ┃hoge\n"},
-	{"Heading・空白0・先頭", "## ┃hoge\n", "┃hoge\n", "## ┃hoge\n"},
-	{"Heading・空白0・中間", "## ho┃ge\n", "ho┃ge\n", "## ho┃ge\n"},
-	{"Heading・空白0・末尾", "## hoge┃\n", "hoge┃\n", "## hoge┃\n"},
-	{"Heading・空白1・行頭", "┃ ## hoge\n", "┃hoge\n", " ## ┃hoge\n"},
-	{"Heading・空白1・先頭", " ## ┃hoge\n", "┃hoge\n", " ## ┃hoge\n"},
-	{"Heading・空白1・中間", " ## ho┃ge\n", "ho┃ge\n", " ## ho┃ge\n"},
-	{"Heading・空白1・末尾", " ## hoge┃\n", "hoge┃\n", " ## hoge┃\n"},
-	{"Heading・空白2・行頭", "┃  ## hoge\n", "┃hoge\n", "  ## ┃hoge\n"},
-	{"Heading・空白2・先頭", "  ## ┃hoge\n", "┃hoge\n", "  ## ┃hoge\n"},
-	{"Heading・空白2・中間", "  ## ho┃ge\n", "ho┃ge\n", "  ## ho┃ge\n"},
-	{"Heading・空白2・末尾", "  ## hoge┃\n", "hoge┃\n", "  ## hoge┃\n"},
-	{"Heading・空白3・行頭", "┃   ## hoge\n", "┃hoge\n", "   ## ┃hoge\n"},
-	{"Heading・空白3・先頭", "   ## ┃hoge\n", "┃hoge\n", "   ## ┃hoge\n"},
-	{"Heading・空白3・中間", "   ## ho┃ge\n", "ho┃ge\n", "   ## ho┃ge\n"},
-	{"Heading・空白3・末尾", "   ## hoge┃\n", "hoge┃\n", "   ## hoge┃\n"},
-	{"Heading・空白4・行頭", "┃    ## hoge\n", "┃hoge\n", "    ## ┃hoge\n"},
-	{"Heading・空白4・先頭", "    ## ┃hoge\n", "┃hoge\n", "    ## ┃hoge\n"},
-	{"Heading・空白4・中間", "    ## ho┃ge\n", "ho┃ge\n", "    ## ho┃ge\n"},
-	{"Heading・空白4・末尾", "    ## hoge┃\n", "hoge┃\n", "    ## hoge┃\n"},
-	//	優先度高テスト拡充（Gemini 提案）：逆方向選択（┃...《）の EtoP / PtoE 同期
-	{"逆方向選択・プレーン", "a┃bc《d\n", "a┃bc《d\n", "a┃bc《d\n"},
-	{"逆方向選択・Bold全体", "ab **┃bold《** cd\n", "ab ┃bold《 cd\n", "ab **┃bold《** cd\n"},
-	{"逆方向選択・Bold跨ぎ", "a┃b **bold** c《d\n", "a┃b bold c《d\n", "a┃b **bold** c《d\n"},
+	{"Basic", "‖Hello\n", "‖Hello\n", "‖Hello\n"},
+	{"Basic > line tail", "Hello‖\n", "Hello‖\n", "Hello‖\n"},
+	{"Bold・中間", "ab **bo‖ld** cd\n", "ab bo‖ld cd\n", "ab **bo‖ld** cd\n"},
+	{"Bold・開始内側", "ab **‖bold** cd\n", "ab ‖bold cd\n", "ab **‖bold** cd\n"},
+	{"Bold・末尾内側", "ab **bold‖** cd\n", "ab bold‖ cd\n", "ab **bold‖** cd\n"},
+	{"Bold・行頭", "**‖bold**\n", "‖bold\n", "**‖bold**\n"},
+	{"Bold・直前", "ab ‖**bold** cd\n", "ab ‖bold cd\n", ""},
+	//{"Bold・直後", "ab **bold**‖ cd\n", "ab bold‖ cd\n", ""},
+	{"Bold・直後", "ab **bold**‖ cd\n", "ab bold‖ cd\n", "ab **bold‖** cd\n"},
+	{"Bold・全体選択", "ab **《bold‖》** cd\n", "ab 《bold‖》 cd\n", "ab **《bold‖》** cd\n"},
+	{"Bold・先頭から選択", "ab **《bold** cd‖》 ef\n", "ab 《bold cd‖》 ef\n", "ab **《bold** cd‖》 ef\n"},
+	{"Bold・末尾まで選択", "a《b **bold‖》** cd\n", "a《b bold‖》 cd\n", "a《b **bold‖》** cd\n"},
+	{"行末空白・空白直前", "ab‖ \ndef\n", "ab‖\ndef\n", "ab ‖\ndef\n"},
+	{"行末空白・空白直後", "ab ‖\ndef\n", "ab‖\ndef\n", "ab ‖\ndef\n"},
+	{"List・1項目先頭", "- ‖hoge\n- fuga\n", "‖hoge\nfuga\n", "- ‖hoge\n- fuga\n"},
+	{"List・1項目中間", "- ho‖ge\n- fuga\n", "ho‖ge\nfuga\n", "- ho‖ge\n- fuga\n"},
+	{"List・2項目先頭", "- hoge\n- ‖fuga\n", "hoge\n‖fuga\n", "- hoge\n- ‖fuga\n"},
+	{"List・2項目末尾", "- hoge\n- fuga‖\n", "hoge\nfuga‖\n", "- hoge\n- fuga‖\n"},
+	{"List・継続行 直前項目", "- ho‖ge\nここが継続行\n- fuga\n", "ho‖ge\nここが継続行\nfuga\n", "- ho‖ge\nここが継続行\n- fuga\n"},
+	{"List・継続行 先頭", "- hoge\n‖ここが継続行\n- fuga\n", "hoge\n‖ここが継続行\nfuga\n", "- hoge\n‖ここが継続行\n- fuga\n"},
+	{"List・継続行 中間", "- hoge\nここが継‖続行\n- fuga\n", "hoge\nここが継‖続行\nfuga\n", "- hoge\nここが継‖続行\n- fuga\n"},
+	{"List・継続行 次項目", "- hoge\nここが継続行\n- ‖fuga\n", "hoge\nここが継続行\n‖fuga\n", "- hoge\nここが継続行\n- ‖fuga\n"},
+	{"List・Bold全体選択", "- **《bold‖》** cd\n", "《bold‖》 cd\n", "- **《bold‖》** cd\n"},
+	{"List・Bold直後", "- **bold**‖ cd\n", "bold‖ cd\n", "- **bold‖** cd\n"},
+	{"List・2行目 先頭", "- hoge\n‖-fuga\n", "hoge\n‖-fuga\n", "- hoge\n‖-fuga\n"},
+	{"List・2行目 -直後", "- hoge\n-‖fuga\n", "hoge\n-‖fuga\n", "- hoge\n-‖fuga\n"},
+	{"List・2行目 f直後", "- hoge\n-f‖uga\n", "hoge\n-f‖uga\n", "- hoge\n-f‖uga\n"},
+	{"List・2行目 u直後", "- hoge\n-fu‖ga\n", "hoge\n-fu‖ga\n", "- hoge\n-fu‖ga\n"},
+	{"List・2行目 末尾", "- hoge\n-fuga‖\n", "hoge\n-fuga‖\n", "- hoge\n-fuga‖\n"},
+	{"Heading・空白0・行頭", "‖## hoge\n", "‖hoge\n", "## ‖hoge\n"},
+	{"Heading・空白0・先頭", "## ‖hoge\n", "‖hoge\n", "## ‖hoge\n"},
+	{"Heading・空白0・中間", "## ho‖ge\n", "ho‖ge\n", "## ho‖ge\n"},
+	{"Heading・空白0・末尾", "## hoge‖\n", "hoge‖\n", "## hoge‖\n"},
+	{"Heading・空白1・行頭", "‖ ## hoge\n", "‖hoge\n", " ## ‖hoge\n"},
+	{"Heading・空白1・先頭", " ## ‖hoge\n", "‖hoge\n", " ## ‖hoge\n"},
+	{"Heading・空白1・中間", " ## ho‖ge\n", "ho‖ge\n", " ## ho‖ge\n"},
+	{"Heading・空白1・末尾", " ## hoge‖\n", "hoge‖\n", " ## hoge‖\n"},
+	{"Heading・空白2・行頭", "‖  ## hoge\n", "‖hoge\n", "  ## ‖hoge\n"},
+	{"Heading・空白2・先頭", "  ## ‖hoge\n", "‖hoge\n", "  ## ‖hoge\n"},
+	{"Heading・空白2・中間", "  ## ho‖ge\n", "ho‖ge\n", "  ## ho‖ge\n"},
+	{"Heading・空白2・末尾", "  ## hoge‖\n", "hoge‖\n", "  ## hoge‖\n"},
+	{"Heading・空白3・行頭", "‖   ## hoge\n", "‖hoge\n", "   ## ‖hoge\n"},
+	{"Heading・空白3・先頭", "   ## ‖hoge\n", "‖hoge\n", "   ## ‖hoge\n"},
+	{"Heading・空白3・中間", "   ## ho‖ge\n", "ho‖ge\n", "   ## ho‖ge\n"},
+	{"Heading・空白3・末尾", "   ## hoge‖\n", "hoge‖\n", "   ## hoge‖\n"},
+	{"Heading・空白4・行頭", "‖    ## hoge\n", "‖hoge\n", "    ## ‖hoge\n"},
+	{"Heading・空白4・先頭", "    ## ‖hoge\n", "‖hoge\n", "    ## ‖hoge\n"},
+	{"Heading・空白4・中間", "    ## ho‖ge\n", "ho‖ge\n", "    ## ho‖ge\n"},
+	{"Heading・空白4・末尾", "    ## hoge‖\n", "hoge‖\n", "    ## hoge‖\n"},
+	//	優先度高テスト拡充（Gemini 提案）：逆方向選択（‖...《）の EtoP / PtoE 同期
+	{"逆方向選択・プレーン", "a‖bc《d\n", "a‖bc《d\n", "a‖bc《d\n"},
+	{"逆方向選択・Bold全体", "ab **‖bold《** cd\n", "ab ‖bold《 cd\n", "ab **‖bold《** cd\n"},
+	{"逆方向選択・Bold跨ぎ", "a‖b **bold** c《d\n", "a‖b bold c《d\n", "a‖b **bold** c《d\n"},
 #if 0		//	v0.3 では NPTF, v0.4 で対処予定
-	{"f*u**ga・先頭", "┃f*u**ga\n", "┃f*u**ga\n", "┃f*u**ga\n"},
-	{"f*u**ga・f直後", "f┃*u**ga\n", "f┃*u**ga\n", "f┃*u**ga\n"},
-	{"f*u**ga・u直前", "f*┃u**ga\n", "f*┃u**ga\n", "f*┃u**ga\n"},
-	{"f*u**ga・u直後", "f*u┃**ga\n", "f*u┃**ga\n", "f*u┃**ga\n"},
-	{"f*u**ga・**の間", "f*u*┃*ga\n", "f*u*┃*ga\n", "f*u*┃*ga\n"},
-	{"f*u**ga・g直前", "f*u**┃ga\n", "f*u**┃ga\n", "f*u**┃ga\n"},
-	{"f*u**ga・末尾", "f*u**ga┃\n", "f*u**ga┃\n", "f*u**ga┃\n"},
+	{"f*u**ga・先頭", "‖f*u**ga\n", "‖f*u**ga\n", "‖f*u**ga\n"},
+	{"f*u**ga・f直後", "f‖*u**ga\n", "f‖*u**ga\n", "f‖*u**ga\n"},
+	{"f*u**ga・u直前", "f*‖u**ga\n", "f*‖u**ga\n", "f*‖u**ga\n"},
+	{"f*u**ga・u直後", "f*u‖**ga\n", "f*u‖**ga\n", "f*u‖**ga\n"},
+	{"f*u**ga・**の間", "f*u*‖*ga\n", "f*u*‖*ga\n", "f*u*‖*ga\n"},
+	{"f*u**ga・g直前", "f*u**‖ga\n", "f*u**‖ga\n", "f*u**‖ga\n"},
+	{"f*u**ga・末尾", "f*u**ga‖\n", "f*u**ga‖\n", "f*u**ga‖\n"},
 #endif
 };
-//	カーソル位置と選択範囲を ┃・《・》 表記で描画する（removeCursor で読み戻せる形式）
+//	カーソル位置と選択範囲を ‖・《・》 表記で描画する（removeCursor で読み戻せる形式）
 //	trimTail が真でプレーンテキストが "\n\n" で終わる場合は末尾を1文字落とすが、
 //	マーカーが末尾2文字以内にある場合は落とさない（従来の描画と同一にするため）
 static QString syncActualText(const QTextCursor &cursor, bool trimTail) {
@@ -6205,17 +6205,17 @@ static QString syncActualText(const QTextCursor &cursor, bool trimTail) {
 		text = text.left(text.size() - 1);
 	pos = qBound(0, pos, text.size());
 	if( anchor < 0 || anchor == pos ) {
-		text.insert(pos, u'┃');
+		text.insert(pos, u'‖');
 		return text;
 	}
 	anchor = qBound(0, anchor, text.size());
-	if( anchor < pos ) {		//	順方向選択：《 ... ┃》
+	if( anchor < pos ) {		//	順方向選択：《 ... ‖》
 		text.insert(pos, u'》');
-		text.insert(pos, u'┃');
+		text.insert(pos, u'‖');
 		text.insert(anchor, u'《');
-	} else {					//	逆方向選択：┃ ... 《
+	} else {					//	逆方向選択：‖ ... 《
 		text.insert(anchor, u'《');
-		text.insert(pos, u'┃');
+		text.insert(pos, u'‖');
 	}
 	return text;
 }
@@ -6259,7 +6259,7 @@ void MainWindow::onAction_TestCursorSync() {
 		QString after = syncActualText(cursor2, true);		//	実際のプレビューテキスト（選択範囲も描画）
 #else
 		QString after = cursor2.document()->toPlainText();		//	実際のプレビューテキスト
-		after.insert(cursor2.position(), u'┃');
+		after.insert(cursor2.position(), u'‖');
 		if( after.endsWith("\n\n") ) after = after.left(after.size() - 1);
 #endif
 		after.replace('\n', "\\n");

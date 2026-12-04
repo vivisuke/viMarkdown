@@ -1760,5 +1760,5 @@ SPR# 状 P Open Close ver     Type  概要
 1746 ◎ C 12/05 12/05 03306│問題│AutoTest.cpp：do_test()でm_charFlags長とテキスト長の一致をASSERT検証し範囲外アクセスを防ぐ（Muse）
 1747 ◎ C 12/05 12/05 03306│問題│AutoTest.cpp：onAction_TestDiff()でViStatus(gvi)を保存・ケース毎初期化・復元し状態汚染を防ぐ（Muse）
 1748 ◎ C 12/05 12/05 03306│問題│AutoTest.cpp：viテストにd^・cG・cgg・c;・yt・チェックボックス行o・日本語Jの7ケースを追加する（Muse）
-1749 ● C 12/03            │問題│
+1749 ◎ C 12/03 12/05 03306│ToDo│AutoTest.cpp > テストケース：カーソルを表す文字は ‖ に変更
 1750 ● C 12/03            │問題│
