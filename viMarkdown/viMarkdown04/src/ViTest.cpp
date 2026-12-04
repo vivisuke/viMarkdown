@@ -3755,6 +3755,59 @@ const QVector<ViTestCase> kViTestCases = {
 			"u",   "あいう、‖えおか、きくけ。\n",
 		}
 	},
+	{ "Named registers (\"a, \"b) - yank and put",
+		"‖line1\nline2\nline3\n",
+		{
+			"\"ayy",  "‖line1\nline2\nline3\n",
+			"j\"byy", "line1\n‖line2\nline3\n",
+			"j\"ap",  "line1\nline2\nline3\n‖line1\n",
+			"\"bP",   "line1\nline2\nline3\n‖line2\nline1\n",
+		}
+	},
+	{ "Append register (\"A) - linewise",
+		"‖first\nsecond\nthird\n",
+		{
+			"\"ayy",  "‖first\nsecond\nthird\n",
+			"j\"Ayy", "first\n‖second\nthird\n",
+			"j\"ap",  "first\nsecond\nthird\n‖first\nsecond\n",
+		}
+	},
+	{ "Append register (\"A) - charwise",
+		"‖foo bar baz\n",
+		{
+			"\"ayw",  "‖foo bar baz\n",
+			"w\"Ayw", "foo ‖bar baz\n",
+			"$\"ap",  "foo bar bazfoo bar‖ \n",
+		}
+	},
+	{ "Yank register (\"0) and delete history (\"1, \"2)",
+		"‖alpha\nbeta\ngamma\ndelta\n",
+		{
+			"yy",    "‖alpha\nbeta\ngamma\ndelta\n",
+			"jdd",   "alpha\n‖gamma\ndelta\n",
+			"dd",    "alpha\n‖delta\n",
+			"\"0p",  "alpha\ndelta\n‖alpha\n",
+			"\"2p",  "alpha\ndelta\nalpha\n‖beta\n",
+			"\"1p",  "alpha\ndelta\nalpha\nbeta\n‖gamma\n",
+		}
+	},
+	{ "Black hole register (\"_) preserves unnamed register",
+		"‖keep\ndrop\nend\n",
+		{
+			"yy",     "‖keep\ndrop\nend\n",
+			"j\"_dd", "keep\n‖end\n",
+			"p",      "keep\nend\n‖keep\n",
+		}
+	},
+	{ "Visual named register (\"a) and clipboard register (\"+)",
+		"‖hello world\n",
+		{
+			"vl\"ay", "‖hello world\n",
+			"$\"ap",  "hello worldh‖e\n",
+			"\"+yy",  "hello worldh‖e\n",
+			"\"+p",   "hello worldhe\n‖hello worldhe\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)

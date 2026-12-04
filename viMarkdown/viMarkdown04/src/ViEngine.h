@@ -93,10 +93,17 @@ private:
 	                         bool forOperator, QChar opChar,
 	                         TextDocument::pos_t &outPos, bool &outLinewise, bool &outInclusive);
 	bool applyOperatorRange(TextEdit *edit, QChar op, TextDocument::pos_t p1, TextDocument::pos_t p2,
-	                        bool linewise, bool inclusive);
+	                        bool linewise, bool inclusive, QChar reg = QChar());
 	void updateVisualSelection(TextEdit *edit);
-	bool doPut(TextEdit *edit, bool before, int count);
+	bool doPut(TextEdit *edit, bool before, int count, QChar reg = QChar());
+	void storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete);
+	bool resolveRegister(QChar reg, QString &outText, bool &outLinewise) const;
 	void notifyMode(TextEdit *edit);
+
+	struct RegisterEntry {
+		QString text;
+		bool linewise = false;
+	};
 
 	bool m_enabled = false;
 	ViMode m_mode = ViMode::Normal;
@@ -104,14 +111,17 @@ private:
 	int m_repeatCount = 0;
 	int m_opCount = 1;
 	QChar m_operator;			//	'd', 'c', 'y', '>', '<'
-	QChar m_prefix;				//	'g', 'r', 'f', 'F', 't', 'T', 'Z'
+	QChar m_prefix;				//	'g', 'r', 'f', 'F', 't', 'T', 'Z', '"'
+	QChar m_register;			//	'"a'〜'"z', '"A'〜'"Z', '"0'〜'"9', '"_', '"+', '"*', '""'
 	QChar m_lastFindChar;
 	QChar m_lastFindCmd;		//	'f', 'F', 't', 'T'
 	TextDocument::pos_t m_visualAnchor = 0;
 	TextDocument::pos_t m_visualCursor = 0;
 	bool m_changeUndoOpen = false;
-	QString m_yankBuf;
-	bool m_yankLinewise = false;
+	RegisterEntry m_unnamedReg;			//	""（無名レジスタ）
+	RegisterEntry m_yankReg;			//	"0（直前ヤンク専用）
+	RegisterEntry m_deleteRegs[9];		//	"1〜"9（削除履歴）
+	RegisterEntry m_namedRegs[26];		//	"a〜"z（名前付きレジスタ）
 	QString m_lastSearchPat;
 	bool m_lastSearchForward = true;
 	bool m_searchIgnoreCase = true;
