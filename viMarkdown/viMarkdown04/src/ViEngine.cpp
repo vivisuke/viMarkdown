@@ -265,6 +265,59 @@ QString lineTextWithoutNl(const TextDocument &doc, int ln)
 	return s;
 }
 
+QString extractFilePathAtCursor(const TextDocument &doc, TextDocument::pos_t pos)
+{
+	const ViewLineMgr &mgr = doc.lineMgr();
+	const int ln = mgr.lineAtPos(pos);
+	const QString line = lineTextWithoutNl(doc, ln);
+	if( line.isEmpty() ) return QString();
+	const qsizetype col = qBound(static_cast<qsizetype>(0),
+		static_cast<qsizetype>(pos - mgr.lineStartPos(ln)), line.size() - 1);
+
+	//	1) Markdown リンク・画像 [text](path) / ![alt](path) 上なら (...) 内を抽出
+	static const QRegularExpression reMdLink(QStringLiteral(R"(!?\[[^\]]*\]\(([^)]+)\))"));
+	auto it = reMdLink.globalMatch(line);
+	while( it.hasNext() ) {
+		const QRegularExpressionMatch m = it.next();
+		if( col >= m.capturedStart() && col < m.capturedEnd() ) {
+			QString target = m.captured(1).trimmed();
+			if( target.startsWith(QChar('<')) ) {
+				const qsizetype gt = target.indexOf(QChar('>'));
+				if( gt > 1 ) target = target.mid(1, gt - 1);
+			} else {
+				//	"title" 等の後続タイトルを除去（空白手前まで）
+				const qsizetype sp = target.indexOf(QRegularExpression(QStringLiteral(R"(\s+["'])")));
+				if( sp > 0 ) target = target.left(sp).trimmed();
+			}
+			const qsizetype hash = target.indexOf(QChar('#'));
+			if( hash >= 0 ) target = target.left(hash);
+			if( !target.isEmpty() ) return target;
+		}
+	}
+
+	//	2) 通常のファイルパストークンを抽出
+	auto isPathChar = [](QChar c) -> bool {
+		if( c.isSpace() ) return false;
+		switch( c.unicode() ) {
+		case '"': case '\'': case '`':
+		case '(': case ')': case '[': case ']': case '{': case '}':
+		case '<': case '>': case ',': case ';': case '|':
+			return false;
+		default:
+			return true;
+		}
+	};
+	if( !isPathChar(line[col]) ) return QString();
+	qsizetype s = col, e = col + 1;
+	while( s > 0 && isPathChar(line[s - 1]) ) --s;
+	while( e < line.size() && isPathChar(line[e]) ) ++e;
+	QString tok = line.mid(s, e - s);
+	//	末尾の句読点（. や :）が単なる文末記号なら削る
+	while( tok.endsWith(QChar('.')) || tok.endsWith(QChar(':')) )
+		tok.chop(1);
+	return tok;
+}
+
 //	ex 行指定（数字 / '.' / '$' / '/pat/' + [+-]N）を 1-based 行番号へパース
 int parseExLineSpec(const QString &text, qsizetype &ix, int curLine, int totalLines, const TextDocument &doc)
 {
@@ -371,6 +424,9 @@ void ViEngine::setEnabled(bool enabled)
 	m_changeUndoOpen = false;
 	m_recordingInsert = false;
 	m_preferredCol = -1;
+	m_lastVisualMode = ViMode::Normal;
+	m_lastVisualAnchor = -1;
+	m_lastVisualCursor = -1;
 	m_curCmdKeys.clear();
 	resetPending();
 	m_mode = enabled ? ViMode::Normal : ViMode::Insert;
@@ -383,6 +439,11 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 		m_changeUndoOpen = false;
 	}
 	const ViMode prevMode = m_mode;
+	if( m == ViMode::Normal && (prevMode == ViMode::Visual || prevMode == ViMode::VisualLine) ) {
+		m_lastVisualMode = prevMode;
+		m_lastVisualAnchor = m_visualAnchor;
+		m_lastVisualCursor = m_visualCursor;
+	}
 	m_mode = m;
 	if( m == ViMode::Insert ) {
 		m_insertSessionKeys.clear();
@@ -1388,6 +1449,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			}
 			const bool wasInsert = (m_mode == ViMode::Insert);
 			TextCursor c = edit->textCursor();
+			if( wasInsert )
+				edit->document()->setMark(QChar('^'), c.position());
 			const int ln = edit->document()->lineMgr().lineAtPos(c.position());
 			if( wasInsert && c.position() > edit->document()->lineMgr().lineStartPos(ln) )
 				c.setPosition(c.position() - 1);
@@ -1557,6 +1620,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			}
 			return true;
 		}
+		const bool hasCount = (m_repeatCount > 0 || m_opCount > 1);
 		const int cnt = effectiveCount();
 		const QChar op = m_operator;
 		const QChar reg = m_register;
@@ -1766,6 +1830,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					--effLines;
 				int joins = qMax(1, cnt - (cnt > 1 ? 1 : 0));
 				if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					m_lastVisualMode = m_mode;
+					m_lastVisualAnchor = m_visualAnchor;
+					m_lastVisualCursor = m_visualCursor;
 					const TextCursor vc = edit->textCursor();
 					const int l1 = doc->lineMgr().lineAtPos(vc.selectionStart());
 					const TextDocument::pos_t selEnd = vc.selectionEnd();
@@ -1801,6 +1868,56 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				else
 					discardCurrentCmd();
 				return true;
+			} else if( (effCh == QChar('t') || effCh == QChar('T')) && op.isNull() ) {
+				if( m_cb.switchTab ) {
+					if( effCh == QChar('t') ) {
+						if( hasCount )
+							m_cb.switchTab(0, cnt - 1);
+						else
+							m_cb.switchTab(1, -1);
+					} else {
+						m_cb.switchTab(-cnt, -1);
+					}
+				}
+			} else if( effCh == QChar('v') && op.isNull() ) {
+				if( (m_lastVisualMode == ViMode::Visual || m_lastVisualMode == ViMode::VisualLine)
+					&& m_lastVisualAnchor >= 0 && m_lastVisualCursor >= 0 ) {
+					TextDocument *doc = edit->document();
+					const TextDocument::pos_t maxPos = qMax(static_cast<TextDocument::pos_t>(0), doc->characterCount() - 1);
+					const ViMode nextMode = m_lastVisualMode;
+					const TextDocument::pos_t nextAnchor = qBound(static_cast<TextDocument::pos_t>(0), m_lastVisualAnchor, maxPos);
+					const TextDocument::pos_t nextCursor = qBound(static_cast<TextDocument::pos_t>(0), m_lastVisualCursor, maxPos);
+					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+						m_lastVisualMode = m_mode;
+						m_lastVisualAnchor = m_visualAnchor;
+						m_lastVisualCursor = m_visualCursor;
+					}
+					m_mode = nextMode;
+					m_visualAnchor = nextAnchor;
+					m_visualCursor = nextCursor;
+					updateVisualSelection(edit);
+					notifyMode(edit);
+				}
+			} else if( effCh == QChar('i') && op.isNull()
+				&& (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) ) {
+				TextDocument *doc = edit->document();
+				const TextDocument::pos_t ip = doc->markPos(QChar('^'));
+				if( ip >= 0 ) {
+					TextCursor c = edit->textCursor();
+					c.setPosition(ip);
+					edit->setTextCursor(c);
+				}
+				m_insertRepeatCount = cnt;
+				setMode(ViMode::Insert, edit);
+				return true;
+			} else if( effCh == QChar('f') && op.isNull() ) {
+				const TextDocument *doc = edit->document();
+				const TextDocument::pos_t curPos = edit->textCursor().position();
+				const QString path = extractFilePathAtCursor(*doc, curPos);
+				if( !path.isEmpty() && m_cb.openFile )
+					m_cb.openFile(path);
+				else if( m_cb.showStatus )
+					m_cb.showStatus(QStringLiteral("No file name under cursor"));
 			} else if( (effCh == QChar('b') || effCh == QChar('B')) && op.isNull()
 				&& (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) ) {
 				m_keisenThick = (effCh == QChar('B'));
@@ -2022,6 +2139,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			const bool lw = (m_mode == ViMode::VisualLine) || op == QChar('>') || op == QChar('<');
 			const TextDocument::pos_t s = c.selectionStart();
 			const TextDocument::pos_t e = c.selectionEnd();
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
 			m_mode = ViMode::Normal;
 			resetPending();
 			applyOperatorRange(edit, op, s, lw ? qMax(s, e - 1) : e, lw, false, reg);
@@ -2038,6 +2158,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				const QChar ch0 = doc->characterAt(i);
 				toggled.append(ch0.isUpper() ? ch0.toLower() : ch0.toUpper());
 			}
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
 			m_mode = ViMode::Normal;
 			resetPending();
 			edit->applyPreviewEdit(s, e, toggled);
@@ -2812,7 +2935,8 @@ QString ViEngine::cheatSheet()
 MODE
   i/a/o/O  insert before/after/below/above   I/A         line start/end
   s/S/cc   delete char/line and insert       Esc/Ctrl-[  normal mode
-  v/V      visual / visual line mode         R           replace mode
+  v/V      visual / visual line mode         gv          reselect last visual
+  gi       resume insert at last pos         R           replace mode
   gb/gB    keisen mode thin/thick (hjkl draw, HJKL erase, Esc normal)
  
 MOTION
@@ -2823,7 +2947,8 @@ MOTION
   t/T{c}   till char fwd/bwd (+full-width)   ;/,         repeat f/F/t/T fwd/rev
   +/-      next/prev line (nonblank)         %           matching bracket (+full-width)
   gj/gk    down/up by display line           g0/g^/g$    display line start/nonblank/end
-  ]c/[c    next/prev diff hunk (diff mode)
+  ]c/[c    next/prev diff hunk (diff mode)   gt/gT/{n}gt next/prev/n-th tab
+  gf       open file path under cursor
  
 EDIT
   x/X      del char at/before                r{c}/R      replace char / mode

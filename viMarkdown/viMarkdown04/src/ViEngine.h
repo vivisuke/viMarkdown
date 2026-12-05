@@ -30,6 +30,8 @@ public:
 		std::function<void(bool)> requestQuit;	//	force
 		std::function<bool()> requestSave;
 		std::function<void(ViMode, bool)> onModeChanged;	//	(mode, keisenThick)
+		std::function<void(int, int)> switchTab;			//	(delta, absoluteIndex; >=0 なら絶対指定)
+		std::function<void(const QString &)> openFile;		//	gf 用ファイルオープン
 	};
 
 	ViEngine() = default;
@@ -117,6 +119,9 @@ private:
 	QChar m_lastFindCmd;		//	'f', 'F', 't', 'T'
 	TextDocument::pos_t m_visualAnchor = 0;
 	TextDocument::pos_t m_visualCursor = 0;
+	ViMode m_lastVisualMode = ViMode::Normal;
+	TextDocument::pos_t m_lastVisualAnchor = -1;
+	TextDocument::pos_t m_lastVisualCursor = -1;
 	bool m_changeUndoOpen = false;
 	RegisterEntry m_unnamedReg;			//	""（無名レジスタ）
 	RegisterEntry m_yankReg;			//	"0（直前ヤンク専用）

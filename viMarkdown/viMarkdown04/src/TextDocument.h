@@ -28,13 +28,15 @@ public:
 
 	TextDocument() : m_undoMgr(this) { clearMarks(); }
 
-	//	マーク管理（'a'〜'z'、および直前ジャンプ元 '\'' / '`'。未設定は -1）
+	//	マーク管理（'a'〜'z'、直前ジャンプ元 '\'' / '`'、直前 Insert 終了位置 '^'。未設定は -1）
 	void setMark(QChar name, pos_t pos) {
 		const pos_t clamped = (pos < 0) ? -1 : qBound(static_cast<pos_t>(0), pos, static_cast<pos_t>(m_lineMgr.size()));
 		if( name >= QChar('a') && name <= QChar('z') )
 			m_marks[name.unicode() - 'a'] = clamped;
 		else if( name == QChar('\'') || name == QChar('`') )
 			m_prevJumpPos = clamped;
+		else if( name == QChar('^') )
+			m_lastInsertPos = clamped;
 	}
 	pos_t markPos(QChar name) const {
 		pos_t p = -1;
@@ -42,12 +44,15 @@ public:
 			p = m_marks[name.unicode() - 'a'];
 		else if( name == QChar('\'') || name == QChar('`') )
 			p = m_prevJumpPos;
+		else if( name == QChar('^') )
+			p = m_lastInsertPos;
 		if( p < 0 ) return -1;
 		return qBound(static_cast<pos_t>(0), p, static_cast<pos_t>(m_lineMgr.size()));
 	}
 	void clearMarks() {
 		for( pos_t &m : m_marks ) m = -1;
 		m_prevJumpPos = -1;
+		m_lastInsertPos = -1;
 	}
 
 	//	文字・テキスト取得
@@ -183,5 +188,6 @@ private:
 	UndoMgr m_undoMgr;
 	pos_t m_marks[26];
 	pos_t m_prevJumpPos = -1;
+	pos_t m_lastInsertPos = -1;
 	bool m_modified = false;
 };

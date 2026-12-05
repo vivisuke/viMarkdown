@@ -16,6 +16,8 @@ void TextDocument::adjustCursorsForInsert(pos_t pos, pos_t len)
 		}
 		if( m_prevJumpPos >= pos )
 			m_prevJumpPos += len;
+		if( m_lastInsertPos >= pos )
+			m_lastInsertPos += len;
 	}
 }
 
@@ -33,6 +35,7 @@ void TextDocument::adjustCursorsForErase(pos_t pos1, pos_t pos2)
 		for( pos_t &m : m_marks )
 			adj(m);
 		adj(m_prevJumpPos);
+		adj(m_lastInsertPos);
 	}
 }
 

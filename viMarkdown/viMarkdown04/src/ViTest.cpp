@@ -3911,6 +3911,27 @@ const QVector<ViTestCase> kViTestCases = {
 			"VjgJ", "foo‖  bar\nbaz\n",
 		}
 	},
+	{ "Reselect last visual selection (gv)",
+		"‖abcdef\n",
+		{
+			"vll",  "《ab‖c》def\n",
+			"\x1b", "ab‖cdef\n",
+			"$",    "abcde‖f\n",
+			"gv",   "《ab‖c》def\n",
+			"d",    "‖def\n",
+		}
+	},
+	{ "Resume insert at last insert position (gi) - Basic and edit-tracking",
+		"‖first\nhello\nworld\n",
+		{
+			"jA!",  "first\nhello‖!\nworld\n",
+			"j0",   "first\nhello!\n‖world\n",
+			"gi?",  "first\nhello!‖?\nworld\n",
+			"ggdd", "‖hello!?\nworld\n",
+			"j0",   "hello!?\n‖world\n",
+			"gi.",  "hello!?‖.\nworld\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)

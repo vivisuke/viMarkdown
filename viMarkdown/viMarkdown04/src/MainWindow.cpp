@@ -1260,7 +1260,40 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             else onTabCloseRequested(ix);
         },
         [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; },
-        [this](ViMode mode, bool thick) { syncKeisenActionsFromVi(mode == ViMode::Keisen, thick); }
+        [this](ViMode mode, bool thick) { syncKeisenActionsFromVi(mode == ViMode::Keisen, thick); },
+        [this](int delta, int absIdx) {
+            if (!m_tabWidget || m_tabWidget->count() == 0) return;
+            const int n = m_tabWidget->count();
+            if (absIdx >= 0) {
+                if (absIdx < n)
+                    m_tabWidget->setCurrentIndex(absIdx);
+            } else if (delta != 0) {
+                const int cur = m_tabWidget->currentIndex();
+                const int next = ((cur + delta) % n + n) % n;
+                m_tabWidget->setCurrentIndex(next);
+            }
+        },
+        [this, splitter](const QString &rawPath) {
+            const QString trimmed = rawPath.trimmed();
+            if (trimmed.isEmpty()) return;
+            const QString curFp = splitter ? splitter->property(PROP_FILE_PATH).toString() : QString();
+            const QString baseDir = !curFp.isEmpty()
+                ? QFileInfo(curFp).absolutePath()
+                : (!m_lastDir.isEmpty() ? m_lastDir : QDir::currentPath());
+            QString cand = QFileInfo(trimmed).isAbsolute()
+                ? QDir::cleanPath(trimmed)
+                : QDir::cleanPath(QDir(baseDir).filePath(trimmed));
+            if (!QFileInfo::exists(cand) && QFileInfo(cand).suffix().isEmpty()) {
+                const QString withMd = cand + QStringLiteral(".md");
+                if (QFileInfo::exists(withMd))
+                    cand = withMd;
+            }
+            if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
+                openFile(cand);
+            } else {
+                statusBar()->showMessage(tr("File not found: %1").arg(trimmed), 4000);
+            }
+        }
     });
     auto *preview = new MarkdownPreview(splitter);
     preview->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
