@@ -154,6 +154,42 @@ TextDocument::pos_t nextWordEnd(const TextDocument &doc, TextDocument::pos_t pos
 	return pos;
 }
 
+TextDocument::pos_t nextSubwordEnd(const TextDocument &doc, TextDocument::pos_t pos, TextDocument::pos_t lineEnd, bool includeTrailingUnderscore)
+{
+	if( pos >= lineEnd ) return lineEnd;
+	auto isUpper = [](QChar c) { return c >= QChar('A') && c <= QChar('Z'); };
+	auto isLower = [](QChar c) { return c >= QChar('a') && c <= QChar('z'); };
+	auto isDigit = [](QChar c) { return c >= QChar('0') && c <= QChar('9'); };
+	TextDocument::pos_t p = pos;
+	const QChar ch = doc.characterAt(p);
+	if( ch == QChar('_') ) {
+		while( p < lineEnd && doc.characterAt(p) == QChar('_') ) ++p;
+		return p;
+	}
+	if( isUpper(ch) ) {
+		++p;
+		if( p < lineEnd && isUpper(doc.characterAt(p)) ) {
+			while( p < lineEnd && isUpper(doc.characterAt(p)) ) ++p;
+			if( p < lineEnd && isLower(doc.characterAt(p)) )
+				--p;	//	HTMLParser → HTML | Parser
+		} else {
+			while( p < lineEnd && (isLower(doc.characterAt(p)) || isDigit(doc.characterAt(p))) ) ++p;
+		}
+	} else if( isLower(ch) ) {
+		while( p < lineEnd && (isLower(doc.characterAt(p)) || isDigit(doc.characterAt(p))) ) ++p;
+	} else if( isDigit(ch) ) {
+		while( p < lineEnd && isDigit(doc.characterAt(p)) ) ++p;
+	} else {
+		const ViCharClass cls = viCharClass(ch);
+		while( p < lineEnd && viCharClass(doc.characterAt(p)) == cls ) ++p;
+		return p;
+	}
+	if( includeTrailingUnderscore ) {
+		while( p < lineEnd && doc.characterAt(p) == QChar('_') ) ++p;
+	}
+	return p;
+}
+
 TextDocument::pos_t findMatchingBracket(const TextDocument &doc, TextDocument::pos_t pos)
 {
 	const TextDocument::pos_t total = doc.characterCount();
@@ -1105,6 +1141,22 @@ bool ViEngine::computeMotionTarget(
 			p = nextWordEnd(*doc, p, big);
 		outPos = p;
 		outInclusive = true;
+		return true;
+	}
+	case 'u': {
+		//	ViVi 独自サブワード編集（du / cu / yu）：snake_case・CapitalCase 区切り
+		if( !forOperator )
+			return false;
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
+		TextDocument::pos_t p = pos;
+		for( int i = 0; i < count && p < lineEnd; ++i ) {
+			const bool inclUnder = (opChar != QChar('c') || i + 1 < count);
+			p = nextSubwordEnd(*doc, p, lineEnd, inclUnder);
+		}
+		if( p <= pos )
+			return false;
+		outPos = p;
+		outInclusive = false;
 		return true;
 	}
 	case 'G': {
@@ -3300,6 +3352,7 @@ EDIT
   D/dd     del to EOL / del line             C/cc        change to EOL / change line
   d{m}     del to motion                     c{m}        change to motion
   yy/Y     yank line                         y{m}        yank to motion
+  du/cu/yu del/chg/yank subword (snake/Camel)
   p/P      paste after/before                J / gJ      join lines (space / no space)
   >>/<<    indent/unindent                   ~           toggle case
   u        undo                              U / Ctrl-r  redo

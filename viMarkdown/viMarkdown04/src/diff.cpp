@@ -862,8 +862,8 @@ void MainWindow::onToggleDiffMode(bool checked)
     if (wasDiff == checked)
         return;
 
-    splitter->setProperty(PROP_DIFF_MODE, checked);
     if (checked) {
+        splitter->setProperty(PROP_DIFF_MODE, true);
         preview->hide();
         miniMap->show();
         diffEdit->show();
@@ -878,14 +878,26 @@ void MainWindow::onToggleDiffMode(bool checked)
         });
         statusBar()->showMessage(tr("Diff mode: ON"), 3000);
     } else {
+        if (!maybeSaveDiffPeer(m_tabWidget->currentIndex())) {
+            if (m_actDiffMode) {
+                const QSignalBlocker sb(m_actDiffMode);
+                m_actDiffMode->setChecked(true);
+            }
+            return;
+        }
+        splitter->setProperty(PROP_DIFF_MODE, false);
         edit->setDiffMode(false);
         diffEdit->setDiffMode(false);
+        diffEdit->document()->setModified(false);
         miniMap->hide();
         diffEdit->hide();
         preview->show();
         splitter->setSizes({1000, 1000, 0, 0});
         splitter->setProperty(PROP_DIFF_PEER_PATH, QString());
         splitter->setProperty(PROP_DIFF_PEER_LABEL, QString());
+        splitter->setProperty(PROP_DIFF_PEER_ENCODING, QVariant());
+        splitter->setProperty(PROP_DIFF_PEER_WITH_BOM, QVariant());
+        splitter->setProperty(PROP_DIFF_PEER_USE_CRLF, QVariant());
         if (edit->markdownHighlight())
             preview->setMarkdown(edit->document());
         edit->setFocus();
@@ -905,6 +917,8 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
     auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
     if (!diffEdit)
         return false;
+    if (!maybeSaveDiffPeer(m_tabWidget->currentIndex()))
+        return false;
 
     QString content;
     QStringConverter::Encoding encoding = QStringConverter::Utf8;
@@ -922,6 +936,9 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
     m_lastDir = fi.absolutePath();
     splitter->setProperty(PROP_DIFF_PEER_PATH, cleanPath);
     splitter->setProperty(PROP_DIFF_PEER_LABEL, fi.fileName());
+    splitter->setProperty(PROP_DIFF_PEER_ENCODING, static_cast<int>(encoding));
+    splitter->setProperty(PROP_DIFF_PEER_WITH_BOM, withBOM);
+    splitter->setProperty(PROP_DIFF_PEER_USE_CRLF, useCRLF);
     diffEdit->setPlainText(content);
     diffEdit->document()->setModified(false);
     if (m_actDiffMode && !m_actDiffMode->isChecked()) {
@@ -969,6 +986,8 @@ void MainWindow::onDiffWithClipboard()
     auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
     if (!diffEdit)
         return;
+    if (!maybeSaveDiffPeer(m_tabWidget->currentIndex()))
+        return;
 
     QString content = QApplication::clipboard()->text();
     content.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
@@ -976,6 +995,9 @@ void MainWindow::onDiffWithClipboard()
 
     splitter->setProperty(PROP_DIFF_PEER_PATH, QString());
     splitter->setProperty(PROP_DIFF_PEER_LABEL, QStringLiteral("Clipboard"));
+    splitter->setProperty(PROP_DIFF_PEER_ENCODING, QVariant());
+    splitter->setProperty(PROP_DIFF_PEER_WITH_BOM, QVariant());
+    splitter->setProperty(PROP_DIFF_PEER_USE_CRLF, QVariant());
     diffEdit->setPlainText(content);
     diffEdit->document()->setModified(false);
     if (m_actDiffMode && !m_actDiffMode->isChecked()) {

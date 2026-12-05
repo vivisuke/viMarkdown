@@ -4007,6 +4007,39 @@ const QVector<ViTestCase> kViTestCases = {
 			"d",   "foo(‖)bar\n",
 		}
 	},
+	{ "Subword edit (du / cu / yu) - snake_case",
+		"‖abc_xyz def\n",
+		{
+			"yu",    "‖abc_xyz def\n",
+			"du",    "‖xyz def\n",
+			"u",     "‖abc_xyz def\n",
+			"cuNEW", "NE‖W_xyz def\n",
+			"02du",  "‖ def\n",
+		}
+	},
+	{ "Subword edit (du / cu) - camelCase",
+		"‖abcXyz\n",
+		{
+			"du",    "‖Xyz\n",
+			"u",     "‖abcXyz\n",
+			"cufoo", "fo‖oXyz\n",
+		}
+	},
+	{ "Subword edit (du) - CapitalCase & Acronym",
+		"‖HTMLParserTest\n",
+		{
+			"du", "‖ParserTest\n",
+			"du", "‖Test\n",
+			"u",  "‖ParserTest\n",
+		}
+	},
+	{ "Subword edit (2cu / 2du) - count with snake_case",
+		"‖a_b_c\n",
+		{
+			"2cuXY", "X‖Y_c\n",
+			"02du",  "‖\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)

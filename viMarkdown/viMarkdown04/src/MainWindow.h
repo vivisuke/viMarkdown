@@ -74,6 +74,8 @@ private:
     int findTabByFilePath(const QString &cleanPath) const;
     void activateTab(int index);
     bool saveTab(int index, const QString &explicitPath = QString());
+    bool saveDiffPeer(int index);
+    bool maybeSaveDiffPeer(int index);
     bool maybeSaveTab(int index);
     void closeTabForce(int index);
     void openViCmdLine(QChar prefix);

@@ -12,6 +12,9 @@ inline constexpr char PROP_FILE_PATH[] = "filePath";
 inline constexpr char PROP_DIFF_MODE[] = "diffMode";
 inline constexpr char PROP_DIFF_PEER_PATH[] = "diffPeerPath";
 inline constexpr char PROP_DIFF_PEER_LABEL[] = "diffPeerLabel";
+inline constexpr char PROP_DIFF_PEER_ENCODING[] = "diffPeerEncoding";
+inline constexpr char PROP_DIFF_PEER_WITH_BOM[] = "diffPeerWithBOM";
+inline constexpr char PROP_DIFF_PEER_USE_CRLF[] = "diffPeerUseCRLF";
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
                           QStringConverter::Encoding &encoding, bool &withBOM,

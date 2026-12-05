@@ -1992,25 +1992,124 @@ void MainWindow::onSwitchPane()
     }
 }
 
-bool MainWindow::maybeSaveTab(int index)
+bool MainWindow::saveDiffPeer(int index)
 {
-    TextEdit *edit = textEditAt(index);
-    if (!edit || !edit->document()->isModified())
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return false;
+    QWidget *tab = m_tabWidget->widget(index);
+    TextEdit *diffEdit = diffEditAt(index);
+    if (!tab || !diffEdit)
+        return false;
+
+    QString filePath = tab->property(PROP_DIFF_PEER_PATH).toString();
+    const bool isNewPath = filePath.isEmpty();
+    if (isNewPath) {
+        const QString defaultPath = m_lastDir.isEmpty() ? QDir::currentPath() : m_lastDir;
+        filePath = QFileDialog::getSaveFileName(
+            this,
+            tr("Save Diff Peer File"),
+            defaultPath,
+            tr("Markdown Files (*.md);;Text Files (*.txt);;All Files (*)"));
+        if (filePath.isEmpty())
+            return false;
+        filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
+    }
+
+    const auto encoding = tab->property(PROP_DIFF_PEER_ENCODING).isValid()
+        ? static_cast<QStringConverter::Encoding>(tab->property(PROP_DIFF_PEER_ENCODING).toInt())
+        : QStringConverter::Utf8;
+    const bool withBOM = tab->property(PROP_DIFF_PEER_WITH_BOM).isValid()
+        ? tab->property(PROP_DIFF_PEER_WITH_BOM).toBool()
+        : false;
+#ifdef Q_OS_WIN
+    const bool defaultCRLF = true;
+#else
+    const bool defaultCRLF = false;
+#endif
+    const bool useCRLF = tab->property(PROP_DIFF_PEER_USE_CRLF).isValid()
+        ? tab->property(PROP_DIFF_PEER_USE_CRLF).toBool()
+        : defaultCRLF;
+
+    QString outText = diffEdit->toPlainText();
+    if (useCRLF)
+        outText.replace(QChar('\n'), QStringLiteral("\r\n"));
+
+    QSaveFile file(filePath);
+    file.setDirectWriteFallback(true);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
+        return false;
+    }
+    QTextStream out(&file);
+    out.setEncoding(encoding);
+    out.setGenerateByteOrderMark(withBOM);
+    out << outText;
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit()) {
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
+        return false;
+    }
+
+    if (isNewPath) {
+        const QFileInfo fi(filePath);
+        tab->setProperty(PROP_DIFF_PEER_PATH, filePath);
+        tab->setProperty(PROP_DIFF_PEER_LABEL, fi.fileName());
+        m_lastDir = fi.absolutePath();
+    }
+    diffEdit->onSaved();
+    updateTabTitle(tab);
+    statusBar()->showMessage(tr("Saved: %1").arg(filePath), 5000);
+    return true;
+}
+
+bool MainWindow::maybeSaveDiffPeer(int index)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return true;
+    QWidget *tab = m_tabWidget->widget(index);
+    TextEdit *diffEdit = diffEditAt(index);
+    if (!tab || !diffEdit || !tab->property(PROP_DIFF_MODE).toBool() || !diffEdit->document()->isModified())
         return true;
 
     m_tabWidget->setCurrentIndex(index);
-    const QString title = m_tabWidget->tabText(index);
+    QString peerName = tab->property(PROP_DIFF_PEER_LABEL).toString();
+    if (peerName.isEmpty())
+        peerName = tr("Diff Peer");
     const QMessageBox::StandardButton ret = QMessageBox::warning(
         this,
         tr("Unsaved Changes"),
-        tr("'%1' has been modified.\nDo you want to save your changes?").arg(title),
+        tr("'%1' (diff peer) has been modified.\nDo you want to save your changes?").arg(peerName),
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
         QMessageBox::Save);
     if (ret == QMessageBox::Save)
-        return saveTab(index);
+        return saveDiffPeer(index);
     if (ret == QMessageBox::Discard)
         return true;
     return false;
+}
+
+bool MainWindow::maybeSaveTab(int index)
+{
+    TextEdit *edit = textEditAt(index);
+    if (edit && edit->document()->isModified()) {
+        m_tabWidget->setCurrentIndex(index);
+        const QString title = m_tabWidget->tabText(index);
+        const QMessageBox::StandardButton ret = QMessageBox::warning(
+            this,
+            tr("Unsaved Changes"),
+            tr("'%1' has been modified.\nDo you want to save your changes?").arg(title),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (ret == QMessageBox::Save) {
+            if (!saveTab(index))
+                return false;
+        } else if (ret != QMessageBox::Discard) {
+            return false;
+        }
+    }
+    return maybeSaveDiffPeer(index);
 }
 
 void MainWindow::closeTabForce(int index)
