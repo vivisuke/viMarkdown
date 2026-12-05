@@ -18,6 +18,7 @@ struct ViTestCase {
 	QString m_name;
 	QString m_initialText;
 	QStringList m_steps;
+	int m_wrapWidth = 0;
 };
 
 const QVector<ViTestCase> kViTestCases = {
@@ -3855,6 +3856,40 @@ const QVector<ViTestCase> kViTestCases = {
 			":'a,'bd", "line1\n‖line4\n",
 		}
 	},
+	{ "Display line motion (gj/gk/g0/g^/g$) - Wrapped ASCII",
+		"012‖3456789  abcdefghijXYZ\n",
+		{
+			"gj",  "0123456789  a‖bcdefghijXYZ\n",
+			"g0",  "0123456789‖  abcdefghijXYZ\n",
+			"g^",  "0123456789  ‖abcdefghijXYZ\n",
+			"g$",  "0123456789  abcdefg‖hijXYZ\n",
+			"gj",  "0123456789  abcdefghijXY‖Z\n",
+			"2gk", "012345678‖9  abcdefghijXYZ\n",
+			"2gj", "0123456789  abcdefghijXY‖Z\n",
+		},
+		10
+	},
+	{ "Display line motion (gj/gk/g0/g$) - Wrapped Japanese",
+		"あい‖うえおかきくけこさし\n",
+		{
+			"gj", "あいうえおかき‖くけこさし\n",
+			"gj", "あいうえおかきくけこさ‖し\n",
+			"gk", "あいうえおかき‖くけこさし\n",
+			"g0", "あいうえお‖かきくけこさし\n",
+			"g$", "あいうえおかきくけ‖こさし\n",
+		},
+		10
+	},
+	{ "Display line motion with operators (dg$/dg0)",
+		"012‖3456789abcdefghij\n",
+		{
+			"dg$", "012‖abcdefghij\n",
+			"u",   "012‖3456789abcdefghij\n",
+			"gj",  "0123456789abc‖defghij\n",
+			"dg0", "0123456789‖defghij\n",
+		},
+		10
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
@@ -4012,6 +4047,8 @@ void do_test_vi(MainWindow *mw)
 		int pos = 0, anchor = -1;
 		const QString initText = removeCursor(tc.m_initialText, pos, anchor);
 		edit.setPlainText(initText);
+		if( tc.m_wrapWidth > 0 )
+			edit.document()->lineMgr().setLineWidth(tc.m_wrapWidth);
 		MarkdownPreview preview;
 		preview.setMarkdown(edit.document());
 		edit.document()->setModified(false);

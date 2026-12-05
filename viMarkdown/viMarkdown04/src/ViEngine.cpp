@@ -1660,6 +1660,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					--effLines;
 				const int targetLn = qBound(0, cnt - 1, effLines - 1);
 				const TextDocument::pos_t target = firstNonBlankPos(*doc, targetLn);
+				m_preferredCol = -1;
 				if( !op.isNull() ) {
 					applyOperatorRange(edit, op, edit->textCursor().position(), target, true, false, reg);
 				} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
@@ -1671,6 +1672,92 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					TextCursor c = edit->textCursor();
 					c.setPosition(target);
 					edit->setTextCursor(c);
+				}
+			} else if( effCh == QChar('j') || effCh == QChar('k')
+				|| effCh == QChar('0') || effCh == QChar('^') || effCh == QChar('$') ) {
+				TextDocument *doc = edit->document();
+				const ViewLineMgr &mgr = doc->lineMgr();
+				const int totalVLines = mgr.viewLineCount();
+				if( totalVLines > 0 ) {
+					int effVLines = totalVLines;
+					if( mgr.lineCount() > 1 && mgr.lineLength(mgr.lineCount() - 1) == 0 && effVLines > 1 )
+						--effVLines;
+					const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine)
+						? m_visualCursor : edit->textCursor().position();
+					const int curVl = qBound(0, mgr.viewLineAtPos(curPos), effVLines - 1);
+					TextDocument::pos_t target = curPos;
+					bool ok = true;
+
+					if( effCh == QChar('j') || effCh == QChar('k') ) {
+						const int curCol = mgr.viewLineColumnAtPos(curPos);
+						if( op.isNull() && m_preferredCol < 0 )
+							m_preferredCol = curCol;
+						const int wantCol = op.isNull() ? m_preferredCol : curCol;
+						const int targetVl = (effCh == QChar('j'))
+							? qMin(effVLines - 1, curVl + cnt)
+							: qMax(0, curVl - cnt);
+						if( !op.isNull() && targetVl == curVl ) {
+							ok = false;
+						} else {
+							const TextDocument::pos_t vs = mgr.viewLineStartPos(targetVl);
+							const TextDocument::pos_t ve = vs + mgr.viewLineLength(targetVl);
+							if( ve <= vs ) {
+								target = vs;
+							} else if( wantCol == INT_MAX ) {
+								target = stepCharBackward(*doc, ve, vs);
+							} else {
+								TextDocument::pos_t p = vs;
+								int acc = 0;
+								while( p < ve ) {
+									const TextDocument::pos_t nxt = stepCharForward(*doc, p, ve);
+									const int w = (nxt - p == 2) ? 2 : mgr.charWidth(doc->characterAt(p), acc);
+									if( acc + w > wantCol )
+										break;
+									acc += w;
+									p = nxt;
+								}
+								if( p >= ve )
+									p = stepCharBackward(*doc, ve, vs);
+								target = p;
+							}
+						}
+					} else if( effCh == QChar('0') ) {
+						m_preferredCol = -1;
+						target = mgr.viewLineStartPos(curVl);
+					} else if( effCh == QChar('^') ) {
+						m_preferredCol = -1;
+						const TextDocument::pos_t vs = mgr.viewLineStartPos(curVl);
+						const TextDocument::pos_t ve = vs + mgr.viewLineLength(curVl);
+						TextDocument::pos_t p = vs;
+						while( p < ve && (doc->characterAt(p) == QChar(' ') || doc->characterAt(p) == QChar('\t')) )
+							++p;
+						if( op.isNull() && p >= ve && ve > vs )
+							p = stepCharBackward(*doc, ve, vs);
+						target = p;
+					} else {	//	g$
+						const int targetVl = qMin(effVLines - 1, curVl + cnt - 1);
+						const TextDocument::pos_t vs = mgr.viewLineStartPos(targetVl);
+						const TextDocument::pos_t ve = vs + mgr.viewLineLength(targetVl);
+						if( !op.isNull() ) {
+							target = ve;
+						} else {
+							target = (ve > vs) ? stepCharBackward(*doc, ve, vs) : vs;
+							m_preferredCol = INT_MAX;
+						}
+					}
+
+					if( ok ) {
+						if( !op.isNull() ) {
+							applyOperatorRange(edit, op, curPos, target, false, false, reg);
+						} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+							m_visualCursor = target;
+							updateVisualSelection(edit);
+						} else {
+							TextCursor c = edit->textCursor();
+							c.setPosition(target);
+							edit->setTextCursor(c);
+						}
+					}
 				}
 			} else if( (effCh == QChar('b') || effCh == QChar('B')) && op.isNull()
 				&& (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) ) {
@@ -2690,9 +2777,11 @@ MOTION
   h/j/k/l  left/down/up/right                0/^/$       line start(col0)/nonblank/end
   w/W/b/B  next/prev word/WORD               gg/G/{n}G   top/bottom/line n
   e/E      end of word/WORD                  H/M/L       screen top/mid/bottom
-  f/F{c}   find char forward/backward        ]]/[[       next/prev heading
-  t/T{c}   till char forward/backward        ;/,         repeat f/F/t/T fwd/rev
-  +/-      next/prev line (nonblank)         %           matching bracket
+  f/F{c}   find char fwd/bwd (+full-width)   ]]/[[       next/prev heading
+  t/T{c}   till char fwd/bwd (+full-width)   ;/,         repeat f/F/t/T fwd/rev
+  +/-      next/prev line (nonblank)         %           matching bracket (+full-width)
+  gj/gk    down/up by display line           g0/g^/g$    display line start/nonblank/end
+  ]c/[c    next/prev diff hunk (diff mode)
  
 EDIT
   x/X      del char at/before                r{c}/R      replace char / mode
@@ -2704,8 +2793,17 @@ EDIT
   u        undo                              U / Ctrl-r  redo
   .        repeat last edit                  ZZ / ZQ     save&close / force close
  
+REGISTERS  (prefix "{r} before y/d/c/x/p/P, works in Normal & Visual)
+  "{a-z}   named register (overwrite)        "{A-Z}      append to named register a-z
+  "" / "0  unnamed / last yank only          "1-"9       delete history (newest first)
+  "_       black hole (discard)              "+ / "*     system clipboard
+ 
+MARKS  (auto-tracked on edit/undo)
+  m{a-z}   set mark a-z at cursor            `{a-z}      jump to mark (exact pos)
+  '{a-z}   jump to mark line (nonblank)      `` / ''     jump back to prev position
+ 
 SEARCH
-  /{pat}   search forward                    ?{pat}      search backward
+  /{pat}   incremental search forward        ?{pat}      incremental search backward
   */#      search word under cursor fwd/bwd  n/N         next/prev match
  
 SCROLL / FOLD
@@ -2727,7 +2825,7 @@ EX
  
   Range {r} modifiers:
     {num}   line num         .  current line     $  last line     %  all lines
-    /pat/   match fwd        ?pat? match bwd     +n/-n  relative offset
+    '{a-z}  mark line        /pat/ match fwd     ?pat? match bwd  +n/-n relative offset
     , / ;   range separator
  
 COUNT  {n}{cmd} repeats n times.  {n}op{m}move multiplies (2d3w = 6 words).
