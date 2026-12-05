@@ -127,7 +127,6 @@ const char PROP_BASE_TITLE[] = "baseTitle";
 const char PROP_ENCODING[] = "encoding";
 const char PROP_WITH_BOM[] = "withBOM";
 const char PROP_USE_CRLF[] = "useCRLF";
-const char PROP_MINDMAP_MODE[] = "mindMapMode";
 }
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
@@ -1751,6 +1750,15 @@ void MainWindow::onToggleMindMapMode(bool checked)
     if (checked && splitter->property(PROP_DIFF_MODE).toBool()) {
         if (m_actDiffMode)
             m_actDiffMode->setChecked(false);
+        else
+            onToggleDiffMode(false);
+        if (splitter->property(PROP_DIFF_MODE).toBool()) {
+            if (m_actMindMapMode) {
+                const QSignalBlocker sb(m_actMindMapMode);
+                m_actMindMapMode->setChecked(false);
+            }
+            return;
+        }
     }
 
     splitter->setProperty(PROP_MINDMAP_MODE, checked);

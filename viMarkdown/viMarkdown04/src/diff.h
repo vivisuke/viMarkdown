@@ -10,6 +10,7 @@
 inline constexpr int kDiffMiniMapWidth = 40;
 inline constexpr char PROP_FILE_PATH[] = "filePath";
 inline constexpr char PROP_DIFF_MODE[] = "diffMode";
+inline constexpr char PROP_MINDMAP_MODE[] = "mindMapMode";
 inline constexpr char PROP_DIFF_PEER_PATH[] = "diffPeerPath";
 inline constexpr char PROP_DIFF_PEER_LABEL[] = "diffPeerLabel";
 inline constexpr char PROP_DIFF_PEER_ENCODING[] = "diffPeerEncoding";

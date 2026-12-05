@@ -863,11 +863,24 @@ void MainWindow::onToggleDiffMode(bool checked)
         return;
 
     if (checked) {
+        if (splitter->property(PROP_MINDMAP_MODE).toBool()) {
+            if (m_actMindMapMode)
+                m_actMindMapMode->setChecked(false);
+            else
+                onToggleMindMapMode(false);
+        }
         splitter->setProperty(PROP_DIFF_MODE, true);
         preview->hide();
+        if (splitter->count() >= 5) {
+            if (QWidget *mm = splitter->widget(4))
+                mm->hide();
+        }
         miniMap->show();
         diffEdit->show();
-        splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000});
+        if (splitter->count() >= 5)
+            splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000, 0});
+        else
+            splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000});
         edit->setDiffMode(true, false);
         diffEdit->setDiffMode(true, true);
         recomputeDiffForTab(splitter);
@@ -892,7 +905,10 @@ void MainWindow::onToggleDiffMode(bool checked)
         miniMap->hide();
         diffEdit->hide();
         preview->show();
-        splitter->setSizes({1000, 1000, 0, 0});
+        if (splitter->count() >= 5)
+            splitter->setSizes({1000, 1000, 0, 0, 0});
+        else
+            splitter->setSizes({1000, 1000, 0, 0});
         splitter->setProperty(PROP_DIFF_PEER_PATH, QString());
         splitter->setProperty(PROP_DIFF_PEER_LABEL, QString());
         splitter->setProperty(PROP_DIFF_PEER_ENCODING, QVariant());
