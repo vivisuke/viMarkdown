@@ -3890,6 +3890,27 @@ const QVector<ViTestCase> kViTestCases = {
 		},
 		10
 	},
+	{ "Join lines without space (gJ / 3gJ) - Japanese & indent preserved",
+		"‖あいう\n  えおか\nきくけ\n",
+		{
+			"gJ",  "あいう‖  えおか\nきくけ\n",
+			"u",   "あい‖う\n  えおか\nきくけ\n",
+			"3gJ", "あいう‖  えおかきくけ\n",
+		}
+	},
+	{ "Join lines without space (gJ) - Dot repeat and Visual line",
+		"‖a\nb\nc\n",
+		{
+			"gJ", "a‖b\nc\n",
+			".",  "ab‖c\n",
+		}
+	},
+	{ "Join lines without space (gJ) - Visual line (VjgJ)",
+		"‖foo\n  bar\nbaz\n",
+		{
+			"VjgJ", "foo‖  bar\nbaz\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)

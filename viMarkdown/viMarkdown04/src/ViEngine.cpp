@@ -1759,6 +1759,48 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 						}
 					}
 				}
+			} else if( effCh == QChar('J') && op.isNull() ) {
+				TextDocument *doc = edit->document();
+				int effLines = doc->lineMgr().lineCount();
+				if( effLines > 1 && doc->lineMgr().lineLength(effLines - 1) == 0 )
+					--effLines;
+				int joins = qMax(1, cnt - (cnt > 1 ? 1 : 0));
+				if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					const TextCursor vc = edit->textCursor();
+					const int l1 = doc->lineMgr().lineAtPos(vc.selectionStart());
+					const TextDocument::pos_t selEnd = vc.selectionEnd();
+					const int l2 = doc->lineMgr().lineAtPos(selEnd > vc.selectionStart() ? selEnd - 1 : selEnd);
+					joins = qMax(1, l2 - l1);
+					m_mode = ViMode::Normal;
+					TextCursor c = edit->textCursor();
+					c.clearSelection();
+					c.setPosition(doc->lineMgr().lineStartPos(l1));
+					edit->setTextCursor(c);
+					notifyMode(edit);
+				}
+				TextDocument::pos_t firstJoinPos = -1;
+				doc->undoMgr().openBlock();
+				for( int j = 0; j < joins; ++j ) {
+					const int ln = doc->lineMgr().lineAtPos(edit->textCursor().position());
+					if( ln + 1 >= effLines ) break;
+					const TextDocument::pos_t nlPos = doc->lineMgr().lineEndPos(ln);
+					const TextDocument::pos_t nextStart = doc->lineMgr().lineStartPos(ln + 1);
+					if( nextStart <= nlPos ) break;
+					edit->applyPreviewEdit(static_cast<int>(nlPos), static_cast<int>(nextStart), QString());
+					--effLines;
+					if( firstJoinPos < 0 )
+						firstJoinPos = nlPos;
+					TextCursor c = edit->textCursor();
+					c.setPosition(firstJoinPos);
+					edit->setTextCursor(c);
+				}
+				doc->undoMgr().closeBlock();
+				clampCursorInNormal(edit);
+				if( firstJoinPos >= 0 )
+					commitLastEdit();
+				else
+					discardCurrentCmd();
+				return true;
 			} else if( (effCh == QChar('b') || effCh == QChar('B')) && op.isNull()
 				&& (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) ) {
 				m_keisenThick = (effCh == QChar('B'));
@@ -2788,7 +2830,7 @@ EDIT
   D/dd     del to EOL / del line             C/cc        change to EOL / change line
   d{m}     del to motion                     c{m}        change to motion
   yy/Y     yank line                         y{m}        yank to motion
-  p/P      paste after/before                J           join lines
+  p/P      paste after/before                J / gJ      join lines (space / no space)
   >>/<<    indent/unindent                   ~           toggle case
   u        undo                              U / Ctrl-r  redo
   .        repeat last edit                  ZZ / ZQ     save&close / force close
