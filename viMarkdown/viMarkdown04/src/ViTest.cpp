@@ -3932,6 +3932,81 @@ const QVector<ViTestCase> kViTestCases = {
 			"gi.",  "hello!?‖.\nworld\n",
 		}
 	},
+	{ "Fold step-by-step (zm / zr)",
+		"‖# H1\nbody1\n## H2\nbody2\n### H3\nbody3\n# End\n",
+		{
+			"zm", "‖# H1\nbody1\n## H2\nbody2\n### H3\n# End\n",
+			"zm", "‖# H1\nbody1\n## H2\n# End\n",
+			"zm", "‖# H1\n# End\n",
+			"zr", "‖# H1\nbody1\n## H2\n# End\n",
+			"zr", "‖# H1\nbody1\n## H2\nbody2\n### H3\n# End\n",
+			"zr", "‖# H1\nbody1\n## H2\nbody2\n### H3\nbody3\n# End\n",
+		}
+	},
+	{ "Jump foldable lines (zj / zk)",
+		"‖# H1\nbody1\n- parent\n  - child\n## H2\nbody2\n",
+		{
+			"zj",  "# H1\nbody1\n‖- parent\n  - child\n## H2\nbody2\n",
+			"zj",  "# H1\nbody1\n- parent\n  - child\n‖## H2\nbody2\n",
+			"2zk", "‖# H1\nbody1\n- parent\n  - child\n## H2\nbody2\n",
+		}
+	},
+	{ "Text objects - word (iw / aw)",
+		"foo ba‖r baz\n",
+		{
+			"diw",    "foo ‖ baz\n",
+			"u",      "foo ‖bar baz\n",
+			"daw",    "foo ‖baz\n",
+			"u",      "foo ‖bar baz\n",
+			"ciwXYZ", "foo XY‖Z baz\n",
+		}
+	},
+	{ "Text objects - WORD (iW / aW)",
+		"aaa b‖b-cc ddd\n",
+		{
+			"diW", "aaa ‖ ddd\n",
+			"u",   "aaa ‖bb-cc ddd\n",
+			"daW", "aaa ‖ddd\n",
+		}
+	},
+	{ "Text objects - brackets (ci( / da()",
+		"foo(bar‖baz)qux\n",
+		{
+			"ci(XY", "foo(X‖Y)qux\n",
+			"da(",   "foo‖qux\n",
+		}
+	},
+	{ "Text objects - full-width brackets (ci[ / da[ / ci()",
+		"あ「い‖う」え（おか）\n",
+		{
+			"ci[新", "あ「‖新」え（おか）\n",
+			"da[",   "あ‖え（おか）\n",
+			"ci(変", "あえ（‖変）\n",
+		}
+	},
+	{ "Text objects - quotes (ci\" / da\" / ci`)",
+		"say \"he‖llo\" and `code`\n",
+		{
+			"ci\"hi", "say \"h‖i\" and `code`\n",
+			"da\"",   "say ‖ and `code`\n",
+			"ci`val", "say  and `va‖l`\n",
+		}
+	},
+	{ "Text objects - paragraph (dip / dap)",
+		"p1a\np1‖b\n\np2a\np2b\n",
+		{
+			"dip", "‖\np2a\np2b\n",
+			"u",   "‖p1a\np1b\n\np2a\np2b\n",
+			"dap", "‖p2a\np2b\n",
+		}
+	},
+	{ "Text objects - Visual mode (vi()",
+		"foo(ab‖c)bar\n",
+		{
+			"vi(", "foo(《ab‖c》)bar\n",
+			"d",   "foo(‖)bar\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)

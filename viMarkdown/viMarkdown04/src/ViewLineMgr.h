@@ -304,6 +304,57 @@ public:
 		}
 		if( changed ) rebuildViewStarts();
 	}
+	int foldDepth(int line) const {
+		if( !isFoldable(line) ) return 0;
+		const LineType lt = lineType(line);
+		if( lt == LT_HEADING )
+			return headingLevel(line);
+		if( lt == LT_CODE_FENCE )
+			return 7;
+		if( lt == LT_LIST || lt == LT_NUM_LIST || lt == LT_CHECKBOX )
+			return 7 + leadingIndent(line) / 2;
+		return 0;
+	}
+	bool foldMore() {
+		int maxDepth = 0;
+		const int n = lineCount();
+		for( int ln = 0; ln < n; ++ln ) {
+			if( !m_vinfo[ln].folded ) {
+				const int d = foldDepth(ln);
+				if( d > maxDepth ) maxDepth = d;
+			}
+		}
+		if( maxDepth <= 0 ) return false;
+		bool changed = false;
+		for( int ln = 0; ln < n; ++ln ) {
+			if( !m_vinfo[ln].folded && foldDepth(ln) == maxDepth ) {
+				m_vinfo[ln].folded = true;
+				changed = true;
+			}
+		}
+		if( changed ) rebuildVisibility();
+		return changed;
+	}
+	bool foldLess() {
+		int minDepth = 0;
+		const int n = lineCount();
+		for( int ln = 0; ln < n; ++ln ) {
+			if( m_vinfo[ln].folded ) {
+				const int d = foldDepth(ln);
+				if( d > 0 && (minDepth == 0 || d < minDepth) ) minDepth = d;
+			}
+		}
+		if( minDepth <= 0 ) return false;
+		bool changed = false;
+		for( int ln = 0; ln < n; ++ln ) {
+			if( m_vinfo[ln].folded && foldDepth(ln) == minDepth ) {
+				m_vinfo[ln].folded = false;
+				changed = true;
+			}
+		}
+		if( changed ) rebuildVisibility();
+		return changed;
+	}
 	bool unfoldContaining(int line) {
 		if( line < 0 || line >= (int)m_vinfo.size() || !m_vinfo[line].hidden )
 			return false;

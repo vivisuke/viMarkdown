@@ -318,6 +318,266 @@ QString extractFilePathAtCursor(const TextDocument &doc, TextDocument::pos_t pos
 	return tok;
 }
 
+bool computeTextObject(
+	const TextDocument &doc, TextDocument::pos_t pos, bool inner, QChar objCh, int count,
+	TextDocument::pos_t &outStart, TextDocument::pos_t &outEnd, bool &outLinewise)
+{
+	const TextDocument::pos_t total = doc.characterCount();
+	if( total <= 0 ) return false;
+	const ViewLineMgr &mgr = doc.lineMgr();
+	if( pos >= total ) pos = total - 1;
+	outLinewise = false;
+
+	//	1) 単語: iw / aw / iW / aW
+	if( objCh == QChar('w') || objCh == QChar('W') ) {
+		const bool big = (objCh == QChar('W'));
+		const int curLn = mgr.lineAtPos(pos);
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLn);
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLn);
+		if( lineEnd <= lineStart ) return false;
+		TextDocument::pos_t p = qMin(pos, lineEnd - 1);
+		auto isHSp = [](QChar c) {
+			return c == QChar(' ') || c == QChar('\t') || c == QChar(0x3000);
+		};
+		auto sameGroup = [&](QChar a, QChar b) -> bool {
+			if( big ) return isHSp(a) == isHSp(b);
+			return viCharClass(a) == viCharClass(b);
+		};
+		TextDocument::pos_t s = p, e = p + 1;
+		const QChar baseCh = doc.characterAt(p);
+		while( s > lineStart && sameGroup(doc.characterAt(s - 1), baseCh) ) --s;
+		while( e < lineEnd && sameGroup(doc.characterAt(e), baseCh) ) ++e;
+		if( !inner ) {
+			if( !isHSp(baseCh) ) {
+				if( e < lineEnd && isHSp(doc.characterAt(e)) ) {
+					while( e < lineEnd && isHSp(doc.characterAt(e)) ) ++e;
+				} else if( s > lineStart && isHSp(doc.characterAt(s - 1)) ) {
+					while( s > lineStart && isHSp(doc.characterAt(s - 1)) ) --s;
+				}
+			} else if( e < lineEnd ) {
+				const QChar nextCh = doc.characterAt(e);
+				while( e < lineEnd && sameGroup(doc.characterAt(e), nextCh) ) ++e;
+			}
+		}
+		for( int k = 1; k < count && e < lineEnd; ++k ) {
+			const QChar ch0 = doc.characterAt(e);
+			while( e < lineEnd && sameGroup(doc.characterAt(e), ch0) ) ++e;
+			if( !inner && !isHSp(ch0) ) {
+				while( e < lineEnd && isHSp(doc.characterAt(e)) ) ++e;
+			}
+		}
+		outStart = s;
+		outEnd = e;
+		return outEnd > outStart;
+	}
+
+	//	2) 段落: ip / ap
+	if( objCh == QChar('p') ) {
+		int effLines = mgr.lineCount();
+		if( effLines > 1 && mgr.lineLength(effLines - 1) == 0 )
+			--effLines;
+		if( effLines <= 0 ) return false;
+		const int curLn = qBound(0, mgr.lineAtPos(pos), effLines - 1);
+		int l1 = curLn, l2 = curLn;
+		if( !mgr.isBlankLine(curLn) ) {
+			while( l1 > 0 && !mgr.isBlankLine(l1 - 1) ) --l1;
+			while( l2 + 1 < effLines && !mgr.isBlankLine(l2 + 1) ) ++l2;
+			if( !inner ) {
+				if( l2 + 1 < effLines && mgr.isBlankLine(l2 + 1) ) {
+					while( l2 + 1 < effLines && mgr.isBlankLine(l2 + 1) ) ++l2;
+				} else if( l1 > 0 && mgr.isBlankLine(l1 - 1) ) {
+					while( l1 > 0 && mgr.isBlankLine(l1 - 1) ) --l1;
+				}
+			}
+		} else {
+			while( l1 > 0 && mgr.isBlankLine(l1 - 1) ) --l1;
+			while( l2 + 1 < effLines && mgr.isBlankLine(l2 + 1) ) ++l2;
+			if( !inner ) {
+				while( l2 + 1 < effLines && !mgr.isBlankLine(l2 + 1) ) ++l2;
+			}
+		}
+		outStart = mgr.lineStartPos(l1);
+		outEnd = mgr.lineStartPos(l2);
+		outLinewise = true;
+		return true;
+	}
+
+	//	3) 引用符: " / ' / `（同一行内、全角クォート “” / ‘’ もフォールバック対応）
+	if( objCh == QChar('"') || objCh == QChar('\'') || objCh == QChar('`') ) {
+		const int curLn = mgr.lineAtPos(pos);
+		const TextDocument::pos_t ls = mgr.lineStartPos(curLn);
+		const TextDocument::pos_t le = mgr.lineEndPos(curLn);
+		QVector<TextDocument::pos_t> qs;
+		for( TextDocument::pos_t i = ls; i < le; ++i ) {
+			if( doc.characterAt(i) == objCh ) {
+				if( objCh != QChar('`') && i > ls && doc.characterAt(i - 1) == QChar('\\') )
+					continue;
+				qs.push_back(i);
+			}
+		}
+		TextDocument::pos_t a = -1, b = -1;
+		for( qsizetype k = 0; k + 1 < qs.size(); k += 2 ) {
+			if( qs[k] <= pos && pos <= qs[k + 1] ) {
+				a = qs[k]; b = qs[k + 1];
+				break;
+			}
+		}
+		if( a < 0 ) {
+			for( qsizetype k = 0; k + 1 < qs.size(); k += 2 ) {
+				if( qs[k] > pos ) {
+					a = qs[k]; b = qs[k + 1];
+					break;
+				}
+			}
+		}
+		if( a >= 0 && b > a ) {
+			outStart = inner ? (a + 1) : a;
+			outEnd = inner ? b : (b + 1);
+			return true;
+		}
+		//	半角が見つからなければ全角クォート（“” / ‘’）にフォールバック
+		if( objCh == QChar('"') || objCh == QChar('\'') ) {
+			const QChar oq = (objCh == QChar('"')) ? QChar(0x201C) : QChar(0x2018);
+			const QChar cq = (objCh == QChar('"')) ? QChar(0x201D) : QChar(0x2019);
+			TextDocument::pos_t oa = -1, ob = -1;
+			for( TextDocument::pos_t i = pos; i >= ls; --i ) {
+				if( doc.characterAt(i) == oq ) { oa = i; break; }
+			}
+			if( oa >= 0 ) {
+				for( TextDocument::pos_t i = oa + 1; i < le; ++i ) {
+					if( doc.characterAt(i) == cq ) { ob = i; break; }
+				}
+			}
+			if( oa >= 0 && ob >= pos ) {
+				outStart = inner ? (oa + 1) : oa;
+				outEnd = inner ? ob : (ob + 1);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	//	4) 括弧類（半角 () [] {} <> b B ＋ 全角括弧自動対応）
+	struct BracketPair { QChar open; QChar close; };
+	QVector<BracketPair> pairs;
+	switch( objCh.unicode() ) {
+	case '(': case ')': case 'b':
+		pairs = { {'(', ')'}, {QChar(0xFF08), QChar(0xFF09)} };
+		break;
+	case '[': case ']':
+		pairs = {
+			{'[', ']'}, {QChar(0xFF3B), QChar(0xFF3D)},
+			{QChar(0x300C), QChar(0x300D)}, {QChar(0x300E), QChar(0x300F)},
+			{QChar(0x3010), QChar(0x3011)}, {QChar(0x3014), QChar(0x3015)}
+		};
+		break;
+	case '{': case '}': case 'B':
+		pairs = { {'{', '}'}, {QChar(0xFF5B), QChar(0xFF5D)} };
+		break;
+	case '<': case '>':
+		pairs = {
+			{'<', '>'}, {QChar(0xFF1C), QChar(0xFF1E)},
+			{QChar(0x3008), QChar(0x3009)}, {QChar(0x300A), QChar(0x300B)}
+		};
+		break;
+	case 0xFF08: case 0xFF09: pairs = { {QChar(0xFF08), QChar(0xFF09)} }; break;
+	case 0x300C: case 0x300D: pairs = { {QChar(0x300C), QChar(0x300D)} }; break;
+	case 0x300E: case 0x300F: pairs = { {QChar(0x300E), QChar(0x300F)} }; break;
+	case 0x3010: case 0x3011: pairs = { {QChar(0x3010), QChar(0x3011)} }; break;
+	case 0x3014: case 0x3015: pairs = { {QChar(0x3014), QChar(0x3015)} }; break;
+	case 0xFF3B: case 0xFF3D: pairs = { {QChar(0xFF3B), QChar(0xFF3D)} }; break;
+	case 0xFF5B: case 0xFF5D: pairs = { {QChar(0xFF5B), QChar(0xFF5D)} }; break;
+	case 0xFF1C: case 0xFF1E: pairs = { {QChar(0xFF1C), QChar(0xFF1E)} }; break;
+	case 0x3008: case 0x3009: pairs = { {QChar(0x3008), QChar(0x3009)} }; break;
+	case 0x300A: case 0x300B: pairs = { {QChar(0x300A), QChar(0x300B)} }; break;
+	default:
+		return false;
+	}
+
+	auto findEnclosing = [&](QChar openCh, QChar closeCh, TextDocument::pos_t &oPos, TextDocument::pos_t &cPos) -> bool {
+		//	pos を囲む count 番目の開き括弧を後方探索
+		int rem = qMax(1, count);
+		int depth = 0;
+		TextDocument::pos_t scan = pos;
+		if( doc.characterAt(pos) == openCh ) {
+			if( --rem == 0 ) {
+				oPos = pos;
+				goto find_close;
+			}
+			scan = pos - 1;
+		} else if( doc.characterAt(pos) == closeCh ) {
+			scan = pos - 1;
+		}
+		oPos = -1;
+		for( TextDocument::pos_t i = scan; i >= 0; --i ) {
+			const QChar ch = doc.characterAt(i);
+			if( ch == closeCh ) {
+				++depth;
+			} else if( ch == openCh ) {
+				if( depth > 0 ) {
+					--depth;
+				} else if( --rem == 0 ) {
+					oPos = i;
+					break;
+				}
+			}
+		}
+		if( oPos < 0 ) return false;
+	find_close:
+		int d = 1;
+		for( TextDocument::pos_t i = oPos + 1; i < total; ++i ) {
+			const QChar ch = doc.characterAt(i);
+			if( ch == openCh ) ++d;
+			else if( ch == closeCh && --d == 0 ) {
+				cPos = i;
+				return true;
+			}
+		}
+		return false;
+	};
+
+	//	1) pos を囲む最も内側の括弧ペアを探す
+	TextDocument::pos_t bestOpen = -1, bestClose = -1;
+	for( const BracketPair &bp : pairs ) {
+		TextDocument::pos_t o = -1, c = -1;
+		if( findEnclosing(bp.open, bp.close, o, c) && o <= pos && pos <= c ) {
+			if( bestOpen < 0 || o > bestOpen ) {
+				bestOpen = o;
+				bestClose = c;
+			}
+		}
+	}
+	//	2) 囲まれていなければ現在行の前方にある最初の開き括弧ペアを探す
+	if( bestOpen < 0 ) {
+		const int curLn = mgr.lineAtPos(pos);
+		const TextDocument::pos_t le = mgr.lineEndPos(curLn);
+		for( TextDocument::pos_t i = pos + 1; i < le; ++i ) {
+			const QChar ch = doc.characterAt(i);
+			for( const BracketPair &bp : pairs ) {
+				if( ch == bp.open ) {
+					int d = 1;
+					for( TextDocument::pos_t j = i + 1; j < total; ++j ) {
+						const QChar c2 = doc.characterAt(j);
+						if( c2 == bp.open ) ++d;
+						else if( c2 == bp.close && --d == 0 ) {
+							bestOpen = i;
+							bestClose = j;
+							break;
+						}
+					}
+					if( bestOpen >= 0 ) break;
+				}
+			}
+			if( bestOpen >= 0 ) break;
+		}
+	}
+	if( bestOpen < 0 || bestClose <= bestOpen )
+		return false;
+	outStart = inner ? (bestOpen + 1) : bestOpen;
+	outEnd = inner ? bestClose : (bestClose + 1);
+	return true;
+}
+
 //	ex 行指定（数字 / '.' / '$' / '/pat/' + [+-]N）を 1-based 行番号へパース
 int parseExLineSpec(const QString &text, qsizetype &ix, int curLine, int totalLines, const TextDocument &doc)
 {
@@ -1626,6 +1886,48 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		const QChar reg = m_register;
 		resetPending();
 
+		if( pref == QChar('i') || pref == QChar('a') ) {
+			const bool inner = (pref == QChar('i'));
+			TextDocument *doc = edit->document();
+			const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine)
+				? m_visualCursor : edit->textCursor().position();
+			TextDocument::pos_t objStart = 0, objEnd = 0;
+			bool objLinewise = false;
+			if( !ch.isNull() && computeTextObject(*doc, curPos, inner, ch, cnt, objStart, objEnd, objLinewise) ) {
+				if( !op.isNull() ) {
+					if( !objLinewise && op == QChar('c') && objStart == objEnd ) {
+						//	空の括弧・クォート（() / ""）での ci( / ci" は内側へカーソルを置いて Insert 開始
+						doc->undoMgr().openBlock();
+						m_changeUndoOpen = true;
+						TextCursor c = edit->textCursor();
+						c.setPosition(objStart);
+						edit->setTextCursor(c);
+						setMode(ViMode::Insert, edit);
+						return true;
+					}
+					applyOperatorRange(edit, op, objStart, objEnd, objLinewise, false, reg);
+					return true;
+				} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					if( objLinewise ) {
+						m_mode = ViMode::VisualLine;
+						m_visualAnchor = objStart;
+						m_visualCursor = objEnd;
+						updateVisualSelection(edit);
+						notifyMode(edit);
+					} else if( objEnd > objStart ) {
+						m_mode = ViMode::Visual;
+						m_visualAnchor = objStart;
+						m_visualCursor = objEnd - 1;
+						updateVisualSelection(edit);
+						notifyMode(edit);
+					}
+					discardCurrentCmd();
+					return true;
+				}
+			}
+			discardCurrentCmd();
+			return true;
+		}
 		if( pref == QChar('m') ) {
 			if( ch >= QChar('a') && ch <= QChar('z') )
 				edit->document()->setMark(ch, edit->textCursor().position());
@@ -2094,6 +2396,47 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				} else if( effCh == QChar('R') ) {
 					mgr.unfoldAll();
 					edit->refreshAfterFold();
+				} else if( effCh == QChar('m') ) {
+					bool changed = false;
+					for( int i = 0; i < cnt; ++i ) {
+						if( !mgr.foldMore() ) break;
+						changed = true;
+					}
+					if( changed ) {
+						int visLn = curLn;
+						while( visLn > 0 && mgr.isLineHidden(visLn) ) --visLn;
+						if( visLn != curLn ) {
+							TextCursor c = edit->textCursor();
+							c.setPosition(mgr.lineStartPos(visLn));
+							edit->setTextCursor(c);
+						}
+						edit->refreshAfterFold();
+					}
+				} else if( effCh == QChar('r') ) {
+					bool changed = false;
+					for( int i = 0; i < cnt; ++i ) {
+						if( !mgr.foldLess() ) break;
+						changed = true;
+					}
+					if( changed )
+						edit->refreshAfterFold();
+				} else if( effCh == QChar('j') || effCh == QChar('k') ) {
+					const int totalLines = mgr.lineCount();
+					const int step = (effCh == QChar('j')) ? 1 : -1;
+					int targetLn = curLn;
+					int found = 0;
+					for( int ln = curLn + step; ln >= 0 && ln < totalLines; ln += step ) {
+						if( mgr.isLineHidden(ln) ) continue;
+						if( mgr.isFoldable(ln) || mgr.isFolded(ln) ) {
+							targetLn = ln;
+							if( ++found >= cnt ) break;
+						}
+					}
+					if( targetLn != curLn ) {
+						TextCursor c = edit->textCursor();
+						c.setPosition(mgr.lineStartPos(targetLn));
+						edit->setTextCursor(c);
+					}
 				}
 			}
 			discardCurrentCmd();
@@ -2129,6 +2472,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	//	Visual / VisualLine モードでの操作
 	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
 		if( effCh == QChar('"') ) { m_prefix = QChar('"'); return true; }
+		if( effCh == QChar('i') || effCh == QChar('a') ) { m_prefix = effCh; return true; }
 		if( effCh == QChar('v') && m_mode == ViMode::Visual ) { setMode(ViMode::Normal, edit); return true; }
 		if( effCh == QChar('V') && m_mode == ViMode::VisualLine ) { setMode(ViMode::Normal, edit); return true; }
 		if( effCh == QChar('d') || effCh == QChar('x') || effCh == QChar('c') || effCh == QChar('y')
@@ -2181,7 +2525,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			return true;
 		}
 		if( effCh == QChar('g') || effCh == QChar('f') || effCh == QChar('F') || effCh == QChar('t') || effCh == QChar('T')
-			|| effCh == QChar('[') || effCh == QChar(']') || effCh == QChar('\'') || effCh == QChar('`') ) {
+			|| effCh == QChar('[') || effCh == QChar(']') || effCh == QChar('\'') || effCh == QChar('`')
+			|| effCh == QChar('i') || effCh == QChar('a') ) {
 			m_prefix = effCh;
 			return true;
 		}
@@ -2969,6 +3314,13 @@ MARKS  (auto-tracked on edit/undo)
   m{a-z}   set mark a-z at cursor            `{a-z}      jump to mark (exact pos)
   '{a-z}   jump to mark line (nonblank)      `` / ''     jump back to prev position
  
+TEXT OBJECTS  (after d/c/y/>/< or in Visual: i = inner, a = around)
+  iw / aw  word / a word (+space)            iW / aW     WORD / a WORD (+space)
+  i( / a(  () / （） (also i)/a)/ib/ab)      i[ / a[     [] / ［］「」『』【】〔〕
+  i{ / a{  {} / ｛｝ (also i}/a}/iB/aB)      i< / a<     <> / ＜＞〈〉《》
+  i" / a"  "..." / “...”                     i' / a'     '...' / ‘...’
+  i` / a`  `...` (inline code)               ip / ap     paragraph / +blank lines
+ 
 SEARCH
   /{pat}   incremental search forward        ?{pat}      incremental search backward
   */#      search word under cursor fwd/bwd  n/N         next/prev match
@@ -2978,7 +3330,8 @@ SCROLL / FOLD
   z. / zz  center                            zEnter / zt to top
   z- / zb  to bottom                         h (col0)    toggle heading fold
   za       toggle fold                       zc / zo     close / open fold
-  zM / zR  close / open all folds
+  zm / zr  fold more / less (by level)       zM / zR     close / open all folds
+  zj / zk  next / prev foldable line
  
 EX
   :w[rite] [file]     save / save as         :q[uit][!]      quit / force quit
