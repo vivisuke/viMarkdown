@@ -3,6 +3,11 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
@@ -10,6 +15,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
@@ -712,6 +718,9 @@ TextEdit::TextEdit(QWidget *parent)
 	setAttribute(Qt::WA_InputMethodEnabled, true);
 	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	setAcceptDrops(true);
+	viewport()->setAcceptDrops(true);
+	viewport()->setMouseTracking(true);
 	viewport()->setCursor(Qt::IBeamCursor);
 	setVerticalScrollBar(new SearchMarkerScrollBar(this));
 	m_lineNumberArea = new LineNumberArea(this);
@@ -2886,6 +2895,16 @@ void TextEdit::paintEvent(QPaintEvent *event)
 			}
 		}
 	}
+	//	ドラッグ＆ドロップ中の挿入先インジケータ
+	if( m_dropIndicatorVisible ) {
+		const int cv = displayRowForViewLine(mgr.viewLineAtPos(m_dropIndicatorPos));
+		if( cv >= top && cv < top + rows ) {
+			const int x = xOfPos(m_dropIndicatorPos);
+			const int y0 = (cv - top) * lh + 2;
+			const int caretH = fm.ascent() + 4;
+			painter.fillRect(x, y0, 2, caretH, QColor(0, 120, 215));
+		}
+	}
 }
 
 void TextEdit::enterInsertModeFromIme()
@@ -3439,14 +3458,32 @@ void TextEdit::wordBoundsAt(TextDocument::pos_t pos, TextDocument::pos_t &outSta
 	outEnd = e;
 }
 
+bool TextEdit::isPointInSelection(const QPoint &pt) const
+{
+	if( !m_cursor.hasSelection() )
+		return false;
+	const TextDocument::pos_t pos = posFromPoint(pt);
+	return pos >= m_cursor.selectionStart() && pos < m_cursor.selectionEnd();
+}
+
 void TextEdit::mousePressEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
 		m_preedit.clear();
 		m_preeditCursor = 0;
+		const bool keep = (event->modifiers() & Qt::ShiftModifier) != 0;
+		if( !keep && isPointInSelection(event->pos()) ) {
+			m_dragPending = true;
+			m_dragStartPos = event->pos();
+			m_dragClickDocPos = posFromPoint(event->pos());
+			m_dragging = false;
+			m_wordDragging = false;
+			setFocus();
+			return;
+		}
+		m_dragPending = false;
 		m_dragging = true;
 		m_wordDragging = false;
-		bool keep = (event->modifiers() & Qt::ShiftModifier) != 0;
 		m_cursor.setPosition(posFromPoint(event->pos()),
 							 keep ? TextCursor::KeepAnchor : TextCursor::MoveAnchor);
 		if( m_blinkTimer ) {
@@ -3464,6 +3501,7 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 void TextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
+		m_dragPending = false;
 		wordBoundsAt(posFromPoint(event->pos()), m_wordAnchorStart, m_wordAnchorEnd);
 		m_cursor.setPosition(m_wordAnchorStart);
 		m_cursor.setPosition(m_wordAnchorEnd, TextCursor::KeepAnchor);
@@ -3479,6 +3517,51 @@ void TextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 
 void TextEdit::mouseMoveEvent(QMouseEvent *event)
 {
+	if( m_dragPending ) {
+		if( (event->pos() - m_dragStartPos).manhattanLength() >= QApplication::startDragDistance() ) {
+			m_dragPending = false;
+			const TextDocument::pos_t selS = m_cursor.selectionStart();
+			const TextDocument::pos_t selE = m_cursor.selectionEnd();
+			const QString draggedText = m_cursor.selectedText();
+			if( !draggedText.isEmpty() ) {
+				auto *drag = new QDrag(this);
+				auto *mime = new QMimeData();
+				mime->setText(draggedText);
+				drag->setMimeData(mime);
+				m_dragOriginSelf = true;
+				m_dragHandledInSelf = false;
+				m_dragSrcStart = selS;
+				m_dragSrcEnd = selE;
+				const Qt::DropAction action = drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
+				const bool handledInSelf = m_dragHandledInSelf;
+				m_dragOriginSelf = false;
+				m_dragHandledInSelf = false;
+				m_dropIndicatorVisible = false;
+				if( action == Qt::MoveAction && !handledInSelf ) {
+					const TextDocument::pos_t maxPos = m_doc.characterCount();
+					const TextDocument::pos_t delS = qBound(static_cast<TextDocument::pos_t>(0), selS, maxPos);
+					const TextDocument::pos_t delE = qBound(delS, selE, maxPos);
+					if( delE > delS ) {
+						const bool reopenOuterBlock = m_doc.undoMgr().isBlockOpened();
+						if( reopenOuterBlock )
+							m_doc.undoMgr().closeAllBlock();
+						m_doc.undoMgr().prohibitMergeUndo();
+						m_doc.undoMgr().openBlock();
+						m_doc.erase(delS, delE);
+						m_doc.undoMgr().closeBlock();
+						m_doc.undoMgr().prohibitMergeUndo();
+						if( reopenOuterBlock )
+							m_doc.undoMgr().openBlock();
+						m_cursor.setPosition(delS);
+						afterChange(true);
+					}
+				}
+				viewport()->setCursor(Qt::IBeamCursor);
+				viewport()->update();
+			}
+		}
+		return;
+	}
 	if( m_wordDragging ) {
 		TextDocument::pos_t s = 0, e = 0;
 		wordBoundsAt(posFromPoint(event->pos()), s, e);
@@ -3500,6 +3583,7 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 		if( m_onCursorChanged )
 			m_onCursorChanged();
 	} else {
+		viewport()->setCursor(isPointInSelection(event->pos()) ? Qt::ArrowCursor : Qt::IBeamCursor);
 		QAbstractScrollArea::mouseMoveEvent(event);
 	}
 }
@@ -3507,10 +3591,147 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 void TextEdit::mouseReleaseEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
+		if( m_dragPending ) {
+			m_dragPending = false;
+			m_cursor.setPosition(m_dragClickDocPos, TextCursor::MoveAnchor);
+			if( m_blinkTimer ) {
+				m_caretVisible = true;
+				m_blinkTimer->start();
+			}
+			viewport()->setCursor(Qt::IBeamCursor);
+			viewport()->update();
+			if( m_onCursorChanged )
+				m_onCursorChanged();
+			return;
+		}
 		m_dragging = false;
 		m_wordDragging = false;
 	}
 	QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void TextEdit::dragEnterEvent(QDragEnterEvent *event)
+{
+	if( event->mimeData() && event->mimeData()->hasText() ) {
+		const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
+			|| (event->possibleActions() & Qt::MoveAction) == 0;
+		event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
+		event->accept();
+		m_dropIndicatorVisible = true;
+		m_dropIndicatorPos = posFromPoint(event->position().toPoint());
+		viewport()->update();
+	} else {
+		event->ignore();
+	}
+}
+
+void TextEdit::dragMoveEvent(QDragMoveEvent *event)
+{
+	if( event->mimeData() && event->mimeData()->hasText() ) {
+		const QPoint pt = event->position().toPoint();
+		const int margin = qMax(12, lineHeight());
+		if( QScrollBar *vbar = verticalScrollBar() ) {
+			if( pt.y() < margin && vbar->value() > vbar->minimum() )
+				vbar->setValue(vbar->value() - 1);
+			else if( pt.y() > viewport()->height() - margin && vbar->value() < vbar->maximum() )
+				vbar->setValue(vbar->value() + 1);
+		}
+		m_dropIndicatorVisible = true;
+		m_dropIndicatorPos = posFromPoint(pt);
+		const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
+			|| (event->possibleActions() & Qt::MoveAction) == 0;
+		event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
+		event->accept();
+		viewport()->update();
+	} else {
+		event->ignore();
+	}
+}
+
+void TextEdit::dragLeaveEvent(QDragLeaveEvent *event)
+{
+	m_dropIndicatorVisible = false;
+	viewport()->update();
+	event->accept();
+}
+
+void TextEdit::dropEvent(QDropEvent *event)
+{
+	m_dropIndicatorVisible = false;
+	if( !event->mimeData() || !event->mimeData()->hasText() ) {
+		event->ignore();
+		viewport()->update();
+		return;
+	}
+	QString text = event->mimeData()->text();
+	text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	text.replace(QChar('\r'), QChar('\n'));
+	if( text.isEmpty() ) {
+		event->ignore();
+		viewport()->update();
+		return;
+	}
+
+	const TextDocument::pos_t dropPos = posFromPoint(event->position().toPoint());
+	const bool isCopy = (event->modifiers() & Qt::ControlModifier) != 0
+		|| (event->possibleActions() & Qt::MoveAction) == 0;
+
+	if( m_dragOriginSelf && !isCopy && dropPos >= m_dragSrcStart && dropPos <= m_dragSrcEnd ) {
+		m_dragHandledInSelf = true;
+		event->setDropAction(Qt::IgnoreAction);
+		event->ignore();
+		viewport()->update();
+		return;
+	}
+
+	//	vi Visual 選択から D&D した場合は Normal へ戻す（ドロップ後に u で Undo できるように）
+	if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+		m_vi.setMode(ViMode::Normal, this);
+
+	//	vi Insert モード等で外側 Undo ブロックが開いている場合は一旦閉じて、
+	//	移動・コピーをそれぞれ独立した 1 Undo 単位として積む
+	const bool reopenOuterBlock = m_doc.undoMgr().isBlockOpened();
+	if( reopenOuterBlock )
+		m_doc.undoMgr().closeAllBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	if( m_dragOriginSelf ) {
+		m_dragHandledInSelf = true;
+		const TextDocument::pos_t srcS = m_dragSrcStart;
+		const TextDocument::pos_t srcE = m_dragSrcEnd;
+		if( !isCopy ) {
+			const TextDocument::pos_t insPos = (dropPos > srcE) ? (dropPos - (srcE - srcS)) : dropPos;
+			m_doc.undoMgr().openBlock();
+			m_doc.erase(srcS, srcE);
+			m_doc.insert(insPos, text);
+			m_doc.undoMgr().closeBlock();
+			m_doc.undoMgr().prohibitMergeUndo();
+			m_cursor.setPosition(insPos);
+			m_cursor.setPosition(insPos + static_cast<TextDocument::pos_t>(text.size()), TextCursor::KeepAnchor);
+		} else {
+			m_doc.undoMgr().openBlock();
+			m_doc.insert(dropPos, text);
+			m_doc.undoMgr().closeBlock();
+			m_doc.undoMgr().prohibitMergeUndo();
+			m_cursor.setPosition(dropPos);
+			m_cursor.setPosition(dropPos + static_cast<TextDocument::pos_t>(text.size()), TextCursor::KeepAnchor);
+		}
+	} else {
+		m_doc.undoMgr().openBlock();
+		m_doc.insert(dropPos, text);
+		m_doc.undoMgr().closeBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		m_cursor.setPosition(dropPos);
+		m_cursor.setPosition(dropPos + static_cast<TextDocument::pos_t>(text.size()), TextCursor::KeepAnchor);
+	}
+
+	if( reopenOuterBlock )
+		m_doc.undoMgr().openBlock();
+
+	event->setDropAction(isCopy ? Qt::CopyAction : Qt::MoveAction);
+	event->accept();
+	setFocus();
+	afterChange(true);
 }
 
 void TextEdit::contextMenuEvent(QContextMenuEvent *event)

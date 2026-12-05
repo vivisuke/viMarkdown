@@ -177,6 +177,10 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
+	void dragEnterEvent(QDragEnterEvent *event) override;
+	void dragMoveEvent(QDragMoveEvent *event) override;
+	void dragLeaveEvent(QDragLeaveEvent *event) override;
+	void dropEvent(QDropEvent *event) override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
@@ -201,6 +205,7 @@ private:
 	int xOfPosInViewLine(int viewLine, TextDocument::pos_t pos) const;
 	int xOfPos(TextDocument::pos_t pos) const;	//	位置の x 座標（左マージン込み）
 	TextDocument::pos_t posFromPoint(const QPoint &pt) const;
+	bool isPointInSelection(const QPoint &pt) const;
 	int logicalLineFromY(int y) const;
 	void selectLogicalLineRange(int anchorLine, int curLine);
 	void wordBoundsAt(TextDocument::pos_t pos, TextDocument::pos_t &outStart, TextDocument::pos_t &outEnd) const;
@@ -226,6 +231,15 @@ private:
 	QString m_searchHighlightPat;
 	QRegularExpression m_searchHighlightRe;
 	bool m_dragging = false;
+	bool m_dragPending = false;
+	QPoint m_dragStartPos;
+	TextDocument::pos_t m_dragClickDocPos = 0;
+	bool m_dragOriginSelf = false;
+	bool m_dragHandledInSelf = false;
+	TextDocument::pos_t m_dragSrcStart = 0;
+	TextDocument::pos_t m_dragSrcEnd = 0;
+	bool m_dropIndicatorVisible = false;
+	TextDocument::pos_t m_dropIndicatorPos = 0;
 	bool m_wordDragging = false;
 	TextDocument::pos_t m_wordAnchorStart = 0;
 	TextDocument::pos_t m_wordAnchorEnd = 0;

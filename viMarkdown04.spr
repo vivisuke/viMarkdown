@@ -271,7 +271,7 @@ SPR# 状 P Open Close ver     Type  概要
 0267 ◎ C 12/06 12/06 04001│問題│MainWindow：openFile時のプレビュー・アウトライン二重構築を解消（Gemini）
 0268 ◎ C 12/06 12/06 04001│問題│MainWindow：PDF/HTML/ODTエクスポートのデフォルト名にPROP_BASE_TITLEを使用（Gemini）
 0269 ◎ C 12/06 12/06 04001│問題│MainWindow：空タブ再利用時のDiff/MindMap除外と非Markdown時のプレビュー非表示（Gemini）
-0270 ● C 12/06            │ToDo│
+0270 ◎ C 12/06 12/06 04001│ToDo│TextEdit：選択テキストのドラッグ＆ドロップ移動・Ctrl+ドラッグ＆ドロップコピー
 0271 ● C 12/06            │ToDo│
 0272 ● C 12/06            │ToDo│
 0273 ● C 12/06            │ToDo│
