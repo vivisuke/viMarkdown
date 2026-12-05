@@ -176,6 +176,7 @@ private:
     QString m_outputFontFamily = QStringLiteral("Courier New");
     int m_outputFontSize = 10;
     bool m_viKeybind = false;
+    bool m_autoSvgCompleter = true;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;
     QAction *m_actKeisenMode = nullptr;

@@ -52,6 +52,7 @@ class LineNumberArea;
 class QFontMetrics;
 class QPainter;
 class QTimer;
+class SvgCompleter;
 
 class TextEdit : public QAbstractScrollArea
 {
@@ -135,6 +136,10 @@ public:
 	ViEngine *viEngine() { return &m_vi; }
 	const ViEngine *viEngine() const { return &m_vi; }
 	void setViEnabled(bool enabled);
+	void setAutoSvgCompleter(bool enabled) { m_autoSvgCompleter = enabled; }
+	bool autoSvgCompleter() const { return m_autoSvgCompleter; }
+	void checkSvgCompleter(bool force = false);
+	void closeSvgCompleter();
 	void setKeisenMode(bool enabled) { m_keisenMode = enabled; }
 	bool isKeisenMode() const { return m_keisenMode; }
 	void setThickKeisen(bool thick) { m_thickKeisen = thick; }
@@ -186,6 +191,7 @@ private:
 	void doKeisenUp(bool erase, bool thick);
 	void doKeisenDown(bool erase, bool thick);
 	void replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocument::pos_t delEnd, const QString &insText);
+	void onSvgCompleterConfirm();
 	bool indentSelection(bool unindent);
 	void handleReturnKey();
 	int lineHeight() const;
@@ -234,6 +240,8 @@ private:
 	bool m_caretVisible = true;
 	bool m_keisenMode = false;
 	bool m_thickKeisen = false;
+	bool m_autoSvgCompleter = true;
+	SvgCompleter *m_svgCompleter = nullptr;
 	bool m_diffMode = false;
 	bool m_diffRightPane = false;
 	QVector<DiffDisplayRow> m_diffRows;

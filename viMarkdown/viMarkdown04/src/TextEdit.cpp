@@ -18,6 +18,9 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QStyleOptionSlider>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextEdit>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -561,6 +564,145 @@ QString calcKeisenChar(bool erase, bool thickKeisen, KeisenDir dir, bool isDst,
 	}
 }
 }
+
+//----------------------------------------------------------------------
+//	SvgCompleter: ```SVG ブロック内の補完ポップアップ（v0.3 から移植）
+//----------------------------------------------------------------------
+class SvgCompleter : public QTextEdit
+{
+public:
+	SvgCompleter(QWidget *parent, bool svgTag,
+	             std::function<void()> onConfirm, std::function<void()> onCancel)
+		: QTextEdit(parent), m_onConfirm(std::move(onConfirm)), m_onCancel(std::move(onCancel))
+	{
+		static const QStringList kSvgTagList = {
+			QStringLiteral(R"(<svg width="" height="">\n  |\n</svg>\n```\n)"),
+			QStringLiteral(R"(<svg width="320" height="200">\n  |\n</svg>\n```\n)"),
+			QStringLiteral(R"(<svg width="640" height="400">\n  |\n</svg>\n```\n)"),
+			QStringLiteral(R"(<svg width="100%" height="100%" viewBox="0 0 320 200">\n  |\n</svg>\n```\n)"),
+		};
+		static const QStringList kSvgElemList = {
+			QStringLiteral(R"(<line x1="" y1="" x2="" y2="" stroke="" stroke-width=""/>\n)"),
+			QStringLiteral(R"(<line x1="10" y1="10" x2="200" y2="100" stroke="black" stroke-width="1"/>\n)"),
+			QStringLiteral(R"(<rect x="20" y="10" width="100" height="80" rx="10" fill="white" stroke="black" stroke-width="1"/>\n)"),
+			QStringLiteral(R"(<circle cx="100" cy="50" r="40" fill="white" stroke="blue" stroke-width="2"/>\n)"),
+			QStringLiteral(R"(<ellipse cx="100" cy="50" rx="60" ry="30" fill="yellow" stroke="green" stroke-width="2"/>\n)"),
+			QStringLiteral(R"(<polyline points="50 50 100 0 150 50 100 100" fill="white" stroke="orange" stroke-width="2"/>\n)"),
+			QStringLiteral(R"(<polygon points="50 50 100 0 150 50 100 100" fill="yellow" stroke="orange" stroke-width="2"/>\n)"),
+			QStringLiteral(R"(<text x="20" y="40" font-family="Arial" font-size="24" text-anchor="middle" dominant-baseline="central" dy="" fill="blue">\nHello SVG!\n</text>\n)"),
+			QStringLiteral(R"(<path d="" />\n)"),
+			QStringLiteral(R"(<path d="\n M 20,100\n L 50,100\n H 100\n V 50\n C 120,20 180,20 200,50\n S 280,80 250,100\n Q 300,150 250,180\n T 150,180\n A 50,50 0 0 1 100,150\n Z\n " \n fill="lightgreen" \n stroke="darkgreen" \n stroke-width="3" \n />)"),
+			QStringLiteral(R"SVG(<g fill="yellow" stroke="black" transform="translate(10,20) rotate(30)">\n  \n</g>\n)SVG"),
+		};
+		m_cmplList = svgTag ? kSvgTagList : kSvgElemList;
+		QTextCursor cur = textCursor();
+		for( const QString &txt : m_cmplList )
+			cur.insertText(txt + QLatin1Char('\n'));
+		highlightCurLine();
+	}
+
+	const QString &completerText() const { return m_cmplList[m_curIx]; }
+
+protected:
+	void keyPressEvent(QKeyEvent *e) override {
+		if( e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter ) {
+			if( m_onConfirm ) m_onConfirm();
+			return;
+		}
+		if( e->key() == Qt::Key_Escape ) {
+			if( m_onCancel ) m_onCancel();
+			return;
+		}
+		if( e->key() == Qt::Key_Home ) {
+			m_curIx = 0;
+			highlightCurLine();
+			return;
+		}
+		if( e->key() == Qt::Key_End ) {
+			m_curIx = static_cast<int>(m_cmplList.size()) - 1;
+			highlightCurLine();
+			return;
+		}
+		if( e->key() == Qt::Key_Up ) {
+			if( m_curIx > 0 ) {
+				--m_curIx;
+				highlightCurLine();
+			}
+			return;
+		}
+		if( e->key() == Qt::Key_Down ) {
+			if( m_curIx + 1 < m_cmplList.size() ) {
+				++m_curIx;
+				highlightCurLine();
+			}
+			return;
+		}
+		const QString txt = e->text();
+		if( !txt.isEmpty() ) {
+			int ix = m_curIx;
+			for( ;; ) {
+				if( ++ix >= m_cmplList.size() ) ix = 0;
+				if( ix == m_curIx ) break;
+				if( m_cmplList[ix].startsWith(QStringLiteral("<") + txt, Qt::CaseInsensitive) ) {
+					m_curIx = ix;
+					highlightCurLine();
+					viewport()->update();
+					return;
+				}
+			}
+			return;
+		}
+		QTextEdit::keyPressEvent(e);
+	}
+
+	void mouseReleaseEvent(QMouseEvent *e) override {
+		QTextEdit::mouseReleaseEvent(e);
+		if( e->button() == Qt::LeftButton ) {
+			const int bn = textCursor().block().blockNumber();
+			m_curIx = qBound(0, bn, static_cast<int>(m_cmplList.size()) - 1);
+			highlightCurLine();
+		}
+	}
+
+	void mouseDoubleClickEvent(QMouseEvent *e) override {
+		QTextEdit::mouseDoubleClickEvent(e);
+		if( e->button() == Qt::LeftButton ) {
+			const int bn = textCursor().block().blockNumber();
+			m_curIx = qBound(0, bn, static_cast<int>(m_cmplList.size()) - 1);
+			highlightCurLine();
+			if( m_onConfirm ) m_onConfirm();
+		}
+	}
+
+private:
+	void highlightCurLine() {
+		QTextCursor cursor = textCursor();
+		QTextBlock block = document()->begin();
+		int ln = 0;
+		QTextCharFormat fmtSel, fmtDef;
+		fmtSel.setBackground(QColor(220, 220, 220));
+		fmtDef.setBackground(Qt::transparent);
+		while( block.isValid() ) {
+			cursor.setPosition(block.position());
+			cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+			cursor.mergeCharFormat(ln == m_curIx ? fmtSel : fmtDef);
+			block = block.next();
+			++ln;
+		}
+		block = document()->findBlockByNumber(m_curIx);
+		if( m_curIx == m_cmplList.size() - 1 )
+			cursor.movePosition(QTextCursor::End);
+		else if( block.isValid() )
+			cursor.setPosition(block.position());
+		setTextCursor(cursor);
+		ensureCursorVisible();
+	}
+
+	int m_curIx = 0;
+	QStringList m_cmplList;
+	std::function<void()> m_onConfirm;
+	std::function<void()> m_onCancel;
+};
 
 TextEdit::TextEdit(QWidget *parent)
 	: QAbstractScrollArea(parent), m_cursor(&m_doc)
@@ -1790,6 +1932,100 @@ void TextEdit::setViEnabled(bool enabled)
 	viewport()->update();
 }
 
+void TextEdit::closeSvgCompleter()
+{
+	if( m_svgCompleter ) {
+		auto *p = m_svgCompleter;
+		m_svgCompleter = nullptr;
+		p->close();
+		p->deleteLater();
+	}
+}
+
+void TextEdit::onSvgCompleterConfirm()
+{
+	if( !m_svgCompleter )
+		return;
+	QString txt = m_svgCompleter->completerText();
+	txt.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
+	const qsizetype cix = txt.indexOf(QChar('|'));
+	if( cix >= 0 )
+		txt.remove(cix, 1);
+	closeSvgCompleter();
+
+	const TextDocument::pos_t pos = m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position();
+	const TextDocument::pos_t endPos = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
+	replaceRangeKeepingKeisen(pos, endPos, txt);
+	if( cix >= 0 )
+		m_cursor.setPosition(pos + static_cast<TextDocument::pos_t>(cix));
+	afterChange(true);
+	setFocus();
+}
+
+void TextEdit::checkSvgCompleter(bool force)
+{
+	if( !m_markdownHighlight || m_diffMode || m_cursor.hasSelection() ) {
+		closeSvgCompleter();
+		return;
+	}
+	if( !force && (!m_autoSvgCompleter || !hasFocus() || (m_vi.isEnabled() && m_vi.mode() != ViMode::Insert)) ) {
+		closeSvgCompleter();
+		return;
+	}
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const int curLine = mgr.lineAtPos(m_cursor.position());
+	auto rawLineText = [&](int ln) -> QString {
+		QString s = m_doc.findBlockByNumber(ln).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+	if( !rawLineText(curLine).trimmed().isEmpty() ) {
+		closeSvgCompleter();
+		return;
+	}
+	bool inFence = false;
+	bool isSvgFence = false;
+	int fenceStartLine = -1;
+	for( int ln = 0; ln < curLine; ++ln ) {
+		const QString t = rawLineText(ln).trimmed();
+		if( t.startsWith(QStringLiteral("```")) ) {
+			if( !inFence ) {
+				inFence = true;
+				fenceStartLine = ln;
+				isSvgFence = (t.mid(3).trimmed().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0);
+			} else {
+				inFence = false;
+				isSvgFence = false;
+				fenceStartLine = -1;
+			}
+		}
+	}
+	if( !inFence || !isSvgFence ) {
+		closeSvgCompleter();
+		return;
+	}
+
+	closeSvgCompleter();
+	const bool isSvgTag = (curLine == fenceStartLine + 1);
+	m_svgCompleter = new SvgCompleter(
+		this,
+		isSvgTag,
+		[this]() { onSvgCompleterConfirm(); },
+		[this]() { closeSvgCompleter(); setFocus(); });
+	m_svgCompleter->setWindowFlags(Qt::Popup);
+	m_svgCompleter->setReadOnly(true);
+	m_svgCompleter->setFont(font());
+	m_svgCompleter->resize(600, 300);
+
+	const QRect cr = inputMethodQuery(Qt::ImCursorRectangle).toRect();
+	QPoint popupPos = mapToGlobal(cr.bottomLeft());
+	popupPos.setY(popupPos.y() + 4);
+	m_svgCompleter->move(popupPos);
+	m_svgCompleter->show();
+	m_svgCompleter->setFocus();
+}
+
 void TextEdit::onSaved()
 {
 	m_doc.onSaved();
@@ -3002,8 +3238,14 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		default: break;
 		}
 	}
+	if( event->key() == Qt::Key_Space && (event->modifiers() & Qt::ControlModifier) != 0 ) {
+		checkSvgCompleter(true);
+		event->accept();
+		return;
+	}
 	if( event->key() == Qt::Key_Escape
 		|| (m_vi.isEnabled() && (event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_BracketLeft) ) {
+		closeSvgCompleter();
 		forceImeOff(this);
 	} else if( m_vi.isEnabled() && m_vi.mode() != ViMode::Insert ) {
 		const int k = event->key();
@@ -3098,7 +3340,13 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		}
 		break;
 	case Qt::Key_Return:
-	case Qt::Key_Enter:	handleReturnKey(); textChanged = true; break;
+	case Qt::Key_Enter:
+		handleReturnKey();
+		textChanged = true;
+		afterChange(true);
+		if( m_autoSvgCompleter )
+			checkSvgCompleter(false);
+		return;
 	case Qt::Key_Tab:		textChanged = indentSelection(shift); break;
 	case Qt::Key_Backtab:	textChanged = indentSelection(true); break;
 	case Qt::Key_Z:	if( ctrl ) { if( shift ) redo(); else undo(); event->accept(); return; } else handled = false; break;

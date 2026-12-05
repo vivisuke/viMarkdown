@@ -107,6 +107,7 @@ const QStringView KEY_TABLE_ZEBRA_COLOR2(u"preview/tableZebraColor2");
 const QStringView KEY_CODE_BLOCK_BG_COLOR(u"preview/codeBlockBgColor");
 const QStringView KEY_QUOTE_BG_COLOR(u"preview/quoteBgColor");
 const QStringView KEY_VI_KEYBIND(u"editor/viKeybind");
+const QStringView KEY_AUTO_SVG_CMPL(u"editor/autoSvgCompleter");
 const QStringView KEY_SEARCH_HISTORY(u"search/history");
 const QStringView KEY_REPLACE_HISTORY(u"search/replace");
 const QStringView KEY_SEARCH_IGNORE_CASE(u"search/ignoreCase");
@@ -420,6 +421,7 @@ MainWindow::MainWindow(QWidget *parent)
         QColor qbg = settings.value(KEY_QUOTE_BG_COLOR, m_quoteBgColor).value<QColor>();
         if (qbg.isValid()) m_quoteBgColor = qbg;
         m_viKeybind = settings.value(KEY_VI_KEYBIND, false).toBool();
+        m_autoSvgCompleter = settings.value(KEY_AUTO_SVG_CMPL, true).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
@@ -1244,6 +1246,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setEmphasisColor(m_emphasisColor);
     edit->setSearchMatchColor(m_searchMatchColor);
     edit->setViEnabled(m_viKeybind);
+    edit->setAutoSvgCompleter(m_autoSvgCompleter);
     edit->setKeisenMode(m_keisenMode);
     edit->setThickKeisen(m_thickKeisen);
     edit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
@@ -2270,6 +2273,10 @@ void MainWindow::onSettings(int initialTab)
     auto *viKeybindChk = new QCheckBox(tr("Enable vi keybindings"), generalPage);
     viKeybindChk->setChecked(m_viKeybind);
     generalForm->addRow(QString(), viKeybindChk);
+
+    auto *autoSvgCmplChk = new QCheckBox(tr("Auto-show SVG completion dialog"), generalPage);
+    autoSvgCmplChk->setChecked(m_autoSvgCompleter);
+    generalForm->addRow(QString(), autoSvgCmplChk);
     generalLayout->addLayout(generalForm);
     generalLayout->addStretch();
     tabs->addTab(generalPage, tr("General"));
@@ -2471,12 +2478,20 @@ void MainWindow::onSettings(int initialTab)
         }
         if (viKeybindChk->isChecked() != origViKeybind)
             ui->action_ViKeybind->setChecked(viKeybindChk->isChecked());
+        m_autoSvgCompleter = autoSvgCmplChk->isChecked();
+        if (m_tabWidget) {
+            for (int i = 0; i < m_tabWidget->count(); ++i) {
+                if (TextEdit *ed = textEditAt(i))
+                    ed->setAutoSvgCompleter(m_autoSvgCompleter);
+            }
+        }
         applyEditorFont(fontCombo->currentFont().family(), fontSizeSpin->value());
         applyPreviewFont(previewFontCombo->currentFont().family(), previewFontSizeSpin->value());
         applyOutputFont(outputFontCombo->currentFont().family(), outputFontSizeSpin->value());
         applyLineSpacing(lineSpacingSpin->value());
         QSettings settings;
         settings.setValue(KEY_EDITOR_FONT_FAMILY, m_editorFontFamily);
+        settings.setValue(KEY_AUTO_SVG_CMPL, m_autoSvgCompleter);
         settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
         settings.setValue(KEY_PREVIEW_FONT_FAMILY, m_previewFontFamily);
         settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
