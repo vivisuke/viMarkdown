@@ -74,7 +74,7 @@ private:
     int findTabByFilePath(const QString &cleanPath) const;
     void activateTab(int index);
     bool saveTab(int index, const QString &explicitPath = QString());
-    bool saveDiffPeer(int index);
+    bool saveDiffPeer(int index, const QString &explicitPath = QString());
     bool maybeSaveDiffPeer(int index);
     bool maybeSaveTab(int index);
     void closeTabForce(int index);
@@ -214,6 +214,7 @@ private:
     int m_exHistIdx = -1;
     QString m_lastDir;
     QList<QPointer<QWidget>> m_tabHistory;
+    bool m_loadingFile = false;
     bool m_automationMode = false;
 };
 

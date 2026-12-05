@@ -992,7 +992,7 @@ MainWindow::MainWindow(QWidget *parent)
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->selectAll(); return; }
             if (auto *pte = qobject_cast<QPlainTextEdit *>(fw)) { pte->selectAll(); return; }
         }
-        if (TextEdit *edit = currentTextEdit())
+        if (TextEdit *edit = activeTextEdit())
             edit->selectAll();
     });
     connect(ui->action_CsvToGfmTable, &QAction::triggered, this, [this]() {
@@ -1100,23 +1100,23 @@ MainWindow::MainWindow(QWidget *parent)
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
 
     connect(ui->action_AlignLeft, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (TextEdit *edit = activeTextEdit())
             edit->setLineAlignment(Qt::AlignLeft);
     });
     connect(ui->action_AlignCenter, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (TextEdit *edit = activeTextEdit())
             edit->setLineAlignment(Qt::AlignCenter);
     });
     connect(ui->action_AlignRight, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (TextEdit *edit = activeTextEdit())
             edit->setLineAlignment(Qt::AlignRight);
     });
     connect(ui->action_Indent, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (TextEdit *edit = activeTextEdit())
             edit->indent();
     });
     connect(ui->action_Unindent, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (TextEdit *edit = activeTextEdit())
             edit->unindent();
     });
     QAction *actToggleCheckbox = ui->menuEdit->addAction(tr("To&ggle Checkbox"));
@@ -1136,8 +1136,8 @@ MainWindow::MainWindow(QWidget *parent)
             const int srcPos = preview->prvToSrcPos(preview->textCursor().position());
             const int ln = edit->document()->lineMgr().lineAtPos(srcPos);
             edit->toggleCheckboxAtLine(ln);
-        } else {
-            edit->toggleCheckboxAtCursor();
+        } else if (TextEdit *active = activeTextEdit()) {
+            active->toggleCheckboxAtCursor();
         }
     });
     updateUndoRedoEnabled();
@@ -1331,6 +1331,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     auto syncingCursor = std::make_shared<bool>(false);
     edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
+        if (m_loadingFile)
+            return;
         if (edit->isDiffMode()) {
             scheduleDiffUpdate(splitter);
         } else {
@@ -2000,7 +2002,7 @@ void MainWindow::onSwitchPane()
     }
 }
 
-bool MainWindow::saveDiffPeer(int index)
+bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
 {
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return false;
@@ -2009,9 +2011,9 @@ bool MainWindow::saveDiffPeer(int index)
     if (!tab || !diffEdit)
         return false;
 
-    QString filePath = tab->property(PROP_DIFF_PEER_PATH).toString();
-    const bool isNewPath = filePath.isEmpty();
-    if (isNewPath) {
+    QString filePath = explicitPath.isEmpty() ? tab->property(PROP_DIFF_PEER_PATH).toString() : explicitPath;
+    const bool isNewPath = !explicitPath.isEmpty() || filePath.isEmpty();
+    if (filePath.isEmpty()) {
         const QString defaultPath = m_lastDir.isEmpty() ? QDir::currentPath() : m_lastDir;
         filePath = QFileDialog::getSaveFileName(
             this,
@@ -2020,8 +2022,9 @@ bool MainWindow::saveDiffPeer(int index)
             tr("Markdown Files (*.md);;Text Files (*.txt);;All Files (*)"));
         if (filePath.isEmpty())
             return false;
-        filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
     }
+    if (isNewPath)
+        filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
 
     const auto encoding = tab->property(PROP_DIFF_PEER_ENCODING).isValid()
         ? static_cast<QStringConverter::Encoding>(tab->property(PROP_DIFF_PEER_ENCODING).toInt())
@@ -2125,6 +2128,11 @@ void MainWindow::closeTabForce(int index)
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return;
     QWidget *w = m_tabWidget->widget(index);
+    if (m_pendingDiffTab == w) {
+        if (m_diffTimer)
+            m_diffTimer->stop();
+        m_pendingDiffTab = nullptr;
+    }
     removeOutlineForTab(w);
     m_tabWidget->removeTab(index);
     if (w)
@@ -3032,13 +3040,31 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
             setWindowTitle(fi.fileName() + QStringLiteral(" - viMarkdown ") + VER_STR);
         edit->setMarkdownHighlight(isMarkdown);
         if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
+            const bool inSpecialMode = tab->property(PROP_DIFF_MODE).toBool()
+                || tab->property(PROP_MINDMAP_MODE).toBool();
             if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
                 if (isMarkdown) {
                     preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
+                    if (!inSpecialMode) {
+                        preview->show();
+                        const int w = qMax(200, splitter->width());
+                        if (splitter->count() >= 5)
+                            splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
+                        else
+                            splitter->setSizes({w / 2, w - w / 2, 0, 0});
+                    }
                     preview->setMarkdown(edit->document());
                     edit->updateSearchMarkers();
                 } else {
                     preview->clear();
+                    if (!inSpecialMode) {
+                        preview->hide();
+                        const int w = qMax(200, splitter->width());
+                        if (splitter->count() >= 5)
+                            splitter->setSizes({w, 0, 0, 0, 0});
+                        else
+                            splitter->setSizes({w, 0, 0, 0});
+                    }
                 }
             }
         }
@@ -3060,8 +3086,16 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
 
 void MainWindow::onSave()
 {
-    if (m_tabWidget)
-        saveTab(m_tabWidget->currentIndex());
+    if (!m_tabWidget)
+        return;
+    const int index = m_tabWidget->currentIndex();
+    if (index < 0)
+        return;
+    TextEdit *de = currentDiffEdit();
+    if (de && de->isVisible() && activeTextEdit() == de)
+        saveDiffPeer(index);
+    else
+        saveTab(index);
 }
 
 void MainWindow::onSaveAs()
@@ -3072,19 +3106,31 @@ void MainWindow::onSaveAs()
     if (index < 0)
         return;
     QWidget *tab = m_tabWidget->widget(index);
-    QString initPath = tab ? tab->property(PROP_FILE_PATH).toString() : QString();
-    if (initPath.isEmpty()) {
-        TextEdit *edit = textEditAt(index);
-        initPath = buildDefaultSavePath(edit ? edit->document() : nullptr, m_lastDir);
+    TextEdit *de = currentDiffEdit();
+    const bool isDiffPeer = (de && de->isVisible() && activeTextEdit() == de);
+    QString initPath;
+    if (isDiffPeer) {
+        initPath = tab ? tab->property(PROP_DIFF_PEER_PATH).toString() : QString();
+        if (initPath.isEmpty())
+            initPath = m_lastDir.isEmpty() ? QDir::currentPath() : m_lastDir;
+    } else {
+        initPath = tab ? tab->property(PROP_FILE_PATH).toString() : QString();
+        if (initPath.isEmpty()) {
+            TextEdit *edit = textEditAt(index);
+            initPath = buildDefaultSavePath(edit ? edit->document() : nullptr, m_lastDir);
+        }
     }
     const QString filePath = QFileDialog::getSaveFileName(
         this,
-        tr("Save As"),
+        isDiffPeer ? tr("Save Diff Peer File As") : tr("Save As"),
         initPath,
         tr("Markdown Files (*.md);;Text Files (*.txt);;All Files (*)"));
     if (filePath.isEmpty())
         return;
-    saveTab(index, filePath);
+    if (isDiffPeer)
+        saveDiffPeer(index, filePath);
+    else
+        saveTab(index, filePath);
 }
 
 bool MainWindow::openFile(const QString &filePath)
@@ -3126,11 +3172,13 @@ bool MainWindow::openFile(const QString &filePath)
     }
     m_lastDir = fi.absolutePath();
 
-    // カレントタブが未保存変更なしの空の無題タブなら再利用し、そうでなければ新規タブを追加
+    // カレントタブが未保存変更なしの空の無題タブ（通常モード）なら再利用し、そうでなければ新規タブを追加
     QWidget *curTab = m_tabWidget->currentWidget();
     TextEdit *edit = currentTextEdit();
     bool reuseTab = (curTab != nullptr && edit != nullptr
         && curTab->property(PROP_FILE_PATH).toString().isEmpty()
+        && !curTab->property(PROP_DIFF_MODE).toBool()
+        && !curTab->property(PROP_MINDMAP_MODE).toBool()
         && !edit->document()->isModified()
         && edit->document()->characterCount() == 0);
     if (reuseTab) {
@@ -3142,25 +3190,45 @@ bool MainWindow::openFile(const QString &filePath)
     } else {
         edit = addEditorTab(fi.fileName(), cleanPath);
     }
-    if (QWidget *activeTab = m_tabWidget->currentWidget()) {
+    QWidget *activeTab = m_tabWidget->currentWidget();
+    if (activeTab) {
         activeTab->setProperty(PROP_ENCODING, static_cast<int>(encoding));
         activeTab->setProperty(PROP_WITH_BOM, withBOM);
         activeTab->setProperty(PROP_USE_CRLF, useCRLF);
     }
     updateEncodingCombo();
 
+    m_loadingFile = true;
     edit->setMarkdownHighlight(isMarkdown);
     edit->setPlainText(text);
     edit->document()->setModified(false);
-    updateTabTitle(m_tabWidget->currentWidget());
+    m_loadingFile = false;
+    updateTabTitle(activeTab);
     if (MarkdownPreview *preview = currentPreviewEdit()) {
+        auto *splitter = qobject_cast<QSplitter *>(activeTab);
         if (isMarkdown) {
+            preview->show();
+            if (splitter) {
+                const int w = qMax(200, splitter->width());
+                if (splitter->count() >= 5)
+                    splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
+                else
+                    splitter->setSizes({w / 2, w - w / 2, 0, 0});
+            }
             preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
             preview->setMarkdown(edit->document());
             edit->updateSearchMarkers();
             edit->viewport()->update();
         } else {
             preview->clear();
+            preview->hide();
+            if (splitter) {
+                const int w = qMax(200, splitter->width());
+                if (splitter->count() >= 5)
+                    splitter->setSizes({w, 0, 0, 0, 0});
+                else
+                    splitter->setSizes({w, 0, 0, 0});
+            }
         }
     }
     setWindowTitle(fi.fileName() + QStringLiteral(" - viMarkdown ") + VER_STR);
@@ -3333,9 +3401,9 @@ void MainWindow::onExportPDF()
             const QFileInfo fi(filePath);
             defaultPath = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral(".pdf");
         } else if (m_tabWidget) {
-            QString title = m_tabWidget->tabText(m_tabWidget->currentIndex());
-            if (title.endsWith(QLatin1Char('*')))
-                title.chop(1);
+            QString title = curTab->property(PROP_BASE_TITLE).toString();
+            if (title.isEmpty())
+                title = QStringLiteral("Untitled");
             defaultPath = QDir::currentPath() + QLatin1Char('/') + title + QStringLiteral(".pdf");
         }
     }
@@ -3370,9 +3438,9 @@ void MainWindow::onExportHTML()
             const QFileInfo fi(filePath);
             defaultPath = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral(".html");
         } else if (m_tabWidget) {
-            QString title = m_tabWidget->tabText(m_tabWidget->currentIndex());
-            if (title.endsWith(QLatin1Char('*')))
-                title.chop(1);
+            QString title = curTab->property(PROP_BASE_TITLE).toString();
+            if (title.isEmpty())
+                title = QStringLiteral("Untitled");
             defaultPath = QDir::currentPath() + QLatin1Char('/') + title + QStringLiteral(".html");
         }
     }
@@ -3449,9 +3517,9 @@ void MainWindow::onExportODT()
             const QFileInfo fi(filePath);
             defaultPath = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral(".odt");
         } else if (m_tabWidget) {
-            QString title = m_tabWidget->tabText(m_tabWidget->currentIndex());
-            if (title.endsWith(QLatin1Char('*')))
-                title.chop(1);
+            QString title = curTab->property(PROP_BASE_TITLE).toString();
+            if (title.isEmpty())
+                title = QStringLiteral("Untitled");
             defaultPath = QDir::currentPath() + QLatin1Char('/') + title + QStringLiteral(".odt");
         }
     }
@@ -4052,9 +4120,13 @@ void MainWindow::openDiaryDate(const QDate &date)
         if (content.isEmpty())
             content = QStringLiteral("# {{yyyy-MM-dd}}\n\n## Todo\n- [ ] \n\n## Notes\n- \n\n");
         static const QRegularExpression reDate(QStringLiteral(R"(\{\{(.+?)\}\})"));
+        qsizetype offset = 0;
         QRegularExpressionMatch m;
-        while ((m = reDate.match(content)).hasMatch()) {
-            content.replace(m.capturedStart(0), m.capturedLength(0), date.toString(m.captured(1)));
+        while ((m = reDate.match(content, offset)).hasMatch()) {
+            const QString repl = date.toString(m.captured(1));
+            const qsizetype start = m.capturedStart(0);
+            content.replace(start, m.capturedLength(0), repl);
+            offset = start + repl.size();
         }
         QSaveFile f(filePath);
         f.setDirectWriteFallback(true);

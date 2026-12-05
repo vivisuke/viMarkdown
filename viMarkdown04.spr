@@ -265,10 +265,20 @@ SPR# 状 P Open Close ver     Type  概要
 0261 ◎ C 12/06 12/06 04001│ToDo│サブワード編集（du / cu / yu）
 0262 ◎ C 12/06 12/06 04001│問題│MainWindow：diff右ペインの未保存変更をタブ閉じ・終了・diff解除・切替時に保存確認する（Muse）
 0263 ◎ C 12/06 12/06 04001│問題│MainWindow：Diff・MindMapモードの相互排他を双方向で保証し保存キャンセル時の整合を保つ（Grok）
-0264 ● C 12/06            │ToDo│
-0265 ● C 12/06            │ToDo│
-0266 ● C 12/06            │ToDo│
-0267 ● C 12/06            │ToDo│
-0268 ● C 12/06            │ToDo│
-0269 ● C 12/06            │ToDo│
+0264 ◎ C 12/06 12/06 04001│問題│MainWindow：日記テンプレート日付展開の無限ループを防止（Gemini）
+0265 ◎ C 12/06 12/06 04001│問題│MainWindow：タブ強制クローズ時にdiff遅延タイマーと対象タブをクリア（Gemini）
+0266 ◎ C 12/06 12/06 04001│問題│MainWindow：Diff右ペインのCtrl+S/別名保存および編集操作をactiveTextEditに統一（Gemini）
+0267 ◎ C 12/06 12/06 04001│問題│MainWindow：openFile時のプレビュー・アウトライン二重構築を解消（Gemini）
+0268 ◎ C 12/06 12/06 04001│問題│MainWindow：PDF/HTML/ODTエクスポートのデフォルト名にPROP_BASE_TITLEを使用（Gemini）
+0269 ◎ C 12/06 12/06 04001│問題│MainWindow：空タブ再利用時のDiff/MindMap除外と非Markdown時のプレビュー非表示（Gemini）
 0270 ● C 12/06            │ToDo│
+0271 ● C 12/06            │ToDo│
+0272 ● C 12/06            │ToDo│
+0273 ● C 12/06            │ToDo│
+0274 ● C 12/06            │ToDo│
+0275 ● C 12/06            │ToDo│
+0276 ● C 12/06            │ToDo│
+0277 ● C 12/06            │ToDo│
+0278 ● C 12/06            │ToDo│
+0279 ● C 12/06            │ToDo│
+0280 ● C 12/06            │ToDo│
