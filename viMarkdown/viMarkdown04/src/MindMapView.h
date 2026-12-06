@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QHash>
 #include <QPixmap>
 #include <QPointF>
@@ -41,6 +42,7 @@ protected:
 	void mouseReleaseEvent(QMouseEvent *event) override;
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
+	void showEvent(QShowEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
@@ -100,15 +102,21 @@ private:
 	void toggleNode(Node *node);
 	void ensureNodeVisible(const Node &node);
 	void startInlineEdit(Node *node);
+	void updateInlineEditGeometry(const Node &node);
 	void finishInlineEdit(bool commit);
 	void insertSiblingNode(Node *cur, bool after);
 	QPointF widgetToScene(const QPointF &pt) const;
+
+	struct CachedImage {
+		QPixmap pixmap;
+		QDateTime lastModified;
+	};
 
 	std::shared_ptr<Node> m_root;
 	QSet<QString> m_collapsedKeys;
 	QSet<QString> m_expandedImageKeys;
 	QString m_baseDir;
-	mutable QHash<QString, QPixmap> m_imageCache;
+	mutable QHash<QString, CachedImage> m_imageCache;
 	const QPixmap &loadImageCached(const QString &path) const;
 	int m_activeLine = -1;
 	QString m_currentKey;

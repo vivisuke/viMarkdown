@@ -11,6 +11,7 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
+#include <QShowEvent>
 #include <QUrl>
 #include <QWheelEvent>
 #include <algorithm>
@@ -352,11 +353,14 @@ QString cleanInlineMarkdown(QString s)
 }
 QString extractPrefix(const QString &line, const QString &parsed)
 {
+	if( parsed.isEmpty() ) {
+		if( !line.isEmpty() && line.back() != QChar(' ') && line.back() != QChar('\t') )
+			return line + QChar(' ');
+		return line;
+	}
 	qsizetype end = line.size();
 	while( end > 0 && (line[end - 1] == QChar(' ') || line[end - 1] == QChar('\t')) )
 		--end;
-	if( parsed.isEmpty() )
-		return line.left(end);
 	const qsizetype prefLen = end - parsed.size();
 	return (prefLen > 0) ? line.left(prefLen) : QString();
 }
@@ -381,17 +385,27 @@ MindMapView::MindMapView(QWidget *parent)
 
 const QPixmap &MindMapView::loadImageCached(const QString &path) const
 {
-	auto it = m_imageCache.constFind(path);
-	if( it != m_imageCache.constEnd() )
-		return it.value();
+	const QFileInfo fi(path);
+	const bool exists = !path.isEmpty() && fi.exists();
+	const QDateTime mtime = exists ? fi.lastModified() : QDateTime();
+	auto it = m_imageCache.find(path);
+	if( it != m_imageCache.end() && it->lastModified == mtime )
+		return it->pixmap;
 	QPixmap pm;
-	if( !path.isEmpty() && QFileInfo::exists(path) )
+	if( exists )
 		pm.load(path);
-	return m_imageCache.insert(path, pm).value();
+	return m_imageCache.insert(path, CachedImage{ std::move(pm), mtime })->pixmap;
 }
 
 void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, const QString &baseDir)
 {
+	m_pressedNode = nullptr;
+	m_pressedToggle = nullptr;
+	m_dragging = false;
+	m_dragMoved = false;
+	if( !m_finishingEdit && m_inlineEdit && m_inlineEdit->isVisible() )
+		finishInlineEdit(false);
+
 	m_baseDir = baseDir;
 	auto virtualRoot = std::make_shared<Node>();
 	virtualRoot->text = docTitle.isEmpty() ? QStringLiteral("Document") : docTitle;
@@ -691,18 +705,32 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		groupConsecutiveBody(*m_root);
 
 	//	各ノードへ安定キーと親ポインタを割り当て、既存の折り畳み状態を復元
-	std::function<void(Node &, Node *, const QString &)> assignKeys = [&](Node &node, Node *parentNode, const QString &prefix) {
-		node.parent = parentNode;
-		node.collapseKey = prefix + QLatin1Char('/') + QString::number(node.headingLevel) + QLatin1Char(':') + node.text;
-		if( node.isImage )
-			node.collapsed = !m_expandedImageKeys.contains(node.collapseKey);
-		else
-			node.collapsed = m_collapsedKeys.contains(node.collapseKey);
-		for( int i = 0; i < node.children.size(); ++i )
-			assignKeys(*node.children[i], &node, node.collapseKey + QLatin1Char('#') + QString::number(i));
-	};
+	QSet<QString> usedImages;
+	std::function<void(Node &, Node *, const QString &, int)> assignKeys =
+		[&](Node &node, Node *parentNode, const QString &parentKey, int dupIndex) {
+			node.parent = parentNode;
+			if( node.isImagePreview && !node.imagePath.isEmpty() )
+				usedImages.insert(node.imagePath);
+			QString key = parentKey + QLatin1Char('/') + QString::number(node.headingLevel) + QLatin1Char(':') + node.text;
+			if( dupIndex > 0 )
+				key += QLatin1Char('#') + QString::number(dupIndex);
+			node.collapseKey = key;
+			if( node.isImage )
+				node.collapsed = !m_expandedImageKeys.contains(node.collapseKey);
+			else
+				node.collapsed = m_collapsedKeys.contains(node.collapseKey);
+			QHash<QString, int> seen;
+			for( const auto &child : node.children ) {
+				const QString sig = QString::number(child->headingLevel) + QLatin1Char(':') + child->text;
+				const int idx = seen.value(sig, 0);
+				seen[sig] = idx + 1;
+				assignKeys(*child, &node, node.collapseKey, idx);
+			}
+		};
+	m_selectedKeys.clear();
+	m_selectionAnchorKey.clear();
 	if( m_root ) {
-		assignKeys(*m_root, nullptr, QString());
+		assignKeys(*m_root, nullptr, QString(), 0);
 		if( m_currentKey.isEmpty() || !findNodeByKey(*m_root, m_currentKey, false) ) {
 			if( Node *byLine = (m_activeLine >= 0) ? findNodeByLine(*m_root, m_activeLine) : nullptr )
 				m_currentKey = byLine->collapseKey;
@@ -710,9 +738,15 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				m_currentKey = m_root->collapseKey;
 		}
 	}
+	for( auto it = m_imageCache.begin(); it != m_imageCache.end(); ) {
+		if( !usedImages.contains(it.key()) )
+			it = m_imageCache.erase(it);
+		else
+			++it;
+	}
 
 	rebuildLayout();
-	if( !m_panInitialized ) {
+	if( !m_panInitialized && isVisible() && width() > 0 && height() > 0 ) {
 		resetView();
 		m_panInitialized = true;
 	}
@@ -1359,6 +1393,23 @@ void MindMapView::toggleNode(Node *node)
 	update();
 }
 
+void MindMapView::updateInlineEditGeometry(const Node &node)
+{
+	if( !m_inlineEdit )
+		return;
+	const QPointF topLeft = node.rect.topLeft() * m_zoom + m_pan;
+	const QSizeF sz = node.rect.size() * m_zoom;
+	int editW = qMax(240, static_cast<int>(std::ceil(sz.width())) + 24);
+	int editH = qMax(54, static_cast<int>(std::ceil(sz.height())) + 18);
+	int editX = static_cast<int>(std::floor(topLeft.x()));
+	int editY = static_cast<int>(std::floor(topLeft.y()));
+	if( editX + editW > width() - 8 )
+		editW = qMax(160, width() - 8 - editX);
+	editX = qBound(4, editX, qMax(4, width() - editW - 4));
+	editY = qBound(4, editY, qMax(4, height() - editH - 4));
+	m_inlineEdit->setGeometry(editX, editY, editW, editH);
+}
+
 void MindMapView::startInlineEdit(Node *node)
 {
 	if( !m_inlineEdit || !node )
@@ -1375,17 +1426,6 @@ void MindMapView::startInlineEdit(Node *node)
 	m_editingPrefix = isVirtualRoot ? QStringLiteral("# ") : node->rawPrefix;
 	m_editingOrigContent = isVirtualRoot ? node->text : node->rawContent;
 
-	const QPointF topLeft = node->rect.topLeft() * m_zoom + m_pan;
-	const QSizeF sz = node->rect.size() * m_zoom;
-	int editW = qMax(240, static_cast<int>(std::ceil(sz.width())) + 24);
-	int editH = qMax(54, static_cast<int>(std::ceil(sz.height())) + 18);
-	int editX = static_cast<int>(std::floor(topLeft.x()));
-	int editY = static_cast<int>(std::floor(topLeft.y()));
-	if( editX + editW > width() - 8 )
-		editW = qMax(160, width() - 8 - editX);
-	editX = qBound(4, editX, qMax(4, width() - editW - 4));
-	editY = qBound(4, editY, qMax(4, height() - editH - 4));
-
 	QFont f = font();
 	if( node->depth == 0 ) {
 		f.setPointSizeF(qMax(11.0, (f.pointSizeF() + 2.0) * qBound(0.75, m_zoom, 1.5)));
@@ -1396,7 +1436,7 @@ void MindMapView::startInlineEdit(Node *node)
 			f.setBold(true);
 	}
 	m_inlineEdit->setFont(f);
-	m_inlineEdit->setGeometry(editX, editY, editW, editH);
+	updateInlineEditGeometry(*node);
 	m_inlineEdit->setPlainText(m_editingOrigContent);
 	m_inlineEdit->selectAll();
 	m_inlineEdit->show();
@@ -1415,6 +1455,7 @@ void MindMapView::finishInlineEdit(bool commit)
 	if( m_finishingEdit || !m_inlineEdit || !m_inlineEdit->isVisible() )
 		return;
 	m_finishingEdit = true;
+	const bool hadFocus = m_inlineEdit->hasFocus();
 	const bool isVirtualRoot = m_editingVirtualRoot;
 	const int srcLine = m_editingSrcLine;
 	const QString prefix = m_editingPrefix;
@@ -1425,13 +1466,14 @@ void MindMapView::finishInlineEdit(bool commit)
 	m_editingPrefix.clear();
 	m_editingOrigContent.clear();
 	m_inlineEdit->hide();
-	setFocus(Qt::OtherFocusReason);
+	if( hadFocus )
+		setFocus(Qt::OtherFocusReason);
 	if( m_onStatusMessage )
 		m_onStatusMessage(QString());
 
 	if( commit && m_onNodeEdited ) {
 		if( isVirtualRoot ) {
-			if( !newContent.trimmed().isEmpty() && newContent != origContent ) {
+			if( !newContent.trimmed().isEmpty() ) {
 				m_onNodeEdited(-1, prefix + newContent);
 				if( m_root ) {
 					Node *updated = findNodeByLine(*m_root, 0);
@@ -1465,6 +1507,13 @@ bool MindMapView::event(QEvent *event)
 			event->accept();
 			return true;
 		}
+		if( (!m_inlineEdit || !m_inlineEdit->isVisible())
+			&& (ke->modifiers() & Qt::ControlModifier) != 0
+			&& (ke->modifiers() & Qt::AltModifier) == 0
+			&& (ke->key() == Qt::Key_Z || ke->key() == Qt::Key_Y) ) {
+			event->accept();
+			return true;
+		}
 	}
 	return QWidget::event(event);
 }
@@ -1472,6 +1521,8 @@ bool MindMapView::event(QEvent *event)
 void MindMapView::insertSiblingNode(Node *cur, bool after)
 {
 	if( !cur || !m_onLineInserted )
+		return;
+	if( cur->depth == 0 && cur->srcLine < 0 )
 		return;
 	if( cur->isImagePreview && cur->parent )
 		cur = cur->parent;
@@ -1513,10 +1564,15 @@ void MindMapView::insertSiblingNode(Node *cur, bool after)
 			};
 			newNode = findAny(*m_root);
 			if( newNode ) {
+				bool expandedAny = false;
 				for( Node *p = newNode->parent; p; p = p->parent ) {
-					if( p->collapsed )
-						toggleNode(p);
+					if( p->collapsed ) {
+						setNodeCollapsedState(p, false);
+						expandedAny = true;
+					}
 				}
+				if( expandedAny )
+					rebuildLayout();
 			}
 		}
 		if( newNode ) {
@@ -1767,6 +1823,21 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		m_pendingG = false;
 	}
 
+	if( (event->modifiers() & Qt::ControlModifier) != 0 && (event->modifiers() & Qt::AltModifier) == 0 ) {
+		if( event->key() == Qt::Key_Z ) {
+			if( m_onUndoRedo )
+				m_onUndoRedo((event->modifiers() & Qt::ShiftModifier) != 0);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Y ) {
+			if( m_onUndoRedo )
+				m_onUndoRedo(true);
+			event->accept();
+			return;
+		}
+	}
+
 	switch( event->key() ) {
 	case Qt::Key_Right:
 		if( !cur->children.isEmpty() ) {
@@ -1857,31 +1928,80 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		event->accept();
 		return;
 	case Qt::Key_Delete:
-		if( m_onLinesDeleted && !(cur == m_root.get() && cur->srcLine < 0) ) {
-			int minLine = -1;
-			int maxLine = -1;
-			collectLineRange(*cur, minLine, maxLine);
-			if( minLine >= 0 && maxLine >= minLine ) {
+		if( m_onLinesDeleted ) {
+			QVector<Node *> targets;
+			QSet<QString> delKeys;
+			if( m_selectedKeys.size() > 1 ) {
+				QVector<Node *> vis;
+				collectVisibleNodes(*m_root, vis);
+				for( Node *cand : vis ) {
+					if( m_selectedKeys.contains(cand->collapseKey) && !(cand == m_root.get() && cand->srcLine < 0) ) {
+						targets.append(cand);
+						delKeys.insert(cand->collapseKey);
+					}
+				}
+			} else if( !(cur == m_root.get() && cur->srcLine < 0) ) {
+				targets.append(cur);
+				delKeys.insert(cur->collapseKey);
+			}
+
+			QVector<QPair<int, int>> ranges;
+			for( Node *t : targets ) {
+				int sMin = -1;
+				int sMax = -1;
+				collectLineRange(*t, sMin, sMax);
+				if( sMin >= 0 && sMax >= sMin )
+					ranges.append({ sMin, sMax });
+			}
+			if( !ranges.isEmpty() ) {
+				std::sort(ranges.begin(), ranges.end(),
+					[](const QPair<int, int> &a, const QPair<int, int> &b) {
+						return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
+					});
+				QVector<QPair<int, int>> merged;
+				for( const auto &r : ranges ) {
+					if( merged.isEmpty() || r.first > merged.back().second + 1 )
+						merged.append(r);
+					else
+						merged.back().second = qMax(merged.back().second, r.second);
+				}
+
 				QString nextKey;
 				if( cur->parent ) {
 					const auto &sibs = cur->parent->children;
+					int curIdx = -1;
 					for( int i = 0; i < sibs.size(); ++i ) {
 						if( sibs[i].get() == cur ) {
-							if( i + 1 < sibs.size() )
-								nextKey = sibs[i + 1]->collapseKey;
-							else if( i > 0 )
-								nextKey = sibs[i - 1]->collapseKey;
-							else
-								nextKey = cur->parent->collapseKey;
+							curIdx = i;
 							break;
 						}
 					}
+					if( curIdx >= 0 ) {
+						for( int i = curIdx + 1; i < sibs.size(); ++i ) {
+							if( !delKeys.contains(sibs[i]->collapseKey) ) {
+								nextKey = sibs[i]->collapseKey;
+								break;
+							}
+						}
+						if( nextKey.isEmpty() ) {
+							for( int i = curIdx - 1; i >= 0; --i ) {
+								if( !delKeys.contains(sibs[i]->collapseKey) ) {
+									nextKey = sibs[i]->collapseKey;
+									break;
+								}
+							}
+						}
+						if( nextKey.isEmpty() )
+							nextKey = cur->parent->collapseKey;
+					}
 				}
-				m_onLinesDeleted(minLine, maxLine);
+				const int firstMinLine = merged.first().first;
+				for( int i = static_cast<int>(merged.size()) - 1; i >= 0; --i )
+					m_onLinesDeleted(merged[i].first, merged[i].second);
 				if( m_root ) {
 					Node *nextNode = !nextKey.isEmpty() ? findNodeByKey(*m_root, nextKey, true) : nullptr;
 					if( !nextNode )
-						nextNode = findNearestNodeByLine(*m_root, minLine);
+						nextNode = findNearestNodeByLine(*m_root, firstMinLine);
 					if( !nextNode )
 						nextNode = m_root.get();
 					selectNode(nextNode, false, false);
@@ -1987,11 +2107,27 @@ void MindMapView::wheelEvent(QWheelEvent *event)
 	event->accept();
 }
 
+void MindMapView::showEvent(QShowEvent *event)
+{
+	QWidget::showEvent(event);
+	if( !m_panInitialized && m_root && width() > 0 && height() > 0 ) {
+		resetView();
+		m_panInitialized = true;
+	}
+}
+
 void MindMapView::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
-	if( !m_panInitialized && m_root ) {
+	if( !m_panInitialized && m_root && width() > 0 && height() > 0 ) {
 		resetView();
 		m_panInitialized = true;
+	}
+	if( m_inlineEdit && m_inlineEdit->isVisible() && m_root ) {
+		Node *editNode = m_editingVirtualRoot
+			? m_root.get()
+			: ((m_editingSrcLine >= 0) ? findNodeByLine(*m_root, m_editingSrcLine) : nullptr);
+		if( editNode )
+			updateInlineEditGeometry(*editNode);
 	}
 }
