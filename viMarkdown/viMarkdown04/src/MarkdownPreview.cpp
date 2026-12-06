@@ -1352,6 +1352,27 @@ bool parseAlignDirective(const QString &rawLine, Qt::Alignment &outAlign)
 	return false;
 }
 
+//	水平線（--- / *** / ___、先頭空白 0〜3 個・記号間に空白可・3 個以上）を判定
+bool isHorizontalRule(const QString &line)
+{
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	if( i >= line.size() )
+		return false;
+	const QChar ruleCh = line[i];
+	if( ruleCh != QChar('-') && ruleCh != QChar('*') && ruleCh != QChar('_') )
+		return false;
+	int count = 0;
+	for( ; i < line.size(); ++i ) {
+		if( line[i] == ruleCh )
+			++count;
+		else if( line[i] != QChar(' ') && line[i] != QChar('\t') )
+			return false;
+	}
+	return count >= 3;
+}
+
 void finishBlockMarginIfNeeded(QTextCursor &cursor, int expectedState)
 {
 	QTextBlock b = cursor.block();
@@ -1526,6 +1547,28 @@ LineMgr::LineType parseAndAppendLine(
 	};
 
 	QString parsedText;
+	if( isHorizontalRule(line) ) {
+		finishQuoteIfNeeded();
+		st.activeListIndent = 0;
+		st.listNum = 0;
+		beginEmittedBlock();
+		if( QTextList *curList = cursor.currentList() )
+			curList->remove(cursor.block());
+		QTextBlockFormat bf;
+		bf.setProperty(QTextFormat::BlockTrailingHorizontalRulerWidth,
+			QTextLength(QTextLength::PercentageLength, 100));
+		bf.setTopMargin(6.0);
+		bf.setBottomMargin(6.0);
+		QTextCharFormat cf;
+		cf.setFontPointSize(1.0);
+		cursor.setBlockFormat(bf);
+		cursor.setBlockCharFormat(cf);
+		cursor.block().setUserState(kBlockNormal);
+		if( spans && strippedLineStart >= 0 )
+			spans->push_back({strippedLineStart, cursor.position(), 0});
+		return LineMgr::LT_BODY;
+	}
+
 	if( const int level = parseHeading(line, parsedText); level > 0 ) {
 		if( (level == 1 || level == 2) && !st.externalFootnotes )
 			flushFootnotesIfNeeded(cursor, st);

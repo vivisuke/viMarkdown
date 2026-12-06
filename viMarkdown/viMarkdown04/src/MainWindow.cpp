@@ -36,8 +36,11 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
+#include <QMarginsF>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPainter>
 #include <QPixmap>
 #include <QPrintDialog>
@@ -3388,6 +3391,16 @@ void MainWindow::onAction_AddThisFavorite()
     statusBar()->showMessage(tr("Added to favorites: %1").arg(fullPath), 3000);
 }
 
+static void configureDefaultPrinter(QPrinter &printer)
+{
+    const int lang = QSettings().value(KEY_LANGUAGE, SystemDefault).toInt();
+    const bool isJapanese = (lang == Japanese)
+        || (lang == SystemDefault && QLocale::system().language() == QLocale::Japanese);
+    if (isJapanese)
+        printer.setPageSize(QPageSize(QPageSize::A4));
+    printer.setPageMargins(QMarginsF(10.0, 10.0, 10.0, 10.0), QPageLayout::Millimeter);
+}
+
 void MainWindow::onExportPDF()
 {
     MarkdownPreview *preview = currentPreviewEdit();
@@ -3420,6 +3433,7 @@ void MainWindow::onExportPDF()
 
     QPrinter printer(QPrinter::HighResolution);
     printer.setOutputFormat(QPrinter::PdfFormat);
+    configureDefaultPrinter(printer);
     printer.setOutputFileName(fileName);
     preview->print(&printer);
     statusBar()->showMessage(tr("PDF exported: %1").arg(fileName), 5000);
@@ -3549,6 +3563,7 @@ void MainWindow::onPrint()
         return;
 
     QPrinter printer(QPrinter::HighResolution);
+    configureDefaultPrinter(printer);
     if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
         const QString filePath = curTab->property(PROP_FILE_PATH).toString();
         if (!filePath.isEmpty())
@@ -3572,6 +3587,7 @@ void MainWindow::onPrintPreview()
         return;
 
     QPrinter printer(QPrinter::HighResolution);
+    configureDefaultPrinter(printer);
     if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
         const QString filePath = curTab->property(PROP_FILE_PATH).toString();
         if (!filePath.isEmpty())
