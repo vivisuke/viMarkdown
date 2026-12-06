@@ -1240,7 +1240,7 @@ const QVector<ViTestCase> kViTestCases = {
 	{ "Join lines (J) - Count exceeds buffer lines",
 		"‖line1\nline2\nline3\n",
 		{
-			"10J", "line1‖ line2 line3"
+			"10J", "line1‖ line2 line3\n"
 		}
 	},
 	{ "Join lines (J) - Last line (No-op)",
@@ -4038,6 +4038,66 @@ const QVector<ViTestCase> kViTestCases = {
 		{
 			"2cuXY", "X‖Y_c\n",
 			"02du",  "‖\n",
+		}
+	},
+	{ "Dot repeat - no-op D / X must not pollute next dot",
+		"‖\nabc\n",
+		{
+			"D",   "‖\nabc\n",
+			"j",   "\n‖abc\n",
+			"X",   "\n‖abc\n",
+			"i!",  "\n‖!abc\n",
+			"$.",  "\n!ab‖!c\n",
+		}
+	},
+	{ "Ex :s with newline replacement - reverse loop",
+		"‖a,b\nc,d\n",
+		{
+			":%s/,/\\n/g", "a\nb\n‖c\nd\n",
+		}
+	},
+	{ "Ex :g with abbreviated del",
+		"‖foo1\nbar\nfoo2\nbaz\n",
+		{
+			":g/foo/del", "bar\n‖baz\n",
+		}
+	},
+	{ "Ex :g with newline-inserting :s",
+		"‖foo1\nbar\nfoo2\n",
+		{
+			":g/foo/s/foo/x\\ny/", "x\ny1\n‖bar\nx\ny2\n",
+		}
+	},
+	{ "Indent/Unindent with non-linewise text object (>iw / <iw)",
+		"‖abc def\n",
+		{
+			">iw", "  ‖abc def\n",
+			"<iw", "‖abc def\n",
+		}
+	},
+	{ "cW / cw on empty line - no newline eat and enters Insert",
+		"‖\n  abc\n",
+		{
+			"cWhello", "hell‖o\n  abc\n",
+		}
+	},
+	{ "cw on empty line enters Insert",
+		"‖\nabc\n",
+		{
+			"cwhi", "h‖i\nabc\n",
+		}
+	},
+	{ "Last line J preserves trailing newline",
+		"aaa\n‖bbb\n",
+		{
+			"J", "aaa\n‖bbb\n",
+		}
+	},
+	{ "Named register dot repeat count override (\"a3dd then 2.)",
+		"‖1\n2\n3\n4\n5\n6\n",
+		{
+			"\"a3dd", "‖4\n5\n6\n",
+			"2.",     "‖6\n",
 		}
 	},
 };

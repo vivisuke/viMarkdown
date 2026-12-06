@@ -36,7 +36,7 @@ public:
 
 	ViEngine() = default;
 
-	void setEnabled(bool enabled);
+	void setEnabled(bool enabled, TextEdit *edit = nullptr);
 	bool isEnabled() const { return m_enabled; }
 
 	ViMode mode() const { return m_mode; }
@@ -138,5 +138,6 @@ private:
 	int m_preferredCol = -1;
 	bool m_recordingInsert = false;
 	bool m_replayingDot = false;
+	bool m_inGlobalCmd = false;
 	Callbacks m_cb;
 };

@@ -19,8 +19,10 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QScrollBar>
 #include <QStyle>
 #include <QStyleOptionSlider>
@@ -469,7 +471,8 @@ ushort normalizeToJisKeisenBits(ushort bits, int overrideAxis = 0, bool override
 
 QString calcKeisenChar(bool erase, bool thickKeisen, KeisenDir dir, bool isDst,
                        const QString &txt, int ix, const QFontMetrics &fm,
-                       const QString &prev = QString(), const QString &next = QString())
+                       const QString &prev = QString(), const QString &next = QString(),
+                       int tabWidth = 4)
 {
 	auto oppDir = [](KeisenDir d) -> KeisenDir {
 		switch( d ) {
@@ -501,7 +504,7 @@ QString calcKeisenChar(bool erase, bool thickKeisen, KeisenDir dir, bool isDst,
 	};
 
 	const QChar ch = (ix >= 0 && ix < txt.size()) ? txt[ix] : QChar(u' ');
-	const int vc = (ix >= 0) ? visualColOfText(txt.left(qMin(ix, (int)txt.size())), fm) : 0;
+	const int vc = (ix >= 0) ? visualColOfText(txt.left(qMin(ix, (int)txt.size())), fm, tabWidth) : 0;
 	ushort bits = static_cast<ushort>(getKeisenBits(ch) & 0xFF);
 	bool fromArrow = false;
 
@@ -515,12 +518,12 @@ QString calcKeisenChar(bool erase, bool thickKeisen, KeisenDir dir, bool isDst,
 			bits = th ? KDir_ThickRight : KDir_Right;
 			fromArrow = true;
 		} else if( ch == u'↓' ) {
-			QChar pCh = charAtVisualCol(prev, vc, fm);
+			QChar pCh = charAtVisualCol(prev, vc, fm, tabWidth);
 			bool th = !prev.isEmpty() ? ((getKeisenBits(pCh) & KDir_ThickDown) != 0) : thickKeisen;
 			bits = th ? KDir_ThickUp : KDir_Up;
 			fromArrow = true;
 		} else if( ch == u'↑' ) {
-			QChar nCh = charAtVisualCol(next, vc, fm);
+			QChar nCh = charAtVisualCol(next, vc, fm, tabWidth);
 			bool th = !next.isEmpty() ? ((getKeisenBits(nCh) & KDir_ThickUp) != 0) : thickKeisen;
 			bits = th ? KDir_ThickDown : KDir_Down;
 			fromArrow = true;
@@ -540,8 +543,8 @@ QString calcKeisenChar(bool erase, bool thickKeisen, KeisenDir dir, bool isDst,
 				if( !hasL && hasR )      bits &= ~dirMask(KDir_Left);
 				else if( hasL && !hasR ) bits &= ~dirMask(KDir_Right);
 			} else if( !isVertDir && (!prev.isEmpty() || !next.isEmpty()) && (bits & (KDir_Left | KDir_Right | KDir_ThickLeft | KDir_ThickRight)) == 0 ) {
-				QChar pCh = charAtVisualCol(prev, vc, fm);
-				QChar nCh = charAtVisualCol(next, vc, fm);
+				QChar pCh = charAtVisualCol(prev, vc, fm, tabWidth);
+				QChar nCh = charAtVisualCol(next, vc, fm, tabWidth);
 				bool hasU = ((getKeisenBits(pCh) & (KDir_Down | KDir_ThickDown)) != 0);
 				bool hasD = ((getKeisenBits(nCh) & (KDir_Up | KDir_ThickUp)) != 0);
 				if( !hasU ) bits &= ~dirMask(KDir_Up);
@@ -758,6 +761,15 @@ void TextEdit::setPlainText(const QString &text)
 {
 	m_preedit.clear();
 	m_preeditCursor = 0;
+	m_dragging = false;
+	m_dragPending = false;
+	m_wordDragging = false;
+	m_lineDragging = false;
+	m_lineAnchor = -1;
+	m_hoverFoldLine = -1;
+	m_hintEditedLine = -1;
+	m_dropIndicatorVisible = false;
+	closeSvgCompleter();
 	m_doc.setPlainText(text);
 	m_cursor.setPosition(0);
 	verticalScrollBar()->setValue(0);
@@ -1271,8 +1283,9 @@ bool TextEdit::convertCsvToGfmTable()
 		outLines.append(buildRow(rows[r]));
 
 	const TextDocument::pos_t repStart = mgr.lineStartPos(startLine);
-	TextDocument::pos_t repEnd = mgr.lineStartPos(endLine) + mgr.lineLength(endLine);
-	if( repEnd > repStart && m_doc.characterAt(repEnd - 1) == QChar('\n') )
+	const TextDocument::pos_t endLineStart = mgr.lineStartPos(endLine);
+	TextDocument::pos_t repEnd = endLineStart + mgr.lineLength(endLine);
+	if( repEnd > endLineStart && m_doc.characterAt(repEnd - 1) == QChar('\n') )
 		--repEnd;
 
 	m_doc.undoMgr().openBlock();
@@ -1339,8 +1352,9 @@ bool TextEdit::convertGfmTableToCsv()
 	outLines.append(QStringLiteral("```"));
 
 	const TextDocument::pos_t repStart = mgr.lineStartPos(startLine);
-	TextDocument::pos_t repEnd = mgr.lineStartPos(endLine) + mgr.lineLength(endLine);
-	if( repEnd > repStart && m_doc.characterAt(repEnd - 1) == QChar('\n') )
+	const TextDocument::pos_t endLineStart = mgr.lineStartPos(endLine);
+	TextDocument::pos_t repEnd = endLineStart + mgr.lineLength(endLine);
+	if( repEnd > endLineStart && m_doc.characterAt(repEnd - 1) == QChar('\n') )
 		--repEnd;
 
 	m_doc.undoMgr().openBlock();
@@ -1522,13 +1536,16 @@ namespace {
 int leadingSpacesOf(const QString &txt)
 {
 	int i = 0;
-	while( i < txt.size() && txt[i] == QChar(' ') ) ++i;
+	while( i < txt.size() && (txt[i] == QChar(' ') || txt[i] == QChar('\t')) ) ++i;
 	return i;
 }
 int checkboxPrefixLen(const QString &txt)
 {
 	const int i = leadingSpacesOf(txt);
-	if( txt.size() < i + 6 || !txt.mid(i, 2).startsWith(QStringLiteral("- ")) )
+	if( txt.size() < i + 6 )
+		return 0;
+	const QChar marker = txt[i];
+	if( (marker != QChar('-') && marker != QChar('*') && marker != QChar('+')) || txt[i + 1] != QChar(' ') )
 		return 0;
 	const QChar c = txt[i + 3];
 	if( txt[i + 2] == QChar('[') && (c == QChar(' ') || c == QChar('x') || c == QChar('X')) &&
@@ -1539,7 +1556,7 @@ int checkboxPrefixLen(const QString &txt)
 int listPrefixLen(const QString &txt)
 {
 	const int i = leadingSpacesOf(txt);
-	if( txt.size() >= i + 2 && txt[i] == QChar('-') && txt[i + 1] == QChar(' ') )
+	if( txt.size() >= i + 2 && (txt[i] == QChar('-') || txt[i] == QChar('*') || txt[i] == QChar('+')) && txt[i + 1] == QChar(' ') )
 		return i + 2;
 	return 0;
 }
@@ -1937,17 +1954,16 @@ void TextEdit::refreshAfterFold()
 
 void TextEdit::setViEnabled(bool enabled)
 {
-	m_vi.setEnabled(enabled);
+	m_vi.setEnabled(enabled, this);
 	viewport()->update();
 }
 
 void TextEdit::closeSvgCompleter()
 {
 	if( m_svgCompleter ) {
-		auto *p = m_svgCompleter;
+		auto *p = m_svgCompleter.data();
 		m_svgCompleter = nullptr;
 		p->close();
-		p->deleteLater();
 	}
 }
 
@@ -1993,24 +2009,24 @@ void TextEdit::checkSvgCompleter(bool force)
 		closeSvgCompleter();
 		return;
 	}
-	bool inFence = false;
-	bool isSvgFence = false;
-	int fenceStartLine = -1;
-	for( int ln = 0; ln < curLine; ++ln ) {
-		const QString t = rawLineText(ln).trimmed();
-		if( t.startsWith(QStringLiteral("```")) ) {
-			if( !inFence ) {
-				inFence = true;
-				fenceStartLine = ln;
-				isSvgFence = (t.mid(3).trimmed().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0);
-			} else {
-				inFence = false;
-				isSvgFence = false;
-				fenceStartLine = -1;
-			}
-		}
+	if( mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK ) {
+		closeSvgCompleter();
+		return;
 	}
-	if( !inFence || !isSvgFence ) {
+	int fenceStartLine = -1;
+	bool isSvgFence = false;
+	for( int ln = curLine - 1; ln >= 0; --ln ) {
+		if( mgr.lineType(ln) == LineMgr::LT_CODE_FENCE ) {
+			const QString t = rawLineText(ln).trimmed();
+			fenceStartLine = ln;
+			isSvgFence = t.startsWith(QStringLiteral("```"))
+				&& (t.mid(3).trimmed().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0);
+			break;
+		}
+		if( mgr.lineType(ln) != LineMgr::LT_CODE_BLOCK )
+			break;
+	}
+	if( fenceStartLine < 0 || !isSvgFence ) {
 		closeSvgCompleter();
 		return;
 	}
@@ -2023,13 +2039,26 @@ void TextEdit::checkSvgCompleter(bool force)
 		[this]() { onSvgCompleterConfirm(); },
 		[this]() { closeSvgCompleter(); setFocus(); });
 	m_svgCompleter->setWindowFlags(Qt::Popup);
+	m_svgCompleter->setAttribute(Qt::WA_DeleteOnClose, true);
 	m_svgCompleter->setReadOnly(true);
 	m_svgCompleter->setFont(font());
-	m_svgCompleter->resize(600, 300);
+	constexpr int kPopupW = 600;
+	constexpr int kPopupH = 300;
+	m_svgCompleter->resize(kPopupW, kPopupH);
 
 	const QRect cr = inputMethodQuery(Qt::ImCursorRectangle).toRect();
-	QPoint popupPos = mapToGlobal(cr.bottomLeft());
-	popupPos.setY(popupPos.y() + 4);
+	const QPoint belowLeft = mapToGlobal(cr.bottomLeft());
+	const QPoint aboveLeft = mapToGlobal(cr.topLeft());
+	QPoint popupPos(belowLeft.x(), belowLeft.y() + 4);
+	if( QScreen *scr = QGuiApplication::screenAt(belowLeft) ? QGuiApplication::screenAt(belowLeft) : QGuiApplication::primaryScreen() ) {
+		const QRect avail = scr->availableGeometry();
+		if( popupPos.x() + kPopupW > avail.right() )
+			popupPos.setX(qMax(avail.left(), avail.right() - kPopupW));
+		if( popupPos.y() + kPopupH > avail.bottom() ) {
+			const int aboveY = aboveLeft.y() - kPopupH - 4;
+			popupPos.setY(aboveY >= avail.top() ? aboveY : qMax(avail.top(), avail.bottom() - kPopupH));
+		}
+	}
 	m_svgCompleter->move(popupPos);
 	m_svgCompleter->show();
 	m_svgCompleter->setFocus();
@@ -2092,10 +2121,14 @@ int TextEdit::xOfPosInViewLine(int viewLine, TextDocument::pos_t pos) const
 	const int tabPx = tabStopPixels(fm);
 	int x = LEFT_MARGIN;
 	for( TextDocument::pos_t i = s; i < pos; ++i ) {
-		QChar ch = m_doc.characterAt(i);
+		const QChar ch = m_doc.characterAt(i);
 		if( ch == QChar('\t') ) {
 			int rel = x - LEFT_MARGIN;
 			x += tabPx - (rel % tabPx);
+		} else if( ch.isHighSurrogate() && i + 1 < pos && m_doc.characterAt(i + 1).isLowSurrogate() ) {
+			const QChar pair[2] = { ch, m_doc.characterAt(i + 1) };
+			x += fm.horizontalAdvance(QString(pair, 2));
+			++i;
 		} else {
 			x += fm.horizontalAdvance(ch);
 		}
@@ -2226,17 +2259,23 @@ TextDocument::pos_t TextEdit::posFromPoint(const QPoint &pt) const
 	const QFontMetrics fm = fontMetrics();
 	const int tabPx = tabStopPixels(fm);
 	int x = LEFT_MARGIN;
-	for( TextDocument::pos_t i = 0; i < len; ++i ) {
-		QChar ch = m_doc.characterAt(s + i);
-		int w;
+	for( TextDocument::pos_t i = 0; i < len; ) {
+		const QChar ch = m_doc.characterAt(s + i);
+		int step = 1;
+		int w = 0;
 		if( ch == QChar('\t') ) {
 			int rel = x - LEFT_MARGIN;
 			w = tabPx - (rel % tabPx);
+		} else if( ch.isHighSurrogate() && i + 1 < len && m_doc.characterAt(s + i + 1).isLowSurrogate() ) {
+			const QChar pair[2] = { ch, m_doc.characterAt(s + i + 1) };
+			w = fm.horizontalAdvance(QString(pair, 2));
+			step = 2;
 		} else {
 			w = fm.horizontalAdvance(ch);
 		}
 		if( pt.x() < x + w / 2 ) return s + i;
 		x += w;
+		i += step;
 	}
 	return s + len;
 }
@@ -2424,14 +2463,15 @@ void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 				}
 				if( row.seg == 0 ) {
 					const QString num = QString::number(row.line + 1);
-					painter.drawText(right - fm.horizontalAdvance(num), i * lh + fm.ascent() + 4, num);
+					painter.drawText(right - fm.horizontalAdvance(num), i * lh + fm.ascent() + m_lineSpacing / 2, num);
 				}
 			}
 			if( isDiffHunkStartRow(r) )
-				painter.drawText(2, i * lh + fm.ascent() + 4, mark);
+				painter.drawText(2, i * lh + fm.ascent() + m_lineSpacing / 2, mark);
 		}
 		return;
 	}
+	const int yOff = m_lineSpacing / 2;
 	for( int i = 0; i < rows; ++i ) {
 		int viewLine = top + i;
 		if( viewLine >= mgr.viewLineCount() ) break;
@@ -2443,13 +2483,13 @@ void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 		}
 		if( viewLine != mgr.lineToViewLine(ln) ) continue;	//	折り返しの継続行には番号を付けない
 		QString num = QString::number(ln + 1);
-		painter.drawText(right - fm.horizontalAdvance(num), i * lh + fm.ascent() + 4, num);
+		painter.drawText(right - fm.horizontalAdvance(num), i * lh + fm.ascent() + yOff, num);
 		if( m_markdownHighlight ) {
 			const int ax = areaW - (charW + charW / 2) + 1;
 			if( mgr.isFolded(ln) ) {
-				drawFoldArrow(ax, i * lh + 4, charW + 2, fm.height(), true);
+				drawFoldArrow(ax, i * lh + yOff, charW + 2, fm.height(), true);
 			} else if( mgr.isFoldable(ln) ) {
-				drawFoldArrow(ax, i * lh + 4, charW + 2, fm.height(), false);
+				drawFoldArrow(ax, i * lh + yOff, charW + 2, fm.height(), false);
 			}
 		}
 	}
@@ -2541,6 +2581,8 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 				m_onCursorChanged();
 			return;
 		}
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+			m_vi.setMode(ViMode::Normal, this);
 		if( (event->modifiers() & Qt::ShiftModifier) != 0 && m_lineAnchor >= 0 ) {
 			selectLogicalLineRange(m_lineAnchor, ln);
 		} else {
@@ -2678,11 +2720,12 @@ void TextEdit::paintEvent(QPaintEvent *event)
 		return x;
 	};
 
+	const int yOff = m_lineSpacing / 2;
 	const QRect clipRect = event ? event->rect() : viewport()->rect();
 	painter.fillRect(clipRect, palette().base());
 	if( !m_diffMode && m_doc.characterCount() == 0 && m_preedit.isEmpty() ) {
 		painter.setPen(QColor(0x99, 0x99, 0x99));
-		painter.drawText(LEFT_MARGIN, fm.ascent() + 4, tr("Enter Markdown here..."));
+		painter.drawText(LEFT_MARGIN, fm.ascent() + yOff, tr("Enter Markdown here..."));
 	}
 	static const QColor kDiffBgDeleted(0xE8, 0xE8, 0xE8);	//	ダミー行・パディング行（明るいグレー）
 	static const QColor kDiffBgAdded(0xFF, 0xEC, 0xEC);		//	片側のみ存在する行（明るい赤）
@@ -2771,26 +2814,27 @@ void TextEdit::paintEvent(QPaintEvent *event)
 					painter.fillRect(xs, y, xe - xs, lh, m_searchMatchColor);
 			}
 		}
+		QString text = vb.text();
+		const bool hasNewline = text.endsWith(QChar('\n'));
+		if( hasNewline ) text.chop(1);
+
 		if( hasSel && linePos + vb.length() > selS && linePos < selE ) {
 			const TextDocument::pos_t visEnd = linePos + mgr.viewLineLength(viewLine);
 			const TextDocument::pos_t s = selS > linePos ? selS : linePos;
 			const TextDocument::pos_t e = selE < visEnd ? selE : visEnd;
 			int xs = xOfPosInViewLine(viewLine, s);
 			int xe = xOfPosInViewLine(viewLine, e);
-			if( selE > visEnd )
+			if( hasNewline && selE > visEnd )
 				xe += fm.horizontalAdvance(QChar(' '));
 			if( xe > xs )
 				painter.fillRect(xs, y, xe - xs, lh, m_selectionColor);
 		}
-		QString text = vb.text();
-		const bool hasNewline = text.endsWith(QChar('\n'));
-		if( hasNewline ) text.chop(1);
 
-		const int yBase = y + fm.ascent() + 4;
+		const int yBase = y + fm.ascent() + yOff;
 		auto drawReturnMark = [&](int xLeft) -> int {
 			const int w = qMax(12, fm.horizontalAdvance(QChar(u'□')));
 			const int h = fm.ascent() + 2;
-			const int yTop = y + 4;
+			const int yTop = y + yOff;
 			const int xStart = xLeft + 3;
 			const int xRight = xLeft + w - 3;
 			const int yStart = yTop + 2;
@@ -2861,17 +2905,24 @@ void TextEdit::paintEvent(QPaintEvent *event)
 			int x = xOfPos(m_cursor.position());
 			if( !m_preedit.isEmpty() )
 				x += fm.horizontalAdvance(m_preedit.left(m_preeditCursor));
-			const int y0 = (cv - top) * lh + 4;
-			const int caretH = fm.ascent() + 2;
+			const int y0 = (cv - top) * lh + yOff;
+			const int caretH = qMin(fm.ascent() + 2, lh - yOff);
 			if( hasFocus() ) {
 				if( m_caretVisible ) {
 					const bool blockCaret = m_vi.isEnabled() && m_vi.mode() != ViMode::Insert;
 					if( blockCaret ) {
-						const QChar chAt = (m_cursor.position() < m_doc.characterCount())
-							? m_doc.characterAt(m_cursor.position()) : QChar(' ');
-						const int w = (chAt == QChar('\n') || chAt == QChar('\t') || chAt.isNull())
-							? qMax(6, fm.horizontalAdvance(QChar(' ')))
-							: qMax(6, fm.horizontalAdvance(chAt));
+						const TextDocument::pos_t cpos = m_cursor.position();
+						const TextDocument::pos_t total = m_doc.characterCount();
+						const QChar chAt = (cpos < total) ? m_doc.characterAt(cpos) : QChar(' ');
+						int w = 6;
+						if( chAt == QChar('\n') || chAt == QChar('\t') || chAt.isNull() ) {
+							w = qMax(6, fm.horizontalAdvance(QChar(' ')));
+						} else if( chAt.isHighSurrogate() && cpos + 1 < total && m_doc.characterAt(cpos + 1).isLowSurrogate() ) {
+							const QChar pair[2] = { chAt, m_doc.characterAt(cpos + 1) };
+							w = qMax(6, fm.horizontalAdvance(QString(pair, 2)));
+						} else {
+							w = qMax(6, fm.horizontalAdvance(chAt));
+						}
 						if( m_vi.mode() == ViMode::Replace ) {
 							painter.fillRect(x, y0, w, caretH, QColor(255, 0, 0, 120));
 						} else if( m_vi.mode() == ViMode::Keisen ) {
@@ -2900,8 +2951,8 @@ void TextEdit::paintEvent(QPaintEvent *event)
 		const int cv = displayRowForViewLine(mgr.viewLineAtPos(m_dropIndicatorPos));
 		if( cv >= top && cv < top + rows ) {
 			const int x = xOfPos(m_dropIndicatorPos);
-			const int y0 = (cv - top) * lh + 2;
-			const int caretH = fm.ascent() + 4;
+			const int y0 = (cv - top) * lh + yOff;
+			const int caretH = qMin(fm.ascent() + 2, lh - yOff);
 			painter.fillRect(x, y0, 2, caretH, QColor(0, 120, 215));
 		}
 	}
@@ -2940,25 +2991,26 @@ void TextEdit::doKeisenRight(bool erase, bool thick)
 		if( s.endsWith(QChar('\r')) ) s.chop(1);
 		return s;
 	};
+	const int tw = mgr.tabWidth();
 	const QString line = lineStr(ln);
 	const QString prev = lineStr(ln - 1);
 	const QString next = lineStr(ln + 1);
 	const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
 	const int ix0 = qBound(0, static_cast<int>(m_cursor.position() - lineStart), (int)line.size());
-	const int vc0 = visualColOfText(line.left(ix0), fm);
+	const int vc0 = visualColOfText(line.left(ix0), fm, tw);
 
 	int ix1 = ix0;
 	QString str = erase ? QStringLiteral("  ") : (thick ? QStringLiteral("━") : QStringLiteral("─"));
 	if( ix0 < line.size() ) {
-		do { ++ix1; } while( ix1 < line.size() && visualColOfText(line.left(ix1), fm) < vc0 + 2 );
-		str = calcKeisenChar(erase, thick, KDir_Right, false, line, ix0, fm, prev, next);
+		do { ++ix1; } while( ix1 < line.size() && visualColOfText(line.left(ix1), fm, tw) < vc0 + 2 );
+		str = calcKeisenChar(erase, thick, KDir_Right, false, line, ix0, fm, prev, next, tw);
 	}
 	int ix2 = ix1;
 	QString str2 = erase ? QStringLiteral("  ") : QStringLiteral("→");
 	if( ix1 < line.size() ) {
-		const int vc1 = visualColOfText(line.left(ix1), fm);
-		do { ++ix2; } while( ix2 < line.size() && visualColOfText(line.left(ix2), fm) < vc1 + 2 );
-		str2 = calcKeisenChar(erase, thick, KDir_Left, true, line, ix1, fm, prev, next);
+		const int vc1 = visualColOfText(line.left(ix1), fm, tw);
+		do { ++ix2; } while( ix2 < line.size() && visualColOfText(line.left(ix2), fm, tw) < vc1 + 2 );
+		str2 = calcKeisenChar(erase, thick, KDir_Left, true, line, ix1, fm, prev, next, tw);
 	}
 
 	m_doc.undoMgr().openBlock();
@@ -2985,27 +3037,32 @@ void TextEdit::doKeisenLeft(bool erase, bool thick)
 		if( s.endsWith(QChar('\r')) ) s.chop(1);
 		return s;
 	};
+	const int tw = mgr.tabWidth();
 	const QString line = lineStr(ln);
 	const QString prev = lineStr(ln - 1);
 	const QString next = lineStr(ln + 1);
-	const int vc0 = visualColOfText(line.left(ix0), fm);
+	const int vc0 = visualColOfText(line.left(ix0), fm, tw);
 
 	int ix1 = ix0;
 	QString src = erase ? QStringLiteral("  ") : (thick ? QStringLiteral("━") : QStringLiteral("─"));
 	if( ix0 < line.size() ) {
-		do { ++ix1; } while( ix1 < line.size() && visualColOfText(line.left(ix1), fm) < vc0 + 2 );
-		src = calcKeisenChar(erase, thick, KDir_Left, false, line, ix0, fm, prev, next);
+		do { ++ix1; } while( ix1 < line.size() && visualColOfText(line.left(ix1), fm, tw) < vc0 + 2 );
+		src = calcKeisenChar(erase, thick, KDir_Left, false, line, ix0, fm, prev, next, tw);
 	}
 	int ixL = ix0;
-	while( ixL > 0 && visualColOfText(line.left(ixL), fm) > vc0 - 2 )
+	while( ixL > 0 && visualColOfText(line.left(ixL), fm, tw) > vc0 - 2 )
 		--ixL;
-	const QString dst = calcKeisenChar(erase, thick, KDir_Right, true, line, ixL, fm, prev, next);
+	const int vcL = visualColOfText(line.left(ixL), fm, tw);
+	const QString pdLeft = (vcL < vc0 - 2) ? QString((vc0 - 2) - vcL, u' ') : QString();
+	const QString dst = pdLeft.isEmpty()
+		? calcKeisenChar(erase, thick, KDir_Right, true, line, ixL, fm, prev, next, tw)
+		: calcKeisenChar(erase, thick, KDir_Right, true, QString(), 0, fm, prev, next, tw);
 
 	m_doc.undoMgr().openBlock();
-	m_doc.replace(lineStart + ixL, lineStart + ix1, dst + src);
+	m_doc.replace(lineStart + ixL, lineStart + ix1, pdLeft + dst + src);
 	m_doc.undoMgr().closeBlock();
 	m_doc.undoMgr().prohibitMergeUndo();
-	m_cursor.setPosition(lineStart + ixL);
+	m_cursor.setPosition(lineStart + ixL + static_cast<TextDocument::pos_t>(pdLeft.size()));
 	afterChange(true);
 }
 
@@ -3034,7 +3091,7 @@ void TextEdit::doKeisenUp(bool erase, bool thick)
 	int ix1 = ix0;
 	while( ix1 < curLine.size() && visualColOfText(curLine.left(ix1), fm, tw) < vc0 + 2 )
 		++ix1;
-	const QString srcStr = calcKeisenChar(erase, thick, KDir_Up, false, curLine, ix0, fm, prevOfCur, nextOfCur);
+	const QString srcStr = calcKeisenChar(erase, thick, KDir_Up, false, curLine, ix0, fm, prevOfCur, nextOfCur, tw);
 
 	m_doc.undoMgr().openBlock();
 	m_doc.replace(curStart + ix0, curStart + ix1, srcStr);
@@ -3055,18 +3112,20 @@ void TextEdit::doKeisenUp(bool erase, bool thick)
 		uix += static_cast<int>(pad.size());
 	}
 	QString pdLeft, pdRight;
-	while( uix > 0 && visualColOfText(upLine.left(uix), fm, tw) > vc0 ) {
-		pdLeft += u' ';
+	while( uix > 0 && visualColOfText(upLine.left(uix), fm, tw) > vc0 )
 		--uix;
-	}
+	const int leftCol = visualColOfText(upLine.left(uix), fm, tw);
+	if( leftCol < vc0 )
+		pdLeft = QString(vc0 - leftCol, u' ');
 	int uix2 = uix;
 	while( uix2 < upLine.size() && visualColOfText(upLine.left(uix2), fm, tw) < vc0 + 2 )
 		++uix2;
-	if( visualColOfText(upLine.left(uix2), fm, tw) > vc0 + 2 )
-		pdRight = QStringLiteral(" ");
+	const int rightCol = visualColOfText(upLine.left(uix2), fm, tw);
+	if( rightCol > vc0 + 2 )
+		pdRight = QString(rightCol - (vc0 + 2), u' ');
 	const QString dstStr = pdLeft.isEmpty()
-		? calcKeisenChar(erase, thick, KDir_Down, true, upLine, uix, fm, prevOfUp, updatedCurLine)
-		: calcKeisenChar(erase, thick, KDir_Down, true, QString(), 0, fm, prevOfUp, updatedCurLine);
+		? calcKeisenChar(erase, thick, KDir_Down, true, upLine, uix, fm, prevOfUp, updatedCurLine, tw)
+		: calcKeisenChar(erase, thick, KDir_Down, true, QString(), 0, fm, prevOfUp, updatedCurLine, tw);
 	m_doc.replace(upStart + uix, upStart + uix2, pdLeft + dstStr + pdRight);
 
 	m_doc.undoMgr().closeBlock();
@@ -3099,7 +3158,7 @@ void TextEdit::doKeisenDown(bool erase, bool thick)
 	int ix1 = ix0;
 	while( ix1 < curLine.size() && visualColOfText(curLine.left(ix1), fm, tw) < vc0 + 2 )
 		++ix1;
-	const QString srcStr = calcKeisenChar(erase, thick, KDir_Down, false, curLine, ix0, fm, prevOfCur, nextOfCur);
+	const QString srcStr = calcKeisenChar(erase, thick, KDir_Down, false, curLine, ix0, fm, prevOfCur, nextOfCur, tw);
 
 	m_doc.undoMgr().openBlock();
 	m_doc.replace(curStart + ix0, curStart + ix1, srcStr);
@@ -3124,18 +3183,20 @@ void TextEdit::doKeisenDown(bool erase, bool thick)
 		dix += static_cast<int>(pad.size());
 	}
 	QString pdLeft, pdRight;
-	while( dix > 0 && visualColOfText(dnLine.left(dix), fm, tw) > vc0 ) {
-		pdLeft += u' ';
+	while( dix > 0 && visualColOfText(dnLine.left(dix), fm, tw) > vc0 )
 		--dix;
-	}
+	const int leftCol = visualColOfText(dnLine.left(dix), fm, tw);
+	if( leftCol < vc0 )
+		pdLeft = QString(vc0 - leftCol, u' ');
 	int dix2 = dix;
 	while( dix2 < dnLine.size() && visualColOfText(dnLine.left(dix2), fm, tw) < vc0 + 2 )
 		++dix2;
-	if( visualColOfText(dnLine.left(dix2), fm, tw) > vc0 + 2 )
-		pdRight = QStringLiteral(" ");
+	const int rightCol = visualColOfText(dnLine.left(dix2), fm, tw);
+	if( rightCol > vc0 + 2 )
+		pdRight = QString(rightCol - (vc0 + 2), u' ');
 	const QString dstStr = pdLeft.isEmpty()
-		? calcKeisenChar(erase, thick, KDir_Up, true, dnLine, dix, fm, updatedCurLine, nextOfDn)
-		: calcKeisenChar(erase, thick, KDir_Up, true, QString(), 0, fm, updatedCurLine, nextOfDn);
+		? calcKeisenChar(erase, thick, KDir_Up, true, dnLine, dix, fm, updatedCurLine, nextOfDn, tw)
+		: calcKeisenChar(erase, thick, KDir_Up, true, QString(), 0, fm, updatedCurLine, nextOfDn, tw);
 	m_doc.replace(dnStart + dix, dnStart + dix2, pdLeft + dstStr + pdRight);
 
 	m_doc.undoMgr().closeBlock();
@@ -3299,6 +3360,7 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	case Qt::Key_PageUp:
 	case Qt::Key_PageDown: {
 		const ViewLineMgr &mgr = m_doc.lineMgr();
+		if( mgr.viewLineCount() <= 0 ) break;
 		int cv = mgr.viewLineAtPos(m_cursor.position());
 		int target = cv + (event->key() == Qt::Key_PageDown ? pageLines() : -pageLines());
 		if( target < 0 ) target = 0;
@@ -3499,11 +3561,24 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 			setFocus();
 			return;
 		}
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+			m_vi.setMode(ViMode::Normal, this);
 		m_dragPending = false;
 		m_dragging = true;
 		m_wordDragging = false;
-		m_cursor.setPosition(posFromPoint(event->pos()),
-							 keep ? TextCursor::KeepAnchor : TextCursor::MoveAnchor);
+		TextDocument::pos_t clickPos = posFromPoint(event->pos());
+		if( !keep && m_vi.isEnabled() && m_vi.mode() == ViMode::Normal ) {
+			const ViewLineMgr &mgr = m_doc.lineMgr();
+			const int ln = mgr.lineAtPos(clickPos);
+			const TextDocument::pos_t ls = mgr.lineStartPos(ln);
+			const TextDocument::pos_t le = mgr.lineEndPos(ln);
+			if( clickPos > ls && clickPos >= le ) {
+				clickPos = le - 1;
+				if( clickPos > ls && m_doc.characterAt(clickPos).isLowSurrogate() && m_doc.characterAt(clickPos - 1).isHighSurrogate() )
+					--clickPos;
+			}
+		}
+		m_cursor.setPosition(clickPos, keep ? TextCursor::KeepAnchor : TextCursor::MoveAnchor);
 		if( m_blinkTimer ) {
 			m_caretVisible = true;
 			m_blinkTimer->start();
@@ -3519,6 +3594,8 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 void TextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+			m_vi.setMode(ViMode::Normal, this);
 		m_dragPending = false;
 		wordBoundsAt(posFromPoint(event->pos()), m_wordAnchorStart, m_wordAnchorEnd);
 		m_cursor.setPosition(m_wordAnchorStart);
@@ -3542,6 +3619,7 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 			const TextDocument::pos_t selE = m_cursor.selectionEnd();
 			const QString draggedText = m_cursor.selectedText();
 			if( !draggedText.isEmpty() ) {
+				QPointer<TextEdit> guard(this);
 				auto *drag = new QDrag(this);
 				auto *mime = new QMimeData();
 				mime->setText(draggedText);
@@ -3551,6 +3629,8 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 				m_dragSrcStart = selS;
 				m_dragSrcEnd = selE;
 				const Qt::DropAction action = drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
+				if( !guard )
+					return;
 				const bool handledInSelf = m_dragHandledInSelf;
 				m_dragOriginSelf = false;
 				m_dragHandledInSelf = false;
@@ -3560,15 +3640,15 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 					const TextDocument::pos_t delS = qBound(static_cast<TextDocument::pos_t>(0), selS, maxPos);
 					const TextDocument::pos_t delE = qBound(delS, selE, maxPos);
 					if( delE > delS ) {
-						const bool reopenOuterBlock = m_doc.undoMgr().isBlockOpened();
-						if( reopenOuterBlock )
+						const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;
+						if( savedBlockLevel > 0 )
 							m_doc.undoMgr().closeAllBlock();
 						m_doc.undoMgr().prohibitMergeUndo();
 						m_doc.undoMgr().openBlock();
 						m_doc.erase(delS, delE);
 						m_doc.undoMgr().closeBlock();
 						m_doc.undoMgr().prohibitMergeUndo();
-						if( reopenOuterBlock )
+						for( int bi = 0; bi < savedBlockLevel; ++bi )
 							m_doc.undoMgr().openBlock();
 						m_cursor.setPosition(delS);
 						afterChange(true);
@@ -3611,7 +3691,21 @@ void TextEdit::mouseReleaseEvent(QMouseEvent *event)
 	if( event->button() == Qt::LeftButton ) {
 		if( m_dragPending ) {
 			m_dragPending = false;
-			m_cursor.setPosition(m_dragClickDocPos, TextCursor::MoveAnchor);
+			if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+				m_vi.setMode(ViMode::Normal, this);
+			TextDocument::pos_t clickPos = m_dragClickDocPos;
+			if( m_vi.isEnabled() && m_vi.mode() == ViMode::Normal ) {
+				const ViewLineMgr &mgr = m_doc.lineMgr();
+				const int ln = mgr.lineAtPos(clickPos);
+				const TextDocument::pos_t ls = mgr.lineStartPos(ln);
+				const TextDocument::pos_t le = mgr.lineEndPos(ln);
+				if( clickPos > ls && clickPos >= le ) {
+					clickPos = le - 1;
+					if( clickPos > ls && m_doc.characterAt(clickPos).isLowSurrogate() && m_doc.characterAt(clickPos - 1).isHighSurrogate() )
+						--clickPos;
+				}
+			}
+			m_cursor.setPosition(clickPos, TextCursor::MoveAnchor);
 			if( m_blinkTimer ) {
 				m_caretVisible = true;
 				m_blinkTimer->start();
@@ -3708,19 +3802,21 @@ void TextEdit::dropEvent(QDropEvent *event)
 
 	//	vi Insert モード等で外側 Undo ブロックが開いている場合は一旦閉じて、
 	//	移動・コピーをそれぞれ独立した 1 Undo 単位として積む
-	const bool reopenOuterBlock = m_doc.undoMgr().isBlockOpened();
-	if( reopenOuterBlock )
+	const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;
+	if( savedBlockLevel > 0 )
 		m_doc.undoMgr().closeAllBlock();
 	m_doc.undoMgr().prohibitMergeUndo();
 
 	if( m_dragOriginSelf ) {
 		m_dragHandledInSelf = true;
-		const TextDocument::pos_t srcS = m_dragSrcStart;
-		const TextDocument::pos_t srcE = m_dragSrcEnd;
+		const TextDocument::pos_t maxPos = m_doc.characterCount();
+		const TextDocument::pos_t srcS = qBound(static_cast<TextDocument::pos_t>(0), m_dragSrcStart, maxPos);
+		const TextDocument::pos_t srcE = qBound(srcS, m_dragSrcEnd, maxPos);
 		if( !isCopy ) {
 			const TextDocument::pos_t insPos = (dropPos > srcE) ? (dropPos - (srcE - srcS)) : dropPos;
 			m_doc.undoMgr().openBlock();
-			m_doc.erase(srcS, srcE);
+			if( srcE > srcS )
+				m_doc.erase(srcS, srcE);
 			m_doc.insert(insPos, text);
 			m_doc.undoMgr().closeBlock();
 			m_doc.undoMgr().prohibitMergeUndo();
@@ -3743,7 +3839,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 		m_cursor.setPosition(dropPos + static_cast<TextDocument::pos_t>(text.size()), TextCursor::KeepAnchor);
 	}
 
-	if( reopenOuterBlock )
+	for( int bi = 0; bi < savedBlockLevel; ++bi )
 		m_doc.undoMgr().openBlock();
 
 	event->setDropAction(isCopy ? Qt::CopyAction : Qt::MoveAction);
@@ -3860,7 +3956,8 @@ bool TextEdit::event(QEvent *event)
 {
 	if( event->type() == QEvent::ShortcutOverride
 		&& m_vi.isEnabled()
-		&& (m_vi.mode() == ViMode::Normal || m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) ) {
+		&& (m_vi.mode() == ViMode::Normal || m_vi.mode() == ViMode::Visual
+			|| m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::Keisen) ) {
 		auto *ke = static_cast<QKeyEvent *>(event);
 		const bool ctrlOnly = (ke->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == Qt::ControlModifier;
 		if( ctrlOnly && (ke->key() == Qt::Key_F || ke->key() == Qt::Key_B
@@ -4054,14 +4151,10 @@ void TextEdit::inputMethodEvent(QInputMethodEvent *event)
 		TextDocument::pos_t endPos = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
 		if( hasRep ) {
 			const TextDocument::pos_t maxPos = m_doc.characterCount();
-			startPos = qBound(
-				static_cast<TextDocument::pos_t>(0),
-				m_cursor.position() + event->replacementStart(),
-				maxPos);
-			endPos = qBound(
-				startPos,
-				startPos + event->replacementLength(),
-				maxPos);
+			const TextDocument::pos_t rawStart = m_cursor.position() + event->replacementStart();
+			const TextDocument::pos_t rawEnd = rawStart + event->replacementLength();
+			startPos = qBound(static_cast<TextDocument::pos_t>(0), rawStart, maxPos);
+			endPos = qBound(startPos, rawEnd, maxPos);
 		}
 		if( endPos > startPos || hasCommit ) {
 			replaceRangeKeepingKeisen(startPos, endPos, event->commitString());

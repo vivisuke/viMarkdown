@@ -6,6 +6,7 @@
 
 #include <QAbstractScrollArea>
 #include <QColor>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QVector>
 #include <functional>
@@ -255,7 +256,7 @@ private:
 	bool m_keisenMode = false;
 	bool m_thickKeisen = false;
 	bool m_autoSvgCompleter = true;
-	SvgCompleter *m_svgCompleter = nullptr;
+	QPointer<SvgCompleter> m_svgCompleter;
 	bool m_diffMode = false;
 	bool m_diffRightPane = false;
 	QVector<DiffDisplayRow> m_diffRows;

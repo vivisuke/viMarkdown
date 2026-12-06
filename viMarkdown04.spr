@@ -277,8 +277,27 @@ SPR# 状 P Open Close ver     Type  概要
 0273 ◎ C 12/06 12/06 04001│問題│「---」が水平線にならない
 0274 ◎ C 12/06 12/06 04001│ToDo│設定 > General：印刷 左右上下余白をミリ単位で設定可能に（当然印刷はそれを参照）
 0275 ◎ C 12/06 12/06 04001│ToDo│エディタ：Ctrl + Delete, Ctrl + BackSpace が単語単位削除にならない
-0276 ● C 12/06            │ToDo│
-0277 ● C 12/06            │ToDo│
-0278 ● C 12/06            │ToDo│
-0279 ● C 12/06            │ToDo│
-0280 ● C 12/06            │ToDo│
+0276 ◎ C 12/07 12/07 04001│問題│ViEngine：空振り編集・モード遷移時のm_curCmdKeys/m_recordingInsertクリア漏れによるドットリピート暴走を修正（Gemini）
+0277 ◎ C 12/07 12/07 04001│問題│ViEngine：Insert離脱・setEnabled(false)・c系のUndoブロック開閉整合を修正（Gemini）
+0278 ◎ C 12/07 12/07 04001│問題│ViEngine：:sで改行を含む置換時の行ズレを逆順ループで解消（Gemini）
+0279 ◎ C 12/07 12/07 04001│問題│ViEngine：:g/:vのdelete省略形対応・汎用ループ逆順化・ネスト実行ガードを追加（Gemini）
+0280 ◎ C 12/07 12/07 04001│問題│ViEngine：parseExLineSpecのtotalLines<=0ゼロ除算ガードを追加（Gemini）
+0281 ◎ C 12/07 12/07 04001│問題│ViEngine：非行単位モーション・テキストオブジェクトでの>/<インデント動作を修正（Gemini）
+0282 ◎ C 12/07 12/07 04001│問題│ViEngine：空行でのcW改行跨ぎ巻き込みと空行cwのInsert未遷移を修正（Gemini）
+0283 ◎ C 12/07 12/07 04001│問題│ViEngine：末尾改行なし最終行ddと末尾改行あり最終行Jの改行処理を修正（Gemini）
+0284 ◎ C 12/07 12/07 04001│問題│ViEngine：[[/]]/[c/]cのレジスタ渡し忘れとレジスタ指定付きドットリピートのカウント連結バグを修正（Gemini）
+0285 ◎ C 12/07 12/07 04001│問題│ViEngine：searchのステータス表示変数ミス（pattern→pat・?記号対応）を修正（Gemini）
+0286 ◎ C 12/07 12/07 04001│問題│ViEngine：G/gg/:{n}/[[/]]/%ジャンプ時に折り畳み領域を自動展開（Gemini）
+0287 ◎ C 12/07 12/07 04001│問題│TextEdit：drag->exec()再入UAF防御・dropEventクランプ・Undoブロック深さ整合を修正（Gemini）
+0288 ◎ C 12/07 12/07 04001│問題│TextEdit：マウスクリック・行番号クリック時にViモード（Visual解除・Normal行末クランプ）を同期（Gemini）
+0289 ◎ C 12/07 12/07 04001│問題│TextEdit：サロゲートペア（絵文字等）のxOfPos/posFromPoint/ブロックカーソル幅のズレを修正（Gemini）
+0290 ◎ C 12/07 12/07 04001│問題│TextEdit：罫線描画のtabWidth統一とタブ跨ぎパディング・doKeisenLeftの3カラム潰しを修正（Gemini）
+0291 ◎ C 12/07 12/07 04001│問題│TextEdit：convertCsvToGfmTable/convertGfmTableToCsvの空行末尾での改行誤削除を修正（Gemini）
+0292 ◎ C 12/07 12/07 04001│問題│TextEdit：toggleList/toggleCheckbox/toggleSeqNumのタブインデント・* / + リスト対応（Gemini）
+0293 ◎ C 12/07 12/07 04001│問題│TextEdit：描画ベースラインYオフセットをm_lineSpacing/2に統一しカーソル下端残像を解消（Gemini）
+0294 ◎ C 12/07 12/07 04001│問題│TextEdit：SvgCompleterの画面内クランプ・QPointer化・逆方向フェンス探索を実装（Gemini）
+0295 ◎ C 12/07 12/07 04001│問題│TextEdit：ShortcutOverrideにViMode::Keisenを追加（Gemini）
+0296 ◎ C 12/07 12/07 04001│問題│TextEdit：inputMethodEventの置換範囲クランプ修正とPageUp/PageDownの空文書ガード追加（Gemini）
+0297 ◎ C 12/07 12/07 04001│問題│TextEdit：折り返し継続行での選択ハイライト右端はみ出しを修正（Gemini）
+0298 ◎ C 12/07 12/07 04001│問題│TextEdit：setPlainText時にドラッグ・ホバー・編集ヒント等の内部状態をリセット（Gemini）
+1751 ● C 12/07            │問題│
