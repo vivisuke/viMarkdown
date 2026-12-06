@@ -1557,6 +1557,7 @@ LineMgr::LineType parseAndAppendLine(
 		QTextBlockFormat bf;
 		bf.setProperty(QTextFormat::BlockTrailingHorizontalRulerWidth,
 			QTextLength(QTextLength::PercentageLength, 100));
+		bf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysAfter);
 		bf.setTopMargin(6.0);
 		bf.setBottomMargin(6.0);
 		QTextCharFormat cf;
@@ -2751,6 +2752,83 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	const qreal screenDpiY = (logicalDpiY() > 0) ? logicalDpiY() : 96.0;
 	const qreal scaleX = devDpiX / screenDpiX;
 	const qreal scaleY = devDpiY / screenDpiY;
+
+	//	印刷用ドキュメントでは水平線とその直前・直後の空行を除去し、直後のブロック先頭で改ページする
+	{
+		auto isHrBlock = [](const QTextBlock &blk) -> bool {
+			return blk.isValid() && blk.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth);
+		};
+		auto isPureEmptyBlock = [&](const QTextBlock &blk) -> bool {
+			if( !blk.isValid() || isHrBlock(blk) )
+				return false;
+			if( !blk.text().trimmed().isEmpty() )
+				return false;
+			QTextCursor tc(blk);
+			if( tc.currentTable() || tc.currentList() )
+				return false;
+			for( QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it ) {
+				if( it.fragment().charFormat().isImageFormat() )
+					return false;
+			}
+			return true;
+		};
+
+		//	後ろから走査することで、ブロック削除しても前のイテレーションが壊れない
+		for( QTextBlock b = printDoc->lastBlock(); b.isValid(); ) {
+			if( !isHrBlock(b) ) {
+				b = b.previous();
+				continue;
+			}
+			QTextBlock delStart = b;
+			while( delStart.previous().isValid() && isPureEmptyBlock(delStart.previous()) )
+				delStart = delStart.previous();
+			QTextBlock delEnd = b;
+			while( delEnd.next().isValid() && isPureEmptyBlock(delEnd.next()) )
+				delEnd = delEnd.next();
+
+			QTextBlock prevBlk = delStart.previous();
+			QTextBlock nextBlk = delEnd.next();
+
+			if( nextBlk.isValid() ) {
+				QTextCursor nc(nextBlk);
+				if( QTextTable *tbl = nc.currentTable() ) {
+					QTextTableFormat tf = tbl->format();
+					tf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+					tbl->setFormat(tf);
+				} else {
+					QTextBlockFormat nbf = nextBlk.blockFormat();
+					nbf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+					nc.setBlockFormat(nbf);
+				}
+			}
+
+			QTextCursor rc(printDoc.get());
+			if( prevBlk.isValid() ) {
+				const int startPos = delStart.position() - 1;
+				const int endPos = delEnd.position() + qMax(0, delEnd.length() - 1);
+				rc.setPosition(startPos);
+				rc.setPosition(endPos, QTextCursor::KeepAnchor);
+				rc.removeSelectedText();
+			} else if( nextBlk.isValid() ) {
+				const QTextBlockFormat savedBf = nextBlk.blockFormat();
+				const QTextCharFormat savedCf = nextBlk.charFormat();
+				rc.setPosition(0);
+				rc.setPosition(nextBlk.position(), QTextCursor::KeepAnchor);
+				rc.removeSelectedText();
+				rc.setBlockFormat(savedBf);
+				rc.setBlockCharFormat(savedCf);
+			} else {
+				//	文書全体が水平線＋空行のみ
+				QTextBlockFormat bf = b.blockFormat();
+				bf.clearProperty(QTextFormat::BlockTrailingHorizontalRulerWidth);
+				bf.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
+				rc.setPosition(b.position());
+				rc.setBlockFormat(bf);
+			}
+
+			b = prevBlk;
+		}
+	}
 
 	const QSizeF pageSize(p.viewport().width() / scaleX, p.viewport().height() / scaleY);
 	if( pageSize.width() <= 0.0 || pageSize.height() <= 0.0 )
