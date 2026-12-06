@@ -319,4 +319,7 @@ SPR# 状 P Open Close ver     Type  概要
 0315 ◎ C 12/07 12/07 04001│問題│MindMapView：非表示状態のsetMarkdownでresetView初期パン位置が誤確定する問題を修正（Gemini）
 0316 ◎ C 12/07 12/07 04001│問題│MindMapView：非viモードのCtrl+Z/Ctrl+Y対応とresizeEvent時のインライン編集枠追従を追加（Gemini）
 0317 ◎ C 12/07 12/07 04001│問題│MindMapView：setMarkdown時の選択キー未クリアとinsertSiblingNode祖先展開の一括レイアウト化を修正（Gemini）
+0318 ◎ C 12/07 12/07 04001│ToDo│チートシート > MindMap 追加
+0319 ● C 12/07            │問題│
+0320 ● C 12/07            │問題│
 9999 ● C 12/07            │問題│

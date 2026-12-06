@@ -1221,6 +1221,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(actMarkdownCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MarkdownCheatSheet);
     QAction *actViCheatSheet = cheatSheetMenu->addAction(tr("&vi"));
     connect(actViCheatSheet, &QAction::triggered, this, &MainWindow::onAction_ViCheatSheet);
+    QAction *actMindMapCheatSheet = cheatSheetMenu->addAction(tr("MindMa&p"));
+    connect(actMindMapCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MindMapCheatSheet);
     ui->menuOther->insertMenu(ui->action_UserAuth, cheatSheetMenu);
     connect(ui->action_UserAuth, &QAction::triggered, this, &MainWindow::onAction_UserAuth);
 	connect(ui->action_AboutViMarkdown, &QAction::triggered, this, &MainWindow::onAction_About);
@@ -2911,6 +2913,14 @@ Keisen mode: Shift + F5
 void MainWindow::onAction_ViCheatSheet()
 {
     do_output(ViEngine::cheatSheet());
+}
+
+void MainWindow::onAction_MindMapCheatSheet()
+{
+    const int lang = QSettings().value(KEY_LANGUAGE, SystemDefault).toInt();
+    const bool isJapanese = (lang == Japanese)
+        || (lang == SystemDefault && QLocale::system().language() == QLocale::Japanese);
+    do_output(MindMapView::cheatSheet(isJapanese));
 }
 
 void MainWindow::onNewWindow()

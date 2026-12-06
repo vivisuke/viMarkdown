@@ -260,6 +260,10 @@
         <translation>vi(&amp;V)</translation>
     </message>
     <message>
+        <source>MindMa&amp;p</source>
+        <translation>MindMap(&amp;P)</translation>
+    </message>
+    <message>
         <source>&amp;Close</source>
         <translation>閉じる(&amp;C)</translation>
     </message>

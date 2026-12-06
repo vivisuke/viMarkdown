@@ -26,6 +26,7 @@ public:
 	void setActiveLine(int srcLine);
 	void focusWithLine(int srcLine);
 	void resetView();
+	static QString cheatSheet(bool isJapanese);
 	void setViKeybind(bool enabled) { m_viKeybind = enabled; }
 	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }
 	void setNodeEditedCallback(std::function<void(int, const QString &)> cb) { m_onNodeEdited = std::move(cb); }

@@ -144,6 +144,7 @@ private:
     void	onSlideShow(bool fromCurrent);
     void	onAction_MarkdownCheatSheet();
     void	onAction_ViCheatSheet();
+    void	onAction_MindMapCheatSheet();
     void	onAction_UserAuth();
     void	onAction_About();
     void	onBenchmarkPushBack(int sections = 4);

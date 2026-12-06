@@ -2131,3 +2131,95 @@ void MindMapView::resizeEvent(QResizeEvent *event)
 			updateInlineEditGeometry(*editNode);
 	}
 }
+
+QString MindMapView::cheatSheet(bool isJapanese)
+{
+	if( isJapanese ) {
+		return QStringLiteral(R"(viMarkdown — MindMap チートシート
+
+表示・ペイン切替
+  Ctrl+F12            MindMap モード ON / OFF
+  Ctrl+\              ペイン切替（エディタ ↔ MindMap）
+
+通常コマンド
+  ← / →               親ノードへ移動 / 最初の子ノードへ移動（折り畳み時は展開）
+  ↑ / ↓               前後の兄弟ノードへ移動（端では同階層の直近ノードへ）
+  Shift+↑ / Shift+↓   複数ノードの範囲選択
+  Home / End          兄弟の先頭 / 末尾ノードへ移動
+  Ctrl+Home / End     ルートノード / 最深末尾ノードへ移動
+  Space               折り畳み・展開を切替（複数選択時は一括切替）
+  F2                  選択ノードのインライン編集を開始
+  Enter               対応するエディタ行へジャンプしてフォーカス
+  Ctrl+Enter          選択ノードの直後に兄弟ノードを挿入して編集
+  Shift+Enter         選択ノードの直前に兄弟ノードを挿入して編集
+  Delete              選択ノード（複数選択時は全選択ノード）の配下を削除
+  Ctrl+Z              Undo（元に戻す）
+  Ctrl+Y / Ctrl+Shift+Z  Redo（やり直し）
+
+vi コマンド風（vi keybind ON 時）
+  h / l               親ノードへ移動 / 最初の子ノードへ移動（折り畳み時は展開）
+  j / k               次 / 前の兄弟ノードへ移動
+  0 / ^ / $           兄弟の先頭 / 先頭 / 末尾ノードへ移動
+  gg / G              ルートノード / 最深末尾ノードへ移動
+  o / O               選択ノードの直後 / 直前に兄弟ノードを挿入して編集
+  u / U               Undo / Redo
+  ※ Space / F2 / Enter / Delete / 矢印キー / Shift+↑↓ も併用可能
+
+インライン編集中
+  通常モード          Enter: 確定 / Shift+Enter: 改行 / Esc: キャンセル / Ctrl+Enter: 確定
+  vi モード           Enter: 改行 / Esc または Ctrl+Enter: 確定
+
+マウス操作
+  クリック            ノード選択（エディタ行と連動）
+  ダブルクリック      対応するエディタ行へジャンプしてフォーカス
+  ＋ / − ボタン       折り畳み・展開（画像ノードはプレビュー表示切替）
+  ドラッグ            キャンバスのパン移動
+  Ctrl+ホイール       ズームイン / ズームアウト
+  ホイール / Shift+ホイール  上下 / 左右スクロール
+  余白ダブルクリック  表示位置・ズームをリセット
+)");
+	}
+	return QStringLiteral(R"(viMarkdown — MindMap Cheat Sheet
+
+VIEW / PANE
+  Ctrl+F12            Toggle MindMap mode
+  Ctrl+\              Switch pane (Editor <-> MindMap)
+
+STANDARD COMMANDS
+  Left / Right        Move to parent / first child (auto-expands if folded)
+  Up / Down           Move to prev / next sibling (or nearest at same depth)
+  Shift+Up / Down     Range-select multiple nodes
+  Home / End          Move to first / last sibling
+  Ctrl+Home / End     Move to root / deepest last node
+  Space               Toggle fold/unfold (batch toggle when multi-selected)
+  F2                  Start inline edit on current node
+  Enter               Jump to corresponding editor line and focus editor
+  Ctrl+Enter          Insert sibling node after current and edit
+  Shift+Enter         Insert sibling node before current and edit
+  Delete              Delete selected node(s) and their subtrees
+  Ctrl+Z              Undo
+  Ctrl+Y / Ctrl+Shift+Z  Redo
+
+VI-STYLE COMMANDS (when vi keybind is ON)
+  h / l               Move to parent / first child (auto-expands if folded)
+  j / k               Move to next / prev sibling
+  0 / ^ / $           Move to first / first / last sibling
+  gg / G              Move to root / deepest last node
+  o / O               Insert sibling node after / before current and edit
+  u / U               Undo / Redo
+  (Space, F2, Enter, Delete, Arrow keys, Shift+Up/Down also work)
+
+INLINE EDITING
+  Normal mode         Enter: Commit / Shift+Enter: Newline / Esc: Cancel / Ctrl+Enter: Commit
+  vi mode             Enter: Newline / Esc or Ctrl+Enter: Commit
+
+MOUSE
+  Click               Select node (syncs editor line)
+  Double-click node   Jump to corresponding editor line and focus editor
+  + / - button        Toggle fold/unfold (image node toggles image preview)
+  Drag                Pan canvas
+  Ctrl+Wheel          Zoom in / out
+  Wheel / Shift+Wheel Scroll vertically / horizontally
+  Double-click blank  Reset pan & zoom
+)");
+}
