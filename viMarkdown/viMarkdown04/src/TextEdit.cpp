@@ -3324,10 +3324,19 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 			replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
 			textChanged = true;
 		} else if( m_cursor.position() > 0 ) {
-			TextDocument::pos_t delStart = m_cursor.position() - 1;
-			if( m_doc.characterAt(delStart).isLowSurrogate() && delStart > 0 && m_doc.characterAt(delStart - 1).isHighSurrogate() )
+			const TextDocument::pos_t pos = m_cursor.position();
+			TextDocument::pos_t delStart = pos - 1;
+			if( ctrl && !alt ) {
+				if( m_doc.characterAt(pos - 1) != QChar('\n') ) {
+					TextDocument::pos_t ws = 0, we = 0;
+					wordBoundsAt(pos - 1, ws, we);
+					if( ws < pos )
+						delStart = ws;
+				}
+			} else if( m_doc.characterAt(delStart).isLowSurrogate() && delStart > 0 && m_doc.characterAt(delStart - 1).isHighSurrogate() ) {
 				--delStart;
-			replaceRangeKeepingKeisen(delStart, m_cursor.position(), QString());
+			}
+			replaceRangeKeepingKeisen(delStart, pos, QString());
 			textChanged = true;
 		}
 		break;
@@ -3351,10 +3360,19 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 			replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
 			textChanged = true;
 		} else if( m_cursor.position() < m_doc.characterCount() ) {
-			TextDocument::pos_t delEnd = m_cursor.position() + 1;
-			if( m_doc.characterAt(m_cursor.position()).isHighSurrogate() && delEnd < m_doc.characterCount() && m_doc.characterAt(delEnd).isLowSurrogate() )
+			const TextDocument::pos_t pos = m_cursor.position();
+			TextDocument::pos_t delEnd = pos + 1;
+			if( ctrl && !alt ) {
+				if( m_doc.characterAt(pos) != QChar('\n') ) {
+					TextDocument::pos_t ws = 0, we = 0;
+					wordBoundsAt(pos, ws, we);
+					if( we > pos )
+						delEnd = we;
+				}
+			} else if( m_doc.characterAt(pos).isHighSurrogate() && delEnd < m_doc.characterCount() && m_doc.characterAt(delEnd).isLowSurrogate() ) {
 				++delEnd;
-			replaceRangeKeepingKeisen(m_cursor.position(), delEnd, QString());
+			}
+			replaceRangeKeepingKeisen(pos, delEnd, QString());
 			textChanged = true;
 		}
 		break;

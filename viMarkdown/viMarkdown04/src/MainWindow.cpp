@@ -111,6 +111,10 @@ const QStringView KEY_CODE_BLOCK_BG_COLOR(u"preview/codeBlockBgColor");
 const QStringView KEY_QUOTE_BG_COLOR(u"preview/quoteBgColor");
 const QStringView KEY_VI_KEYBIND(u"editor/viKeybind");
 const QStringView KEY_AUTO_SVG_CMPL(u"editor/autoSvgCompleter");
+const QStringView KEY_PRINT_MARGIN_LEFT(u"print/marginLeftMm");
+const QStringView KEY_PRINT_MARGIN_RIGHT(u"print/marginRightMm");
+const QStringView KEY_PRINT_MARGIN_TOP(u"print/marginTopMm");
+const QStringView KEY_PRINT_MARGIN_BOTTOM(u"print/marginBottomMm");
 const QStringView KEY_SEARCH_HISTORY(u"search/history");
 const QStringView KEY_REPLACE_HISTORY(u"search/replace");
 const QStringView KEY_SEARCH_IGNORE_CASE(u"search/ignoreCase");
@@ -424,6 +428,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (qbg.isValid()) m_quoteBgColor = qbg;
         m_viKeybind = settings.value(KEY_VI_KEYBIND, false).toBool();
         m_autoSvgCompleter = settings.value(KEY_AUTO_SVG_CMPL, true).toBool();
+        m_printMarginLeftMm = qBound(0, settings.value(KEY_PRINT_MARGIN_LEFT, 10).toInt(), 100);
+        m_printMarginRightMm = qBound(0, settings.value(KEY_PRINT_MARGIN_RIGHT, 10).toInt(), 100);
+        m_printMarginTopMm = qBound(0, settings.value(KEY_PRINT_MARGIN_TOP, 10).toInt(), 100);
+        m_printMarginBottomMm = qBound(0, settings.value(KEY_PRINT_MARGIN_BOTTOM, 10).toInt(), 100);
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
@@ -2429,6 +2437,35 @@ void MainWindow::onSettings(int initialTab)
     autoSvgCmplChk->setChecked(m_autoSvgCompleter);
     generalForm->addRow(QString(), autoSvgCmplChk);
     generalLayout->addLayout(generalForm);
+
+    auto *printMarginGroup = new QGroupBox(tr("Print Margins"), generalPage);
+    auto *printMarginRow = new QHBoxLayout(printMarginGroup);
+    auto makeMarginSpin = [&](int val) {
+        auto *sb = new QSpinBox(printMarginGroup);
+        sb->setRange(0, 100);
+        sb->setSingleStep(1);
+        sb->setSuffix(QStringLiteral(" mm"));
+        sb->setValue(val);
+        return sb;
+    };
+    auto *marginLeftSpin = makeMarginSpin(m_printMarginLeftMm);
+    auto *marginRightSpin = makeMarginSpin(m_printMarginRightMm);
+    auto *marginTopSpin = makeMarginSpin(m_printMarginTopMm);
+    auto *marginBottomSpin = makeMarginSpin(m_printMarginBottomMm);
+    printMarginRow->addWidget(new QLabel(tr("Left:"), printMarginGroup));
+    printMarginRow->addWidget(marginLeftSpin);
+    printMarginRow->addSpacing(8);
+    printMarginRow->addWidget(new QLabel(tr("Right:"), printMarginGroup));
+    printMarginRow->addWidget(marginRightSpin);
+    printMarginRow->addSpacing(8);
+    printMarginRow->addWidget(new QLabel(tr("Top:"), printMarginGroup));
+    printMarginRow->addWidget(marginTopSpin);
+    printMarginRow->addSpacing(8);
+    printMarginRow->addWidget(new QLabel(tr("Bottom:"), printMarginGroup));
+    printMarginRow->addWidget(marginBottomSpin);
+    printMarginRow->addStretch();
+    generalLayout->addWidget(printMarginGroup);
+
     generalLayout->addStretch();
     tabs->addTab(generalPage, tr("General"));
 
@@ -2630,6 +2667,10 @@ void MainWindow::onSettings(int initialTab)
         if (viKeybindChk->isChecked() != origViKeybind)
             ui->action_ViKeybind->setChecked(viKeybindChk->isChecked());
         m_autoSvgCompleter = autoSvgCmplChk->isChecked();
+        m_printMarginLeftMm = marginLeftSpin->value();
+        m_printMarginRightMm = marginRightSpin->value();
+        m_printMarginTopMm = marginTopSpin->value();
+        m_printMarginBottomMm = marginBottomSpin->value();
         if (m_tabWidget) {
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (TextEdit *ed = textEditAt(i))
@@ -2643,6 +2684,10 @@ void MainWindow::onSettings(int initialTab)
         QSettings settings;
         settings.setValue(KEY_EDITOR_FONT_FAMILY, m_editorFontFamily);
         settings.setValue(KEY_AUTO_SVG_CMPL, m_autoSvgCompleter);
+        settings.setValue(KEY_PRINT_MARGIN_LEFT, m_printMarginLeftMm);
+        settings.setValue(KEY_PRINT_MARGIN_RIGHT, m_printMarginRightMm);
+        settings.setValue(KEY_PRINT_MARGIN_TOP, m_printMarginTopMm);
+        settings.setValue(KEY_PRINT_MARGIN_BOTTOM, m_printMarginBottomMm);
         settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
         settings.setValue(KEY_PREVIEW_FONT_FAMILY, m_previewFontFamily);
         settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
@@ -3391,14 +3436,16 @@ void MainWindow::onAction_AddThisFavorite()
     statusBar()->showMessage(tr("Added to favorites: %1").arg(fullPath), 3000);
 }
 
-static void configureDefaultPrinter(QPrinter &printer)
+void MainWindow::configureDefaultPrinter(QPrinter &printer) const
 {
     const int lang = QSettings().value(KEY_LANGUAGE, SystemDefault).toInt();
     const bool isJapanese = (lang == Japanese)
         || (lang == SystemDefault && QLocale::system().language() == QLocale::Japanese);
     if (isJapanese)
         printer.setPageSize(QPageSize(QPageSize::A4));
-    printer.setPageMargins(QMarginsF(10.0, 10.0, 10.0, 10.0), QPageLayout::Millimeter);
+    printer.setPageMargins(
+        QMarginsF(m_printMarginLeftMm, m_printMarginTopMm, m_printMarginRightMm, m_printMarginBottomMm),
+        QPageLayout::Millimeter);
 }
 
 void MainWindow::onExportPDF()

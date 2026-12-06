@@ -24,6 +24,7 @@ class QDate;
 class QDockWidget;
 class QLabel;
 class QLineEdit;
+class QPrinter;
 class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -98,6 +99,7 @@ private:
     void onExportPDF();
     void onExportHTML();
     void onExportODT();
+    void configureDefaultPrinter(QPrinter &printer) const;
     void onPrint();
     void onPrintPreview();
     void onClose();
@@ -179,6 +181,10 @@ private:
     int m_outputFontSize = 10;
     bool m_viKeybind = false;
     bool m_autoSvgCompleter = true;
+    int m_printMarginLeftMm = 10;
+    int m_printMarginRightMm = 10;
+    int m_printMarginTopMm = 10;
+    int m_printMarginBottomMm = 10;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;
     QAction *m_actKeisenMode = nullptr;
