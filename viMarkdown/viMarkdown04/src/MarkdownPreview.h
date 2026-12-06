@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QSet>
 #include <QTextEdit>
+#include <QUrl>
 #include <QVector>
 #include <functional>
 #include <memory>
@@ -48,6 +49,7 @@ public:
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
+	void setLinkHoveredCallback(std::function<void(const QString &)> cb) { m_onLinkHovered = std::move(cb); }
 
 	void cutToSource();
 	void pasteToSource();
@@ -63,6 +65,7 @@ protected:
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
+	void leaveEvent(QEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
@@ -73,11 +76,13 @@ private:
 	void cancelAsyncBuild();
 	void processAsyncChunk();
 	void updateImageSizes();
+	void clearDynamicResources();
 
 	QVector<int> m_srcLineToBlock;
 	QVector<int> m_blockToSrcLine;
 	QVector<SyncSpan> m_syncSpans;
 	QSet<int> m_footnoteSrcLines;
+	QSet<QUrl> m_dynamicResources;
 	std::unique_ptr<AsyncBuildState> m_async;
 	QTimer *m_asyncTimer = nullptr;
 	int m_prevSrcLineCount = 0;
@@ -97,10 +102,12 @@ private:
 	QTimer *m_blinkTimer = nullptr;
 	bool m_caretVisible = true;
 	QString m_pressedAnchor;
+	QString m_hoveredAnchor;
 	QPoint m_pressPos;
 	bool m_pressedCheckbox = false;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void(int, bool)> m_onCheckboxToggled;
 	std::function<void(int, int, const QString &)> m_onEdit;
 	std::function<void(bool)> m_onUndoRedo;
+	std::function<void(const QString &)> m_onLinkHovered;
 };

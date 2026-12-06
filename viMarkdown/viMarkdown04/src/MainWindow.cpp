@@ -1340,6 +1340,12 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         else
             edit->undo();
     });
+    preview->setLinkHoveredCallback([this](const QString &href) {
+        if (href.isEmpty())
+            statusBar()->clearMessage();
+        else
+            statusBar()->showMessage(href);
+    });
     auto syncingCursor = std::make_shared<bool>(false);
     edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
         if (m_loadingFile)

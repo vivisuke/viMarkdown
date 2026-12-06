@@ -300,4 +300,15 @@ SPR# 状 P Open Close ver     Type  概要
 0296 ◎ C 12/07 12/07 04001│問題│TextEdit：inputMethodEventの置換範囲クランプ修正とPageUp/PageDownの空文書ガード追加（Gemini）
 0297 ◎ C 12/07 12/07 04001│問題│TextEdit：折り返し継続行での選択ハイライト右端はみ出しを修正（Gemini）
 0298 ◎ C 12/07 12/07 04001│問題│TextEdit：setPlainText時にドラッグ・ホバー・編集ヒント等の内部状態をリセット（Gemini）
-1751 ● C 12/07            │問題│
+0299 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：Fast Path Sのコードブロック内#誤認・末尾テーブル保護・H3-H6変更通知を修正（Gemini）
+0300 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：非同期ビルドprocessAsyncChunkの編集検知に文字数チェックを追加（Gemini）
+0301 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：print()の画像幅をページ幅に縮小調整し水平線削除時のテーブル境界を保護（Gemini）
+0302 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：プレビューBS/Delのサロゲートペア対応・構文跨ぎガード・脚注領域からの誤削除防止（Gemini）
+0303 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：paintEventのdrawRoundedBoxFrames不要走査を廃止しカーソル点滅を局所再描画化（Gemini）
+0304 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：動的画像リソースURLを追跡し再構築時に解放してメモリリークを解消（Gemini）
+0305 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：insertKeisenBlockのタブ展開とサロゲートペア描画に対応（Gemini）
+0306 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：inputMethodEventの負のreplacementStart()クランプミスを修正（Gemini）
+0307 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：CSVフェンスの1列未閉じクォート最終行欠落とcurCols漏れを修正（Gemini）
+0308 ◎ C 12/07 12/07 04001│問題│MarkdownPreview：contextMenuEventのmenu->exec()をQPointerで保護し二重解放を防止（Gemini）
+0309 ◎ C 12/07 12/07 04001│問題│プレビュー：マウスポインタをリンクにホバーした場合は、リンク先をステータスバーに表示した方がよい
+9999 ● C 12/07            │問題│

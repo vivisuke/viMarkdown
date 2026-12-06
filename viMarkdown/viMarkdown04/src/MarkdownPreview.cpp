@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPagedPaintDevice>
 #include <QPainter>
+#include <QPointer>
 #include <QPrinter>
 #include <QRegularExpression>
 #include <QResizeEvent>
@@ -1247,6 +1248,7 @@ struct ParseState {
 	QStringList ownedFootnotes;
 	QStringList *externalFootnotes = nullptr;
 	QSet<int> *footnoteSrcLines = nullptr;
+	QSet<QUrl> *dynamicResources = nullptr;
 	QStringList *footnotes() { return externalFootnotes ? externalFootnotes : &ownedFootnotes; }
 };
 
@@ -1861,6 +1863,8 @@ void insertSvgBlock(
 
 			const QUrl resUrl(QStringLiteral("svg://block_%1").arg(startLn));
 			doc->addResource(QTextDocument::ImageResource, resUrl, img);
+			if( st.dynamicResources )
+				st.dynamicResources->insert(resUrl);
 			QTextImageFormat imgFmt;
 			imgFmt.setName(resUrl.toString());
 			if( st.maxImgWidth > 0.0 && logW > st.maxImgWidth ) {
@@ -1959,8 +1963,33 @@ void insertKeisenBlock(
 	font.setPointSizeF(st.basePt > 0.0 ? st.basePt * 1.2 : 12.0);
 	QFontMetrics fm(font);
 
+	//	タブを 4 スペース基準で展開し、横幅・連結ビット・描画座標のズレを防ぐ
+	QStringList expandedLines;
+	expandedLines.reserve(nLines);
+	for( const QString &rawLine : lines ) {
+		QString exp;
+		exp.reserve(rawLine.size());
+		int col = 0;
+		for( qsizetype k = 0; k < rawLine.size(); ++k ) {
+			if( rawLine[k] == QChar('\t') ) {
+				const int sp = 4 - (col % 4);
+				exp.append(QString(sp, QChar(' ')));
+				col += sp;
+			} else {
+				exp.append(rawLine[k]);
+				if( rawLine[k].isHighSurrogate() && k + 1 < rawLine.size() && rawLine[k + 1].isLowSurrogate() ) {
+					exp.append(rawLine[++k]);
+					col += 2;
+				} else {
+					col += (rawLine[k].unicode() >= 0x80) ? 2 : 1;
+				}
+			}
+		}
+		expandedLines.append(std::move(exp));
+	}
+
 	int width = 100;
-	for( const QString &lineText : lines )
+	for( const QString &lineText : expandedLines )
 		width = qMax(width, fm.horizontalAdvance(lineText) + 10);
 	const int lineHeight = qMax(1, fm.lineSpacing());
 	width = qBound(1, width, 4096);
@@ -1970,9 +1999,15 @@ void insertKeisenBlock(
 	//	各行の「表示列(vc) → 連結ビット」マップを構築（隣接セルとの太さ合わせ用・O(M)累積）
 	QVector<QHash<int, ushort>> rowBits(nLines);
 	for( int i = 0; i < nLines; ++i ) {
-		const QString &line = lines[i];
+		const QString &line = expandedLines[i];
 		int adv = 0;
 		for( int j = 0; j < line.size(); ++j ) {
+			if( line[j].isHighSurrogate() && j + 1 < line.size() && line[j + 1].isLowSurrogate() ) {
+				const QChar pair[2] = { line[j], line[j + 1] };
+				adv += fm.horizontalAdvance(QString(pair, 2));
+				++j;
+				continue;
+			}
 			const ushort b = getKeisenConnectionBits(line[j]);
 			if( b != 0 ) {
 				const int vc = adv / halfW;
@@ -2003,7 +2038,7 @@ void insertKeisenBlock(
 	const QPen thickPen(color, 3, Qt::SolidLine, Qt::FlatCap);
 
 	for( int i = 0; i < nLines; ++i ) {
-		const QString &line = lines[i];
+		const QString &line = expandedLines[i];
 		const int yTop = lineHeight * i;
 		if( yTop >= height ) break;
 		const int yBot = yTop + lineHeight;
@@ -2013,6 +2048,18 @@ void insertKeisenBlock(
 		int adv0 = 0;
 		for( int j = 0; j < line.size(); ++j ) {
 			const QChar ch = line[j];
+			if( ch.isHighSurrogate() && j + 1 < line.size() && line[j + 1].isLowSurrogate() ) {
+				const QChar pair[2] = { ch, line[j + 1] };
+				const QString s(pair, 2);
+				const int chW = fm.horizontalAdvance(s);
+				const int xL = 5 + adv0;
+				adv0 += chW;
+				++j;
+				painter.setRenderHint(QPainter::Antialiasing, true);
+				painter.setPen(textPen);
+				painter.drawText(xL, yBaseline, s);
+				continue;
+			}
 			const int chW = fm.horizontalAdvance(ch);
 			const int adv1 = adv0 + chW;
 			if( ch == u' ' ) {
@@ -2090,6 +2137,8 @@ void insertKeisenBlock(
 
 	const QUrl resUrl(QStringLiteral("keisen://block_%1").arg(startLn));
 	doc->addResource(QTextDocument::ImageResource, resUrl, img);
+	if( st.dynamicResources )
+		st.dynamicResources->insert(resUrl);
 	QTextImageFormat imgFmt;
 	imgFmt.setName(resUrl.toString());
 	const qreal logW = static_cast<qreal>(width);
@@ -2144,6 +2193,13 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 	m_blinkTimer->setInterval(500);
 	connect(m_blinkTimer, &QTimer::timeout, this, [this]() {
 		m_caretVisible = !m_caretVisible;
+		if( !textCursor().hasSelection() ) {
+			const QRect r = cursorRect();
+			if( r.height() > 0 ) {
+				viewport()->update(r.adjusted(-4, -2, 4, 2));
+				return;
+			}
+		}
 		viewport()->update();
 	});
 	m_asyncTimer = new QTimer(this);
@@ -2170,11 +2226,37 @@ void MarkdownPreview::cancelAsyncBuild()
 	m_async.reset();
 }
 
+void MarkdownPreview::clearDynamicResources()
+{
+	if( m_dynamicResources.isEmpty() )
+		return;
+	if( QTextDocument *doc = document() ) {
+		for( const QUrl &url : m_dynamicResources )
+			doc->addResource(QTextDocument::ImageResource, url, QVariant());
+	}
+	m_dynamicResources.clear();
+}
+
 void MarkdownPreview::mouseMoveEvent(QMouseEvent *event)
 {
 	const QString href = anchorAt(event->pos());
 	viewport()->setCursor(href.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+	if( href != m_hoveredAnchor ) {
+		m_hoveredAnchor = href;
+		if( m_onLinkHovered )
+			m_onLinkHovered(href);
+	}
 	QTextEdit::mouseMoveEvent(event);
+}
+
+void MarkdownPreview::leaveEvent(QEvent *event)
+{
+	if( !m_hoveredAnchor.isEmpty() ) {
+		m_hoveredAnchor.clear();
+		if( m_onLinkHovered )
+			m_onLinkHovered(QString());
+	}
+	QTextEdit::leaveEvent(event);
 }
 
 void MarkdownPreview::mousePressEvent(QMouseEvent *event)
@@ -2360,15 +2442,26 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 	}
 
 	const QTextCursor pc = textCursor();
+	auto isPastSyncRange = [&](int prvPos) -> bool {
+		if( m_syncSpans.isEmpty() )
+			return false;
+		const SyncSpan &last = m_syncSpans.last();
+		return prvPos > last.prvPos + last.len;
+	};
 	if( event->key() == Qt::Key_Backspace ) {
 		if( pc.hasSelection() ) {
-			m_onEdit(prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()), QString());
-		} else if( pc.position() > 0 ) {
+			if( !isPastSyncRange(pc.selectionStart()) )
+				m_onEdit(prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()), QString());
+		} else if( pc.position() > 0 && !isPastSyncRange(pc.position()) ) {
+			QTextCursor prevCur = pc;
+			prevCur.movePosition(QTextCursor::PreviousCharacter);
+			const int prevPrv = prevCur.position();
 			const int srcEnd = prvToSrcPos(pc.position());
-			int srcStart = prvToSrcPos(pc.position() - 1);
+			int srcStart = prvToSrcPos(prevPrv);
 			if( srcStart >= srcEnd && srcEnd > 0 )
 				srcStart = srcEnd - 1;
-			if( srcStart < srcEnd )
+			//	1文字削除でリンクURLや画像記法等の構文を広範囲に跨ぐ誤削除を防止
+			if( srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
 				m_onEdit(srcStart, srcEnd, QString());
 		}
 		event->accept();
@@ -2376,13 +2469,18 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 	}
 	if( event->key() == Qt::Key_Delete ) {
 		if( pc.hasSelection() ) {
-			m_onEdit(prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()), QString());
-		} else if( document() && pc.position() < document()->characterCount() - 1 ) {
+			if( !isPastSyncRange(pc.selectionStart()) )
+				m_onEdit(prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()), QString());
+		} else if( document() && pc.position() < document()->characterCount() - 1 && !isPastSyncRange(pc.position()) ) {
+			QTextCursor nextCur = pc;
+			nextCur.movePosition(QTextCursor::NextCharacter);
+			const int nextPrv = nextCur.position();
 			const int srcStart = prvToSrcPos(pc.position());
-			int srcEnd = prvToSrcPos(pc.position() + 1);
+			int srcEnd = prvToSrcPos(nextPrv);
 			if( srcEnd <= srcStart )
 				srcEnd = srcStart + 1;
-			m_onEdit(srcStart, srcEnd, QString());
+			if( (srcEnd - srcStart) <= 4 )
+				m_onEdit(srcStart, srcEnd, QString());
 		}
 		event->accept();
 		return;
@@ -2413,10 +2511,10 @@ void MarkdownPreview::contextMenuEvent(QContextMenuEvent *event)
 		QTextEdit::contextMenuEvent(event);
 		return;
 	}
-	QMenu *menu = createStandardContextMenu(event->pos());
+	QPointer<QMenu> menu(createStandardContextMenu(event->pos()));
 	if( !menu )
 		return;
-	auto findMenuAction = [menu](const char *objName, QKeySequence::StandardKey stdKey) -> QAction * {
+	auto findMenuAction = [&menu](const char *objName, QKeySequence::StandardKey stdKey) -> QAction * {
 		if( QAction *a = menu->findChild<QAction *>(QLatin1String(objName)) )
 			return a;
 		for( QAction *a : menu->actions() ) {
@@ -2452,7 +2550,8 @@ void MarkdownPreview::contextMenuEvent(QContextMenuEvent *event)
 		});
 	}
 	menu->exec(event->globalPos());
-	delete menu;
+	if( menu )
+		delete menu;
 }
 
 void MarkdownPreview::insertFromMimeData(const QMimeData *source)
@@ -2498,8 +2597,10 @@ void MarkdownPreview::inputMethodEvent(QInputMethodEvent *event)
 		int srcEnd = 0;
 		if( repLen > 0 ) {
 			const int docMax = document() ? qMax(0, document()->characterCount() - 1) : 0;
-			const int pStart = qBound(0, pc.position() + event->replacementStart(), docMax);
-			const int pEnd = qBound(pStart, pStart + repLen, docMax);
+			const int rawStart = pc.position() + event->replacementStart();
+			const int rawEnd = rawStart + repLen;
+			const int pStart = qBound(0, rawStart, docMax);
+			const int pEnd = qBound(pStart, rawEnd, docMax);
 			srcStart = prvToSrcPos(pStart);
 			srcEnd = prvToSrcPos(pEnd);
 		} else {
@@ -2627,7 +2728,8 @@ void drawCustomBlockDecorations(
 	const QRectF &clipRect,
 	const QColor &quoteBg,
 	const QColor &codeBg,
-	QTextBlock startBlock = QTextBlock())
+	QTextBlock startBlock = QTextBlock(),
+	bool drawRoundedBoxes = false)
 {
 	if( !doc )
 		return;
@@ -2691,7 +2793,8 @@ void drawCustomBlockDecorations(
 		}
 	}
 
-	drawRoundedBoxFrames(p, doc->rootFrame(), layout, offset, clipRect);
+	if( drawRoundedBoxes )
+		drawRoundedBoxFrames(p, doc->rootFrame(), layout, offset, clipRect);
 }
 }
 
@@ -2803,12 +2906,34 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 			}
 
 			QTextCursor rc(printDoc.get());
+			bool prevInTable = false;
 			if( prevBlk.isValid() ) {
+				QTextCursor prevCur(prevBlk);
+				prevInTable = (prevCur.currentTable() != nullptr);
+			}
+			if( prevBlk.isValid() && !prevInTable ) {
 				const int startPos = delStart.position() - 1;
 				const int endPos = delEnd.position() + qMax(0, delEnd.length() - 1);
 				rc.setPosition(startPos);
 				rc.setPosition(endPos, QTextCursor::KeepAnchor);
 				rc.removeSelectedText();
+			} else if( prevBlk.isValid() && prevInTable ) {
+				//	直前ブロックがテーブル内の場合はテーブル境界を跨がず、水平線＋後続空行のみ除去または無効化
+				if( delEnd != delStart ) {
+					rc.setPosition(delStart.position());
+					rc.setPosition(delEnd.position() + qMax(0, delEnd.length() - 1), QTextCursor::KeepAnchor);
+					rc.removeSelectedText();
+				}
+				QTextBlockFormat bf = delStart.blockFormat();
+				bf.clearProperty(QTextFormat::BlockTrailingHorizontalRulerWidth);
+				bf.setTopMargin(0.0);
+				bf.setBottomMargin(0.0);
+				bf.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
+				QTextCharFormat tinyCf;
+				tinyCf.setFontPointSize(0.1);
+				rc.setPosition(delStart.position());
+				rc.setBlockFormat(bf);
+				rc.setBlockCharFormat(tinyCf);
 			} else if( nextBlk.isValid() ) {
 				const QTextBlockFormat savedBf = nextBlk.blockFormat();
 				const QTextCharFormat savedCf = nextBlk.charFormat();
@@ -2833,6 +2958,30 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	const QSizeF pageSize(p.viewport().width() / scaleX, p.viewport().height() / scaleY);
 	if( pageSize.width() <= 0.0 || pageSize.height() <= 0.0 )
 		return;
+
+	//	印刷ページ幅を超える画像・SVG・BOX・Keisen を縦横比維持で縮小調整
+	{
+		const qreal maxPrintImgW = qMax(32.0, pageSize.width() - 8.0);
+		QTextCursor imgCur(printDoc.get());
+		for( QTextBlock blk = printDoc->begin(); blk.isValid(); blk = blk.next() ) {
+			for( QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it ) {
+				const QTextFragment frag = it.fragment();
+				if( !frag.isValid() || !frag.charFormat().isImageFormat() )
+					continue;
+				QTextImageFormat imgFmt = frag.charFormat().toImageFormat();
+				const qreal w = imgFmt.width();
+				const qreal h = imgFmt.height();
+				if( w > maxPrintImgW && h > 0.0 ) {
+					imgFmt.setWidth(maxPrintImgW);
+					imgFmt.setHeight(h * maxPrintImgW / w);
+					imgCur.setPosition(frag.position());
+					imgCur.setPosition(frag.position() + frag.length(), QTextCursor::KeepAnchor);
+					imgCur.setCharFormat(imgFmt);
+				}
+			}
+		}
+	}
+
 	printDoc->setPageSize(pageSize);
 
 	const int pageCount = qMax(1, printDoc->pageCount());
@@ -3586,7 +3735,7 @@ int parseAndInsertBoxBlock(
 		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 		if( dpr != 1.0 )
 			p.scale(dpr, dpr);
-		drawCustomBlockDecorations(p, &boxDoc, QPointF(0.0, 0.0), cropRect, st.quoteBgColor, st.codeBlockBgColor);
+		drawCustomBlockDecorations(p, &boxDoc, QPointF(0.0, 0.0), cropRect, st.quoteBgColor, st.codeBlockBgColor, QTextBlock(), true);
 		QAbstractTextDocumentLayout::PaintContext ctx;
 		ctx.clip = cropRect;
 		if( boxLayout )
@@ -3620,6 +3769,8 @@ int parseAndInsertBoxBlock(
 	if( !img.isNull() ) {
 		const QUrl resUrl(QStringLiteral("box://block_%1").arg(startLn));
 		doc->addResource(QTextDocument::ImageResource, resUrl, img);
+		if( st.dynamicResources )
+			st.dynamicResources->insert(resUrl);
 		QTextImageFormat imgFmt;
 		imgFmt.setName(resUrl.toString());
 		if( st.maxImgWidth > 0.0 && logW > st.maxImgWidth ) {
@@ -3672,6 +3823,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	const QSignalBlocker blocker(verticalScrollBar());
 	const QSignalBlocker selfBlocker(this);
 	QTextDocument *doc = document();
+	clearDynamicResources();
 	doc->clear();
 
 	QTextCursor cursor(doc);
@@ -3687,6 +3839,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	st.tableZebraColor2 = m_tableZebraColor2;
 	st.codeBlockBgColor = m_codeBlockBgColor;
 	st.quoteBgColor = m_quoteBgColor;
+	st.dynamicResources = &m_dynamicResources;
 	const QStringList rawLines = markdown.split(QChar('\n'));
 	const int nLines = static_cast<int>(rawLines.size());
 	QStringList lines;
@@ -3737,8 +3890,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					rowCellCols.append(curCols);
 				}
 			}
-			if( inQuotes && !curFields.isEmpty() ) {
+			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
 				curFields.append(curField.trimmed());
+				if( curCols.size() < curFields.size() )
+					curCols.append(0);
 				rows.append(curFields);
 				rowSrcLines.append(rowStartLine);
 				rowStartPos.append(lineStarts[rowStartLine]);
@@ -3886,8 +4041,10 @@ static int appendMarkdownLinesRange(
 			}
 			if( ln < nLines && isCodeFence(lines[ln]) )
 				mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
-			if( inQuotes && !curFields.isEmpty() ) {
+			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
 				curFields.append(curField.trimmed());
+				if( curCols.size() < curFields.size() )
+					curCols.append(0);
 				rows.append(curFields);
 				rowSrcLines.append(rowStartLine);
 				rowStartPos.append(lineStarts[rowStartLine]);
@@ -4011,7 +4168,8 @@ void MarkdownPreview::processAsyncChunk()
 
 	AsyncBuildState &a = *m_async;
 	ViewLineMgr &mgr = a.srcDoc->lineMgr();
-	if( mgr.lineCount() != a.nLines ) {
+	if( mgr.lineCount() != a.nLines || static_cast<int>(a.srcDoc->characterCount()) != a.totalSrcChars ) {
+		cursor.endEditBlock();
 		cancelAsyncBuild();
 		return;
 	}
@@ -4059,6 +4217,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_blockToSrcLine.clear();
 		m_syncSpans.clear();
 		m_footnoteSrcLines.clear();
+		clearDynamicResources();
 		m_hasImages = false;
 		m_lastImageMaxWidth = -1;
 		clear();
@@ -4071,6 +4230,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	const int prevScroll = verticalScrollBar() ? verticalScrollBar()->value() : 0;
 
 	QTextDocument *doc = document();
+	clearDynamicResources();
 	doc->clear();
 
 	ParseState st;
@@ -4083,6 +4243,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	st.tableZebraColor2 = m_tableZebraColor2;
 	st.codeBlockBgColor = m_codeBlockBgColor;
 	st.quoteBgColor = m_quoteBgColor;
+	st.dynamicResources = &m_dynamicResources;
 	ViewLineMgr &mgr = srcDoc->lineMgr();
 	const int nLines = mgr.lineCount();
 	QStringList lines;
@@ -4201,6 +4362,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		*outHeadingsChanged = true;
 	if( !srcDoc ) {
 		cancelAsyncBuild();
+		clearDynamicResources();
 		clear();
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();
@@ -4628,7 +4790,9 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 			if( s.endsWith(QChar('\r')) ) s.chop(1);
 			return s;
 		};
-		auto isSectionHeading = [&getTrimmedLine](int ln) {
+		auto isSectionHeading = [&getTrimmedLine, &mgr, hintSrcLine](int ln) {
+			if( ln != hintSrcLine && mgr.lineType(ln) != LineMgr::LT_HEADING )
+				return false;
 			QString dummy;
 			const int lv = parseHeading(getTrimmedLine(ln), dummy);
 			return lv == 1 || lv == 2;
@@ -4648,7 +4812,14 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 					break;
 				}
 			}
-			if( !(secStartLn == 0 && secEndLn == nLines) ) {
+			bool hasTableInSec = false;
+			for( int ln = secStartLn; ln < secEndLn; ++ln ) {
+				if( mgr.lineType(ln) == LineMgr::LT_TABLE ) {
+					hasTableInSec = true;
+					break;
+				}
+			}
+			if( !hasTableInSec && !(secStartLn == 0 && secEndLn == nLines) ) {
 				int firstBn = -1;
 				for( int ln = secStartLn; ln < secEndLn; ++ln ) {
 					if( m_srcLineToBlock[ln] >= 0 ) {
@@ -4684,6 +4855,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							cursor.setPosition(oldEnd, QTextCursor::KeepAnchor);
 							cursor.removeSelectedText();
 
+							const bool oldIsHeading = (mgr.lineType(hintSrcLine) == LineMgr::LT_HEADING);
 							ParseState st;
 							st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
 							const int maxWInt = qMax(0, viewport()->width() - 24);
@@ -4697,6 +4869,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							st.hasEmittedBlock = false;
 							QSet<int> secFnLines;
 							st.footnoteSrcLines = &secFnLines;
+							st.dynamicResources = &m_dynamicResources;
 
 							QVector<int> secSrcToBlock(secEndLn, -1);
 							QVector<int> secBlockToSrc;
@@ -4768,7 +4941,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								if( QScrollBar *sb = verticalScrollBar() )
 									sb->setValue(qMin(prevScroll, sb->maximum()));
 								if( outHeadingsChanged )
-									*outHeadingsChanged = false;
+									*outHeadingsChanged = (oldIsHeading || mgr.lineType(hintSrcLine) == LineMgr::LT_HEADING);
 								++m_diffLineCount;
 								return;
 							}
