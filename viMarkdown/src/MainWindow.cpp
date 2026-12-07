@@ -599,7 +599,6 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_calendarWidget, &QCalendarWidget::currentPageChanged, this, &MainWindow::onCalendarPageChanged);
     connect(m_calendarWidget, &QCalendarWidget::clicked, this, &MainWindow::openDiaryDate);
 
-    QMenu *viewMenu = new QMenu(tr("&View"), this);
     QAction *outlineAct = m_outlineDock->toggleViewAction();
     outlineAct->setText(tr("&OutlineBar"));
     QAction *dirAct = m_dirDock->toggleViewAction();
@@ -608,26 +607,22 @@ MainWindow::MainWindow(QWidget *parent)
     outputAct->setText(tr("Outpu&tBar"));
     QAction *calAct = m_calendarDock->toggleViewAction();
     calAct->setText(tr("&CalendarBar"));
-    QAction *actClearOutput = new QAction(tr("&Clear Output"), this);
-    actClearOutput->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
-    connect(actClearOutput, &QAction::triggered, this, [this]() {
+    ui->menuView->insertAction(ui->action_ClearOutput, outlineAct);
+    ui->menuView->insertAction(ui->action_ClearOutput, dirAct);
+    ui->menuView->insertAction(ui->action_ClearOutput, outputAct);
+    {
+        const QList<QAction *> viewActs = ui->menuView->actions();
+        const int clearIdx = viewActs.indexOf(ui->action_ClearOutput);
+        QAction *beforeCal = (clearIdx >= 0 && clearIdx + 1 < viewActs.size()) ? viewActs[clearIdx + 1] : ui->action_SlideShow;
+        ui->menuView->insertAction(beforeCal, calAct);
+    }
+    connect(ui->action_ClearOutput, &QAction::triggered, this, [this]() {
         if (ui && ui->plainTextEdit)
             ui->plainTextEdit->clear();
     });
-    viewMenu->addAction(outlineAct);
-    viewMenu->addAction(dirAct);
-    viewMenu->addAction(outputAct);
-    viewMenu->addAction(actClearOutput);
-    viewMenu->addAction(calAct);
-    viewMenu->addSeparator();
-    QAction *actSlideShow = viewMenu->addAction(tr("&SlideShow"));
-    actSlideShow->setShortcut(QKeySequence(Qt::Key_F12));
-    connect(actSlideShow, &QAction::triggered, this, [this]() { onSlideShow(false); });
-    QAction *actSlideShowCur = viewMenu->addAction(tr("SlideShow from &Current"));
-    actSlideShowCur->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F12));
-    connect(actSlideShowCur, &QAction::triggered, this, [this]() { onSlideShow(true); });
-    m_actPageLayoutMode = viewMenu->addAction(tr("&Page Layout"));
-    m_actPageLayoutMode->setCheckable(true);
+    connect(ui->action_SlideShow, &QAction::triggered, this, [this]() { onSlideShow(false); });
+    connect(ui->action_SlideShowCur, &QAction::triggered, this, [this]() { onSlideShow(true); });
+    m_actPageLayoutMode = ui->action_PageLayoutMode;
     m_actPageLayoutMode->setChecked(m_pageLayoutMode);
     connect(m_actPageLayoutMode, &QAction::toggled, this, [this](bool checked) {
         m_pageLayoutMode = checked;
@@ -642,37 +637,22 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
-    m_actMindMapMode = viewMenu->addAction(tr("&MindMap Mode"));
-    m_actMindMapMode->setCheckable(true);
-    m_actMindMapMode->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F12));
+    m_actMindMapMode = ui->action_MindMapMode;
     connect(m_actMindMapMode, &QAction::toggled, this, &MainWindow::onToggleMindMapMode);
-    menuBar()->insertMenu(ui->menuOther->menuAction(), viewMenu);
 
-    QMenu *naviMenu = new QMenu(tr("&Navi"), this);
-    QAction *actSwitchPane = naviMenu->addAction(tr("&Switch Pane"));
-    actSwitchPane->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backslash));
-    connect(actSwitchPane, &QAction::triggered, this, &MainWindow::onSwitchPane);
-    QAction *actAltFile = naviMenu->addAction(tr("&Alt file"));
-    actAltFile->setShortcuts({
+    connect(ui->action_SwitchPane, &QAction::triggered, this, &MainWindow::onSwitchPane);
+    ui->action_AltFile->setShortcuts({
         QKeySequence(Qt::CTRL | Qt::Key_AsciiCircum),
         QKeySequence(Qt::CTRL | Qt::Key_6),
     });
-    connect(actAltFile, &QAction::triggered, this, &MainWindow::onSwitchToAltFile);
-    menuBar()->insertMenu(ui->menuOther->menuAction(), naviMenu);
+    connect(ui->action_AltFile, &QAction::triggered, this, &MainWindow::onSwitchToAltFile);
 
-    QMenu *toolMenu = new QMenu(tr("&Tool"), this);
-    m_actDiffMode = toolMenu->addAction(tr("&diff"));
-    m_actDiffMode->setCheckable(true);
+    m_actDiffMode = ui->action_DiffMode;
     connect(m_actDiffMode, &QAction::toggled, this, &MainWindow::onToggleDiffMode);
-    QAction *actDiffWithFile = toolMenu->addAction(QIcon(QStringLiteral(":/MainWindow/images/diffWithFile.png")), tr("diff with &file..."));
-    actDiffWithFile->setToolTip(tr("Diff with file..."));
-    connect(actDiffWithFile, &QAction::triggered, this, &MainWindow::onDiffWithFile);
-    m_recentDiffMenu = toolMenu->addMenu(tr("&Recent diff files"));
+    connect(ui->action_DiffWithFile, &QAction::triggered, this, &MainWindow::onDiffWithFile);
+    m_recentDiffMenu = ui->menu_RecentDiffFiles;
     connect(m_recentDiffMenu, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentDiffFiles);
-    QAction *actDiffWithClipboard = toolMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/diffWithClipboard.png")), tr("diff with &Clipboard"));
-    actDiffWithClipboard->setToolTip(tr("Diff with Clipboard"));
-    connect(actDiffWithClipboard, &QAction::triggered, this, &MainWindow::onDiffWithClipboard);
+    connect(ui->action_DiffWithClipboard, &QAction::triggered, this, &MainWindow::onDiffWithClipboard);
     m_diffTimer = new QTimer(this);
     m_diffTimer->setSingleShot(true);
     m_diffTimer->setInterval(100);
@@ -680,26 +660,12 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_pendingDiffTab)
             recomputeDiffForTab(m_pendingDiffTab);
     });
-    toolMenu->addSeparator();
-    m_actKeisenMode = toolMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/table_edit_48.png")), tr("&Keisen mode"));
-    m_actKeisenMode->setToolTip(tr("Keisen Mode (F5: Thin, Shift+F5: Thick)"));
-    m_actKeisenMode->setCheckable(true);
+    m_actKeisenMode = ui->action_KeisenMode;
     connect(m_actKeisenMode, &QAction::toggled, this, [this](bool checked) {
         applyKeisenState(checked, m_thickKeisen, true);
     });
-    toolMenu->addSeparator();
-    m_actThinKeisen = toolMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/thin_48.png")), tr("T&hin Keisen"));
-    m_actThinKeisen->setToolTip(tr("Thin Keisen Mode (F5)"));
-    m_actThinKeisen->setCheckable(true);
-    m_actThinKeisen->setChecked(true);
-    m_actThinKeisen->setShortcut(QKeySequence(Qt::Key_F5));
-    m_actThickKeisen = toolMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/thick_48.png")), tr("Th&ick Keisen"));
-    m_actThickKeisen->setToolTip(tr("Thick Keisen Mode (Shift+F5)"));
-    m_actThickKeisen->setCheckable(true);
-    m_actThickKeisen->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
+    m_actThinKeisen = ui->action_ThinKeisen;
+    m_actThickKeisen = ui->action_ThickKeisen;
     connect(m_actThinKeisen, &QAction::triggered, this, [this]() {
         const bool nextEnabled = !(m_keisenMode && !m_thickKeisen);
         applyKeisenState(nextEnabled, false, true);
@@ -708,11 +674,6 @@ MainWindow::MainWindow(QWidget *parent)
         const bool nextEnabled = !(m_keisenMode && m_thickKeisen);
         applyKeisenState(nextEnabled, true, true);
     });
-    menuBar()->insertMenu(ui->menuOther->menuAction(), toolMenu);
-    ui->mainToolBar->addSeparator();
-    ui->mainToolBar->addAction(m_actKeisenMode);
-    ui->mainToolBar->addAction(m_actThinKeisen);
-    ui->mainToolBar->addAction(m_actThickKeisen);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     //	メニューバーをメインツールバーに統合（viMarkdown と同じ方式）
     ui->mainToolBar->insertWidget(ui->action_Undo, ui->menuBar);
@@ -791,11 +752,11 @@ MainWindow::MainWindow(QWidget *parent)
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actDiffMode);
     auto *diffFileBtn = new QToolButton(ui->mainToolBar);
-    diffFileBtn->setDefaultAction(actDiffWithFile);
+    diffFileBtn->setDefaultAction(ui->action_DiffWithFile);
     diffFileBtn->setMenu(m_recentDiffMenu);
     diffFileBtn->setPopupMode(QToolButton::MenuButtonPopup);
     ui->mainToolBar->insertWidget(ui->action_AlignLeft, diffFileBtn);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actDiffWithClipboard);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_DiffWithClipboard);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
     auto *searchEscShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchCB);
     searchEscShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -869,10 +830,7 @@ MainWindow::MainWindow(QWidget *parent)
                 edit->clearSearchHighlight();
         }
     });
-    QMenu *searchMenu = new QMenu(tr("&Search"), this);
-    QAction *actFind = searchMenu->addAction(tr("&Find"));
-    actFind->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F));
-    connect(actFind, &QAction::triggered, this, [this]() {
+    connect(ui->action_Find, &QAction::triggered, this, [this]() {
         if (!m_searchCB) return;
         if (TextEdit *edit = currentTextEdit()) {
             const QString sel = edit->textCursor().selectedText();
@@ -883,9 +841,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (QLineEdit *le = m_searchCB->lineEdit())
             le->selectAll();
     });
-    QAction *actFindNext = searchMenu->addAction(tr("Find&Next"));
-    actFindNext->setShortcut(QKeySequence(Qt::Key_F3));
-    connect(actFindNext, &QAction::triggered, this, [this, runToolbarSearch]() {
+    connect(ui->action_FindNext, &QAction::triggered, this, [this, runToolbarSearch]() {
         TextEdit *edit = currentTextEdit();
         if (!edit) return;
         const QString pat = m_searchCB ? m_searchCB->currentText() : QString();
@@ -894,9 +850,7 @@ MainWindow::MainWindow(QWidget *parent)
         else
             edit->viEngine()->searchNext(edit, true);
     });
-    QAction *actFindPrev = searchMenu->addAction(tr("Find&Prev"));
-    actFindPrev->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3));
-    connect(actFindPrev, &QAction::triggered, this, [this, runToolbarSearch]() {
+    connect(ui->action_FindPrev, &QAction::triggered, this, [this, runToolbarSearch]() {
         TextEdit *edit = currentTextEdit();
         if (!edit) return;
         const QString pat = m_searchCB ? m_searchCB->currentText() : QString();
@@ -905,9 +859,7 @@ MainWindow::MainWindow(QWidget *parent)
         else
             edit->viEngine()->searchNext(edit, false);
     });
-    QAction *actFindWord = searchMenu->addAction(tr("Find&Word"));
-    actFindWord->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F3));
-    connect(actFindWord, &QAction::triggered, this, [this, runToolbarSearch]() {
+    connect(ui->action_FindWord, &QAction::triggered, this, [this, runToolbarSearch]() {
         TextEdit *edit = currentTextEdit();
         if (!edit) return;
         QString word = edit->textCursor().hasSelection()
@@ -917,9 +869,7 @@ MainWindow::MainWindow(QWidget *parent)
         const QString pat = m_searchRegExp ? QRegularExpression::escape(word) : word;
         runToolbarSearch(pat, true);
     });
-    QAction *actClearHL = searchMenu->addAction(tr("&Clear Search Highlight"));
-    actClearHL->setShortcut(QKeySequence(Qt::ALT | Qt::Key_F3));
-    connect(actClearHL, &QAction::triggered, this, [this]() {
+    connect(ui->action_ClearSearchHL, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = currentTextEdit())
             edit->clearSearchHighlight();
         if (m_searchCB) {
@@ -927,14 +877,8 @@ MainWindow::MainWindow(QWidget *parent)
             m_searchCB->clearEditText();
         }
     });
-    searchMenu->addSeparator();
-    QAction *actReplace = searchMenu->addAction(tr("&Replace..."));
-    actReplace->setShortcut(QKeySequence(Qt::Key_F4));
-    connect(actReplace, &QAction::triggered, this, &MainWindow::onReplace);
-    QAction *actGrep = searchMenu->addAction(tr("&Grep..."));
-    actGrep->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F4));
-    connect(actGrep, &QAction::triggered, this, &MainWindow::onGrep);
-    ui->menuBar->insertMenu(viewMenu->menuAction(), searchMenu);
+    connect(ui->action_Replace, &QAction::triggered, this, &MainWindow::onReplace);
+    connect(ui->action_Grep, &QAction::triggered, this, &MainWindow::onGrep);
 
     TextEdit *initialEdit = addEditorTab(QStringLiteral("Untitled-%1").arg(++m_tabNumber));
     initialEdit->setFocus();
@@ -948,35 +892,16 @@ MainWindow::MainWindow(QWidget *parent)
         if (!state.isEmpty())
             restoreState(state);
     }
-    QAction *actNewWindow = new QAction(
-        QIcon(QStringLiteral(":/MainWindow/images/new_main_window_48.png")), tr("&New"), this);
-    actNewWindow->setToolTip(tr("New Window"));
-    actNewWindow->setShortcut(QKeySequence::New);
-    ui->menuFile->insertAction(ui->action_NewTab, actNewWindow);
-    ui->fileToolBar->insertAction(ui->action_NewTab, actNewWindow);
-    connect(actNewWindow, &QAction::triggered, this, &MainWindow::onNewWindow);
+    connect(ui->action_NewWindow, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
-    ui->action_Open->setIcon(QIcon(QStringLiteral(":/MainWindow/images/file_open_48.png")));
-    ui->fileToolBar->addAction(ui->action_Open);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
-    ui->action_Save->setIcon(QIcon(QStringLiteral(":/MainWindow/images/save_48.png")));
-    ui->fileToolBar->addAction(ui->action_Save);
     connect(ui->action_Save, &QAction::triggered, this, &MainWindow::onSave);
-    QAction *actSaveAs = new QAction(
-        QIcon(QStringLiteral(":/MainWindow/images/save_as_48.png")), tr("Save&As..."), this);
-    actSaveAs->setToolTip(tr("Save As..."));
-    actSaveAs->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
-    ui->menuFile->insertAction(ui->menu_Export->menuAction(), actSaveAs);
-    ui->fileToolBar->addAction(actSaveAs);
-    connect(actSaveAs, &QAction::triggered, this, &MainWindow::onSaveAs);
+    connect(ui->action_SaveAs, &QAction::triggered, this, &MainWindow::onSaveAs);
     connect(ui->action_ExportPDF, &QAction::triggered, this, &MainWindow::onExportPDF);
     connect(ui->action_ExportHTML, &QAction::triggered, this, &MainWindow::onExportHTML);
     connect(ui->action_ExportODT, &QAction::triggered, this, &MainWindow::onExportODT);
-    ui->action_Print->setIcon(QIcon(QStringLiteral(":/MainWindow/images/print_48.png")));
     connect(ui->action_Print, &QAction::triggered, this, &MainWindow::onPrint);
     connect(ui->action_PrintPreview, &QAction::triggered, this, &MainWindow::onPrintPreview);
-    ui->action_Close->setIcon(QIcon(QStringLiteral(":/MainWindow/images/close_48.png")));
-    ui->fileToolBar->addAction(ui->action_Close);
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
     connect(ui->action_Undo, &QAction::triggered, this, &MainWindow::onUndo);
@@ -1010,10 +935,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (TextEdit *edit = activeTextEdit())
             edit->paste();
     });
-    QAction *actClipboardHist = new QAction(tr("Clipboard&Hist"), this);
-    actClipboardHist->setShortcut(QKeySequence(Qt::ALT | Qt::Key_H));
-    ui->menuEdit->insertAction(ui->action_SelectAll, actClipboardHist);
-    connect(actClipboardHist, &QAction::triggered, this, &MainWindow::onClipboardHistory);
+    connect(ui->action_ClipboardHist, &QAction::triggered, this, &MainWindow::onClipboardHistory);
 
     connect(ui->action_SelectAll, &QAction::triggered, this, [this]() {
         if (QWidget *fw = QApplication::focusWidget()) {
@@ -1040,92 +962,63 @@ MainWindow::MainWindow(QWidget *parent)
                 statusBar()->showMessage(tr("No GFM Table at cursor or selection"), 3000);
         }
     });
-    QMenu *blockMenu = new QMenu(tr("&Block"), this);
-    QAction *actHeading = blockMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/format_heading_48.png")), tr("&Heading"));
-    actHeading->setToolTip(tr("Heading"));
-    connect(actHeading, &QAction::triggered, this, [this]() {
+    connect(ui->action_Heading, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleHeading();
             edit->setFocus();
         }
     });
-    QAction *actList = blockMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/format_list_bulleted_48.png")), tr("&List"));
-    actList->setToolTip(tr("List"));
-    connect(actList, &QAction::triggered, this, [this]() {
+    connect(ui->action_List, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleList();
             edit->setFocus();
         }
     });
-    QAction *actSeqNum = blockMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/format_list_numbered_48.png")), tr("Seq&Num"));
-    actSeqNum->setToolTip(tr("Numbered List"));
-    connect(actSeqNum, &QAction::triggered, this, [this]() {
+    connect(ui->action_SeqNum, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleSeqNum();
             edit->setFocus();
         }
     });
-    QAction *actCheckbox = blockMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/format_checkbox_48.png")), tr("&Checkbox"));
-    actCheckbox->setToolTip(tr("Checkbox"));
-    connect(actCheckbox, &QAction::triggered, this, [this]() {
+    connect(ui->action_Checkbox, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleCheckbox();
             edit->setFocus();
         }
     });
-    QMenu *inlineMenu = new QMenu(tr("&Inline"), this);
-    QAction *actBold = inlineMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/format_bold_48.png")), tr("&Bold"));
-    actBold->setToolTip(tr("Bold"));
-    connect(actBold, &QAction::triggered, this, [this]() {
+    connect(ui->action_Bold, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleInline(QStringLiteral("**"));
             edit->setFocus();
         }
     });
-    QAction *actItalic = inlineMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/format_italic_48.png")), tr("&Italic"));
-    actItalic->setToolTip(tr("Italic"));
-    connect(actItalic, &QAction::triggered, this, [this]() {
+    connect(ui->action_Italic, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleInline(QStringLiteral("*"));
             edit->setFocus();
         }
     });
-    QAction *actStrike = inlineMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/strikethrough_s_48.png")), tr("&Strikethrough"));
-    actStrike->setToolTip(tr("Strikethrough"));
-    connect(actStrike, &QAction::triggered, this, [this]() {
+    connect(ui->action_Strike, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleInline(QStringLiteral("~~"));
             edit->setFocus();
         }
     });
-    QAction *actLink = inlineMenu->addAction(
-        QIcon(QStringLiteral(":/MainWindow/images/link_48.png")), tr("&Link"));
-    actLink->setToolTip(tr("Link"));
-    connect(actLink, &QAction::triggered, this, [this]() {
+    connect(ui->action_Link, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->makeLink();
             edit->setFocus();
         }
     });
-    ui->menuEdit->insertMenu(ui->menu_Format->menuAction(), inlineMenu);
-
-    ui->menuEdit->insertMenu(ui->menu_Format->menuAction(), blockMenu);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actHeading);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actList);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actSeqNum);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actCheckbox);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Heading);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_List);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_SeqNum);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Checkbox);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actBold);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actItalic);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actStrike);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, actLink);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Bold);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Italic);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Strike);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Link);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
 
     connect(ui->action_AlignLeft, &QAction::triggered, this, [this]() {
@@ -1148,12 +1041,11 @@ MainWindow::MainWindow(QWidget *parent)
         if (TextEdit *edit = activeTextEdit())
             edit->unindent();
     });
-    QAction *actToggleCheckbox = ui->menuEdit->addAction(tr("To&ggle Checkbox"));
-    actToggleCheckbox->setShortcuts({
+    ui->action_ToggleCheckbox->setShortcuts({
         QKeySequence(Qt::CTRL | Qt::Key_Return),
         QKeySequence(Qt::CTRL | Qt::Key_Enter),
     });
-    connect(actToggleCheckbox, &QAction::triggered, this, [this]() {
+    connect(ui->action_ToggleCheckbox, &QAction::triggered, this, [this]() {
         TextEdit *edit = currentTextEdit();
         if (!edit) return;
         MindMapView *mindMap = currentMindMapView();
@@ -1170,11 +1062,6 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     updateUndoRedoEnabled();
-    ui->action_Settings->setIcon(QIcon(QStringLiteral(":/MainWindow/images/settings_48.png")));
-    ui->action_Settings->setShortcut(QKeySequence(Qt::Key_F8));
-    ui->fileToolBar->addSeparator();
-    ui->fileToolBar->addAction(ui->action_Settings);
-    ui->action_Language->setIcon(QIcon(QStringLiteral(":/MainWindow/images/translate.png")));
     connect(ui->action_Language, &QAction::triggered, this, &MainWindow::onAction_Language);
     connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(0); });
     auto *fontColorSettingsSc = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8), this);
@@ -1234,14 +1121,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_BenchmarkPushFront1000, &QAction::triggered, this, [this]() { onBenchmarkPushFront(40); });
     connect(ui->action_BenchmarkPushBack1000, &QAction::triggered, this, [this]() { onBenchmarkPushBack(40); });
     connect(ui->action_BenchmarkPaste10000, &QAction::triggered, this, [this]() { onBenchmarkPasteBreakdown(400); });
-    QMenu *cheatSheetMenu = new QMenu(tr("&CheatSheet"), this);
-    QAction *actMarkdownCheatSheet = cheatSheetMenu->addAction(tr("&Markdown"));
-    connect(actMarkdownCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MarkdownCheatSheet);
-    QAction *actViCheatSheet = cheatSheetMenu->addAction(tr("&vi"));
-    connect(actViCheatSheet, &QAction::triggered, this, &MainWindow::onAction_ViCheatSheet);
-    QAction *actMindMapCheatSheet = cheatSheetMenu->addAction(tr("MindMa&p"));
-    connect(actMindMapCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MindMapCheatSheet);
-    ui->menuOther->insertMenu(ui->action_UserAuth, cheatSheetMenu);
+    connect(ui->action_MarkdownCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MarkdownCheatSheet);
+    connect(ui->action_ViCheatSheet, &QAction::triggered, this, &MainWindow::onAction_ViCheatSheet);
+    connect(ui->action_MindMapCheatSheet, &QAction::triggered, this, &MainWindow::onAction_MindMapCheatSheet);
     connect(ui->action_UserAuth, &QAction::triggered, this, &MainWindow::onAction_UserAuth);
 	connect(ui->action_AboutViMarkdown, &QAction::triggered, this, &MainWindow::onAction_About);
     {

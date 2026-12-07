@@ -63,6 +63,7 @@ constexpr int kBlockCode = 2;
 constexpr int kBlockCheckbox = 3;
 constexpr int kMaxInlineDepth = 64;
 constexpr int kPropBoxRounded = QTextFormat::UserProperty + 101;
+constexpr int kPropKeepWithNextBreak = QTextFormat::UserProperty + 102;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
 
@@ -2954,6 +2955,118 @@ void MarkdownPreview::scheduleSyncPageScrollBar()
 	});
 }
 
+namespace {
+void clearHeadingKeepWithNext(QTextDocument *doc)
+{
+	if( !doc )
+		return;
+	QTextCursor cur(doc);
+	bool began = false;
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		if( b.blockFormat().boolProperty(kPropKeepWithNextBreak) ) {
+			if( !began ) {
+				cur.beginEditBlock();
+				began = true;
+			}
+			QTextBlockFormat bf = b.blockFormat();
+			bf.clearProperty(kPropKeepWithNextBreak);
+			bf.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
+			cur.setPosition(b.position());
+			cur.setBlockFormat(bf);
+		}
+	}
+	if( began ) {
+		cur.endEditBlock();
+		doc->setModified(false);
+	}
+}
+
+void applyHeadingKeepWithNext(QTextDocument *doc, qreal pageHeightPx)
+{
+	if( !doc || pageHeightPx <= 1.0 )
+		return;
+	QAbstractTextDocumentLayout *layout = doc->documentLayout();
+	if( !layout )
+		return;
+
+	clearHeadingKeepWithNext(doc);
+
+	auto isPureBlankBlock = [](const QTextBlock &blk) -> bool {
+		if( !blk.isValid() )
+			return false;
+		if( blk.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth) )
+			return false;
+		if( !blk.text().trimmed().isEmpty() )
+			return false;
+		QTextCursor tc(blk);
+		if( tc.currentTable() || tc.currentList() )
+			return false;
+		for( QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it ) {
+			if( it.fragment().charFormat().isImageFormat() )
+				return false;
+		}
+		return true;
+	};
+
+	QTextCursor cur(doc);
+	for( int pass = 0; pass < 3; ++pass ) {
+		//	全ページのレイアウトを確定してからブロック座標を取得する
+		(void)doc->pageCount();
+		bool changed = false;
+		for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+			const QTextBlockFormat bf = b.blockFormat();
+			const bool isHeading = (bf.headingLevel() > 0);
+			const bool isListItem = (b.textList() != nullptr);
+			if( (!isHeading && !isListItem) || bf.boolProperty(kPropKeepWithNextBreak) )
+				continue;
+			QTextBlock nxt;
+			if( isHeading ) {
+				nxt = b.next();
+				while( nxt.isValid() && isPureBlankBlock(nxt) )
+					nxt = nxt.next();
+			} else {
+				//	リスト行の直後に継続行（リスト外のインデント付き本文行）がある場合のみ次ページへ同伴
+				QTextBlock cand = b.next();
+				if( cand.isValid() && !cand.textList() && cand.blockFormat().indent() > 0 && !isPureBlankBlock(cand) )
+					nxt = cand;
+			}
+			if( !nxt.isValid() )
+				continue;
+
+			const QRectF hRect = layout->blockBoundingRect(b);
+			const QRectF nRect = layout->blockBoundingRect(nxt);
+			if( !hRect.isValid() || !nRect.isValid() )
+				continue;
+			qreal hProbeY = hRect.top() + qMin(hRect.height() * 0.5, 12.0);
+			if( QTextLayout *hl = b.layout(); hl && hl->lineCount() > 0 ) {
+				const QTextLine line0 = hl->lineAt(0);
+				hProbeY = hRect.top() + line0.y() + line0.height() * 0.5;
+			}
+			qreal nProbeY = nRect.top() + qMin(nRect.height() * 0.5, 16.0);
+			if( QTextLayout *nl = nxt.layout(); nl && nl->lineCount() > 0 ) {
+				const QTextLine line0 = nl->lineAt(0);
+				nProbeY = nRect.top() + line0.y() + line0.height() * 0.5;
+			}
+			const int hPage = static_cast<int>(std::floor(hProbeY / pageHeightPx));
+			const int nPage = static_cast<int>(std::floor(nProbeY / pageHeightPx));
+			//	見出し・リスト行がページ先頭付近にある場合は無限送り防止のためそのまま維持
+			const qreal yInPage = hProbeY - hPage * pageHeightPx;
+			if( nPage > hPage && yInPage > 24.0 ) {
+				QTextBlockFormat nbf = bf;
+				nbf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+				nbf.setProperty(kPropKeepWithNextBreak, true);
+				cur.setPosition(b.position());
+				cur.setBlockFormat(nbf);
+				changed = true;
+			}
+		}
+		if( !changed )
+			break;
+	}
+	doc->setModified(false);
+}
+} // namespace
+
 void MarkdownPreview::syncPageScrollBar()
 {
 	if( m_inSyncPageScrollBar || !m_pageLayoutMode || m_pageWidthPx <= 0.0 || m_pageHeightPx <= 0.0 )
@@ -2962,8 +3075,10 @@ void MarkdownPreview::syncPageScrollBar()
 	if( !doc )
 		return;
 	m_inSyncPageScrollBar = true;
+	const QSignalBlocker selfBlocker(this);
 	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
+	applyHeadingKeepWithNext(doc, m_pageHeightPx);
 	const int pages = qMax(1, doc->pageCount());
 	const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
 	const qreal totalH = qMax(docH, pages * m_pageHeightPx);
@@ -2973,6 +3088,7 @@ void MarkdownPreview::syncPageScrollBar()
 			sb->setRange(0, needMax);
 	}
 	m_inSyncPageScrollBar = false;
+	viewport()->update();
 }
 
 void MarkdownPreview::applyPageLayout()
@@ -3013,6 +3129,7 @@ void MarkdownPreview::applyPageLayout()
 	} else {
 		m_pageWidthPx = 0.0;
 		m_pageHeightPx = 0.0;
+		clearHeadingKeepWithNext(doc);
 		setLineWrapMode(QTextEdit::WidgetWidth);
 		doc->setPageSize(QSizeF());
 	}
@@ -3486,6 +3603,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	}
 
 	printDoc->setPageSize(pageSize);
+	applyHeadingKeepWithNext(printDoc.get(), pageSize.height());
 
 	const int pageCount = qMax(1, printDoc->pageCount());
 	int fromPage = 1;
@@ -5198,6 +5316,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 						if( outHeadingsChanged )
 							*outHeadingsChanged = (oldType == LineMgr::LT_HEADING || newType == LineMgr::LT_HEADING);
 						++m_diffLineCount;
+						if( m_pageLayoutMode )
+							scheduleSyncPageScrollBar();
 						return;
 					}
 				}
@@ -5334,6 +5454,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							if( outHeadingsChanged )
 								*outHeadingsChanged = (oldType0 == LineMgr::LT_HEADING || newType0 == LineMgr::LT_HEADING || newType1 == LineMgr::LT_HEADING);
 							++m_diffSplitCount;
+							if( m_pageLayoutMode )
+								scheduleSyncPageScrollBar();
 							return;
 						}
 					}
@@ -5459,6 +5581,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								if( outHeadingsChanged )
 									*outHeadingsChanged = true;
 								++m_diffMergeCount;
+								if( m_pageLayoutMode )
+									scheduleSyncPageScrollBar();
 								return;
 							}
 						}
@@ -5635,6 +5759,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								if( outHeadingsChanged )
 									*outHeadingsChanged = (oldIsHeading || mgr.lineType(hintSrcLine) == LineMgr::LT_HEADING);
 								++m_diffLineCount;
+								if( m_pageLayoutMode )
+									scheduleSyncPageScrollBar();
 								return;
 							}
 							//	セクション内で複数行状態が発生した場合は安全に全文再構築へ
