@@ -73,8 +73,8 @@ Prototype development began in December 2025, and development is currently under
 ## Installation & Execution (Windows)
 Download the `viMarkdown-0xxxx.zip` file from the link below, extract it, and run `viMarkdown.exe`.
 
-- Download Latest Version (ver 0.3.x): [Release](https://github.com/vivisuke/viMarkdown/releases)
-- Download Stable Version (ver 0.2.x): [Release](https://github.com/vivisuke/viMarkdown/releases/v0.2.004)
+- Download Latest Version (ver 0.4.x): [Release](https://github.com/vivisuke/viMarkdown/releases)
+- Download Stable Version (ver 0.3.x): [Release](https://github.com/vivisuke/viMarkdown/releases/v0.3.307)
 
 ## Build Instructions
 ### Visual Studio on Windows (Recommended)
