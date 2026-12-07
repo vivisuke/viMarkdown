@@ -164,6 +164,19 @@ void insertInlineFormatted(
 			continue;
 		}
 
+		//	&nbsp;（非改行スペース：6文字→1文字なので境界でフラッシュし、前後アンカーを登録）
+		if( ch == QChar('&') && i + 6 <= len && QStringView(text).mid(i, 6) == u"&nbsp;" ) {
+			flushPlain();
+			const int prvPos = cursor.position();
+			cursor.insertText(QString(QChar(0x00A0)), baseFmt);
+			if( spans && srcBasePos >= 0 ) {
+				spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+				spans->push_back({srcBasePos + static_cast<int>(i + 6), prvPos + 1, 0, depth});
+			}
+			i += 6;
+			continue;
+		}
+
 		//	インラインコード（`...` / ``...``）
 		if( ch == QChar('`') ) {
 			qsizetype tickCount = 0;
@@ -571,10 +584,11 @@ bool isKeisenFence(const QString &line)
 }
 
 //	GFM テーブルの1行をセル配列に分解（\| はエスケープされたリテラル '|' として扱う）
-bool parseGfmTableRow(const QString &line, QStringList &outCells, QVector<int> *outCellCols = nullptr)
+bool parseGfmTableRow(const QString &line, QStringList &outCells, QVector<int> *outCellCols = nullptr, QVector<int> *outCellRawEnds = nullptr)
 {
 	outCells.clear();
 	if( outCellCols ) outCellCols->clear();
+	if( outCellRawEnds ) outCellRawEnds->clear();
 	qsizetype leadWs = 0;
 	while( leadWs < line.size() && line[leadWs].isSpace() )
 		++leadWs;
@@ -612,6 +626,8 @@ bool parseGfmTableRow(const QString &line, QStringList &outCells, QVector<int> *
 		outCells.append(cell.trimmed());
 		if( outCellCols )
 			outCellCols->append(static_cast<int>(trimmedStart));
+		if( outCellRawEnds )
+			outCellRawEnds->append(static_cast<int>(rawEnd));
 		cell.clear();
 	};
 
@@ -663,12 +679,13 @@ bool parseGfmTableSeparator(const QString &line, QVector<Qt::Alignment> &outAlig
 }
 
 //	RFC 4180 風 CSV 1行パース（ダブルクォート・"" エスケープ・複数行セル対応）。行が完了したら true
-bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField, QVector<int> *curFieldCols = nullptr, int lineOffset = 0)
+bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField, QVector<int> *curFieldCols = nullptr, int lineOffset = 0, QVector<int> *curFieldRawEnds = nullptr)
 {
 	if( !inQuotes ) {
 		curFields.clear();
 		curField.clear();
 		if( curFieldCols ) curFieldCols->clear();
+		if( curFieldRawEnds ) curFieldRawEnds->clear();
 	}
 	const qsizetype len = line.size();
 	qsizetype fieldStartCol = lineOffset;
@@ -704,6 +721,8 @@ bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, Q
 				curFields.append(curField.trimmed());
 				if( curFieldCols )
 					curFieldCols->append(static_cast<int>(recordedCol ? fieldStartCol : (lineOffset + i)));
+				if( curFieldRawEnds )
+					curFieldRawEnds->append(static_cast<int>(lineOffset + i));
 				curField.clear();
 				fieldStartCol = lineOffset + i + 1;
 				recordedCol = false;
@@ -721,6 +740,8 @@ bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, Q
 	curFields.append(curField.trimmed());
 	if( curFieldCols )
 		curFieldCols->append(static_cast<int>(recordedCol ? fieldStartCol : (lineOffset + len)));
+	if( curFieldRawEnds )
+		curFieldRawEnds->append(static_cast<int>(lineOffset + len));
 	return true;
 }
 //	見出し行（先頭 0〜3 個の空白 + #〜###### + 空白または行末）を判定し、レベル [1..6] と見出し本文を返す
@@ -2261,6 +2282,8 @@ void MarkdownPreview::leaveEvent(QEvent *event)
 
 void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 {
+	m_clampedPrvPos = -1;
+	m_clampedSrcPos = -1;
 	m_pressedAnchor.clear();
 	m_pressedCheckbox = false;
 	if( event->button() == Qt::LeftButton ) {
@@ -2378,7 +2401,7 @@ void MarkdownPreview::pasteToSource()
 	text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 	text.replace(QChar('\r'), QChar('\n'));
 	const QTextCursor pc = textCursor();
-	const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : prvToSrcPos(pc.position());
+	const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : cursorSrcPos(pc);
 	const int srcEnd = pc.hasSelection() ? prvToSrcPos(pc.selectionEnd()) : srcStart;
 	m_onEdit(srcStart, srcEnd, text);
 }
@@ -2448,21 +2471,50 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 		const SyncSpan &last = m_syncSpans.last();
 		return prvPos > last.prvPos + last.len;
 	};
+	auto deleteRange = [&](int delPrvStart, int delPrvEnd, int srcStart, int srcEnd) {
+		if( document() && pc.currentTable() ) {
+			QTextCursor endCur(document());
+			endCur.setPosition(delPrvEnd);
+			if( endCur.atBlockEnd() && endCur.block() == document()->findBlock(delPrvStart) ) {
+				const int blkStart = endCur.block().position();
+				int nSpaces = 0;
+				while( delPrvStart - nSpaces > blkStart
+					&& document()->characterAt(delPrvStart - nSpaces - 1) == QChar(' ') )
+				{
+					++nSpaces;
+				}
+				if( nSpaces > 0 ) {
+					const int spaceSrcStart = prvToSrcPos(delPrvStart - nSpaces);
+					if( srcStart - spaceSrcStart == nSpaces ) {
+						m_onEdit(spaceSrcStart, srcEnd, QStringLiteral("&nbsp;").repeated(nSpaces));
+						return;
+					}
+				}
+			}
+		}
+		m_onEdit(srcStart, srcEnd, QString());
+	};
 	if( event->key() == Qt::Key_Backspace ) {
 		if( pc.hasSelection() ) {
 			if( !isPastSyncRange(pc.selectionStart()) )
-				m_onEdit(prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()), QString());
+				deleteRange(pc.selectionStart(), pc.selectionEnd(), prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()));
 		} else if( pc.position() > 0 && !isPastSyncRange(pc.position()) ) {
 			QTextCursor prevCur = pc;
 			prevCur.movePosition(QTextCursor::PreviousCharacter);
 			const int prevPrv = prevCur.position();
-			const int srcEnd = prvToSrcPos(pc.position());
-			int srcStart = prvToSrcPos(prevPrv);
+			const int srcEnd = cursorSrcPos(pc);
+			const bool isNbsp = (document() && document()->characterAt(prevPrv) == QChar(0x00A0)
+				&& srcEnd >= 6 && (srcEnd - prvToSrcPos(prevPrv)) >= 6);
+			int srcStart = isNbsp
+				? (srcEnd - 6)
+				: ((m_clampedPrvPos >= 0 && pc.position() == m_clampedPrvPos && m_clampedSrcPos > 0)
+					? (m_clampedSrcPos - 1)
+					: prvToSrcPos(prevPrv));
 			if( srcStart >= srcEnd && srcEnd > 0 )
 				srcStart = srcEnd - 1;
-			//	1文字削除でリンクURLや画像記法等の構文を広範囲に跨ぐ誤削除を防止
-			if( srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
-				m_onEdit(srcStart, srcEnd, QString());
+			//	1文字削除でリンクURLや画像記法等の構文を広範囲に跨ぐ誤削除を防止（&nbsp; 6文字は許可）
+			if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isNbsp) )
+				deleteRange(prevPrv, pc.position(), srcStart, srcEnd);
 		}
 		event->accept();
 		return;
@@ -2470,23 +2522,26 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 	if( event->key() == Qt::Key_Delete ) {
 		if( pc.hasSelection() ) {
 			if( !isPastSyncRange(pc.selectionStart()) )
-				m_onEdit(prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()), QString());
+				deleteRange(pc.selectionStart(), pc.selectionEnd(), prvToSrcPos(pc.selectionStart()), prvToSrcPos(pc.selectionEnd()));
 		} else if( document() && pc.position() < document()->characterCount() - 1 && !isPastSyncRange(pc.position()) ) {
 			QTextCursor nextCur = pc;
 			nextCur.movePosition(QTextCursor::NextCharacter);
 			const int nextPrv = nextCur.position();
-			const int srcStart = prvToSrcPos(pc.position());
+			const int srcStart = cursorSrcPos(pc);
 			int srcEnd = prvToSrcPos(nextPrv);
+			const bool isNbsp = (document()->characterAt(pc.position()) == QChar(0x00A0) && (srcEnd - srcStart) >= 6);
+			if( isNbsp )
+				srcEnd = srcStart + 6;
 			if( srcEnd <= srcStart )
 				srcEnd = srcStart + 1;
-			if( (srcEnd - srcStart) <= 4 )
-				m_onEdit(srcStart, srcEnd, QString());
+			if( (srcEnd - srcStart) <= 4 || isNbsp )
+				deleteRange(pc.position(), nextPrv, srcStart, srcEnd);
 		}
 		event->accept();
 		return;
 	}
 	if( event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ) {
-		const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : prvToSrcPos(pc.position());
+		const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : cursorSrcPos(pc);
 		const int srcEnd = pc.hasSelection() ? prvToSrcPos(pc.selectionEnd()) : srcStart;
 		m_onEdit(srcStart, srcEnd, QStringLiteral("\n"));
 		event->accept();
@@ -2495,13 +2550,40 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 
 	const QString txt = event->text();
 	if( !ctrl && !alt && !txt.isEmpty() && txt[0] >= QChar(0x20) && txt[0] != QChar(0x7f) ) {
-		const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : prvToSrcPos(pc.position());
+		if( !pc.hasSelection() && pc.currentTable() && pc.atBlockEnd() ) {
+			const int srcPos = cursorSrcPos(pc);
+			if( txt == QStringLiteral(" ") ) {
+				//	表セル末尾の Space は &nbsp; として挿入し、プレビュー上で空白を可視化する
+				m_onEdit(srcPos, srcPos, QStringLiteral("&nbsp;"));
+				event->accept();
+				return;
+			}
+			//	直前に末尾 &nbsp; がある場合、別文字の入力時に通常の半角スペースへ戻してから挿入する
+			int nNbsp = 0;
+			int checkPrv = pc.position();
+			int curSrc = srcPos;
+			while( document() && checkPrv > 0 && document()->characterAt(checkPrv - 1) == QChar(0x00A0)
+				&& curSrc >= 6 && (curSrc - prvToSrcPos(checkPrv - 1)) >= 6 )
+			{
+				++nNbsp;
+				--checkPrv;
+				curSrc -= 6;
+			}
+			if( nNbsp > 0 ) {
+				m_onEdit(curSrc, srcPos, QString(nNbsp, QChar(' ')) + txt);
+				event->accept();
+				return;
+			}
+		}
+		const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : cursorSrcPos(pc);
 		const int srcEnd = pc.hasSelection() ? prvToSrcPos(pc.selectionEnd()) : srcStart;
 		m_onEdit(srcStart, srcEnd, txt);
 		event->accept();
 		return;
 	}
 
+	m_clampedPrvPos = -1;
+	m_clampedSrcPos = -1;
 	QTextEdit::keyPressEvent(event);
 }
 
@@ -2568,7 +2650,7 @@ void MarkdownPreview::insertFromMimeData(const QMimeData *source)
 	text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 	text.replace(QChar('\r'), QChar('\n'));
 	const QTextCursor pc = textCursor();
-	const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : prvToSrcPos(pc.position());
+	const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : cursorSrcPos(pc);
 	const int srcEnd = pc.hasSelection() ? prvToSrcPos(pc.selectionEnd()) : srcStart;
 	m_onEdit(srcStart, srcEnd, text);
 }
@@ -2604,10 +2686,27 @@ void MarkdownPreview::inputMethodEvent(QInputMethodEvent *event)
 			srcStart = prvToSrcPos(pStart);
 			srcEnd = prvToSrcPos(pEnd);
 		} else {
-			srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : prvToSrcPos(pc.position());
+			srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : cursorSrcPos(pc);
 			srcEnd = pc.hasSelection() ? prvToSrcPos(pc.selectionEnd()) : srcStart;
 		}
-		m_onEdit(srcStart, srcEnd, commit);
+		QString outCommit = commit;
+		if( repLen == 0 && !pc.hasSelection() && !outCommit.isEmpty() && pc.currentTable() && pc.atBlockEnd() ) {
+			int nNbsp = 0;
+			int checkPrv = pc.position();
+			int curSrc = srcStart;
+			while( document() && checkPrv > 0 && document()->characterAt(checkPrv - 1) == QChar(0x00A0)
+				&& curSrc >= 6 && (curSrc - prvToSrcPos(checkPrv - 1)) >= 6 )
+			{
+				++nNbsp;
+				--checkPrv;
+				curSrc -= 6;
+			}
+			if( nNbsp > 0 ) {
+				srcStart = curSrc;
+				outCommit = QString(nNbsp, QChar(' ')) + outCommit;
+			}
+		}
+		m_onEdit(srcStart, srcEnd, outCommit);
 		if( !preedit.isEmpty() ) {
 			QInputMethodEvent preEvent(preedit, event->attributes());
 			QTextEdit::inputMethodEvent(&preEvent);
@@ -3080,8 +3179,10 @@ bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const
 	return true;
 }
 
-int MarkdownPreview::srcToPrvPos(int srcPos) const
+int MarkdownPreview::srcToPrvPosInternal(int srcPos, bool *outInTrailing) const
 {
+	if( outInTrailing )
+		*outInTrailing = false;
 	if( m_syncSpans.isEmpty() )
 		return 0;
 	auto it = std::upper_bound(m_syncSpans.begin(), m_syncSpans.end(), srcPos,
@@ -3091,9 +3192,26 @@ int MarkdownPreview::srcToPrvPos(int srcPos) const
 	const SyncSpan &prev = *(it - 1);
 	if( srcPos <= prev.srcPos + prev.len )
 		return prev.prvPos + (srcPos - prev.srcPos);
+	if( prev.srcTrailing > 0 && srcPos <= prev.srcPos + prev.len + prev.srcTrailing ) {
+		if( outInTrailing )
+			*outInTrailing = true;
+		return prev.prvPos + prev.len;
+	}
 	if( it != m_syncSpans.end() )
 		return it->prvPos;
 	return prev.prvPos + prev.len;
+}
+
+int MarkdownPreview::srcToPrvPos(int srcPos) const
+{
+	return srcToPrvPosInternal(srcPos);
+}
+
+int MarkdownPreview::cursorSrcPos(const QTextCursor &pc) const
+{
+	if( !pc.hasSelection() && m_clampedPrvPos >= 0 && pc.position() == m_clampedPrvPos && m_clampedSrcPos >= 0 )
+		return m_clampedSrcPos;
+	return prvToSrcPos(pc.position());
 }
 
 int MarkdownPreview::prvToSrcPos(int prvPos) const
@@ -3119,6 +3237,8 @@ int MarkdownPreview::prvToSrcPos(int prvPos) const
 
 void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 {
+	m_clampedPrvPos = -1;
+	m_clampedSrcPos = -1;
 	if( m_async ) {
 		m_async->hasPendingCursor = true;
 		m_async->pendingSrcPos = srcPos;
@@ -3129,7 +3249,8 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 	if( !doc || m_syncSpans.isEmpty() )
 		return;
 	const int maxPos = qMax(0, doc->characterCount() - 1);
-	const int prvPos = qBound(0, srcToPrvPos(srcPos), maxPos);
+	bool inTrailing = false;
+	const int prvPos = qBound(0, srcToPrvPosInternal(srcPos, &inTrailing), maxPos);
 	const QSignalBlocker blocker(this);
 	const QSignalBlocker sbBlocker(verticalScrollBar());
 	QTextCursor cur = textCursor();
@@ -3139,6 +3260,10 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 		cur.setPosition(prvPos, QTextCursor::KeepAnchor);
 	} else {
 		cur.setPosition(prvPos);
+		if( inTrailing ) {
+			m_clampedPrvPos = prvPos;
+			m_clampedSrcPos = srcPos;
+		}
 	}
 	setTextCursor(cur);
 	viewport()->update();
@@ -3150,6 +3275,7 @@ void insertStyledTable(
 	const QVector<int> &rowSrcLines,
 	const QVector<int> &rowStartPos,
 	const QList<QVector<int>> &rowCellCols,
+	const QList<QVector<int>> &rowCellRawEnds,
 	const QVector<Qt::Alignment> &aligns,
 	ParseState &st,
 	QVector<int> &srcLineToBlock,
@@ -3282,6 +3408,15 @@ void insertStyledTable(
 				st.footnoteSrcLines->insert(srcLine);
 			if( spans && cellSrcBase >= 0 && spans->size() == spansBefore )
 				spans->push_back({cellSrcBase, cellPrvStart, 0});
+			if( spans && cellSrcBase >= 0 && r < rowStartPos.size() && rowStartPos[r] >= 0
+				&& r < rowCellRawEnds.size() && c < rowCellRawEnds[r].size() && spans->size() > spansBefore )
+			{
+				const int cellSrcRawEnd = rowStartPos[r] + rowCellRawEnds[r][c];
+				MarkdownPreview::SyncSpan &lastSpan = spans->back();
+				const int spanEnd = lastSpan.srcPos + lastSpan.len;
+				if( cellSrcRawEnd > spanEnd )
+					lastSpan.srcTrailing = cellSrcRawEnd - spanEnd;
+			}
 
 			const int bn = cell.firstCursorPosition().block().blockNumber();
 			if( srcLine >= 0 ) {
@@ -3819,6 +3954,8 @@ void MarkdownPreview::setBlockBgColors(const QColor &codeBg, const QColor &quote
 void MarkdownPreview::setMarkdown(const QString &markdown)
 {
 	cancelAsyncBuild();
+	m_clampedPrvPos = -1;
+	m_clampedSrcPos = -1;
 	++m_fullConvertCount;
 	const QSignalBlocker blocker(verticalScrollBar());
 	const QSignalBlocker selfBlocker(this);
@@ -3868,10 +4005,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			QVector<int> rowSrcLines;
 			QVector<int> rowStartPos;
 			QList<QVector<int>> rowCellCols;
+			QList<QVector<int>> rowCellRawEnds;
 			bool inQuotes = false;
 			bool csvInComment = false;
 			QStringList curFields;
 			QVector<int> curCols;
+			QVector<int> curRawEnds;
 			QString curField;
 			int rowStartLine = ln + 1;
 			while( ++ln < nLines && !isCodeFence(lines[ln]) ) {
@@ -3883,23 +4022,27 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				}
 				if( !inQuotes )
 					rowStartLine = ln;
-				if( parseCsvLine(cleaned, inQuotes, curFields, curField, &curCols, lineStarts[ln] - lineStarts[rowStartLine]) ) {
+				if( parseCsvLine(cleaned, inQuotes, curFields, curField, &curCols, lineStarts[ln] - lineStarts[rowStartLine], &curRawEnds) ) {
 					rows.append(curFields);
 					rowSrcLines.append(rowStartLine);
 					rowStartPos.append(lineStarts[rowStartLine]);
 					rowCellCols.append(curCols);
+					rowCellRawEnds.append(curRawEnds);
 				}
 			}
 			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
 				curFields.append(curField.trimmed());
 				if( curCols.size() < curFields.size() )
 					curCols.append(0);
+				if( curRawEnds.size() < curFields.size() )
+					curRawEnds.append(0);
 				rows.append(curFields);
 				rowSrcLines.append(rowStartLine);
 				rowStartPos.append(lineStarts[rowStartLine]);
 				rowCellCols.append(curCols);
+				rowCellRawEnds.append(curRawEnds);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {
@@ -3937,16 +4080,19 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		if( !st.inCodeBlock && !st.inHtmlComment && ln + 1 < nLines ) {
 			QStringList headerCells;
 			QVector<int> headerCols;
+			QVector<int> headerRawEnds;
 			QVector<Qt::Alignment> aligns;
-			if( parseGfmTableRow(line, headerCells, &headerCols) && parseGfmTableSeparator(lines[ln + 1], aligns) ) {
+			if( parseGfmTableRow(line, headerCells, &headerCols, &headerRawEnds) && parseGfmTableSeparator(lines[ln + 1], aligns) ) {
 				QList<QStringList> rows;
 				QVector<int> rowSrcLines;
 				QVector<int> rowStartPos;
 				QList<QVector<int>> rowCellCols;
+				QList<QVector<int>> rowCellRawEnds;
 				rows.append(headerCells);
 				rowSrcLines.append(ln);
 				rowStartPos.append(lineStarts[ln]);
 				rowCellCols.append(headerCols);
+				rowCellRawEnds.append(headerRawEnds);
 				ln += 1;	//	区切り行を消費
 				bool tblComment = false;
 				while( ln + 1 < nLines ) {
@@ -3958,15 +4104,17 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					}
 					QStringList rowCells;
 					QVector<int> rowCols;
-					if( !parseGfmTableRow(cleaned, rowCells, &rowCols) )
+					QVector<int> rowRawEnds;
+					if( !parseGfmTableRow(cleaned, rowCells, &rowCols, &rowRawEnds) )
 						break;
 					++ln;
 					rows.append(rowCells);
 					rowSrcLines.append(ln);
 					rowStartPos.append(lineStarts[ln]);
 					rowCellCols.append(rowCols);
+					rowCellRawEnds.append(rowRawEnds);
 				}
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
 				continue;
 			}
 		}
@@ -4016,10 +4164,12 @@ static int appendMarkdownLinesRange(
 			QVector<int> rowSrcLines;
 			QVector<int> rowStartPos;
 			QList<QVector<int>> rowCellCols;
+			QList<QVector<int>> rowCellRawEnds;
 			bool inQuotes = false;
 			bool csvInComment = false;
 			QStringList curFields;
 			QVector<int> curCols;
+			QVector<int> curRawEnds;
 			QString curField;
 			int rowStartLine = ln + 1;
 			while( ++ln < nLines && !isCodeFence(lines[ln]) ) {
@@ -4032,11 +4182,12 @@ static int appendMarkdownLinesRange(
 				}
 				if( !inQuotes )
 					rowStartLine = ln;
-				if( parseCsvLine(cleaned, inQuotes, curFields, curField, &curCols, lineStarts[ln] - lineStarts[rowStartLine]) ) {
+				if( parseCsvLine(cleaned, inQuotes, curFields, curField, &curCols, lineStarts[ln] - lineStarts[rowStartLine], &curRawEnds) ) {
 					rows.append(curFields);
 					rowSrcLines.append(rowStartLine);
 					rowStartPos.append(lineStarts[rowStartLine]);
 					rowCellCols.append(curCols);
+					rowCellRawEnds.append(curRawEnds);
 				}
 			}
 			if( ln < nLines && isCodeFence(lines[ln]) )
@@ -4045,12 +4196,15 @@ static int appendMarkdownLinesRange(
 				curFields.append(curField.trimmed());
 				if( curCols.size() < curFields.size() )
 					curCols.append(0);
+				if( curRawEnds.size() < curFields.size() )
+					curRawEnds.append(0);
 				rows.append(curFields);
 				rowSrcLines.append(rowStartLine);
 				rowStartPos.append(lineStarts[rowStartLine]);
 				rowCellCols.append(curCols);
+				rowCellRawEnds.append(curRawEnds);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans);
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {
@@ -4101,18 +4255,21 @@ static int appendMarkdownLinesRange(
 		if( !st.inCodeBlock && !st.inHtmlComment && ln + 1 < nLines ) {
 			QStringList headerCells;
 			QVector<int> headerCols;
+			QVector<int> headerRawEnds;
 			QVector<Qt::Alignment> aligns;
-			if( parseGfmTableRow(line, headerCells, &headerCols) && parseGfmTableSeparator(lines[ln + 1], aligns) ) {
+			if( parseGfmTableRow(line, headerCells, &headerCols, &headerRawEnds) && parseGfmTableSeparator(lines[ln + 1], aligns) ) {
 				QList<QStringList> rows;
 				QVector<int> rowSrcLines;
 				QVector<int> rowStartPos;
 				QList<QVector<int>> rowCellCols;
+				QList<QVector<int>> rowCellRawEnds;
 				mgr.setLineType(ln, LineMgr::LT_TABLE);
 				mgr.setLineType(ln + 1, LineMgr::LT_TABLE);
 				rows.append(headerCells);
 				rowSrcLines.append(ln);
 				rowStartPos.append(lineStarts[ln]);
 				rowCellCols.append(headerCols);
+				rowCellRawEnds.append(headerRawEnds);
 				ln += 1;	//	区切り行を消費
 				bool tblComment = false;
 				while( ln + 1 < nLines ) {
@@ -4125,7 +4282,8 @@ static int appendMarkdownLinesRange(
 					}
 					QStringList rowCells;
 					QVector<int> rowCols;
-					if( !parseGfmTableRow(cleaned, rowCells, &rowCols) )
+					QVector<int> rowRawEnds;
+					if( !parseGfmTableRow(cleaned, rowCells, &rowCols, &rowRawEnds) )
 						break;
 					++ln;
 					mgr.setLineType(ln, LineMgr::LT_TABLE);
@@ -4133,8 +4291,9 @@ static int appendMarkdownLinesRange(
 					rowSrcLines.append(ln);
 					rowStartPos.append(lineStarts[ln]);
 					rowCellCols.append(rowCols);
+					rowCellRawEnds.append(rowRawEnds);
 				}
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans);
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans);
 				continue;
 			}
 		}
@@ -4212,6 +4371,8 @@ void MarkdownPreview::processAsyncChunk()
 void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 {
 	cancelAsyncBuild();
+	m_clampedPrvPos = -1;
+	m_clampedSrcPos = -1;
 	if( !srcDoc ) {
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();

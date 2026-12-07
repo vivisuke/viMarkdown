@@ -23,6 +23,7 @@ public:
 		int prvPos = 0;	//	MarkdownPreview 側の文字位置
 		int len = 0;	//	1対1対応する文字数（空行・空項目アンカーは 0）
 		int depth = 0;	//	インライン装飾のネスト深さ（境界の PtoE 解決で装飾内側を優先）
+		int srcTrailing = 0;	//	表セル末尾のトリム済み空白など、srcToPrvPos で現セル末尾に吸着させる文字数
 	};
 
 	explicit MarkdownPreview(QWidget *parent = nullptr);
@@ -77,10 +78,14 @@ private:
 	void processAsyncChunk();
 	void updateImageSizes();
 	void clearDynamicResources();
+	int srcToPrvPosInternal(int srcPos, bool *outInTrailing = nullptr) const;
+	int cursorSrcPos(const QTextCursor &pc) const;
 
 	QVector<int> m_srcLineToBlock;
 	QVector<int> m_blockToSrcLine;
 	QVector<SyncSpan> m_syncSpans;
+	int m_clampedPrvPos = -1;
+	int m_clampedSrcPos = -1;
 	QSet<int> m_footnoteSrcLines;
 	QSet<QUrl> m_dynamicResources;
 	std::unique_ptr<AsyncBuildState> m_async;
