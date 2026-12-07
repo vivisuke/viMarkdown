@@ -51,6 +51,9 @@ public:
 	int diffMergeCount() const { return m_diffMergeCount; }
 	void setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
 	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
+	void setPageLayoutMode(bool enabled);
+	bool isPageLayoutMode() const { return m_pageLayoutMode; }
+	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	int srcToPrvPos(int srcPos) const;
@@ -90,6 +93,10 @@ private:
 	void processAsyncChunk();
 	void updateImageSizes();
 	void clearDynamicResources();
+	void applyPageLayout();
+	void syncPageScrollBar();
+	void scheduleSyncPageScrollBar();
+	int effectiveMaxImageWidth() const;
 	int srcToPrvPosInternal(int srcPos, bool *outInTrailing = nullptr) const;
 	int cursorSrcPos(const QTextCursor &pc) const;
 	bool hasKeisenCursor() const;
@@ -127,6 +134,15 @@ private:
 	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
 	QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
 	QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
+	bool m_pageLayoutMode = false;
+	int m_printMarginLeftMm = 10;
+	int m_printMarginRightMm = 10;
+	int m_printMarginTopMm = 10;
+	int m_printMarginBottomMm = 10;
+	qreal m_pageWidthPx = 0.0;
+	qreal m_pageHeightPx = 0.0;
+	bool m_inSyncPageScrollBar = false;
+	bool m_pageSyncScheduled = false;
 	QTimer *m_blinkTimer = nullptr;
 	bool m_caretVisible = true;
 	QString m_pressedAnchor;

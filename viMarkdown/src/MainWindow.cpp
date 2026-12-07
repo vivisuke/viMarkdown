@@ -113,6 +113,7 @@ const QStringView KEY_VI_KEYBIND(u"editor/viKeybind");
 const QStringView KEY_AUTO_SVG_CMPL(u"editor/autoSvgCompleter");
 const QStringView KEY_PRINT_MARGIN_LEFT(u"print/marginLeftMm");
 const QStringView KEY_PRINT_MARGIN_RIGHT(u"print/marginRightMm");
+const QStringView KEY_PAGE_LAYOUT_MODE(u"preview/pageLayoutMode");
 const QStringView KEY_PRINT_MARGIN_TOP(u"print/marginTopMm");
 const QStringView KEY_PRINT_MARGIN_BOTTOM(u"print/marginBottomMm");
 const QStringView KEY_SEARCH_HISTORY(u"search/history");
@@ -432,6 +433,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_printMarginRightMm = qBound(0, settings.value(KEY_PRINT_MARGIN_RIGHT, 10).toInt(), 100);
         m_printMarginTopMm = qBound(0, settings.value(KEY_PRINT_MARGIN_TOP, 10).toInt(), 100);
         m_printMarginBottomMm = qBound(0, settings.value(KEY_PRINT_MARGIN_BOTTOM, 10).toInt(), 100);
+        m_pageLayoutMode = settings.value(KEY_PAGE_LAYOUT_MODE, false).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
@@ -624,6 +626,22 @@ MainWindow::MainWindow(QWidget *parent)
     QAction *actSlideShowCur = viewMenu->addAction(tr("SlideShow from &Current"));
     actSlideShowCur->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F12));
     connect(actSlideShowCur, &QAction::triggered, this, [this]() { onSlideShow(true); });
+    m_actPageLayoutMode = viewMenu->addAction(tr("&Page Layout"));
+    m_actPageLayoutMode->setCheckable(true);
+    m_actPageLayoutMode->setChecked(m_pageLayoutMode);
+    connect(m_actPageLayoutMode, &QAction::toggled, this, [this](bool checked) {
+        m_pageLayoutMode = checked;
+        QSettings settings;
+        settings.setValue(KEY_PAGE_LAYOUT_MODE, m_pageLayoutMode);
+        if (m_tabWidget) {
+            for (int i = 0; i < m_tabWidget->count(); ++i) {
+                if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1)))
+                        pv->setPageLayoutMode(m_pageLayoutMode);
+                }
+            }
+        }
+    });
     m_actMindMapMode = viewMenu->addAction(tr("&MindMap Mode"));
     m_actMindMapMode->setCheckable(true);
     m_actMindMapMode->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F12));
@@ -1320,6 +1338,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->document()->setDefaultFont(pf);
         preview->setTableColors(m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2);
         preview->setBlockBgColors(m_codeBlockBgColor, m_quoteBgColor);
+        preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+        preview->setPageLayoutMode(m_pageLayoutMode);
     }
     preview->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_previewFontSize + delta, 64);
@@ -2683,6 +2703,10 @@ void MainWindow::onSettings(int initialTab)
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (TextEdit *ed = textEditAt(i))
                     ed->setAutoSvgCompleter(m_autoSvgCompleter);
+                if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1)))
+                        pv->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+                }
             }
         }
         applyEditorFont(fontCombo->currentFont().family(), fontSizeSpin->value());

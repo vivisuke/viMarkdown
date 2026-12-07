@@ -186,6 +186,8 @@ private:
     int m_printMarginRightMm = 10;
     int m_printMarginTopMm = 10;
     int m_printMarginBottomMm = 10;
+    bool m_pageLayoutMode = false;
+    QAction *m_actPageLayoutMode = nullptr;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;
     QAction *m_actKeisenMode = nullptr;

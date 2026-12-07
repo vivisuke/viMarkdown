@@ -15,9 +15,13 @@
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QLocale>
+#include <QMarginsF>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPagedPaintDevice>
 #include <QPainter>
 #include <QPointer>
@@ -26,6 +30,7 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QSet>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QTextBlock>
 #include <QTextBlockFormat>
@@ -2433,6 +2438,8 @@ void MarkdownPreview::wheelEvent(QWheelEvent *event)
 void MarkdownPreview::resizeEvent(QResizeEvent *event)
 {
 	QTextEdit::resizeEvent(event);
+	if( m_pageLayoutMode && !m_inSyncPageScrollBar )
+		scheduleSyncPageScrollBar();
 	updateImageSizes();
 }
 
@@ -2929,6 +2936,111 @@ QVariant MarkdownPreview::inputMethodQuery(Qt::InputMethodQuery query) const
 	return QTextEdit::inputMethodQuery(query);
 }
 
+int MarkdownPreview::effectiveMaxImageWidth() const
+{
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 )
+		return qMax(32, static_cast<int>(std::floor(m_pageWidthPx - 8.0)));
+	return qMax(0, viewport()->width() - 24);
+}
+
+void MarkdownPreview::scheduleSyncPageScrollBar()
+{
+	if( !m_pageLayoutMode || m_pageSyncScheduled )
+		return;
+	m_pageSyncScheduled = true;
+	QTimer::singleShot(0, this, [this]() {
+		m_pageSyncScheduled = false;
+		syncPageScrollBar();
+	});
+}
+
+void MarkdownPreview::syncPageScrollBar()
+{
+	if( m_inSyncPageScrollBar || !m_pageLayoutMode || m_pageWidthPx <= 0.0 || m_pageHeightPx <= 0.0 )
+		return;
+	QTextDocument *doc = document();
+	if( !doc )
+		return;
+	m_inSyncPageScrollBar = true;
+	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
+		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
+	const int pages = qMax(1, doc->pageCount());
+	const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
+	const qreal totalH = qMax(docH, pages * m_pageHeightPx);
+	if( QScrollBar *sb = verticalScrollBar() ) {
+		const int needMax = qMax(0, static_cast<int>(std::ceil(totalH)) - viewport()->height());
+		if( sb->maximum() < needMax )
+			sb->setRange(0, needMax);
+	}
+	m_inSyncPageScrollBar = false;
+}
+
+void MarkdownPreview::applyPageLayout()
+{
+	QTextDocument *doc = document();
+	if( !doc )
+		return;
+	if( m_pageLayoutMode ) {
+		const qreal screenDpiX = (logicalDpiX() > 0) ? static_cast<qreal>(logicalDpiX()) : 96.0;
+		const qreal screenDpiY = (logicalDpiY() > 0) ? static_cast<qreal>(logicalDpiY()) : 96.0;
+		const qreal fallbackW = qMax(40.0, 210.0 - m_printMarginLeftMm - m_printMarginRightMm) * screenDpiX / 25.4;
+		const qreal fallbackH = qMax(40.0, 297.0 - m_printMarginTopMm - m_printMarginBottomMm) * screenDpiY / 25.4;
+		m_pageWidthPx = fallbackW;
+		m_pageHeightPx = fallbackH;
+
+		//	print() と同一の QPrinter / QPageLayout から印字可能領域を算出
+		QPrinter printer(QPrinter::HighResolution);
+		const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+		const bool isJapanese = (lang == 2)
+			|| (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+		if( isJapanese )
+			printer.setPageSize(QPageSize(QPageSize::A4));
+		printer.setPageMargins(
+			QMarginsF(m_printMarginLeftMm, m_printMarginTopMm, m_printMarginRightMm, m_printMarginBottomMm),
+			QPageLayout::Millimeter);
+		const QRect paintPx = printer.pageLayout().paintRectPixels(printer.resolution());
+		const qreal devDpiX = (printer.logicalDpiX() > 0) ? static_cast<qreal>(printer.logicalDpiX()) : static_cast<qreal>(printer.resolution());
+		const qreal devDpiY = (printer.logicalDpiY() > 0) ? static_cast<qreal>(printer.logicalDpiY()) : static_cast<qreal>(printer.resolution());
+		if( paintPx.width() > 0 && paintPx.height() > 0 && devDpiX > 0.0 && devDpiY > 0.0 ) {
+			m_pageWidthPx = paintPx.width() / (devDpiX / screenDpiX);
+			m_pageHeightPx = paintPx.height() / (devDpiY / screenDpiY);
+		}
+
+		setLineWrapMode(QTextEdit::FixedPixelWidth);
+		setLineWrapColumnOrWidth(qRound(m_pageWidthPx));
+		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
+		syncPageScrollBar();
+	} else {
+		m_pageWidthPx = 0.0;
+		m_pageHeightPx = 0.0;
+		setLineWrapMode(QTextEdit::WidgetWidth);
+		doc->setPageSize(QSizeF());
+	}
+	m_lastImageMaxWidth = -1;
+	updateImageSizes();
+	if( m_pageLayoutMode )
+		syncPageScrollBar();
+	viewport()->update();
+}
+
+void MarkdownPreview::setPageLayoutMode(bool enabled)
+{
+	if( m_pageLayoutMode == enabled )
+		return;
+	m_pageLayoutMode = enabled;
+	applyPageLayout();
+}
+
+void MarkdownPreview::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm)
+{
+	m_printMarginLeftMm = qBound(0, leftMm, 100);
+	m_printMarginRightMm = qBound(0, rightMm, 100);
+	m_printMarginTopMm = qBound(0, topMm, 100);
+	m_printMarginBottomMm = qBound(0, bottomMm, 100);
+	if( m_pageLayoutMode )
+		applyPageLayout();
+}
+
 void MarkdownPreview::updateImageSizes()
 {
 	if( !m_hasImages )
@@ -2936,7 +3048,7 @@ void MarkdownPreview::updateImageSizes()
 	QTextDocument *doc = document();
 	if( !doc )
 		return;
-	const int maxWInt = qMax(0, viewport()->width() - 24);
+	const int maxWInt = effectiveMaxImageWidth();
 	if( maxWInt <= 0 || maxWInt == m_lastImageMaxWidth )
 		return;
 	m_lastImageMaxWidth = maxWInt;
@@ -3111,18 +3223,81 @@ void drawCustomBlockDecorations(
 
 void MarkdownPreview::paintEvent(QPaintEvent *event)
 {
+	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	//	ページレイアウトモード：印字可能幅の外側を淡いグレーで塗り分け
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 ) {
+		QPainter p(viewport());
+		const QRect vr = viewport()->rect();
+		const int pageRight = qRound(m_pageWidthPx - scrollX);
+		if( pageRight < vr.right() ) {
+			p.fillRect(QRect(qMax(0, pageRight), vr.top(), vr.right() - qMax(0, pageRight) + 1, vr.height()), QColor(0xF0, 0xF2, 0xF5));
+		}
+		if( pageRight >= 0 && pageRight <= vr.right() ) {
+			p.setPen(QColor(0xC8, 0xD0, 0xDC));
+			p.drawLine(pageRight, vr.top(), pageRight, vr.bottom());
+		}
+	}
 	//	引用・コードブロック背景と [round] 角丸BOX枠を先描きする
 	if( QTextDocument *doc = document() ) {
 		QPainter p(viewport());
-		const QPointF offset(
-			horizontalScrollBar() ? -horizontalScrollBar()->value() : 0.0,
-			verticalScrollBar() ? -verticalScrollBar()->value() : 0.0
-		);
+		const QPointF offset(-scrollX, -scrollY);
 		const QRectF viewRect(viewport()->rect());
 		const QTextBlock firstBlock = cursorForPosition(QPoint(0, 0)).block();
 		drawCustomBlockDecorations(p, doc, offset, viewRect, m_quoteBgColor, m_codeBlockBgColor, firstBlock);
 	}
 	QTextEdit::paintEvent(event);
+	//	ページレイアウトモード：各ページ境界線とページ番号を重ね描き
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0 ) {
+		if( QTextDocument *doc = document() ) {
+			QPainter p(viewport());
+			const QRect vr = viewport()->rect();
+			const int pageRight = qRound(m_pageWidthPx - scrollX);
+			const int lineLeft = qMax(0, qRound(-scrollX));
+			const int lineRight = qMin(vr.right(), pageRight);
+			const int pageCount = qMax(1, doc->pageCount());
+			QPen dashPen(QColor(0x5B, 0x82, 0xB8), 1.0, Qt::DashLine);
+			QFont badgeFont = font();
+			badgeFont.setPointSizeF(qMax(7.5, badgeFont.pointSizeF() * 0.8));
+			p.setFont(badgeFont);
+			const QFontMetrics fm(badgeFont);
+			auto drawPageBadge = [&](int pg, int badgeBottomY) {
+				const QString label = QStringLiteral("Page %1 / %2").arg(pg).arg(pageCount);
+				const int tw = fm.horizontalAdvance(label) + 10;
+				const int th = fm.height() + 2;
+				const int bx = qBound(lineLeft + 4, lineRight - tw - 4, qMax(lineLeft + 4, vr.right() - tw - 4));
+				const int by = badgeBottomY - th;
+				const QRect badgeRect(bx, by, tw, th);
+				p.fillRect(badgeRect, QColor(0xEE, 0xF4, 0xFC, 230));
+				p.setPen(QColor(0x5B, 0x82, 0xB8));
+				p.drawRect(badgeRect.adjusted(0, 0, -1, -1));
+				p.setPen(QColor(0x33, 0x55, 0x88));
+				p.drawText(badgeRect, Qt::AlignCenter, label);
+			};
+			bool drewLastBadge = false;
+			for( int pg = 1; pg <= pageCount; ++pg ) {
+				const int y = qRound(pg * m_pageHeightPx - scrollY);
+				if( y < -24 )
+					continue;
+				if( y > vr.bottom() + 24 )
+					break;
+				if( lineRight > lineLeft ) {
+					p.setPen(dashPen);
+					p.drawLine(lineLeft, y, lineRight, y);
+				}
+				drawPageBadge(pg, y - 2);
+				if( pg == pageCount )
+					drewLastBadge = true;
+			}
+			//	最終ページの末尾がビューポート下端より下にある場合も、最終ページ表示中なら右下に Page N / N を表示
+			if( !drewLastBadge ) {
+				const int lastPageTop = qRound((pageCount - 1) * m_pageHeightPx - scrollY);
+				const int th = fm.height() + 2;
+				if( lastPageTop < vr.bottom() - th - 8 )
+					drawPageBadge(pageCount, vr.bottom() - 4);
+			}
+		}
+	}
 	//	カーソル（フォーカス時は赤 2px 点滅、非フォーカス時は黒 2px 幅 I ビーム）
 	if( hasKeisenCursor() ) {
 		const QRect r = keisenCaretViewportRect();
@@ -4303,7 +4478,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 
 	ParseState st;
 	st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
-	const int maxWInt = qMax(0, viewport()->width() - 24);
+	const int maxWInt = effectiveMaxImageWidth();
 	st.maxImgWidth = static_cast<qreal>(maxWInt);
 	st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
 	st.tableHeaderColor = m_tableHeaderColor;
@@ -4477,6 +4652,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	cursor.endEditBlock();
 	m_hasImages = st.hasImages;
 	m_lastImageMaxWidth = maxWInt;
+	syncPageScrollBar();
 	doc->setModified(false);
 	moveCursor(QTextCursor::Start);
 }
@@ -4699,6 +4875,7 @@ void MarkdownPreview::processAsyncChunk()
 	m_prevHasMultiLineState = a.st.inCodeBlock || a.st.inHtmlComment || a.st.inQuote || a.st.sawHtmlComment;
 	m_hasImages = a.st.hasImages;
 	m_lastImageMaxWidth = a.maxWInt;
+	syncPageScrollBar();
 	doc->setModified(false);
 	if( QScrollBar *sb = verticalScrollBar() )
 		sb->setValue(qMin(a.prevScroll, sb->maximum()));
@@ -4741,7 +4918,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 
 	ParseState st;
 	st.basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
-	const int maxWInt = qMax(0, viewport()->width() - 24);
+	const int maxWInt = effectiveMaxImageWidth();
 	st.maxImgWidth = static_cast<qreal>(maxWInt);
 	st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
 	st.tableHeaderColor = m_tableHeaderColor;
@@ -4807,6 +4984,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment;
 	m_hasImages = st.hasImages;
 	m_lastImageMaxWidth = maxWInt;
+	syncPageScrollBar();
 	doc->setModified(false);
 	if( QScrollBar *sb = verticalScrollBar() )
 		sb->setValue(qMin(prevScroll, sb->maximum()));
