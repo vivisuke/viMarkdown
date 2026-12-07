@@ -1907,7 +1907,20 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
 			selectNode(m_root.get(), true, false);
 		} else if( cur->parent && !cur->parent->children.isEmpty() ) {
-			selectNode(cur->parent->children.first().get(), true, false);
+			Node *target = cur->parent->children.first().get();
+			if( (event->modifiers() & Qt::ShiftModifier) != 0 ) {
+				Node *anchor = m_selectionAnchorKey.isEmpty()
+					? nullptr
+					: findNodeByKey(*m_root, m_selectionAnchorKey, true);
+				if( !anchor ) {
+					anchor = cur;
+					m_selectionAnchorKey = anchor->collapseKey;
+				}
+				updateRangeSelection(anchor, target);
+				selectNode(target, true, false, true);
+			} else {
+				selectNode(target, true, false);
+			}
 		}
 		event->accept();
 		return;
@@ -1923,7 +1936,20 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 			}
 			selectNode(target, true, false);
 		} else if( cur->parent && !cur->parent->children.isEmpty() ) {
-			selectNode(cur->parent->children.last().get(), true, false);
+			Node *target = cur->parent->children.last().get();
+			if( (event->modifiers() & Qt::ShiftModifier) != 0 ) {
+				Node *anchor = m_selectionAnchorKey.isEmpty()
+					? nullptr
+					: findNodeByKey(*m_root, m_selectionAnchorKey, true);
+				if( !anchor ) {
+					anchor = cur;
+					m_selectionAnchorKey = anchor->collapseKey;
+				}
+				updateRangeSelection(anchor, target);
+				selectNode(target, true, false, true);
+			} else {
+				selectNode(target, true, false);
+			}
 		}
 		event->accept();
 		return;
@@ -2146,6 +2172,7 @@ QString MindMapView::cheatSheet(bool isJapanese)
   ↑ / ↓               前後の兄弟ノードへ移動（端では同階層の直近ノードへ）
   Shift+↑ / Shift+↓   複数ノードの範囲選択
   Home / End          兄弟の先頭 / 末尾ノードへ移動
+  Shift+Home / End    カレントから兄弟の先頭 / 末尾までを範囲選択
   Ctrl+Home / End     ルートノード / 最深末尾ノードへ移動
   Space               折り畳み・展開を切替（複数選択時は一括切替）
   F2                  選択ノードのインライン編集を開始
@@ -2190,6 +2217,7 @@ STANDARD COMMANDS
   Up / Down           Move to prev / next sibling (or nearest at same depth)
   Shift+Up / Down     Range-select multiple nodes
   Home / End          Move to first / last sibling
+  Shift+Home / End    Range-select from current to first / last sibling
   Ctrl+Home / End     Move to root / deepest last node
   Space               Toggle fold/unfold (batch toggle when multi-selected)
   F2                  Start inline edit on current node
