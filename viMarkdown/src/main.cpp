@@ -1,58 +1,84 @@
-﻿#include <QFileInfo>
-#include <QStringList>
 #include "MainWindow.h"
 #include <QtWidgets/QApplication>
-#include <QSettings>
-#include <QLocale>
-#include <QTranslator>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QLibraryInfo>
-
-extern Global g;
+#include <QLocale>
+#include <QSettings>
+#include <QTimer>
+#include <QTranslator>
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
-    QStringList argFilePaths;
-    const QStringList args = app.arguments();
-    for (int i = 1; i < args.size(); ++i) {
-        if (!args.at(i).isEmpty()) {
-            argFilePaths.append(QFileInfo(args.at(i)).absoluteFilePath());
-        }
-    }
-    const QString exeDir = QCoreApplication::applicationDirPath();
-    app.setWindowIcon(QIcon(":/MainWindow/images/viMarkdown.png"));
     QCoreApplication::setOrganizationName("VisualSoftLab");
-    QCoreApplication::setApplicationName("viMarkdown");
+    QCoreApplication::setApplicationName("TestBuffer");
 
+    const QString exeDir = QCoreApplication::applicationDirPath();
     QSettings settings;
     int lang = settings.value(KEY_LANGUAGE, SystemDefault).toInt();
     if (lang == SystemDefault) {
-        QLocale systemLocale = QLocale::system();
-        if (systemLocale.language() == QLocale::Japanese) { // 日本語環境の場合
+        if (QLocale::system().language() == QLocale::Japanese)
             lang = Japanese;
-        }
     }
-
     QTranslator qtTranslator;
     if (lang == Japanese) {
-        if (qtTranslator.load("qtbase_ja", exeDir + "/translations")
-         || qtTranslator.load("qtbase_ja", QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
-            app.installTranslator(&qtTranslator); // Qt 標準ボタン等を日本語化
+        if (qtTranslator.load(QStringLiteral("qtbase_ja"), exeDir + QStringLiteral("/translations"))
+         || qtTranslator.load(QStringLiteral("qtbase_ja"), QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
+            app.installTranslator(&qtTranslator);
         }
     }
-
     QTranslator translator;
-    if (lang == Japanese && translator.load(":/MainWindow/viMarkdown_ja.qm")) {
+    if (lang == Japanese && translator.load(QStringLiteral(":/MainWindow/viMarkdown_ja.qm"))) {
         app.installTranslator(&translator);
-        g.m_japanese = true;
-    } else {
-        g.m_japanese = false;
+    }
+
+    QString scriptPath;
+    QString outLogPath;
+    bool isAutoTrigger = false;
+    bool useAuto = false;
+    const QStringList args = app.arguments();
+    for (int i = 1; i < args.size(); ++i) {
+        if (args[i] == QStringLiteral("--run-script") && i + 1 < args.size()) {
+            scriptPath = args[++i];
+        } else if (args[i] == QStringLiteral("--out") && i + 1 < args.size()) {
+            outLogPath = args[++i];
+        } else if (args[i] == QStringLiteral("--auto")) {
+            useAuto = true;
+        }
+    }
+    if (scriptPath.isEmpty() && useAuto) {
+        const QStringList candidates = {
+            QDir::cleanPath(QCoreApplication::applicationDirPath() + QStringLiteral("/auto_test.txt")),
+            QDir::cleanPath(QCoreApplication::applicationDirPath() + QStringLiteral("/../../viMarkdown04/auto_test.txt")),
+        };
+        for (const QString &cand : candidates) {
+            if (QFileInfo::exists(cand)) {
+                scriptPath = cand;
+                outLogPath = QDir::cleanPath(QFileInfo(cand).absolutePath() + QStringLiteral("/auto_test.out.txt"));
+                isAutoTrigger = true;
+                break;
+            }
+        }
     }
 
     MainWindow window;
-    for (const QString &path : argFilePaths) {
-        window.do_open("", path);
-    }
+    if (!scriptPath.isEmpty())
+        window.setAutomationMode(true);
     window.show();
+
+    if (!scriptPath.isEmpty()) {
+        QTimer::singleShot(100, &window, [&window, &app, scriptPath, outLogPath, isAutoTrigger]() {
+            const bool ok = window.runAutomationScript(scriptPath, outLogPath);
+            if (isAutoTrigger)
+                QFile::remove(scriptPath);
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                if (auto *mw = qobject_cast<MainWindow *>(w))
+                    mw->setAutomationMode(true);
+            }
+            app.exit(ok ? 0 : 1);
+        });
+    }
     return app.exec();
 }

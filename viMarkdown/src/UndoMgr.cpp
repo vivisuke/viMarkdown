@@ -1,38 +1,28 @@
 ﻿#include "UndoMgr.h"
-#include <QTextDocument>
-#include <QTextCursor>
+#include "TextDocument.h"
+#include <QDebug>
 #include <algorithm>
 #include <new>
 
 inline bool isNewLine(QChar ch) {
-	return ch == u'\r' || ch == u'\n'
-		|| ch == QChar::ParagraphSeparator
-		|| ch == QChar::LineSeparator;
+	return ch == u'\r' || ch == u'\n';
 }
-// QTextDocument に対する低レベルのテキスト操作ヘルパー
+// TextDocument に対する低レベルのテキスト操作ヘルパー（Raw 系＝undo 対象外を使う）
 namespace {
-	constexpr int POOL_SIZE = 1024;
-	void basicInsertText(QTextDocument *doc, int pos, const QString &text) {
-		QTextCursor cur(doc);
-		cur.setPosition(pos);
-		cur.insertText(text);
+	void basicInsertText(TextDocument *doc, int pos, const QString &text) {
+		doc->insertRaw(pos, text);
 	}
 
-	void basicDeleteText(QTextDocument *doc, int pos, int size) {
-		QTextCursor cur(doc);
-		cur.setPosition(pos);
-		cur.setPosition(pos + size, QTextCursor::KeepAnchor);
-		cur.removeSelectedText();
+	void basicDeleteText(TextDocument *doc, int pos, int size) {
+		doc->eraseRaw(pos, pos + size);
 	}
 
-	QString getText(QTextDocument *doc, int pos, int size) {
-		QTextCursor cur(doc);
-		cur.setPosition(pos);
-		cur.setPosition(pos + size, QTextCursor::KeepAnchor);
-		// selectedText() は改行を QChar::ParagraphSeparator (0x2029) に変換して返すため、
-		// 通常の '\n' に置換して取得します。
-		QString text = cur.selectedText();
-		text.replace(QChar::ParagraphSeparator, QChar('\n'));
+	QString getText(TextDocument *doc, int pos, int size) {
+		//	改行は '\n' のままバッファに保持されているため、変換は不要
+		QString text;
+		text.resize(size);
+		for( int i = 0; i < size; ++i )
+			text[i] = doc->characterAt(pos + i);
 		return text;
 	}
 
@@ -134,7 +124,7 @@ void UndoMgr::closeAllBlock()
 	m_blockLevel = 0;
 	if( !m_actionPushed || m_stack.empty() )
 		return;
-	int last = m_stack.size() - 1;
+	const size_t last = m_stack.size() - 1;
 	m_stack[last]->m_flags ^= UndoAction::FLAG_BLOCK;
 }
 
@@ -144,24 +134,24 @@ void UndoMgr::closeBlock()
 		return;
 	if( !m_actionPushed || m_stack.empty() )
 		return;
-	int last = m_stack.size() - 1;
+	const size_t last = m_stack.size() - 1;
 	m_stack[last]->m_flags ^= UndoAction::FLAG_BLOCK;
 }
 // 現状態を非モディファイ状態とする（保存時にコールされる）
 void UndoMgr::onSaved()
 {
 	m_savePointCur = m_cur;
-	// ※ 個別行の LINEFLAG_SAVED などのビットパック処理は削除
+	prohibitMergeUndo();	//	保存をまたぐ連続入力が保存前アクションにマージされないようにする
 }
 void UndoMgr::truncateRedo()
 {
 	if( m_stack.size() <= (size_t)m_cur ) return;
 	int ix = m_insText.size();
-	for(int i = m_stack.size(); --i >= m_cur; ) {
+	for(size_t i = m_stack.size(); i-- > (size_t)m_cur; ) {
 		switch( m_stack[i]->m_type ) {
 		case UndoAction::ACT_INSERT: {
 			auto p = (UndoActionInsert *)m_stack[i];
-			ix = std::min<int>(ix, p->m_ix);
+			ix = std::min<int>(ix, p->m_ix);	//	<int> 明示：windows.h の min マクロ回避
 			break;
 		}
 		case UndoAction::ACT_REPLACE: {
@@ -183,7 +173,7 @@ bool UndoMgr::push_back(UndoAction *ptr)
 		return false;
 	}
 	if( isBlockOpened() && !m_actionPushed ) {
-		int last = m_stack.size() - 1;
+		const size_t last = m_stack.size() - 1;
 		m_stack[last]->m_flags |= UndoAction::FLAG_BLOCK;
 		m_actionPushed = true;
 	}
@@ -193,31 +183,24 @@ bool UndoMgr::push_back(UndoAction *ptr)
 	return true;
 }
 
-void UndoMgr::prohibitMergeUndo() // 挿入マージ禁止
+void UndoMgr::prohibitMergeUndo() // 挿入・置換マージ禁止
 {
-	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_INSERT ) {
-		UndoActionInsert *ptr = (UndoActionInsert *)m_stack[m_cur - 1];
-		ptr->m_prohibitMerge = true;
+	if( m_cur == 0 ) return;
+	UndoAction *act = m_stack[m_cur - 1];
+	if( act->m_type == UndoAction::ACT_INSERT ) {
+		static_cast<UndoActionInsert *>(act)->m_prohibitMerge = true;
+	} else if( act->m_type == UndoAction::ACT_REPLACE ) {
+		static_cast<UndoActionReplace *>(act)->m_prohibitMerge = true;
 	}
 }
-bool UndoMgr::push_back_insText(int pos, int sz /*, int ln*/)
+bool UndoMgr::push_back_insText(int pos, int sz, uint8_t prevState)
 {
 	// 改行以外の文字を連続した場所に挿入した場合は、直前のアクションに結合（マージ）する
-	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_INSERT )
+	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_INSERT
+		&& !isNewLine(m_buffer->characterAt(pos)) )
 	{
-		bool hasNewLine = false;
-		for( int i = 0; i < sz; ++i ) {
-			if( isNewLine(m_buffer->characterAt(pos + i)) ) {
-				hasNewLine = true;
-				break;
-			}
-		}
 		UndoActionInsert *ptr = (UndoActionInsert *)m_stack[m_cur - 1];
-		const bool isBlockStart = isBlockOpened() && !m_actionPushed;
-		const bool isPrevClosedBlock = !isBlockOpened() && ((ptr->m_flags & UndoAction::FLAG_BLOCK) != 0);
-		const bool hasSpecialFlags = (ptr->m_flags & ~UndoAction::FLAG_BLOCK) != 0;
-		if( !hasNewLine && !ptr->m_prohibitMerge && !isBlockStart && !isPrevClosedBlock && !hasSpecialFlags
-			&& ptr->m_pos + ptr->m_size == pos )
+		if( !ptr->m_prohibitMerge && ptr->m_pos + ptr->m_size == pos )
 		{
 			ptr->m_size += sz;
 			truncateRedo();
@@ -232,8 +215,9 @@ bool UndoMgr::push_back_insText(int pos, int sz /*, int ln*/)
 		return false;
 	act->m_pos = pos;
 	act->m_size = sz;
-	// ※ 個別行の LINEFLAG_MODIFIED などの設定処理は削除し、QTextDocument側の modified で一元管理します。
-	return push_back(act);
+	act->m_prevState = prevState;
+	push_back(act);
+	return true;
 }
 
 bool UndoMgr::push_back_delText(int pos, int sz, bool BS /*, int ln*/)
@@ -243,54 +227,90 @@ bool UndoMgr::push_back_delText(int pos, int sz, bool BS /*, int ln*/)
 	m_delText.replace(ix, sz, getText(m_buffer, pos, sz));
 
 	UndoActionDelete *act = newActDelete();
-	if( act == 0 ) {
-		m_delText.resize(ix);
+	if( act == 0 )
 		return false;
-	}
 	if( BS )
 		act->m_flags |= UndoAction::FLAG_BS;
 	act->m_pos = pos;
 	act->m_size = sz;
 	act->m_ix = ix;
-	if( !push_back(act) ) {
-		m_delText.resize(ix);
-		return false;
+	if( m_buffer ) {
+		const ViewLineMgr &mgr = m_buffer->lineMgr();
+		const int ln1 = mgr.lineAtPos(pos);
+		const int ln2 = mgr.lineAtPos(pos + sz);
+		act->m_prevStates.clear();
+		act->m_prevStates.reserve((size_t)(ln2 - ln1 + 1));
+		for( int ln = ln1; ln <= ln2; ++ln )
+			act->m_prevStates.push_back(static_cast<uint8_t>(mgr.lineState(ln)));
 	}
+	push_back(act);
+	qDebug() << "push_back_delText() pos = " << pos << ", sz = " << sz << ", ix = " << ix << ", delText = " << m_delText.mid(ix, sz);
 	return true;
 }
 
 UndoActionReplace *UndoMgr::push_back_repText(int pos, int dsz, int isz /*, int ln*/)
 {
+	// 連続する位置への同一行内置換は、直前の ACT_REPLACE アクションにマージする
+	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_REPLACE ) {
+		auto *ptr = static_cast<UndoActionReplace *>(m_stack[m_cur - 1]);
+		const bool sameLine = !m_buffer
+			|| (m_buffer->lineMgr().lineAtPos(pos) == m_buffer->lineMgr().lineAtPos(pos + dsz));
+		if( !ptr->m_prohibitMerge
+			&& (ptr->m_flags & UndoAction::FLAG_BLOCK) == 0
+			&& !isBlockOpened()
+			&& sameLine
+			&& ptr->m_pos + ptr->m_sizeIns == pos
+			&& ptr->m_ixDel + ptr->m_sizeDel == m_delText.size() )
+		{
+			if( dsz > 0 ) {
+				const int ix = m_delText.size();
+				m_delText.resize(ix + dsz);
+				m_delText.replace(ix, dsz, getText(m_buffer, pos, dsz));
+				ptr->m_sizeDel += dsz;
+			}
+			ptr->m_sizeIns += isz;
+			truncateRedo();
+			if( m_savePointCur >= m_cur )
+				m_savePointCur = -1;
+			return ptr;
+		}
+	}
+
 	const int ix = m_delText.size();
 	m_delText.resize(ix + dsz);
 	m_delText.replace(ix, dsz, getText(m_buffer, pos, dsz));
 
 	UndoActionReplace *act = newActReplace();
-	if( act == 0 ) {
-		m_delText.resize(ix);
+	if( act == 0 )
 		return nullptr;
-	}
 	act->m_pos = pos;
 	act->m_sizeDel = dsz;
 	act->m_ixDel = ix;
 	act->m_sizeIns = isz;
-	if( !push_back(act) ) {
-		m_delText.resize(ix);
-		return nullptr;
+	if( m_buffer ) {
+		const ViewLineMgr &mgr = m_buffer->lineMgr();
+		const int ln1 = mgr.lineAtPos(pos);
+		const int ln2 = mgr.lineAtPos(pos + dsz);
+		act->m_prevStates.clear();
+		act->m_prevStates.reserve((size_t)(ln2 - ln1 + 1));
+		for( int ln = ln1; ln <= ln2; ++ln )
+			act->m_prevStates.push_back(static_cast<uint8_t>(mgr.lineState(ln)));
 	}
+	push_back(act);
+	qDebug() << "push_back_repText() pos = " << pos << ", dsz = " << dsz << ", ix = " << ix << ", delText = " << m_delText.mid(ix, dsz);
 	return act;
 }
 int UndoMgr::undo()
 {
-	if( !canUndo() ) return 0;
 	int pos = 0;
 	int firstPos = -1;
 	ushort f0 = undoActionFlags();
 	ushort flag = 0;
 	do {
-		if( !m_cur ) break;
+		if( !m_cur ) return false;
 		UndoAction *ptr = m_stack[--m_cur];
 		flag ^= (ptr->m_flags & UndoAction::FLAG_BLOCK);
+		const bool beforeSavePoint = (m_savePointCur > 0 && m_cur < m_savePointCur);
 		switch( ptr->m_type ) {
 		case UndoAction::ACT_INSERT: {
 			auto p = (UndoActionInsert *)ptr;
@@ -301,6 +321,9 @@ int UndoMgr::undo()
 			
 			// ドキュメントから挿入されたテキストを削除
 			basicDeleteText(m_buffer, p->m_pos, p->m_size);
+			ViewLineMgr &mgr = m_buffer->lineMgr();
+			const int ln0 = mgr.lineAtPos(p->m_pos);
+			mgr.setLineState(ln0, beforeSavePoint ? LineMgr::LS_MODIFIED : static_cast<LineMgr::LineState>(p->m_prevState));
 			break;
 		}
 		case UndoAction::ACT_DELETE: {
@@ -310,6 +333,16 @@ int UndoMgr::undo()
 			// 削除されていたテキストを復元（再挿入）
 			basicInsertText(m_buffer, p->m_pos, m_delText.mid(p->m_ix, p->m_size));
 			m_delText.resize(p->m_ix);
+			ViewLineMgr &mgr = m_buffer->lineMgr();
+			const int ln1 = mgr.lineAtPos(p->m_pos);
+			const int ln2 = mgr.lineAtPos(p->m_pos + p->m_size);
+			for( int ln = ln1; ln <= ln2; ++ln ) {
+				const size_t k = (size_t)(ln - ln1);
+				LineMgr::LineState st = beforeSavePoint
+					? LineMgr::LS_MODIFIED
+					: (k < p->m_prevStates.size() ? static_cast<LineMgr::LineState>(p->m_prevStates[k]) : LineMgr::LS_UNMODIFIED);
+				mgr.setLineState(ln, st);
+			}
 			break;
 		}
 		case UndoAction::ACT_REPLACE: {
@@ -323,6 +356,16 @@ int UndoMgr::undo()
 			basicDeleteText(m_buffer, p->m_pos, p->m_sizeIns);
 			basicInsertText(m_buffer, p->m_pos, m_delText.mid(p->m_ixDel, p->m_sizeDel));
 			m_delText.resize(p->m_ixDel);
+			ViewLineMgr &mgr = m_buffer->lineMgr();
+			const int ln1 = mgr.lineAtPos(p->m_pos);
+			const int ln2 = mgr.lineAtPos(p->m_pos + p->m_sizeDel);
+			for( int ln = ln1; ln <= ln2; ++ln ) {
+				const size_t k = (size_t)(ln - ln1);
+				LineMgr::LineState st = beforeSavePoint
+					? LineMgr::LS_MODIFIED
+					: (k < p->m_prevStates.size() ? static_cast<LineMgr::LineState>(p->m_prevStates[k]) : LineMgr::LS_UNMODIFIED);
+				mgr.setLineState(ln, st);
+			}
 			break;
 		}
 		}
@@ -331,19 +374,20 @@ int UndoMgr::undo()
 		}
 	} while( flag );
 	
+	if( m_cur == m_savePointCur )
+		m_buffer->lineMgr().markAllModifiedAsSaved();
 	m_buffer->setModified(m_cur != m_savePointCur);
 	return firstPos >= 0 ? firstPos : pos;
 }
 
 int UndoMgr::redo()
 {
-	if( !canRedo() ) return 0;
 	int pos = 0;
 	int firstPos = -1;
 	ushort f0 = redoActionFlags();
 	ushort flag = 0;
 	do {
-		if( (size_t)m_cur >= m_stack.size() ) break;
+		if( (size_t)m_cur >= m_stack.size() ) return false;
 		UndoAction *ptr = m_stack[m_cur++];
 		flag ^= (ptr->m_flags & UndoAction::FLAG_BLOCK);
 		switch( ptr->m_type ) {
@@ -352,17 +396,24 @@ int UndoMgr::redo()
 			basicInsertText(m_buffer, p->m_pos, m_insText.mid(p->m_ix, p->m_size));
 			m_insText.resize(p->m_ix);
 			pos = p->m_pos + p->m_size;
+			ViewLineMgr &mgr = m_buffer->lineMgr();
+			const int ln1 = mgr.lineAtPos(p->m_pos);
+			const int ln2 = mgr.lineAtPos(p->m_pos + p->m_size);
+			for( int ln = ln1; ln <= ln2; ++ln )
+				mgr.setLineState(ln, LineMgr::LS_MODIFIED);
 			break;
 		}
 		case UndoAction::ACT_DELETE: {
 			auto p = (UndoActionDelete *)ptr;
-			const int ix = p->m_ix = m_delText.size();
+			const int ix = m_delText.size();
 			m_delText.resize(ix + p->m_size);
 			m_delText.replace(ix, p->m_size, getText(m_buffer, p->m_pos, p->m_size));
 			
 			// 再びテキストを削除
 			basicDeleteText(m_buffer, p->m_pos, p->m_size);
 			pos = p->m_pos;
+			ViewLineMgr &mgr = m_buffer->lineMgr();
+			mgr.setLineState(mgr.lineAtPos(p->m_pos), LineMgr::LS_MODIFIED);
 			break;
 		}
 		case UndoAction::ACT_REPLACE: {
@@ -378,6 +429,11 @@ int UndoMgr::redo()
 			
 			// 置換されたテキストの末尾にカーソルを設定
 			pos = p->m_pos + p->m_sizeIns;
+			ViewLineMgr &mgr = m_buffer->lineMgr();
+			const int ln1 = mgr.lineAtPos(p->m_pos);
+			const int ln2 = mgr.lineAtPos(p->m_pos + p->m_sizeIns);
+			for( int ln = ln1; ln <= ln2; ++ln )
+				mgr.setLineState(ln, LineMgr::LS_MODIFIED);
 			break;
 		}
 		}
@@ -386,6 +442,8 @@ int UndoMgr::redo()
 		}
 	} while( flag );
 	
+	if( m_cur == m_savePointCur )
+		m_buffer->lineMgr().markAllModifiedAsSaved();
 	m_buffer->setModified(m_cur != m_savePointCur);
 	return firstPos >= 0 ? firstPos : pos;
 }

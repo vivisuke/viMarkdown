@@ -1,7 +1,7 @@
 ﻿//----------------------------------------------------------------------
 //
 //			File:			"ver.h"
-//			Created:		19-Dec-2025
+//			Created:		25-Nov-2026
 //			Author:			N.Tsuda
 //			Description:
 //
@@ -9,7 +9,7 @@
 
 #pragma once
 
-#define		VER_STR_0		"ver 0.3.307"
+#define		VER_STR_0		"ver 0.4.001 prototype"
 
 #ifdef BUILD_WITH_CMAKE
 #define		VER_STR			QString(VER_STR_0" (CMake ver)")

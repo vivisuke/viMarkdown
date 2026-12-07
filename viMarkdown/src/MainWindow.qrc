@@ -1,65 +1,38 @@
 <RCC>
     <qresource prefix="/MainWindow">
-        <file>images/viMarkdown.png</file>
-        <file>images/viMarkdown.ico</file>
-        <file>images/add_notes_48.png</file>
-        <file>images/file_open_48.png</file>
-        <file>images/format_bold_48.png</file>
-        <file>images/format_indent_decrease_48.png</file>
-        <file>images/format_indent_increase_48.png</file>
-        <file>images/format_italic_48.png</file>
-        <file>images/format_list_bulleted_48.png</file>
-        <file>images/format_list_numbered_48.png</file>
-        <file>images/format_underlined_48.png</file>
-        <file>images/info_48.png</file>
-        <file>images/redo_48.png</file>
-        <file>images/save_48.png</file>
-        <file>images/strikethrough_s_48.png</file>
-        <file>images/tab_close_48.png</file>
-        <file>images/undo_48.png</file>
-        <file>images/exit_to_app_48.png</file>
-        <file>images/markdown_48.png</file>
-        <file>images/adjust_48.png</file>
-        <file>images/small_dot_48.png</file>
-        <file>images/small_square_48.png</file>
-        <file>images/format_checkbox_48.png</file>
-        <file>images/content_copy_48.png</file>
-        <file>images/content_cut_48.png</file>
-        <file>images/content_paste_48.png</file>
-        <file>images/search_48.png</file>
-        <file>images/search_backard_48.png</file>
-        <file>images/search_forward_48.png</file>
-        <file>images/search_word_48.png</file>
-        <file>images/print_48.png</file>
-        <file>images/keisen_48.png</file>
-        <file>images/format_heading_48.png</file>
-        <file>images/format_align_center_48.png</file>
-        <file>images/format_align_left_48.png</file>
-        <file>images/format_align_right_48.png</file>
-        <file>images/table_edit_48.png</file>
-        <file>images/close_48.png</file>
-        <file>images/thick_48.png</file>
-        <file>images/thin_48.png</file>
-        <file>images/new_main_window_48.png</file>
         <file>images/new_tab_48.png</file>
+        <file>images/undo_48.png</file>
+        <file>images/redo_48.png</file>
+        <file>images/content_cut_48.png</file>
+        <file>images/content_copy_48.png</file>
+        <file>images/content_paste_48.png</file>
+        <file>images/format_align_left_48.png</file>
+        <file>images/format_align_center_48.png</file>
+        <file>images/format_align_right_48.png</file>
+        <file>images/format_indent_increase_48.png</file>
+        <file>images/format_indent_decrease_48.png</file>
+        <file>images/new_main_window_48.png</file>
+        <file>images/file_open_48.png</file>
+        <file>images/save_48.png</file>
         <file>images/save_as_48.png</file>
+        <file>images/print_48.png</file>
+        <file>images/close_48.png</file>
         <file>images/settings_48.png</file>
-        <file>images/arrow_back_48.png</file>
-        <file>images/arrow_forward_48.png</file>
-        <file>images/favorite_48.png</file>
-        <file>images/help_48.png</file>
-        <file>images/add_48.png</file>
-        <file>images/link_48.png</file>
-        <file>viMarkdown_ja.qm</file>
-        <file>images/match_case_off.png</file>
-        <file>images/regexp.png</file>
         <file>images/difference.png</file>
         <file>images/diffWithFile.png</file>
-        <file>images/event_note.png</file>
-        <file>images/fire.png</file>
-        <file>images/fire-2.png</file>
-        <file>images/fire-3.png</file>
-        <file>images/star.png</file>
-        <file>images/save_all.png</file>
+        <file>images/diffWithClipboard.png</file>
+        <file>images/translate.png</file>
+        <file>images/format_heading_48.png</file>
+        <file>images/format_list_bulleted_48.png</file>
+        <file>images/format_list_numbered_48.png</file>
+        <file>images/format_checkbox_48.png</file>
+        <file>images/format_bold_48.png</file>
+        <file>images/format_italic_48.png</file>
+        <file>images/strikethrough_s_48.png</file>
+        <file>images/link_48.png</file>
+        <file>images/table_edit_48.png</file>
+        <file>images/thin_48.png</file>
+        <file>images/thick_48.png</file>
+        <file>viMarkdown_ja.qm</file>
     </qresource>
 </RCC>

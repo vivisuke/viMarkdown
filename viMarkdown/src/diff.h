@@ -1,44 +1,63 @@
-﻿//----------------------------------------------------------------------
-//
-//			File:			"diff.h"
-//			Created:		11-7-2026
-//			Author:			vivisuke
-//			Description:
-//
-//----------------------------------------------------------------------
-
 #pragma once
 
-#if 0
-test
-#endif
+#include "TextEdit.h"
+#include <QPixmap>
+#include <QStringConverter>
+#include <QVector>
+#include <QWidget>
+#include <functional>
 
-struct WordToken {
-    QString text;
-    int start;
-    //int length;
+inline constexpr int kDiffMiniMapWidth = 40;
+inline constexpr char PROP_FILE_PATH[] = "filePath";
+inline constexpr char PROP_DIFF_MODE[] = "diffMode";
+inline constexpr char PROP_MINDMAP_MODE[] = "mindMapMode";
+inline constexpr char PROP_DIFF_PEER_PATH[] = "diffPeerPath";
+inline constexpr char PROP_DIFF_PEER_LABEL[] = "diffPeerLabel";
+inline constexpr char PROP_DIFF_PEER_ENCODING[] = "diffPeerEncoding";
+inline constexpr char PROP_DIFF_PEER_WITH_BOM[] = "diffPeerWithBOM";
+inline constexpr char PROP_DIFF_PEER_USE_CRLF[] = "diffPeerUseCRLF";
 
-    // dtl が単語同士を比較するための演算子定義
-    bool operator==(const WordToken &other) const {
-        return text == other.text;
-    }
-};
+bool readTextFileWithMeta(const QString &filePath, QString &content,
+                          QStringConverter::Encoding &encoding, bool &withBOM,
+                          bool &useCRLF, QString &errorMsg);
 
-struct DiffRange {
-    int start;
-    int length;
-    int peerBlockNum = -1;	// 相手側ブロック番号（calculateAndSetWordDiff で設定、v0.3 #1457）
-    int peerStart = -1;		// 相手側ブロック内開始位置
-    int peerLength = 0;		// 相手側置換長（純挿入時は 0）
+void computeDiffLayout(
+    const TextEdit *leftEdit,
+    const TextEdit *rightEdit,
+    QVector<DiffDisplayRow> &rows1,
+    QVector<DiffLineInfo> &info1,
+    QVector<DiffDisplayRow> &rows2,
+    QVector<DiffLineInfo> &info2);
+
+//----------------------------------------------------------------------
+//	DiffMiniMap: diff モード時に中央に表示するミニマップ（v0.3 MiniMap 移植）
+//----------------------------------------------------------------------
+class DiffMiniMap : public QWidget
+{
 public:
-    DiffRange(int s, int l, int pbn = -1, int ps = -1, int pl = 0)
-    	: start(s), length(l), peerBlockNum(pbn), peerStart(ps), peerLength(pl)
-    {}
-};
+    explicit DiffMiniMap(QWidget *parent = nullptr);
 
-class DiffBlockUserData : public QTextBlockUserData {
-public:
-    QList<DiffRange> ranges;
-    QList<int> gaps;	// 相手側にだけある単語の欠落位置（ブロック内文字位置。v0.3 #1363）
-};
+    void setScrollCallback(std::function<void(int)> cb) { m_onScrollRequested = std::move(cb); }
+    void updateMap(const QVector<DiffDisplayRow> &rows1, const QVector<DiffDisplayRow> &rows2);
+    void setViewportRange(int firstVisibleLine, int visibleLines);
 
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
+private:
+    void jumpToY(qreal y);
+    void rebuildPixmap();
+
+    QVector<DiffDisplayRow> m_rows1;
+    QVector<DiffDisplayRow> m_rows2;
+    QPixmap m_mapPixmap;
+    int m_totalLines = 1;
+    int m_firstVisibleLine = 0;
+    int m_visibleLines = 10;
+    bool m_mousePressed = false;
+    std::function<void(int)> m_onScrollRequested;
+};

@@ -1,44 +1,50 @@
-﻿#pragma once
+#pragma once
 
+#include <QColor>
+#include <QStringList>
+#include <QUrl>
+#include <QVector>
 #include <QWidget>
-#include <QKeyEvent>
-#include <QGraphicsView>
-#include <QGraphicsScene>
-#include <QTextEdit>
 
-class SlideShow  : public QWidget
+class QLabel;
+class MarkdownPreview;
+
+class SlideShow : public QWidget
 {
 	Q_OBJECT
 
 public:
-	SlideShow(QWidget *parent);
-	~SlideShow();
+	explicit SlideShow(QWidget *parent = nullptr);
+	~SlideShow() override = default;
 
-    void startPresentation() {    // スライドショー（フルスクリーン）を開始
-	    showFullScreen();
-	    raise();            // 最前面に移動
-	    activateWindow();   // ウィンドウをアクティブ化してキー入力を受け付ける状態にする
-	}
+	void setSlidesFromMarkdown(
+		const QString &markdown,
+		int cursorLine,
+		bool startFromCursor,
+		const QUrl &baseUrl,
+		const QString &fontFamily,
+		const QColor &tableHeader,
+		const QColor &tableZebra1,
+		const QColor &tableZebra2,
+		const QColor &codeBg,
+		const QColor &quoteBg);
+
+	void startPresentation();
+
 protected:
-    // キーボード入力をフックする
-    void keyPressEvent(QKeyEvent *event) override {
-	    switch (event->key()) {
-        case Qt::Key_Escape:    // Esc または 'q' でスライドショーを終了（閉じる）
-        case Qt::Key_Q:
-            close();
-            break;
-        default:
-            QWidget::keyPressEvent(event);
-            break;
-	    }
-    }
+	void keyPressEvent(QKeyEvent *event) override;
+	bool eventFilter(QObject *obj, QEvent *event) override;
+
 private:
-    void setupScene();
-    void nextSlide();
-    void prevSlide();
+	void showSlide(int index);
+	void adjustFontSize(int deltaPt);
+	void applySlideFont();
 
-	QGraphicsView  *m_view;
-    QGraphicsScene *m_scene;
-    QTextEdit      *m_textEdit;
+	MarkdownPreview *m_preview = nullptr;
+	QLabel *m_hintLabel = nullptr;
+	QLabel *m_pageLabel = nullptr;
+	QStringList m_slides;
+	int m_currentIndex = 0;
+	QString m_fontFamily;
+	int m_fontPointSize = 26;
 };
-

@@ -1,154 +1,113 @@
-﻿#pragma once
-#include <vector>
-#include <QTextCursor>
-#include <QDragEnterEvent>
-#include <QScrollBar>
+#pragma once
+
+#include <QColor>
+#include <QSet>
 #include <QTextEdit>
-//#include <QTimer>
-//#include "C:\Qt\6.10.0\msvc2022_64\include\QtWidgets\qtextedit.h"
+#include <QUrl>
+#include <QVector>
+#include <functional>
+#include <memory>
 
-class MainWindow;
-class DocWidget;
-
-/*
-	マークダウンプレビューを表示するためのクラス
-
-	QTextBlock.userState : int型：行種別情報（BT_XXX）
-
-*/
+class QContextMenuEvent;
+class QDropEvent;
+class QMimeData;
+class QPagedPaintDevice;
+class QTimer;
+class TextDocument;
 
 class MarkdownPreview : public QTextEdit
 {
-	Q_OBJECT 
-
 public:
-    MarkdownPreview(const MainWindow*, DocWidget*, QWidget* parent = nullptr, bool readOnly = false);
+	struct SyncSpan {
+		int srcPos = 0;	//	TextDocument 側の文字位置
+		int prvPos = 0;	//	MarkdownPreview 側の文字位置
+		int len = 0;	//	1対1対応する文字数（空行・空項目アンカーは 0）
+		int depth = 0;	//	インライン装飾のネスト深さ（境界の PtoE 解決で装飾内側を優先）
+	};
 
-public:
-    bool	isProcessing() const { return m_processing; }
-    void	insertMarkdown(class QTextDocument*, int, int, /*const QStringList&,*/ QTextCursor&);
-    void	setMarkdown(class QTextDocument*);
-    const QStringList&	getHeadings() const { return m_headingList; }
-    //const std::vector<int>&	getSrcHeadingsBlocks() const { return m_srcHeadingBlocks; }
-    //const std::vector<int>&	getPrvHeadingsBlocks() const { return m_prvHeadingBlocks; }		//	見出し行だけの行番号（0 org）リスト
-    void	setCursorAt(int srcBlockNum, QString=QString(), int=0);
-    void	setCursorAtNthPat(int srcBlockNum, QString pat, int nth, bool=false);
-    void	ensureLineVisible(int srcBlockNum);
-    void	scrollToBlock(int blockIndex);
-    //struct PosContext	contextAt(int pos);
-    struct PosContext	contextAt(int pos, bool forSelection = false);
-    int		prvToSrcHeading(int blockNum);		//	プレビューの見出し行番号（0 org.）をエディタのそれに変換
-	void	setCursorByContext(const struct PosContext &context, const PosContext &acontext);
-    int		findPosition(const struct PosContext&);
-	void	moveToNextWord(QTextCursor& cursor, bool select);
-	void	moveToNextWordEnd(QTextCursor& cursor, bool select);
-	void	moveToPrevWord(QTextCursor& cursor, bool select);
-	void	moveToStartOfWord(QTextCursor& cursor, bool select);
-	void	moveToEndOfWord(QTextCursor& cursor, bool select);
-    void	onCursorPosChanged();
-#if 0
-	void	scrollToTop(int lineNum) {		//	lineNum: 0 org.
-		verticalScrollBar()->setValue(lineNum);
-	}
-	void	scrollToTop(const QTextCursor &cursor);
-	int getVisualLineNumber(const QTextCursor &cursor) const;
-#endif
+	explicit MarkdownPreview(QWidget *parent = nullptr);
+	~MarkdownPreview() override;
 
-signals:
-    // クリックされたブロック番号を通知するシグナル
-    void	lineClicked(int blockNumber);
-    void	checkboxLineClicked(/*int nth,*/ bool checked);
-    void	anchorClicked(const QString &title, const QString &anchor, const QString name, bool readOnly = false);
-    void	textInserted(QString);
-    void	textRemoved(int);
-    void	Enter_pressed();	//	or Return
-    void	Tab_pressed();		//	Tab
-    void	BS_pressed(bool);		//	BackSpace
-    void	Del_pressed(bool);		//	Delete
-    void	cut_triggered();
-    void	undo_triggered();
-    void	redo_triggered();
-    void	posContextChanged(const PosContext &context, const PosContext &acontext);
-    void	fontSizeChanged(int delta);
-    void	do_output(const QString&);
-    void	do_viCmd(QChar, QTextCursor&);
+	void setMarkdown(const QString &markdown);
+	void setMarkdown(TextDocument *srcDoc);
+	void updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool *outHeadingsChanged = nullptr);
+	bool isAsyncBuilding() const { return static_cast<bool>(m_async); }
+	void resetConvertStats() { m_fullConvertCount = m_diffLineCount = m_diffSplitCount = m_diffMergeCount = 0; }
+	int fullConvertCount() const { return m_fullConvertCount; }
+	int diffUpdateCount() const { return m_diffLineCount + m_diffSplitCount + m_diffMergeCount; }
+	int diffLineCount() const { return m_diffLineCount; }
+	int diffSplitCount() const { return m_diffSplitCount; }
+	int diffMergeCount() const { return m_diffMergeCount; }
+	void setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
+	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
+	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
+	bool topSourceLine(int &outLine, qreal &outFrac) const;
+	int srcToPrvPos(int srcPos) const;
+	int prvToSrcPos(int prvPos) const;
+	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
+	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
+	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
+	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
+	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
+	void setLinkHoveredCallback(std::function<void(const QString &)> cb) { m_onLinkHovered = std::move(cb); }
+
+	void cutToSource();
+	void pasteToSource();
+	void print(QPagedPaintDevice *printer) const;
 
 protected:
-    void	focusInEvent(QFocusEvent *event) override;
-    void	focusOutEvent(QFocusEvent *event) override;
-    void	leaveEvent(QEvent *event) override;
-    void	keyPressEvent(QKeyEvent *e) override;
-    void	mousePressEvent(QMouseEvent *e) override;
-    void	mouseMoveEvent(QMouseEvent *e) override;
-    void	mouseReleaseEvent(QMouseEvent *e) override;    // マウスクリックイベントをオーバーライド
-    void	mouseDoubleClickEvent(QMouseEvent *e) override;
-    void	wheelEvent(QWheelEvent *event) override;
-    void	paintEvent(QPaintEvent *e) override;
-    void	dragEnterEvent(QDragEnterEvent *e) override {
-    	e->ignore();
-        //e->acceptProposedAction();
-    }
-    void	dropEvent(QDropEvent *e) override {
-    	e->ignore();
-    }
-    QMimeData *createMimeDataFromSelection() const override;
-    void	inputMethodEvent(QInputMethodEvent *event) override;
-    QVariant	inputMethodQuery(Qt::InputMethodQuery query) const ;
-
-    void	onAction_Cut();
-
-    void	onContentsChanged(int position, int charsRemoved, int charsAdded);
-    //bool	isTableLine(const QString&);
-    //bool	isTableHyphenLine(const QString&);
-    int		countCheckBox(QTextBlock block);
-    //void	toggleCursor();
-
-    void	do_body(QTextBlock srcBlock, QTextCursor&, bool = false);
-    void	do_body_sub(QTextCursor&, const QString&);
-    void	do_table(int, int, QTextBlock&, QTextCursor&);
-    bool	do_underlineHeading(QTextCursor&, QString buf, int bn0 = 0);
-    void	do_heading(QTextBlock&, QTextCursor&, QString buf);
-    void	do_heading_sub(QTextCursor&, QString buf, int h, int ln);
-    void	do_checkbox(int bn0, int nBlocks, QTextBlock srcBlock, QTextCursor&, QString buf);
-    void	do_list(int bn0, int nBlocks, QTextBlock srcBlock, QTextCursor&, QString buf);
-    void	do_numlist(int bn0, int nBlocks, QTextBlock srcBlock, QTextCursor&, QString buf);
-    void	do_quote(int bn0, int nBlocks, QTextBlock&, QTextCursor&, QString buf);
-    void	do_code(int, int, QTextBlock, QTextCursor&);
-    void	do_keisen_block(int, int, QTextBlock&, QTextCursor&);
-    void	do_SVG(int, int, QTextBlock&, QTextCursor&);
-    void	do_CSV(int, int, QTextBlock&, QTextCursor&);
+	void paintEvent(QPaintEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+	void inputMethodEvent(QInputMethodEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
+	void insertFromMimeData(const QMimeData *source) override;
+	void dropEvent(QDropEvent *event) override;
+	void mousePressEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void leaveEvent(QEvent *event) override;
+	void wheelEvent(QWheelEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
+	void focusInEvent(QFocusEvent *event) override;
+	void focusOutEvent(QFocusEvent *event) override;
 
 private:
-    int		m_ix;					//	insertMarkdown > 何行目を処理中か
-    //int		m_ln;
-    int		m_nSpaces;
-    //int		m_nEmptyLines = 0;		//	本文最後の空行数
-    int		m_listNum = 0;
-    bool	m_hasBody = false;		//	do_body() で空文以外を出力したか？
-    bool	m_inComment = false;
-    bool	m_processing = false;	//	再入防止用フラグ
-    bool	m_procContentsChanged = false;	//	コンテンツ変更通知処理中
-	bool	m_isComposing = false;			// IME入力中フラグ
-	bool	m_isPrevLineEmpty = false;		//	本文最後が空行か？
-	QString	m_commitString;
-	QString	m_lastCurBlockText;				//	事前のカーソルブロックテキスト
-    //QString	m_bodyText;
-	QString	m_lastDocText;					//	事前のドキュメント全体テキスト（プレーンテキスト）
-	int		m_lastCursorPos = 0;			//	事前のカーソル位置
-	int		m_lastAnchorPos = 0;			//	事前のアンカー位置
-    int		m_bodyLineNum = -1;		//	m_bodyList に入っている最初の行のソース行番号
-    QStringList	m_bodyList;
-	//QStringList	m_lst;
-	QStringList	m_headingList;		//	見出しレベル（'1'～'9'）＋見出し文字列
-	//std::vector<int>	m_srcHeadingBlocks;		//	各見出し行 ブロック番号（0 org.）in マークダウンソース
-	//std::vector<int>	m_prvHeadingBlocks;		//	各見出し行 ブロック番号（0 org.）in マークダウンプレビューワ
-	//QList<QStringView>	m_tableTokens;
-	QStringList			m_tableTokens;
-	std::vector<char>	m_tableAlign;		//	各カラムの水平方向アライメント
-	//QTimer	*m_blinkTimer;
-    //bool	m_cursorVisible = true;
+	struct AsyncBuildState;
+	void cancelAsyncBuild();
+	void processAsyncChunk();
+	void updateImageSizes();
+	void clearDynamicResources();
 
-	class DocWidget	*m_docWidget;
-    const MainWindow *m_mainWindow = nullptr;
+	QVector<int> m_srcLineToBlock;
+	QVector<int> m_blockToSrcLine;
+	QVector<SyncSpan> m_syncSpans;
+	QSet<int> m_footnoteSrcLines;
+	QSet<QUrl> m_dynamicResources;
+	std::unique_ptr<AsyncBuildState> m_async;
+	QTimer *m_asyncTimer = nullptr;
+	int m_prevSrcLineCount = 0;
+	int m_prevSrcCharCount = 0;
+	bool m_prevHasMultiLineState = false;
+	int m_fullConvertCount = 0;
+	int m_diffLineCount = 0;
+	int m_diffSplitCount = 0;
+	int m_diffMergeCount = 0;
+	bool m_hasImages = false;
+	int m_lastImageMaxWidth = -1;
+	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
+	QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
+	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
+	QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
+	QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
+	QTimer *m_blinkTimer = nullptr;
+	bool m_caretVisible = true;
+	QString m_pressedAnchor;
+	QString m_hoveredAnchor;
+	QPoint m_pressPos;
+	bool m_pressedCheckbox = false;
+	std::function<void(int)> m_onFontSizeChange;
+	std::function<void(int, bool)> m_onCheckboxToggled;
+	std::function<void(int, int, const QString &)> m_onEdit;
+	std::function<void(bool)> m_onUndoRedo;
+	std::function<void(const QString &)> m_onLinkHovered;
 };
-

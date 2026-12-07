@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -20,13 +20,13 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <UseDebugLibraries>true</UseDebugLibraries>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <UseDebugLibraries>false</UseDebugLibraries>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
@@ -36,13 +36,13 @@
     <Import Project="$(QtMsBuild)\qt_defaults.props" />
   </ImportGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="QtSettings">
-    <QtInstall>6.10.0_msvc2022_64</QtInstall>
-    <QtModules>core;gui;widgets;printsupport;svg;svgwidgets</QtModules>
+    <QtInstall>6.10.2_msvc2022_64</QtInstall>
+    <QtModules>core;gui;widgets;printsupport</QtModules>
     <QtBuildConfig>debug</QtBuildConfig>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="QtSettings">
-    <QtInstall>6.10.0_msvc2022_64</QtInstall>
-    <QtModules>core;gui;widgets;printsupport;svg;svgwidgets</QtModules>
+    <QtInstall>6.10.2_msvc2022_64</QtInstall>
+    <QtModules>core;gui;widgets;printsupport</QtModules>
     <QtBuildConfig>release</QtBuildConfig>
   </PropertyGroup>
   <Target Name="QtMsBuildNotFound" BeforeTargets="CustomBuild;ClCompile" Condition="!Exists('$(QtMsBuild)\qt.targets') or !Exists('$(QtMsBuild)\qt.props')">
@@ -60,23 +60,14 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
-    <IncludePath>$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir);$(IntDir)qt\uic;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
-    <IncludePath>$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir);$(IntDir)qt\uic;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
   </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <ClCompile>
-      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <ClCompile>
-      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
     <ClCompile>
+      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -89,6 +80,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="Configuration">
     <ClCompile>
+      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -128,40 +120,34 @@
     <ClCompile Include="..\3rdparty\lunasvg\source\svgrenderstate.cpp" />
     <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp" />
     <ClCompile Include="AutoTest.cpp" />
-    <ClCompile Include="CalendarWidget.cpp" />
     <ClCompile Include="diff.cpp" />
-    <ClCompile Include="DocWidget.cpp" />
-    <ClCompile Include="GrepDialog.cpp" />
+    <ClCompile Include="GapBufferTest.cpp" />
     <ClCompile Include="LangDialog.cpp" />
+    <ClCompile Include="LineMgrTest.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="MainWindow.cpp" />
+    <ClCompile Include="MainWindow_search.cpp" />
     <ClCompile Include="MarkdownPreview.cpp" />
-    <ClCompile Include="MarkdownEditor.cpp">
-      <DynamicSource Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">input</DynamicSource>
-      <QtMocFileName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(Filename).moc</QtMocFileName>
-      <DynamicSource Condition="'$(Configuration)|$(Platform)'=='Release|x64'">input</DynamicSource>
-      <QtMocFileName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Filename).moc</QtMocFileName>
-    </ClCompile>
-    <ClCompile Include="OutputView.cpp" />
-    <ClCompile Include="ReplaceDialog.cpp" />
-    <ClCompile Include="SettingsDialog.cpp" />
+    <ClCompile Include="MindMapView.cpp" />
     <ClCompile Include="SlideShow.cpp" />
+    <ClCompile Include="TextDocument.cpp" />
+    <ClCompile Include="TextDocumentTest.cpp" />
+    <ClCompile Include="TextEdit.cpp" />
     <ClCompile Include="UndoMgr.cpp" />
     <ClCompile Include="UserAuthDialog.cpp" />
-    <ClCompile Include="vicmd.cpp" />
+    <ClCompile Include="ViEngine.cpp" />
+    <ClCompile Include="ViewLineMgrTest.cpp" />
+    <ClCompile Include="ViTest.cpp" />
     <QtRcc Include="MainWindow.qrc" />
-    <QtUic Include="GrepDialog.ui" />
+    <QtTranslation Include="viMarkdown_ja.ts" />
     <QtUic Include="LangDialog.ui" />
     <QtUic Include="MainWindow.ui" />
-    <QtMoc Include="MainWindow.h" />
-    <ClCompile Include="MainWindow.cpp">
-      <DynamicSource Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">input</DynamicSource>
-      <QtMocFileName Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(Filename).moc</QtMocFileName>
-      <DynamicSource Condition="'$(Configuration)|$(Platform)'=='Release|x64'">input</DynamicSource>
-      <QtMocFileName Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(Filename).moc</QtMocFileName>
-    </ClCompile>
-    <ClCompile Include="main.cpp" />
-    <QtUic Include="ReplaceDialog.ui" />
-    <QtUic Include="SettingsDialog.ui" />
     <QtUic Include="UserAuthDialog.ui" />
+    <QtMoc Include="LangDialog.h" />
+    <QtMoc Include="MainWindow.h" />
+    <QtMoc Include="MindMapView.h" />
+    <QtMoc Include="SlideShow.h" />
+    <QtMoc Include="UserAuthDialog.h" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\include\plutovg.h" />
@@ -184,19 +170,25 @@
     <ClInclude Include="..\3rdparty\lunasvg\source\svgproperty.h" />
     <ClInclude Include="..\3rdparty\lunasvg\source\svgrenderstate.h" />
     <ClInclude Include="..\3rdparty\lunasvg\source\svgtextelement.h" />
-    <QtMoc Include="CalendarWidget.h" />
-    <ClInclude Include="DocWidget.h" />
-    <QtMoc Include="MarkdownPreview.h" />
-    <QtMoc Include="MarkdownEditor.h" />
-    <QtMoc Include="ReplaceDialog.h" />
-    <QtMoc Include="LangDialog.h" />
-    <QtMoc Include="SettingsDialog.h" />
-    <QtMoc Include="GrepDialog.h" />
-    <QtMoc Include="OutputView.h" />
-    <QtMoc Include="SlideShow.h" />
+    <ClInclude Include="diff.h" />
+    <ClInclude Include="gap_buffer.h" />
+    <ClInclude Include="GapBufferTest.h" />
+    <ClInclude Include="LineBlock.h" />
+    <ClInclude Include="LineMgr.h" />
+    <ClInclude Include="LineMgrTest.h" />
+    <ClInclude Include="MarkdownPreview.h" />
+    <ClInclude Include="PieceTable.h" />
+    <ClInclude Include="TextCursor.h" />
+    <ClInclude Include="TextDocument.h" />
+    <ClInclude Include="TextDocumentTest.h" />
+    <ClInclude Include="TextEdit.h" />
     <ClInclude Include="UndoMgr.h" />
-    <QtMoc Include="UserAuthDialog.h" />
     <ClInclude Include="ver.h" />
+    <ClInclude Include="ViEngine.h" />
+    <ClInclude Include="ViewLineBlock.h" />
+    <ClInclude Include="ViewLineMgr.h" />
+    <ClInclude Include="ViewLineMgrTest.h" />
+    <ClInclude Include="ViTest.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="app_icon.rc" />

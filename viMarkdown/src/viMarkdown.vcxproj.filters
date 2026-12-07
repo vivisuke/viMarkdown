@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Source Files">
@@ -26,44 +26,35 @@
     <QtRcc Include="MainWindow.qrc">
       <Filter>Resource Files</Filter>
     </QtRcc>
+    <QtTranslation Include="viMarkdown_ja.ts">
+      <Filter>Translation Files</Filter>
+    </QtTranslation>
+    <QtUic Include="LangDialog.ui">
+      <Filter>Form Files</Filter>
+    </QtUic>
     <QtUic Include="MainWindow.ui">
       <Filter>Form Files</Filter>
     </QtUic>
+    <QtUic Include="UserAuthDialog.ui">
+      <Filter>Form Files</Filter>
+    </QtUic>
+    <QtMoc Include="LangDialog.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="MainWindow.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="MindMapView.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="SlideShow.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="UserAuthDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="main.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="DocWidget.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="MarkdownPreview.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="SettingsDialog.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="ReplaceDialog.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="AutoTest.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="LangDialog.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="MarkdownEditor.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="GrepDialog.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="OutputView.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-blend.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -127,33 +118,66 @@
     <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="vicmd.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="SlideShow.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="MainWindow.cpp">
+    <ClCompile Include="AutoTest.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="diff.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="UndoMgr.cpp">
+    <ClCompile Include="GapBufferTest.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="CalendarWidget.cpp">
+    <ClCompile Include="LangDialog.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="LineMgrTest.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="main.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MainWindow.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MainWindow_search.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MarkdownPreview.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MindMapView.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SlideShow.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TextDocument.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TextDocumentTest.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TextEdit.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="UndoMgr.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="UserAuthDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ViEngine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ViewLineMgrTest.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ViTest.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="DocWidget.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="ver.h">
+    <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\include\plutovg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-math.h">
@@ -171,10 +195,10 @@
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-private.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-image.h">
+    <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-image-write.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-image-write.h">
+    <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-image.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-truetype.h">
@@ -183,7 +207,7 @@
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-utils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\include\plutovg.h">
+    <ClInclude Include="..\3rdparty\lunasvg\include\lunasvg.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\graphics.h">
@@ -213,10 +237,61 @@
     <ClInclude Include="..\3rdparty\lunasvg\source\svgtextelement.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\3rdparty\lunasvg\include\lunasvg.h">
+    <ClInclude Include="diff.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="gap_buffer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="GapBufferTest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LineBlock.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LineMgr.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="LineMgrTest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MarkdownPreview.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PieceTable.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TextCursor.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TextDocument.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TextDocumentTest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TextEdit.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="UndoMgr.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ver.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ViEngine.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ViewLineBlock.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ViewLineMgr.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ViewLineMgrTest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ViTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
@@ -224,54 +299,5 @@
     <ResourceCompile Include="app_icon.rc">
       <Filter>Resource Files</Filter>
     </ResourceCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <QtMoc Include="MarkdownPreview.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="MarkdownEditor.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="ReplaceDialog.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="LangDialog.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="SettingsDialog.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="GrepDialog.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="OutputView.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="SlideShow.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="CalendarWidget.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-    <QtMoc Include="UserAuthDialog.h">
-      <Filter>Header Files</Filter>
-    </QtMoc>
-  </ItemGroup>
-  <ItemGroup>
-    <QtUic Include="SettingsDialog.ui">
-      <Filter>Form Files</Filter>
-    </QtUic>
-    <QtUic Include="ReplaceDialog.ui">
-      <Filter>Form Files</Filter>
-    </QtUic>
-    <QtUic Include="LangDialog.ui">
-      <Filter>Form Files</Filter>
-    </QtUic>
-    <QtUic Include="GrepDialog.ui">
-      <Filter>Form Files</Filter>
-    </QtUic>
-    <QtUic Include="UserAuthDialog.ui">
-      <Filter>Form Files</Filter>
-    </QtUic>
   </ItemGroup>
 </Project>
