@@ -26,6 +26,16 @@ public:
 		int srcTrailing = 0;	//	表セル末尾のトリム済み空白など、srcToPrvPos で現セル末尾に吸着させる文字数
 	};
 
+	struct KeisenBlockInfo {
+		int blockNumber = -1;
+		int prvPos = -1;
+		int imgWidth = 0;
+		int imgHeight = 0;
+		int lineHeight = 1;
+		QVector<int> lineStartSrcPos;	//	各行のソース開始位置
+		QVector<QVector<int>> lineCharX;	//	各行の raw 文字インデックス [0..len] → 画像内 X 座標
+	};
+
 	explicit MarkdownPreview(QWidget *parent = nullptr);
 	~MarkdownPreview() override;
 
@@ -45,6 +55,7 @@ public:
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	int srcToPrvPos(int srcPos) const;
 	int prvToSrcPos(int prvPos) const;
+	int currentSrcPos() const;
 	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
 	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
@@ -60,6 +71,7 @@ protected:
 	void paintEvent(QPaintEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void inputMethodEvent(QInputMethodEvent *event) override;
+	QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void insertFromMimeData(const QMimeData *source) override;
 	void dropEvent(QDropEvent *event) override;
@@ -80,10 +92,21 @@ private:
 	void clearDynamicResources();
 	int srcToPrvPosInternal(int srcPos, bool *outInTrailing = nullptr) const;
 	int cursorSrcPos(const QTextCursor &pc) const;
+	bool hasKeisenCursor() const;
+	void clearKeisenCursor();
+	QRectF keisenImageViewportRect(const KeisenBlockInfo &kb) const;
+	QRect keisenCaretViewportRect() const;
+	void shiftKeisenBlocks(int afterPrvPos, int deltaPrv, int deltaSrc, int deltaBlocks);
 
 	QVector<int> m_srcLineToBlock;
 	QVector<int> m_blockToSrcLine;
 	QVector<SyncSpan> m_syncSpans;
+	QVector<KeisenBlockInfo> m_keisenBlocks;
+	int m_keisenCursorBlockIdx = -1;
+	int m_keisenCursorRow = -1;
+	int m_keisenCursorCol = -1;
+	int m_keisenCursorSrcPos = -1;
+	bool m_pressedKeisen = false;
 	int m_clampedPrvPos = -1;
 	int m_clampedSrcPos = -1;
 	QSet<int> m_footnoteSrcLines;

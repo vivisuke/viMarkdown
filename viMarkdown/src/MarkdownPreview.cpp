@@ -1930,7 +1930,9 @@ void insertKeisenBlock(
 	QVector<int> &blockToSrcLine,
 	int startSrcPos = -1,
 	int endSrcPos = -1,
-	QVector<MarkdownPreview::SyncSpan> *spans = nullptr)
+	QVector<MarkdownPreview::SyncSpan> *spans = nullptr,
+	const QVector<int> &keisenLineStarts = {},
+	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks = nullptr)
 {
 	if( st.inQuote ) {
 		st.inQuote = false;
@@ -1984,27 +1986,47 @@ void insertKeisenBlock(
 	font.setPointSizeF(st.basePt > 0.0 ? st.basePt * 1.2 : 12.0);
 	QFontMetrics fm(font);
 
-	//	タブを 4 スペース基準で展開し、横幅・連結ビット・描画座標のズレを防ぐ
+	//	タブを 4 スペース基準で展開し、横幅・連結ビット・描画座標のズレを防ぐ（同時に raw 文字→X 座標を記録）
 	QStringList expandedLines;
 	expandedLines.reserve(nLines);
+	QVector<QVector<int>> lineCharX;
+	if( keisenBlocks )
+		lineCharX.reserve(nLines);
 	for( const QString &rawLine : lines ) {
 		QString exp;
 		exp.reserve(rawLine.size());
+		QVector<int> charX;
+		if( keisenBlocks )
+			charX.reserve(rawLine.size() + 1);
 		int col = 0;
+		int adv = 0;
 		for( qsizetype k = 0; k < rawLine.size(); ++k ) {
+			if( keisenBlocks )
+				charX.append(5 + adv);
 			if( rawLine[k] == QChar('\t') ) {
 				const int sp = 4 - (col % 4);
-				exp.append(QString(sp, QChar(' ')));
+				const QString spStr(sp, QChar(' '));
+				exp.append(spStr);
+				adv += fm.horizontalAdvance(spStr);
 				col += sp;
 			} else {
 				exp.append(rawLine[k]);
 				if( rawLine[k].isHighSurrogate() && k + 1 < rawLine.size() && rawLine[k + 1].isLowSurrogate() ) {
+					const QChar pair[2] = { rawLine[k], rawLine[k + 1] };
 					exp.append(rawLine[++k]);
+					if( keisenBlocks )
+						charX.append(5 + adv);
+					adv += fm.horizontalAdvance(QString(pair, 2));
 					col += 2;
 				} else {
+					adv += fm.horizontalAdvance(rawLine[k]);
 					col += (rawLine[k].unicode() >= 0x80) ? 2 : 1;
 				}
 			}
+		}
+		if( keisenBlocks ) {
+			charX.append(5 + adv);
+			lineCharX.append(std::move(charX));
 		}
 		expandedLines.append(std::move(exp));
 	}
@@ -2180,6 +2202,17 @@ void insertKeisenBlock(
 	}
 
 	const int bn = cursor.block().blockNumber();
+	if( keisenBlocks && keisenLineStarts.size() == nLines && lineCharX.size() == nLines ) {
+		MarkdownPreview::KeisenBlockInfo info;
+		info.blockNumber = bn;
+		info.prvPos = prvBefore;
+		info.imgWidth = width;
+		info.imgHeight = height;
+		info.lineHeight = lineHeight;
+		info.lineStartSrcPos = keisenLineStarts;
+		info.lineCharX = std::move(lineCharX);
+		keisenBlocks->append(std::move(info));
+	}
 	if( blockToSrcLine.size() <= bn )
 		blockToSrcLine.resize(bn + 1, startLn);
 	blockToSrcLine[bn] = startLn;
@@ -2286,7 +2319,51 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 	m_clampedSrcPos = -1;
 	m_pressedAnchor.clear();
 	m_pressedCheckbox = false;
+	m_pressedKeisen = false;
 	if( event->button() == Qt::LeftButton ) {
+		//	罫線ブロック画像内クリック：仮想カーソルを行・列へ設定してエディタと同期
+		for( int idx = 0; idx < m_keisenBlocks.size(); ++idx ) {
+			const KeisenBlockInfo &kb = m_keisenBlocks[idx];
+			const QRectF r = keisenImageViewportRect(kb);
+			if( !r.isValid() || !r.contains(event->pos()) )
+				continue;
+			const qreal scaleX = (kb.imgWidth > 0) ? (r.width() / kb.imgWidth) : 1.0;
+			const qreal scaleY = (kb.imgHeight > 0) ? (r.height() / kb.imgHeight) : 1.0;
+			const qreal lx = (scaleX > 0.0) ? ((event->pos().x() - r.left()) / scaleX) : 0.0;
+			const qreal ly = (scaleY > 0.0) ? ((event->pos().y() - r.top()) / scaleY) : 0.0;
+			const int row = qBound(0, static_cast<int>(ly / qMax(1, kb.lineHeight)), static_cast<int>(kb.lineCharX.size()) - 1);
+			const QVector<int> &xs = kb.lineCharX[row];
+			int bestCol = 0;
+			qreal bestDist = 1e18;
+			for( int c = 0; c < xs.size(); ++c ) {
+				const qreal d = qAbs(lx - xs[c]);
+				if( d < bestDist ) {
+					bestDist = d;
+					bestCol = c;
+				}
+			}
+			m_keisenCursorBlockIdx = idx;
+			m_keisenCursorRow = row;
+			m_keisenCursorCol = bestCol;
+			m_keisenCursorSrcPos = kb.lineStartSrcPos[row] + bestCol;
+			m_pressedKeisen = true;
+			setFocus(Qt::MouseFocusReason);
+			{
+				const QSignalBlocker blocker(this);
+				const QSignalBlocker sbBlocker(verticalScrollBar());
+				QTextCursor cur = textCursor();
+				cur.setPosition(qBound(0, kb.prvPos, qMax(0, document()->characterCount() - 1)));
+				setTextCursor(cur);
+			}
+			m_caretVisible = true;
+			if( m_blinkTimer )
+				m_blinkTimer->start();
+			viewport()->update();
+			emit cursorPositionChanged();
+			event->accept();
+			return;
+		}
+		clearKeisenCursor();
 		QTextCursor cur = cursorForPosition(event->pos());
 		QTextBlock block = cur.block();
 		if( block.isValid() && block.userState() == kBlockCheckbox ) {
@@ -2314,6 +2391,11 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 
 void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
 {
+	if( m_pressedKeisen && event->button() == Qt::LeftButton ) {
+		m_pressedKeisen = false;
+		event->accept();
+		return;
+	}
 	if( m_pressedCheckbox && event->button() == Qt::LeftButton ) {
 		m_pressedCheckbox = false;
 		event->accept();
@@ -2462,6 +2544,126 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 	if( event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab ) {
 		event->accept();
 		return;
+	}
+
+	//	罫線ブロック内の仮想カーソル移動・直接編集
+	if( hasKeisenCursor() ) {
+		const KeisenBlockInfo &kb = m_keisenBlocks[m_keisenCursorBlockIdx];
+		const int nRows = static_cast<int>(kb.lineCharX.size());
+		const int curRowLen = static_cast<int>(kb.lineCharX[m_keisenCursorRow].size()) - 1;
+		auto moveKeisenTo = [&](int newRow, int newCol) {
+			m_keisenCursorRow = newRow;
+			m_keisenCursorCol = newCol;
+			m_keisenCursorSrcPos = kb.lineStartSrcPos[newRow] + newCol;
+			m_caretVisible = true;
+			if( m_blinkTimer )
+				m_blinkTimer->start();
+			viewport()->update();
+			emit cursorPositionChanged();
+		};
+		auto findClosestCol = [&](int targetRow, int targetX) -> int {
+			const QVector<int> &xs = kb.lineCharX[targetRow];
+			int bestCol = 0;
+			int bestDist = 1 << 30;
+			for( int c = 0; c < xs.size(); ++c ) {
+				const int d = qAbs(xs[c] - targetX);
+				if( d < bestDist ) {
+					bestDist = d;
+					bestCol = c;
+				}
+			}
+			return bestCol;
+		};
+		auto exitKeisenToPrvPos = [&](int targetPrvPos, QTextCursor::MoveOperation stepOp = QTextCursor::NoMove) {
+			const int maxPos = document() ? qMax(0, document()->characterCount() - 1) : 0;
+			clearKeisenCursor();
+			QTextCursor cur = textCursor();
+			cur.setPosition(qBound(0, targetPrvPos, maxPos));
+			if( stepOp != QTextCursor::NoMove )
+				cur.movePosition(stepOp);
+			setTextCursor(cur);
+			viewport()->update();
+		};
+
+		if( event->key() == Qt::Key_Left ) {
+			if( m_keisenCursorCol > 0 ) {
+				moveKeisenTo(m_keisenCursorRow, m_keisenCursorCol - 1);
+			} else if( m_keisenCursorRow > 0 ) {
+				const int prevLen = static_cast<int>(kb.lineCharX[m_keisenCursorRow - 1].size()) - 1;
+				moveKeisenTo(m_keisenCursorRow - 1, prevLen);
+			} else {
+				exitKeisenToPrvPos(kb.prvPos, QTextCursor::PreviousCharacter);
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Right ) {
+			if( m_keisenCursorCol < curRowLen ) {
+				moveKeisenTo(m_keisenCursorRow, m_keisenCursorCol + 1);
+			} else if( m_keisenCursorRow + 1 < nRows ) {
+				moveKeisenTo(m_keisenCursorRow + 1, 0);
+			} else {
+				exitKeisenToPrvPos(kb.prvPos + 1);
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Up ) {
+			if( m_keisenCursorRow > 0 ) {
+				const int curX = kb.lineCharX[m_keisenCursorRow][m_keisenCursorCol];
+				moveKeisenTo(m_keisenCursorRow - 1, findClosestCol(m_keisenCursorRow - 1, curX));
+			} else {
+				exitKeisenToPrvPos(kb.prvPos, QTextCursor::Up);
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Down ) {
+			if( m_keisenCursorRow + 1 < nRows ) {
+				const int curX = kb.lineCharX[m_keisenCursorRow][m_keisenCursorCol];
+				moveKeisenTo(m_keisenCursorRow + 1, findClosestCol(m_keisenCursorRow + 1, curX));
+			} else {
+				exitKeisenToPrvPos(kb.prvPos + 1, QTextCursor::Down);
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Home ) {
+			moveKeisenTo(m_keisenCursorRow, 0);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_End ) {
+			moveKeisenTo(m_keisenCursorRow, curRowLen);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Backspace ) {
+			if( m_keisenCursorCol > 0 || m_keisenCursorRow > 0 ) {
+				if( m_keisenCursorSrcPos > 0 )
+					m_onEdit(m_keisenCursorSrcPos - 1, m_keisenCursorSrcPos, QString());
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Delete ) {
+			if( m_keisenCursorCol < curRowLen || m_keisenCursorRow + 1 < nRows )
+				m_onEdit(m_keisenCursorSrcPos, m_keisenCursorSrcPos + 1, QString());
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ) {
+			m_onEdit(m_keisenCursorSrcPos, m_keisenCursorSrcPos, QStringLiteral("\n"));
+			event->accept();
+			return;
+		}
+		const QString ktxt = event->text();
+		if( !ctrl && !alt && !ktxt.isEmpty() && ktxt[0] >= QChar(0x20) && ktxt[0] != QChar(0x7f) ) {
+			m_onEdit(m_keisenCursorSrcPos, m_keisenCursorSrcPos, ktxt);
+			event->accept();
+			return;
+		}
+		clearKeisenCursor();
 	}
 
 	const QTextCursor pc = textCursor();
@@ -2717,6 +2919,16 @@ void MarkdownPreview::inputMethodEvent(QInputMethodEvent *event)
 	QTextEdit::inputMethodEvent(event);
 }
 
+QVariant MarkdownPreview::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+	if( hasKeisenCursor() && (query & (Qt::ImCursorRectangle | Qt::ImAnchorRectangle)) ) {
+		const QRect r = keisenCaretViewportRect();
+		if( r.isValid() )
+			return r.translated(viewport()->pos());
+	}
+	return QTextEdit::inputMethodQuery(query);
+}
+
 void MarkdownPreview::updateImageSizes()
 {
 	if( !m_hasImages )
@@ -2912,7 +3124,24 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 	}
 	QTextEdit::paintEvent(event);
 	//	カーソル（フォーカス時は赤 2px 点滅、非フォーカス時は黒 2px 幅 I ビーム）
-	if( !textCursor().hasSelection() ) {
+	if( hasKeisenCursor() ) {
+		const QRect r = keisenCaretViewportRect();
+		const int h = qMax(4, r.height());
+		const QRect caretBounds(r.left() - 2, r.top(), 6, h);
+		if( r.height() > 0 && viewport()->rect().intersects(caretBounds) ) {
+			QPainter p(viewport());
+			const int x = r.left();
+			const int y0 = r.top();
+			if( hasFocus() ) {
+				if( m_caretVisible )
+					p.fillRect(x, y0, 2, h, Qt::red);
+			} else {
+				p.fillRect(x, y0, 2, h, Qt::black);
+				p.fillRect(x - 2, y0, 6, 2, Qt::black);
+				p.fillRect(x - 2, y0 + h - 2, 6, 2, Qt::black);
+			}
+		}
+	} else if( !textCursor().hasSelection() ) {
 		const QRect r = cursorRect();
 		const int h = qMax(4, r.height());
 		const QRect caretBounds(r.left() - 2, r.top(), 6, h);
@@ -3209,6 +3438,8 @@ int MarkdownPreview::srcToPrvPos(int srcPos) const
 
 int MarkdownPreview::cursorSrcPos(const QTextCursor &pc) const
 {
+	if( !pc.hasSelection() && hasKeisenCursor() )
+		return m_keisenCursorSrcPos;
 	if( !pc.hasSelection() && m_clampedPrvPos >= 0 && pc.position() == m_clampedPrvPos && m_clampedSrcPos >= 0 )
 		return m_clampedSrcPos;
 	return prvToSrcPos(pc.position());
@@ -3235,10 +3466,91 @@ int MarkdownPreview::prvToSrcPos(int prvPos) const
 	return prev.srcPos + prev.len;
 }
 
+int MarkdownPreview::currentSrcPos() const
+{
+	return cursorSrcPos(textCursor());
+}
+
+bool MarkdownPreview::hasKeisenCursor() const
+{
+	return m_keisenCursorBlockIdx >= 0
+		&& m_keisenCursorBlockIdx < m_keisenBlocks.size()
+		&& m_keisenCursorRow >= 0
+		&& m_keisenCursorRow < m_keisenBlocks[m_keisenCursorBlockIdx].lineCharX.size()
+		&& m_keisenCursorCol >= 0
+		&& m_keisenCursorCol < m_keisenBlocks[m_keisenCursorBlockIdx].lineCharX[m_keisenCursorRow].size();
+}
+
+void MarkdownPreview::clearKeisenCursor()
+{
+	m_keisenCursorBlockIdx = -1;
+	m_keisenCursorRow = -1;
+	m_keisenCursorCol = -1;
+	m_keisenCursorSrcPos = -1;
+}
+
+QRectF MarkdownPreview::keisenImageViewportRect(const KeisenBlockInfo &kb) const
+{
+	QTextDocument *doc = document();
+	if( !doc || kb.blockNumber < 0 || kb.blockNumber >= doc->blockCount() || kb.prvPos < 0 )
+		return QRectF();
+	const QTextBlock blk = doc->findBlockByNumber(kb.blockNumber);
+	if( !blk.isValid() )
+		return QRectF();
+	qreal dispW = static_cast<qreal>(kb.imgWidth);
+	qreal dispH = static_cast<qreal>(kb.imgHeight);
+	for( QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it ) {
+		const QTextFragment frag = it.fragment();
+		if( frag.isValid() && frag.charFormat().isImageFormat() ) {
+			const QTextImageFormat fmt = frag.charFormat().toImageFormat();
+			if( fmt.width() > 0.0 ) dispW = fmt.width();
+			if( fmt.height() > 0.0 ) dispH = fmt.height();
+			break;
+		}
+	}
+	QTextCursor c(doc);
+	c.setPosition(qBound(0, kb.prvPos, qMax(0, doc->characterCount() - 1)));
+	const QRect cr = cursorRect(c);
+	return QRectF(cr.left(), cr.top(), dispW, dispH);
+}
+
+QRect MarkdownPreview::keisenCaretViewportRect() const
+{
+	if( !hasKeisenCursor() )
+		return QRect();
+	const KeisenBlockInfo &kb = m_keisenBlocks[m_keisenCursorBlockIdx];
+	const QRectF imgR = keisenImageViewportRect(kb);
+	if( !imgR.isValid() || kb.imgWidth <= 0 || kb.imgHeight <= 0 )
+		return QRect();
+	const qreal scaleX = imgR.width() / kb.imgWidth;
+	const qreal scaleY = imgR.height() / kb.imgHeight;
+	const int x = qRound(imgR.left() + kb.lineCharX[m_keisenCursorRow][m_keisenCursorCol] * scaleX);
+	const int y = qRound(imgR.top() + (m_keisenCursorRow * kb.lineHeight) * scaleY);
+	const int h = qMax(4, qRound(kb.lineHeight * scaleY));
+	return QRect(x, y, 2, h);
+}
+
+void MarkdownPreview::shiftKeisenBlocks(int afterPrvPos, int deltaPrv, int deltaSrc, int deltaBlocks)
+{
+	if( deltaPrv == 0 && deltaSrc == 0 && deltaBlocks == 0 )
+		return;
+	for( KeisenBlockInfo &kb : m_keisenBlocks ) {
+		if( kb.prvPos > afterPrvPos ) {
+			kb.prvPos += deltaPrv;
+			kb.blockNumber += deltaBlocks;
+			for( int &sp : kb.lineStartSrcPos )
+				sp += deltaSrc;
+		}
+	}
+	if( hasKeisenCursor() )
+		m_keisenCursorSrcPos = m_keisenBlocks[m_keisenCursorBlockIdx].lineStartSrcPos[m_keisenCursorRow] + m_keisenCursorCol;
+}
+
 void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 {
 	m_clampedPrvPos = -1;
 	m_clampedSrcPos = -1;
+	clearKeisenCursor();
 	if( m_async ) {
 		m_async->hasPendingCursor = true;
 		m_async->pendingSrcPos = srcPos;
@@ -3249,12 +3561,35 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 	if( !doc || m_syncSpans.isEmpty() )
 		return;
 	const int maxPos = qMax(0, doc->characterCount() - 1);
+	const bool hasSel = (srcAnchor >= 0 && srcAnchor != srcPos);
+	if( !hasSel ) {
+		for( int idx = 0; idx < m_keisenBlocks.size(); ++idx ) {
+			const KeisenBlockInfo &kb = m_keisenBlocks[idx];
+			for( int r = 0; r < kb.lineStartSrcPos.size() && r < kb.lineCharX.size(); ++r ) {
+				const int lineStart = kb.lineStartSrcPos[r];
+				const int lineLen = static_cast<int>(kb.lineCharX[r].size()) - 1;
+				if( srcPos >= lineStart && srcPos <= lineStart + lineLen ) {
+					m_keisenCursorBlockIdx = idx;
+					m_keisenCursorRow = r;
+					m_keisenCursorCol = srcPos - lineStart;
+					m_keisenCursorSrcPos = srcPos;
+					const QSignalBlocker blocker(this);
+					const QSignalBlocker sbBlocker(verticalScrollBar());
+					QTextCursor cur = textCursor();
+					cur.setPosition(qBound(0, kb.prvPos, maxPos));
+					setTextCursor(cur);
+					viewport()->update();
+					return;
+				}
+			}
+		}
+	}
 	bool inTrailing = false;
 	const int prvPos = qBound(0, srcToPrvPosInternal(srcPos, &inTrailing), maxPos);
 	const QSignalBlocker blocker(this);
 	const QSignalBlocker sbBlocker(verticalScrollBar());
 	QTextCursor cur = textCursor();
-	if( srcAnchor >= 0 && srcAnchor != srcPos ) {
+	if( hasSel ) {
 		const int prvAnchor = qBound(0, srcToPrvPos(srcAnchor), maxPos);
 		cur.setPosition(prvAnchor);
 		cur.setPosition(prvPos, QTextCursor::KeepAnchor);
@@ -3995,6 +4330,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_blockToSrcLine.clear();
 	m_syncSpans.clear();
 	m_syncSpans.reserve(nLines * 2);
+	m_keisenBlocks.clear();
+	clearKeisenCursor();
 	m_footnoteSrcLines.clear();
 	st.footnoteSrcLines = &m_footnoteSrcLines;
 
@@ -4060,12 +4397,15 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			const int startLn = ln;
 			const QString fenceLine = line;
 			QStringList keisenLines;
-			while( ++ln < nLines && !isCodeFence(lines[ln]) )
+			QVector<int> keisenLineStarts;
+			while( ++ln < nLines && !isCodeFence(lines[ln]) ) {
 				keisenLines.append(lines[ln]);
+				keisenLineStarts.append(lineStarts[ln]);
+			}
 			const int endLn = qMin(ln, nLines - 1);
 			const int startSrcPos = lineStarts[startLn];
 			const int endSrcPos = lineStarts[endLn] + static_cast<int>(lines[endLn].size());
-			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startLn, endLn, m_srcLineToBlock, m_blockToSrcLine, startSrcPos, endSrcPos, &m_syncSpans);
+			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startLn, endLn, m_srcLineToBlock, m_blockToSrcLine, startSrcPos, endSrcPos, &m_syncSpans, keisenLineStarts, &m_keisenBlocks);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment ) {
@@ -4151,7 +4491,8 @@ static int appendMarkdownLinesRange(
 	ViewLineMgr &mgr,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> &syncSpans)
+	QVector<MarkdownPreview::SyncSpan> &syncSpans,
+	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks = nullptr)
 {
 	const int nLines = static_cast<int>(lines.size());
 	const int limitLn = qMin(stopLn, nLines);
@@ -4228,16 +4569,18 @@ static int appendMarkdownLinesRange(
 			const QString fenceLine = line;
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QStringList keisenLines;
+			QVector<int> keisenLineStarts;
 			while( ++ln < nLines && !isCodeFence(lines[ln]) ) {
 				mgr.setLineType(ln, LineMgr::LT_CODE_BLOCK);
 				keisenLines.append(lines[ln]);
+				keisenLineStarts.append(lineStarts[ln]);
 			}
 			if( ln < nLines && isCodeFence(lines[ln]) )
 				mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			const int endLn = qMin(ln, nLines - 1);
 			const int startSrcPos = lineStarts[startFenceLn];
 			const int endSrcPos = lineStarts[endLn] + static_cast<int>(lines[endLn].size());
-			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startFenceLn, endLn, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans);
+			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startFenceLn, endLn, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans, keisenLineStarts, keisenBlocks);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment ) {
@@ -4334,7 +4677,7 @@ void MarkdownPreview::processAsyncChunk()
 	}
 	a.nextLine = appendMarkdownLinesRange(
 		cursor, a.lines, a.lineStarts, a.nextLine, a.nextLine + kChunkLines,
-		a.st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans);
+		a.st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans, &m_keisenBlocks);
 
 	if( a.nextLine < a.nLines ) {
 		cursor.endEditBlock();
@@ -4377,6 +4720,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();
 		m_syncSpans.clear();
+		m_keisenBlocks.clear();
+		clearKeisenCursor();
 		m_footnoteSrcLines.clear();
 		clearDynamicResources();
 		m_hasImages = false;
@@ -4422,6 +4767,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_blockToSrcLine.clear();
 	m_syncSpans.clear();
 	m_syncSpans.reserve(nLines * 2);
+	m_keisenBlocks.clear();
+	clearKeisenCursor();
 	m_footnoteSrcLines.clear();
 	st.footnoteSrcLines = &m_footnoteSrcLines;
 
@@ -4447,7 +4794,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 
 	QTextCursor cursor(doc);
 	cursor.beginEditBlock();
-	appendMarkdownLinesRange(cursor, lines, lineStarts, 0, nLines, st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans);
+	appendMarkdownLinesRange(cursor, lines, lineStarts, 0, nLines, st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans, &m_keisenBlocks);
 	if( st.inQuote )
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	if( st.inCodeBlock && st.codeHasLines )
@@ -4528,6 +4875,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		m_srcLineToBlock.clear();
 		m_blockToSrcLine.clear();
 		m_syncSpans.clear();
+		m_keisenBlocks.clear();
+		clearKeisenCursor();
 		m_footnoteSrcLines.clear();
 		m_prevSrcLineCount = 0;
 		m_prevSrcCharCount = 0;
@@ -4659,6 +5008,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								m_syncSpans[k].srcPos += deltaSrc;
 								m_syncSpans[k].prvPos += deltaPrv;
 							}
+							shiftKeisenBlocks(oldBlockEnd, deltaPrv, deltaSrc, 0);
 						}
 
 						mgr.setLineType(hintSrcLine, newType);
@@ -4772,6 +5122,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 									m_syncSpans[k].prvPos += deltaPrv;
 								}
 							}
+							shiftKeisenBlocks(oldBlockEnd, deltaPrv, deltaSrc, 1);
 
 							m_srcLineToBlock.insert(ln1, bn1);
 							for( int k = ln1 + 1; k < m_srcLineToBlock.size(); ++k ) {
@@ -4901,6 +5252,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 										m_syncSpans[k].prvPos += deltaPrv;
 									}
 								}
+								shiftKeisenBlocks(oldEnd, deltaPrv, deltaSrc, -1);
 
 								m_srcLineToBlock.removeAt(ln0 + 1);
 								for( int k = ln0 + 1; k < m_srcLineToBlock.size(); ++k ) {
@@ -4975,7 +5327,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 			}
 			bool hasTableInSec = false;
 			for( int ln = secStartLn; ln < secEndLn; ++ln ) {
-				if( mgr.lineType(ln) == LineMgr::LT_TABLE ) {
+				if( mgr.lineType(ln) == LineMgr::LT_TABLE || mgr.lineType(ln) == LineMgr::LT_CODE_FENCE ) {
 					hasTableInSec = true;
 					break;
 				}
@@ -5067,6 +5419,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 										m_syncSpans[k].prvPos += deltaPrv;
 									}
 								}
+								shiftKeisenBlocks(oldEnd, deltaPrv, deltaSrc, deltaBlocks);
 
 								for( int ln = secStartLn; ln < secEndLn; ++ln )
 									m_srcLineToBlock[ln] = secSrcToBlock[ln];

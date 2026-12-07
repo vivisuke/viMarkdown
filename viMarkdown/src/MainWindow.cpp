@@ -1422,7 +1422,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             return;
         *syncingCursor = true;
         const QTextCursor pc = preview->textCursor();
-        const int srcPos = preview->prvToSrcPos(pc.position());
+        const int srcPos = preview->currentSrcPos();
         const int srcAnchor = pc.hasSelection() ? preview->prvToSrcPos(pc.anchor()) : -1;
         edit->setCursorPosition(srcPos, srcAnchor);
         *syncingCursor = false;
