@@ -334,16 +334,16 @@ QString cleanInlineMarkdown(QString s)
 	static const QRegularExpression reComment(QStringLiteral(R"(<!--.*?-->)"));
 	static const QRegularExpression reImg(QStringLiteral(R"(!\[([^\]]*)\]\([^)]*\))"));
 	static const QRegularExpression reLink(QStringLiteral(R"(\[([^\]]+)\]\([^)]*\))"));
-	static const QRegularExpression reFootnote(QStringLiteral(R"(\[\^\]\([^)]*\))"));
+	static const QRegularExpression reFootnote(QStringLiteral(R"(\^\[(?:[^\[\]]|\[[^\]]*\])*\])"));
 	static const QRegularExpression reBoldItalic(QStringLiteral(R"(\*\*\*([^*]+)\*\*\*)"));
 	static const QRegularExpression reBold(QStringLiteral(R"(\*\*([^*]+)\*\*)"));
 	static const QRegularExpression reStrike(QStringLiteral(R"(~~([^~]+)~~)"));
 	static const QRegularExpression reItalic(QStringLiteral(R"(\*([^*]+)\*)"));
 	static const QRegularExpression reCode(QStringLiteral(R"(`([^`]+)`)"));
 	s.remove(reComment);
+	s.remove(reFootnote);
 	s.replace(reImg, QStringLiteral("[\\1]"));
 	s.replace(reLink, QStringLiteral("\\1"));
-	s.remove(reFootnote);
 	s.replace(reBoldItalic, QStringLiteral("\\1"));
 	s.replace(reBold, QStringLiteral("\\1"));
 	s.replace(reStrike, QStringLiteral("\\1"));

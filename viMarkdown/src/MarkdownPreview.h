@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QMap>
 #include <QSet>
 #include <QTextEdit>
 #include <QUrl>
@@ -36,6 +37,13 @@ public:
 		QVector<QVector<int>> lineCharX;	//	各行の raw 文字インデックス [0..len] → 画像内 X 座標
 	};
 
+	struct PageFootnoteLayout {
+		qreal areaHeight = 0.0;
+		qreal sepOffsetY = 0.0;
+		qreal docOffsetY = 0.0;
+		std::shared_ptr<QTextDocument> fnDoc;
+	};
+
 	explicit MarkdownPreview(QWidget *parent = nullptr);
 	~MarkdownPreview() override;
 
@@ -53,6 +61,7 @@ public:
 	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
 	void setPageLayoutMode(bool enabled);
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
+	bool hasFootnotes() const { return !m_footnoteSrcLines.isEmpty(); }
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
@@ -84,6 +93,7 @@ protected:
 	void leaveEvent(QEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
+	void changeEvent(QEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
 
@@ -141,6 +151,7 @@ private:
 	int m_printMarginBottomMm = 10;
 	qreal m_pageWidthPx = 0.0;
 	qreal m_pageHeightPx = 0.0;
+	QMap<int, PageFootnoteLayout> m_pageFootnotes;
 	bool m_inSyncPageScrollBar = false;
 	bool m_pageSyncScheduled = false;
 	QTimer *m_blinkTimer = nullptr;

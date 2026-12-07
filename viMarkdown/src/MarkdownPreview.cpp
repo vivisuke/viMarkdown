@@ -64,8 +64,21 @@ constexpr int kBlockCheckbox = 3;
 constexpr int kMaxInlineDepth = 64;
 constexpr int kPropBoxRounded = QTextFormat::UserProperty + 101;
 constexpr int kPropKeepWithNextBreak = QTextFormat::UserProperty + 102;
+constexpr int kPropFootnoteNumber = QTextFormat::UserProperty + 103;
+constexpr int kPropFootnoteText = QTextFormat::UserProperty + 104;
+constexpr int kPropFootnoteBlock = QTextFormat::UserProperty + 105;
+constexpr int kPropFootnotePageBreak = QTextFormat::UserProperty + 106;
+constexpr int kPropBoxFootnotes = QTextFormat::UserProperty + 107;
+constexpr int kPropHrPageBreak = QTextFormat::UserProperty + 108;
+constexpr int kPropHrOrigTopMargin = QTextFormat::UserProperty + 109;
+constexpr int kPropHorizontalRule = QTextFormat::UserProperty + 110;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
+
+struct FootnoteEntry {
+	int number = 0;
+	QString text;
+};
 
 QFont codeBlockFont(qreal basePt)
 {
@@ -116,7 +129,7 @@ qsizetype findClosingDelim(const QString &text, qsizetype from, const QString &d
 	return -1;
 }
 
-//	インライン装飾（**太字** / *斜体* / ***太字斜体*** / ~~打消し~~ / `コード` / ![alt](src) / [^](脚注) / [text](url)）をパースして挿入
+//	インライン装飾（**太字** / *斜体* / ***太字斜体*** / ~~打消し~~ / `コード` / ![alt](src) / ^[脚注] / [text](url)）をパースして挿入
 void insertInlineFormatted(
 	QTextCursor &cursor,
 	const QString &text,
@@ -127,7 +140,8 @@ void insertInlineFormatted(
 	int srcBasePos = -1,
 	QVector<MarkdownPreview::SyncSpan> *spans = nullptr,
 	int depth = 0,
-	QStringList *footnotes = nullptr)
+	QVector<FootnoteEntry> *footnotes = nullptr,
+	int *footnoteCounter = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
 		if( !text.isEmpty() ) {
@@ -297,11 +311,11 @@ void insertInlineFormatted(
 			}
 		}
 
-		//	インライン脚注（[^](脚注テキスト)）※リンク・上付きより優先評価、中身空・ネスト時は無視
-		if( ch == QChar('[') && i + 3 < len && text[i + 1] == QChar('^') && text[i + 2] == QChar(']') && text[i + 3] == QChar('(') ) {
-			int pdepth = 1;
-			qsizetype closeParen = -1;
-			for( qsizetype pos = i + 4; pos < len; ++pos ) {
+		//	インライン脚注（^[脚注テキスト]）※リンク・上付きより優先評価、中身空・ネスト時は無視
+		if( ch == QChar('^') && i + 1 < len && text[i + 1] == QChar('[') ) {
+			int bdepth = 1;
+			qsizetype closeBracket = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
 				if( text[pos] == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
 				if( text[pos] == QChar('`') ) {
 					qsizetype ticks = 0;
@@ -329,25 +343,27 @@ void insertInlineFormatted(
 					pos += ticks - 1;
 					continue;
 				}
-				if( text[pos] == QChar('(') ) ++pdepth;
-				else if( text[pos] == QChar(')') ) {
-					if( --pdepth == 0 ) { closeParen = pos; break; }
+				if( text[pos] == QChar('[') ) ++bdepth;
+				else if( text[pos] == QChar(']') ) {
+					if( --bdepth == 0 ) { closeBracket = pos; break; }
 				}
 			}
-			if( footnotes && closeParen > i + 4 ) {
+			if( footnotes && closeBracket > i + 2 ) {
 				flushPlain();
-				const QString fnText = text.mid(i + 4, closeParen - (i + 4));
-				footnotes->append(fnText);
-				const int num = static_cast<int>(footnotes->size());
+				const QString fnText = text.mid(i + 2, closeBracket - (i + 2));
+				const int num = footnoteCounter ? ++(*footnoteCounter) : static_cast<int>(footnotes->size() + 1);
+				footnotes->append({num, fnText});
 				QTextCharFormat cf = baseFmt;
 				cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+				cf.setProperty(kPropFootnoteNumber, num);
+				cf.setProperty(kPropFootnoteText, fnText);
 				const int prvStart = cursor.position();
 				cursor.insertText(QStringLiteral("*%1").arg(num), cf);
 				if( spans && srcBasePos >= 0 ) {
 					spans->push_back({srcBasePos + static_cast<int>(i), prvStart, 0, depth});
-					spans->push_back({srcBasePos + static_cast<int>(closeParen + 1), cursor.position(), 0, depth});
+					spans->push_back({srcBasePos + static_cast<int>(closeBracket + 1), cursor.position(), 0, depth});
 				}
-				i = closeParen + 1;
+				i = closeBracket + 1;
 				continue;
 			}
 		}
@@ -385,7 +401,7 @@ void insertInlineFormatted(
 					const int subSrcBase = (srcBasePos >= 0)
 						? (srcBasePos + static_cast<int>(label.isEmpty() ? (closeBracket + 2) : (i + 1)))
 						: -1;
-					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 					i = closeParen + 1;
 					continue;
 				}
@@ -401,7 +417,7 @@ void insertInlineFormatted(
 				cf.setFontWeight(QFont::Bold);
 				cf.setFontItalic(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 3)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 3, closePos - (i + 3)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+				insertInlineFormatted(cursor, text.mid(i + 3, closePos - (i + 3)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 				i = closePos + 3;
 				continue;
 			}
@@ -415,7 +431,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontWeight(QFont::Bold);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 				i = closePos + 2;
 				continue;
 			}
@@ -429,7 +445,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontStrikeOut(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 				i = closePos + 2;
 				continue;
 			}
@@ -456,7 +472,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontItalic(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 1)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+				insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 				i = closePos + 1;
 				continue;
 			}
@@ -479,7 +495,7 @@ void insertInlineFormatted(
 					QTextCharFormat cf = baseFmt;
 					cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
 					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -524,7 +540,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes);
+				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 				i = closeBrace + 1;
 				continue;
 			}
@@ -1272,11 +1288,15 @@ struct ParseState {
 	QColor tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
 	QColor codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
 	QColor quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
-	QStringList ownedFootnotes;
-	QStringList *externalFootnotes = nullptr;
+	QVector<FootnoteEntry> ownedFootnotes;
+	QVector<FootnoteEntry> *externalFootnotes = nullptr;
+	int ownedFootnoteCounter = 0;
+	int *externalFootnoteCounter = nullptr;
+	bool suppressInlineFootnotes = false;
 	QSet<int> *footnoteSrcLines = nullptr;
 	QSet<QUrl> *dynamicResources = nullptr;
-	QStringList *footnotes() { return externalFootnotes ? externalFootnotes : &ownedFootnotes; }
+	QVector<FootnoteEntry> *footnotes() { return externalFootnotes ? externalFootnotes : &ownedFootnotes; }
+	int *footnoteCounter() { return externalFootnoteCounter ? externalFootnoteCounter : &ownedFootnoteCounter; }
 };
 
 //	HTML コメント（<!-- ... -->、複数行またぎ対応）を除去する。インラインコード内の `<!--` は保持する。
@@ -1413,12 +1433,16 @@ void finishBlockMarginIfNeeded(QTextCursor &cursor, int expectedState)
 	}
 }
 
-//	現在のセクションに溜まった脚注（[^](...)）を短い区切り線付きで出力し、連番をリセットする
+//	現在のセクションに溜まった脚注（^[...]）を短い区切り線付きで出力する（採番は継続）
 void flushFootnotesIfNeeded(QTextCursor &cursor, ParseState &st)
 {
-	QStringList *fns = st.footnotes();
+	QVector<FootnoteEntry> *fns = st.footnotes();
 	if( !fns || fns->isEmpty() )
 		return;
+	if( st.suppressInlineFootnotes ) {
+		fns->clear();
+		return;
+	}
 	if( st.inQuote ) {
 		st.inQuote = false;
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
@@ -1439,6 +1463,7 @@ void flushFootnotesIfNeeded(QTextCursor &cursor, ParseState &st)
 	QTextBlockFormat sepBf;
 	sepBf.setTopMargin(8.0);
 	sepBf.setBottomMargin(2.0);
+	sepBf.setProperty(kPropFootnoteBlock, true);
 	cursor.setBlockFormat(sepBf);
 	QTextCharFormat sepCf;
 	sepCf.setFontPointSize(fnPt);
@@ -1461,12 +1486,13 @@ void flushFootnotesIfNeeded(QTextCursor &cursor, ParseState &st)
 		fnBf.setLeftMargin(8.0);
 		fnBf.setTopMargin(1.0);
 		fnBf.setBottomMargin(idx + 1 == fns->size() ? 6.0 : 1.0);
+		fnBf.setProperty(kPropFootnoteBlock, true);
 		cursor.setBlockFormat(fnBf);
 		cursor.setBlockCharFormat(fnCf);
 		cursor.block().setUserState(kBlockNormal);
-		cursor.insertText(QStringLiteral("*%1 ").arg(idx + 1), numCf);
+		cursor.insertText(QStringLiteral("*%1 ").arg((*fns)[idx].number), numCf);
 		//	脚注内は既存インライン装飾を有効にしつつ footnotes = nullptr でネストを禁止
-		insertInlineFormatted(cursor, (*fns)[idx], fnCf, fnPt, st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr);
+		insertInlineFormatted(cursor, (*fns)[idx].text, fnCf, fnPt, st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr, nullptr);
 	}
 	fns->clear();
 }
@@ -1504,9 +1530,9 @@ LineMgr::LineType parseAndAppendLine(
 	auto emitInlineWithAnchor = [&](const QString &txt, const QTextCharFormat &fmt, int srcBase) {
 		const qsizetype before = spans ? spans->size() : 0;
 		const int prvStart = cursor.position();
-		QStringList *fns = st.footnotes();
+		QVector<FootnoteEntry> *fns = st.footnotes();
 		const qsizetype fnBefore = fns ? fns->size() : 0;
-		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns);
+		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns, st.footnoteCounter());
 		if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
 			st.footnoteSrcLines->insert(srcLine);
 		if( spans && srcBase >= 0 && spans->size() == before )
@@ -1577,6 +1603,8 @@ LineMgr::LineType parseAndAppendLine(
 
 	QString parsedText;
 	if( isHorizontalRule(line) ) {
+		if( !st.externalFootnotes )
+			flushFootnotesIfNeeded(cursor, st);
 		finishQuoteIfNeeded();
 		st.activeListIndent = 0;
 		st.listNum = 0;
@@ -1584,13 +1612,20 @@ LineMgr::LineType parseAndAppendLine(
 		if( QTextList *curList = cursor.currentList() )
 			curList->remove(cursor.block());
 		QTextBlockFormat bf;
-		bf.setProperty(QTextFormat::BlockTrailingHorizontalRulerWidth,
-			QTextLength(QTextLength::PercentageLength, 100));
-		bf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysAfter);
-		bf.setTopMargin(6.0);
-		bf.setBottomMargin(6.0);
+		bf.setProperty(kPropHorizontalRule, true);
 		QTextCharFormat cf;
-		cf.setFontPointSize(1.0);
+		if( st.suppressInlineFootnotes ) {
+			//	ページレイアウトモードでは水平線を描画せず、改ページ用マーカーブロックとして扱う
+			bf.setTopMargin(0.0);
+			bf.setBottomMargin(0.0);
+			cf.setFontPointSize(0.1);
+		} else {
+			bf.setProperty(QTextFormat::BlockTrailingHorizontalRulerWidth,
+				QTextLength(QTextLength::PercentageLength, 100));
+			bf.setTopMargin(6.0);
+			bf.setBottomMargin(6.0);
+			cf.setFontPointSize(1.0);
+		}
 		cursor.setBlockFormat(bf);
 		cursor.setBlockCharFormat(cf);
 		cursor.block().setUserState(kBlockNormal);
@@ -2439,9 +2474,31 @@ void MarkdownPreview::wheelEvent(QWheelEvent *event)
 void MarkdownPreview::resizeEvent(QResizeEvent *event)
 {
 	QTextEdit::resizeEvent(event);
-	if( m_pageLayoutMode && !m_inSyncPageScrollBar )
-		scheduleSyncPageScrollBar();
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0 ) {
+		//	QTextEdit::resizeEvent 内の relayoutDocument() が setTextWidth() で pageSize.height を -1 に戻すため即座に復元する
+		if( QTextDocument *doc = document() ) {
+			if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
+				doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
+		}
+		if( !m_inSyncPageScrollBar )
+			scheduleSyncPageScrollBar();
+	}
 	updateImageSizes();
+}
+
+void MarkdownPreview::changeEvent(QEvent *event)
+{
+	QTextEdit::changeEvent(event);
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0
+		&& event && (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) )
+	{
+		if( QTextDocument *doc = document() ) {
+			if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
+				doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
+		}
+		if( !m_inSyncPageScrollBar )
+			scheduleSyncPageScrollBar();
+	}
 }
 
 void MarkdownPreview::focusInEvent(QFocusEvent *event)
@@ -2956,23 +3013,55 @@ void MarkdownPreview::scheduleSyncPageScrollBar()
 }
 
 namespace {
-void clearHeadingKeepWithNext(QTextDocument *doc)
+void clearAutoPageBreaks(QTextDocument *doc)
 {
 	if( !doc )
 		return;
 	QTextCursor cur(doc);
 	bool began = false;
 	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
-		if( b.blockFormat().boolProperty(kPropKeepWithNextBreak) ) {
+		const QTextBlockFormat bf = b.blockFormat();
+		if( bf.boolProperty(kPropKeepWithNextBreak) || bf.boolProperty(kPropFootnotePageBreak)
+			|| bf.boolProperty(kPropHrPageBreak) || bf.hasProperty(kPropHrOrigTopMargin) )
+		{
 			if( !began ) {
 				cur.beginEditBlock();
 				began = true;
 			}
-			QTextBlockFormat bf = b.blockFormat();
-			bf.clearProperty(kPropKeepWithNextBreak);
-			bf.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
+			QTextBlockFormat nbf = bf;
+			if( nbf.hasProperty(kPropHrOrigTopMargin) ) {
+				nbf.setTopMargin(nbf.doubleProperty(kPropHrOrigTopMargin));
+				nbf.clearProperty(kPropHrOrigTopMargin);
+			}
+			nbf.clearProperty(kPropKeepWithNextBreak);
+			nbf.clearProperty(kPropFootnotePageBreak);
+			nbf.clearProperty(kPropHrPageBreak);
+			nbf.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
 			cur.setPosition(b.position());
-			cur.setBlockFormat(bf);
+			cur.setBlockFormat(nbf);
+		}
+	}
+	if( QTextFrame *root = doc->rootFrame() ) {
+		for( QTextFrame *cf : root->childFrames() ) {
+			if( auto *tbl = dynamic_cast<QTextTable *>(cf) ) {
+				QTextTableFormat tf = tbl->format();
+				if( tf.boolProperty(kPropFootnotePageBreak) || tf.boolProperty(kPropHrPageBreak)
+					|| tf.hasProperty(kPropHrOrigTopMargin) )
+				{
+					if( !began ) {
+						cur.beginEditBlock();
+						began = true;
+					}
+					if( tf.hasProperty(kPropHrOrigTopMargin) ) {
+						tf.setTopMargin(tf.doubleProperty(kPropHrOrigTopMargin));
+						tf.clearProperty(kPropHrOrigTopMargin);
+					}
+					tf.clearProperty(kPropFootnotePageBreak);
+					tf.clearProperty(kPropHrPageBreak);
+					tf.setPageBreakPolicy(QTextFormat::PageBreak_Auto);
+					tbl->setFormat(tf);
+				}
+			}
 		}
 	}
 	if( began ) {
@@ -2981,20 +3070,174 @@ void clearHeadingKeepWithNext(QTextDocument *doc)
 	}
 }
 
-void applyHeadingKeepWithNext(QTextDocument *doc, qreal pageHeightPx)
+void removeInlineFootnoteBlocks(QTextDocument *doc)
 {
-	if( !doc || pageHeightPx <= 1.0 )
+	if( !doc )
 		return;
+	QTextCursor rc(doc);
+	bool began = false;
+	for( QTextBlock b = doc->lastBlock(); b.isValid(); ) {
+		QTextBlock prev = b.previous();
+		if( b.blockFormat().boolProperty(kPropFootnoteBlock) ) {
+			if( !began ) {
+				rc.beginEditBlock();
+				began = true;
+			}
+			if( prev.isValid() ) {
+				rc.setPosition(b.position() - 1);
+				rc.setPosition(b.position() + qMax(0, b.length() - 1), QTextCursor::KeepAnchor);
+				rc.removeSelectedText();
+			} else if( b.next().isValid() ) {
+				rc.setPosition(0);
+				rc.setPosition(b.next().position(), QTextCursor::KeepAnchor);
+				rc.removeSelectedText();
+			} else {
+				rc.setPosition(0);
+				rc.setPosition(qMax(0, b.length() - 1), QTextCursor::KeepAnchor);
+				rc.removeSelectedText();
+				QTextBlockFormat bf = b.blockFormat();
+				bf.clearProperty(kPropFootnoteBlock);
+				rc.setBlockFormat(bf);
+			}
+		}
+		b = prev;
+	}
+	if( began ) {
+		rc.endEditBlock();
+		doc->setModified(false);
+	}
+}
+
+QMap<int, MarkdownPreview::PageFootnoteLayout> buildPageFootnoteMap(
+	QTextDocument *doc, qreal pageW, qreal pageH, qreal basePt)
+{
+	QMap<int, MarkdownPreview::PageFootnoteLayout> result;
+	if( !doc || pageW <= 1.0 || pageH <= 1.0 )
+		return result;
 	QAbstractTextDocumentLayout *layout = doc->documentLayout();
 	if( !layout )
-		return;
+		return result;
 
-	clearHeadingKeepWithNext(doc);
+	QMap<int, QVector<FootnoteEntry>> perPage;
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		const QTextBlockFormat bf = b.blockFormat();
+		if( bf.boolProperty(kPropFootnoteBlock) )
+			continue;
+		const QRectF bRect = layout->blockBoundingRect(b);
+		if( !bRect.isValid() )
+			continue;
+
+		if( bf.hasProperty(kPropBoxFootnotes) ) {
+			const QVariantList boxFns = bf.property(kPropBoxFootnotes).toList();
+			if( !boxFns.isEmpty() ) {
+				const qreal probeY = bRect.top() + qMin(bRect.height() * 0.5, 16.0);
+				const int pg = qMax(0, static_cast<int>(std::floor(probeY / pageH)));
+				for( qsizetype k = 0; k + 1 < boxFns.size(); k += 2 )
+					perPage[pg].append({boxFns[k].toInt(), boxFns[k + 1].toString()});
+			}
+		}
+
+		for( QTextBlock::iterator it = b.begin(); !it.atEnd(); ++it ) {
+			const QTextFragment frag = it.fragment();
+			if( !frag.isValid() || !frag.charFormat().hasProperty(kPropFootnoteNumber) )
+				continue;
+			const int num = frag.charFormat().intProperty(kPropFootnoteNumber);
+			const QString fnText = frag.charFormat().stringProperty(kPropFootnoteText);
+			qreal probeY = bRect.top() + qMin(bRect.height() * 0.5, 12.0);
+			if( QTextLayout *bl = b.layout() ) {
+				const QTextLine line = bl->lineForTextPosition(frag.position() - b.position());
+				if( line.isValid() )
+					probeY = bRect.top() + line.y() + line.height() * 0.5;
+			}
+			const int pg = qMax(0, static_cast<int>(std::floor(probeY / pageH)));
+			perPage[pg].append({num, fnText});
+		}
+	}
+
+	if( perPage.isEmpty() )
+		return result;
+
+	const qreal fnPt = qMax(7.5, basePt * 0.85);
+	const qreal textW = qMax(40.0, pageW - 8.0);
+	QTextCharFormat fnCf;
+	fnCf.setFontPointSize(fnPt);
+	fnCf.setForeground(QColor(0x44, 0x44, 0x44));
+	QTextCharFormat numCf = fnCf;
+	numCf.setFontWeight(QFont::DemiBold);
+
+	for( auto it = perPage.constBegin(); it != perPage.constEnd(); ++it ) {
+		auto fnDoc = std::make_shared<QTextDocument>();
+		fnDoc->setDefaultFont(doc->defaultFont());
+		fnDoc->setBaseUrl(doc->baseUrl());
+		fnDoc->setDocumentMargin(0.0);
+		fnDoc->setTextWidth(textW);
+
+		QTextCursor fnCur(fnDoc.get());
+		const QVector<FootnoteEntry> &entries = it.value();
+		for( qsizetype idx = 0; idx < entries.size(); ++idx ) {
+			if( idx > 0 )
+				fnCur.insertBlock();
+			QTextBlockFormat fnBf;
+			fnBf.setLeftMargin(6.0);
+			fnBf.setTopMargin(1.0);
+			fnBf.setBottomMargin(idx + 1 == entries.size() ? 2.0 : 1.0);
+			fnCur.setBlockFormat(fnBf);
+			fnCur.setBlockCharFormat(fnCf);
+			fnCur.insertText(QStringLiteral("*%1 ").arg(entries[idx].number), numCf);
+			insertInlineFormatted(fnCur, entries[idx].text, fnCf, fnPt, qMax(40.0, textW - 16.0), nullptr, -1, nullptr, 0, nullptr, nullptr);
+		}
+
+		QAbstractTextDocumentLayout *fl = fnDoc->documentLayout();
+		const qreal docH = fl ? fl->documentSize().height() : fnDoc->size().height();
+		MarkdownPreview::PageFootnoteLayout pf;
+		pf.sepOffsetY = 6.0;
+		pf.docOffsetY = 12.0;
+		pf.areaHeight = pf.docOffsetY + docH + 4.0;
+		pf.fnDoc = std::move(fnDoc);
+		result.insert(it.key(), std::move(pf));
+	}
+	return result;
+}
+
+void drawPageFootnotes(
+	QPainter &p,
+	const QMap<int, MarkdownPreview::PageFootnoteLayout> &pageFootnotes,
+	int pg,
+	qreal pageW,
+	qreal pageH,
+	const QPointF &offset)
+{
+	auto it = pageFootnotes.constFind(pg);
+	if( it == pageFootnotes.constEnd() || !it->fnDoc )
+		return;
+	const qreal pageBottom = (pg + 1) * pageH;
+	const qreal fnTop = pageBottom - it->areaHeight;
+	p.save();
+	p.translate(offset);
+	const qreal sepY = fnTop + it->sepOffsetY;
+	const qreal sepW = qMin(pageW * 0.35, 160.0);
+	p.setPen(QPen(QColor(0x99, 0x99, 0x99), 1.0));
+	p.drawLine(QPointF(4.0, sepY), QPointF(4.0 + sepW, sepY));
+	p.translate(4.0, fnTop + it->docOffsetY);
+	QAbstractTextDocumentLayout::PaintContext ctx;
+	if( QAbstractTextDocumentLayout *fl = it->fnDoc->documentLayout() )
+		fl->draw(&p, ctx);
+	p.restore();
+}
+
+bool applyHeadingKeepWithNextPass(QTextDocument *doc, qreal pageHeightPx)
+{
+	if( !doc || pageHeightPx <= 1.0 )
+		return false;
+	QAbstractTextDocumentLayout *layout = doc->documentLayout();
+	if( !layout )
+		return false;
 
 	auto isPureBlankBlock = [](const QTextBlock &blk) -> bool {
 		if( !blk.isValid() )
 			return false;
-		if( blk.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth) )
+		if( blk.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)
+			|| blk.blockFormat().boolProperty(kPropHorizontalRule) )
 			return false;
 		if( !blk.text().trimmed().isEmpty() )
 			return false;
@@ -3009,60 +3252,183 @@ void applyHeadingKeepWithNext(QTextDocument *doc, qreal pageHeightPx)
 	};
 
 	QTextCursor cur(doc);
-	for( int pass = 0; pass < 3; ++pass ) {
-		//	全ページのレイアウトを確定してからブロック座標を取得する
-		(void)doc->pageCount();
-		bool changed = false;
-		for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
-			const QTextBlockFormat bf = b.blockFormat();
-			const bool isHeading = (bf.headingLevel() > 0);
-			const bool isListItem = (b.textList() != nullptr);
-			if( (!isHeading && !isListItem) || bf.boolProperty(kPropKeepWithNextBreak) )
-				continue;
-			QTextBlock nxt;
-			if( isHeading ) {
-				nxt = b.next();
-				while( nxt.isValid() && isPureBlankBlock(nxt) )
-					nxt = nxt.next();
-			} else {
-				//	リスト行の直後に継続行（リスト外のインデント付き本文行）がある場合のみ次ページへ同伴
-				QTextBlock cand = b.next();
-				if( cand.isValid() && !cand.textList() && cand.blockFormat().indent() > 0 && !isPureBlankBlock(cand) )
-					nxt = cand;
-			}
-			if( !nxt.isValid() )
-				continue;
+	(void)doc->pageCount();
+	bool changed = false;
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		const QTextBlockFormat bf = b.blockFormat();
+		const bool isHeading = (bf.headingLevel() > 0);
+		const bool isListItem = (b.textList() != nullptr);
+		if( (!isHeading && !isListItem) || bf.boolProperty(kPropKeepWithNextBreak) )
+			continue;
+		QTextBlock nxt;
+		if( isHeading ) {
+			nxt = b.next();
+			while( nxt.isValid() && isPureBlankBlock(nxt) )
+				nxt = nxt.next();
+		} else {
+			//	リスト行の直後に継続行（リスト外のインデント付き本文行）がある場合のみ次ページへ同伴
+			QTextBlock cand = b.next();
+			if( cand.isValid() && !cand.textList() && cand.blockFormat().indent() > 0 && !isPureBlankBlock(cand) )
+				nxt = cand;
+		}
+		if( !nxt.isValid() )
+			continue;
 
-			const QRectF hRect = layout->blockBoundingRect(b);
+		const QRectF hRect = layout->blockBoundingRect(b);
+		const QRectF nRect = layout->blockBoundingRect(nxt);
+		if( !hRect.isValid() || !nRect.isValid() )
+			continue;
+		qreal hProbeY = hRect.top() + qMin(hRect.height() * 0.5, 12.0);
+		if( QTextLayout *hl = b.layout(); hl && hl->lineCount() > 0 ) {
+			const QTextLine line0 = hl->lineAt(0);
+			hProbeY = hRect.top() + line0.y() + line0.height() * 0.5;
+		}
+		qreal nProbeY = nRect.top() + qMin(nRect.height() * 0.5, 16.0);
+		if( QTextLayout *nl = nxt.layout(); nl && nl->lineCount() > 0 ) {
+			const QTextLine line0 = nl->lineAt(0);
+			nProbeY = nRect.top() + line0.y() + line0.height() * 0.5;
+		}
+		const int hPage = static_cast<int>(std::floor(hProbeY / pageHeightPx));
+		const int nPage = static_cast<int>(std::floor(nProbeY / pageHeightPx));
+		//	見出し・リスト行がページ先頭付近にある場合は無限送り防止のためそのまま維持
+		const qreal yInPage = hProbeY - hPage * pageHeightPx;
+		if( nPage > hPage && yInPage > 24.0 ) {
+			QTextBlockFormat nbf = bf;
+			nbf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+			nbf.setProperty(kPropKeepWithNextBreak, true);
+			cur.setPosition(b.position());
+			cur.setBlockFormat(nbf);
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+void layoutPagesWithKeepAndFootnotes(
+	QTextDocument *doc,
+	qreal pageW,
+	qreal pageH,
+	qreal basePt,
+	QMap<int, MarkdownPreview::PageFootnoteLayout> &outFootnotes)
+{
+	outFootnotes.clear();
+	if( !doc || pageW <= 1.0 || pageH <= 1.0 )
+		return;
+	QAbstractTextDocumentLayout *layout = doc->documentLayout();
+	if( !layout )
+		return;
+
+	clearAutoPageBreaks(doc);
+
+	//	水平線（---）の直後ブロックを必ず次ページ先頭へ押し出す
+	//	（QTextEdit 上では PageBreak_AlwaysBefore が効かないケースがあるため topMargin で確実に次ページ先頭へ配置する）
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		const QTextBlockFormat hrBf = b.blockFormat();
+		if( !hrBf.boolProperty(kPropHorizontalRule) && !hrBf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth) )
+			continue;
+		QTextBlock nxt = b.next();
+		if( !nxt.isValid() )
+			continue;
+		(void)doc->pageCount();
+		const QRectF hrRect = layout->blockBoundingRect(b);
+		qreal hrProbeY = hrRect.top() + qMin(hrRect.height() * 0.5, 12.0);
+		if( QTextLayout *hl = b.layout(); hl && hl->lineCount() > 0 ) {
+			const QTextLine line0 = hl->lineAt(0);
+			hrProbeY = hrRect.top() + line0.y() + line0.height() * 0.5;
+		}
+		const int hrPage = qMax(0, static_cast<int>(std::floor(hrProbeY / pageH)));
+
+		QTextCursor nc(nxt);
+		if( QTextTable *tbl = nc.currentTable() ) {
+			QTextTableFormat tf = tbl->format();
 			const QRectF nRect = layout->blockBoundingRect(nxt);
-			if( !hRect.isValid() || !nRect.isValid() )
-				continue;
-			qreal hProbeY = hRect.top() + qMin(hRect.height() * 0.5, 12.0);
-			if( QTextLayout *hl = b.layout(); hl && hl->lineCount() > 0 ) {
-				const QTextLine line0 = hl->lineAt(0);
-				hProbeY = hRect.top() + line0.y() + line0.height() * 0.5;
+			const int nxtPage = qMax(0, static_cast<int>(std::floor(nRect.top() / pageH)));
+			if( nxtPage <= hrPage ) {
+				const qreal origTop = tf.topMargin();
+				const qreal targetY = (hrPage + 1) * pageH + origTop;
+				const qreal delta = targetY - nRect.top();
+				if( delta > 0.5 ) {
+					tf.setProperty(kPropHrOrigTopMargin, origTop);
+					tf.setTopMargin(origTop + delta);
+					tbl->setFormat(tf);
+				}
 			}
-			qreal nProbeY = nRect.top() + qMin(nRect.height() * 0.5, 16.0);
-			if( QTextLayout *nl = nxt.layout(); nl && nl->lineCount() > 0 ) {
-				const QTextLine line0 = nl->lineAt(0);
-				nProbeY = nRect.top() + line0.y() + line0.height() * 0.5;
+		} else {
+			QTextBlockFormat nbf = nxt.blockFormat();
+			const QRectF nRect = layout->blockBoundingRect(nxt);
+			qreal nxtTopY = nRect.top();
+			if( QTextLayout *nl = nxt.layout(); nl && nl->lineCount() > 0 )
+				nxtTopY = nRect.top() + nl->lineAt(0).y();
+			const int nxtPage = qMax(0, static_cast<int>(std::floor((nxtTopY + 1.0) / pageH)));
+			if( nxtPage <= hrPage ) {
+				const qreal origTop = nbf.topMargin();
+				const qreal targetY = (hrPage + 1) * pageH + origTop;
+				const qreal delta = targetY - nxtTopY;
+				if( delta > 0.5 ) {
+					nbf.setProperty(kPropHrOrigTopMargin, origTop);
+					nbf.setTopMargin(origTop + delta);
+					nc.setBlockFormat(nbf);
+				}
 			}
-			const int hPage = static_cast<int>(std::floor(hProbeY / pageHeightPx));
-			const int nPage = static_cast<int>(std::floor(nProbeY / pageHeightPx));
-			//	見出し・リスト行がページ先頭付近にある場合は無限送り防止のためそのまま維持
-			const qreal yInPage = hProbeY - hPage * pageHeightPx;
-			if( nPage > hPage && yInPage > 24.0 ) {
-				QTextBlockFormat nbf = bf;
-				nbf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
-				nbf.setProperty(kPropKeepWithNextBreak, true);
-				cur.setPosition(b.position());
-				cur.setBlockFormat(nbf);
-				changed = true;
+		}
+	}
+
+	for( int pass = 0; pass < 6; ++pass ) {
+		bool changed = applyHeadingKeepWithNextPass(doc, pageH);
+		(void)doc->pageCount();
+		outFootnotes = buildPageFootnoteMap(doc, pageW, pageH, basePt);
+		if( !outFootnotes.isEmpty() ) {
+			QSet<int> pushedPages;
+			for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+				const QTextBlockFormat bf = b.blockFormat();
+				if( bf.boolProperty(kPropFootnoteBlock) || bf.boolProperty(kPropFootnotePageBreak) )
+					continue;
+				const QRectF bRect = layout->blockBoundingRect(b);
+				if( !bRect.isValid() )
+					continue;
+				qreal probeY = bRect.top() + qMin(bRect.height() * 0.5, 12.0);
+				qreal bBottom = bRect.bottom();
+				if( QTextLayout *bl = b.layout(); bl && bl->lineCount() > 0 ) {
+					const QTextLine line0 = bl->lineAt(0);
+					probeY = bRect.top() + line0.y() + line0.height() * 0.5;
+					const QTextLine lastLine = bl->lineAt(bl->lineCount() - 1);
+					bBottom = bRect.top() + lastLine.y() + lastLine.height();
+				}
+				const int pg = qMax(0, static_cast<int>(std::floor(probeY / pageH)));
+				if( pushedPages.contains(pg) )
+					continue;
+				auto fnIt = outFootnotes.constFind(pg);
+				if( fnIt == outFootnotes.constEnd() )
+					continue;
+				const qreal limitY = (pg + 1) * pageH - (fnIt->areaHeight + 6.0);
+				const qreal yInPage = probeY - pg * pageH;
+				if( bBottom > limitY && yInPage > 24.0 ) {
+					QTextCursor tc(b);
+					if( QTextTable *tbl = tc.currentTable() ) {
+						QTextTableFormat tf = tbl->format();
+						if( !tf.boolProperty(kPropFootnotePageBreak) ) {
+							tf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+							tf.setProperty(kPropFootnotePageBreak, true);
+							tbl->setFormat(tf);
+							pushedPages.insert(pg);
+							changed = true;
+						}
+					} else {
+						QTextBlockFormat nbf = bf;
+						nbf.setPageBreakPolicy(QTextFormat::PageBreak_AlwaysBefore);
+						nbf.setProperty(kPropFootnotePageBreak, true);
+						tc.setBlockFormat(nbf);
+						pushedPages.insert(pg);
+						changed = true;
+					}
+				}
 			}
 		}
 		if( !changed )
 			break;
 	}
+	(void)doc->pageCount();
+	outFootnotes = buildPageFootnoteMap(doc, pageW, pageH, basePt);
 	doc->setModified(false);
 }
 } // namespace
@@ -3078,7 +3444,8 @@ void MarkdownPreview::syncPageScrollBar()
 	const QSignalBlocker selfBlocker(this);
 	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
-	applyHeadingKeepWithNext(doc, m_pageHeightPx);
+	const qreal basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
+	layoutPagesWithKeepAndFootnotes(doc, m_pageWidthPx, m_pageHeightPx, basePt, m_pageFootnotes);
 	const int pages = qMax(1, doc->pageCount());
 	const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
 	const qreal totalH = qMax(docH, pages * m_pageHeightPx);
@@ -3087,6 +3454,8 @@ void MarkdownPreview::syncPageScrollBar()
 		if( sb->maximum() < needMax )
 			sb->setRange(0, needMax);
 	}
+	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
+		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
 	m_inSyncPageScrollBar = false;
 	viewport()->update();
 }
@@ -3129,7 +3498,8 @@ void MarkdownPreview::applyPageLayout()
 	} else {
 		m_pageWidthPx = 0.0;
 		m_pageHeightPx = 0.0;
-		clearHeadingKeepWithNext(doc);
+		m_pageFootnotes.clear();
+		clearAutoPageBreaks(doc);
 		setLineWrapMode(QTextEdit::WidgetWidth);
 		doc->setPageSize(QSizeF());
 	}
@@ -3364,15 +3734,31 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 		drawCustomBlockDecorations(p, doc, offset, viewRect, m_quoteBgColor, m_codeBlockBgColor, firstBlock);
 	}
 	QTextEdit::paintEvent(event);
-	//	ページレイアウトモード：各ページ境界線とページ番号を重ね描き
+	//	ページレイアウトモード：各ページ下部の脚注・ページ境界線・ページ番号を重ね描き
 	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0 ) {
 		if( QTextDocument *doc = document() ) {
+			if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
+				scheduleSyncPageScrollBar();
 			QPainter p(viewport());
 			const QRect vr = viewport()->rect();
 			const int pageRight = qRound(m_pageWidthPx - scrollX);
 			const int lineLeft = qMax(0, qRound(-scrollX));
 			const int lineRight = qMin(vr.right(), pageRight);
-			const int pageCount = qMax(1, doc->pageCount());
+			const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
+			const int byHeight = (docH > 0.0) ? static_cast<int>(std::ceil(docH / m_pageHeightPx)) : 1;
+			const int pageCount = qMax(1, qMax(doc->pageCount(), byHeight));
+			if( !m_pageFootnotes.isEmpty() ) {
+				const QPointF fnOffset(-scrollX, -scrollY);
+				for( int pg = 0; pg < pageCount; ++pg ) {
+					if( !m_pageFootnotes.contains(pg) )
+						continue;
+					const int pgTop = qRound(pg * m_pageHeightPx - scrollY);
+					const int pgBot = qRound((pg + 1) * m_pageHeightPx - scrollY);
+					if( pgBot < -10 || pgTop > vr.bottom() + 10 )
+						continue;
+					drawPageFootnotes(p, m_pageFootnotes, pg, m_pageWidthPx, m_pageHeightPx, fnOffset);
+				}
+			}
 			QPen dashPen(QColor(0x5B, 0x82, 0xB8), 1.0, Qt::DashLine);
 			QFont badgeFont = font();
 			badgeFont.setPointSizeF(qMax(7.5, badgeFont.pointSizeF() * 0.8));
@@ -3476,10 +3862,16 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	const qreal scaleX = devDpiX / screenDpiX;
 	const qreal scaleY = devDpiY / screenDpiY;
 
+	//	通常モードで挿入されたインライン脚注ブロックおよびページレイアウト用自動余白を除去し、印刷時は各ページ最下部へ配置する
+	removeInlineFootnoteBlocks(printDoc.get());
+	clearAutoPageBreaks(printDoc.get());
+
 	//	印刷用ドキュメントでは水平線とその直前・直後の空行を除去し、直後のブロック先頭で改ページする
 	{
 		auto isHrBlock = [](const QTextBlock &blk) -> bool {
-			return blk.isValid() && blk.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth);
+			return blk.isValid()
+				&& (blk.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)
+					|| blk.blockFormat().boolProperty(kPropHorizontalRule));
 		};
 		auto isPureEmptyBlock = [&](const QTextBlock &blk) -> bool {
 			if( !blk.isValid() || isHrBlock(blk) )
@@ -3603,7 +3995,9 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	}
 
 	printDoc->setPageSize(pageSize);
-	applyHeadingKeepWithNext(printDoc.get(), pageSize.height());
+	const qreal printBasePt = printDoc->defaultFont().pointSizeF() > 0.0 ? printDoc->defaultFont().pointSizeF() : 10.0;
+	QMap<int, PageFootnoteLayout> printFootnotes;
+	layoutPagesWithKeepAndFootnotes(printDoc.get(), pageSize.width(), pageSize.height(), printBasePt, printFootnotes);
 
 	const int pageCount = qMax(1, printDoc->pageCount());
 	int fromPage = 1;
@@ -3630,6 +4024,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 		ctx.clip = pageClip;
 		if( layout )
 			layout->draw(&p, ctx);
+		drawPageFootnotes(p, printFootnotes, page - 1, pageSize.width(), pageSize.height(), QPointF(0.0, 0.0));
 		p.restore();
 	}
 }
@@ -4029,9 +4424,9 @@ void insertStyledTable(
 			}
 			const qsizetype spansBefore = spans ? spans->size() : 0;
 			const int cellPrvStart = cellCur.position();
-			QStringList *fns = st.footnotes();
+			QVector<FootnoteEntry> *fns = st.footnotes();
 			const qsizetype fnBefore = fns ? fns->size() : 0;
-			insertInlineFormatted(cellCur, cellText, cf, st.basePt, st.maxImgWidth, &st.hasImages, cellSrcBase, spans, 0, fns);
+			insertInlineFormatted(cellCur, cellText, cf, st.basePt, st.maxImgWidth, &st.hasImages, cellSrcBase, spans, 0, fns, st.footnoteCounter());
 			if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
 				st.footnoteSrcLines->insert(srcLine);
 			if( spans && cellSrcBase >= 0 && spans->size() == spansBefore )
@@ -4149,9 +4544,9 @@ void renderBoxNode(
 			cellCur.setCharFormat(cf);
 			const qsizetype spansBefore = spans ? spans->size() : 0;
 			const int cellPrvStart = cellCur.position();
-			QStringList *fns = cellSt.footnotes();
+			QVector<FootnoteEntry> *fns = cellSt.footnotes();
 			const qsizetype fnBefore = fns ? fns->size() : 0;
-			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans, 0, fns);
+			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans, 0, fns, cellSt.footnoteCounter());
 			if( fns && fns->size() > fnBefore && cellSt.footnoteSrcLines && node.srcLine >= 0 )
 				cellSt.footnoteSrcLines->insert(node.srcLine);
 			if( spans && node.srcBasePos >= 0 && spans->size() == spansBefore )
@@ -4466,8 +4861,10 @@ int parseAndInsertBoxBlock(
 	boxSt.lastLineEmitted = false;
 	boxSt.hasImages = false;
 	boxSt.maxImgWidth = qMax(120.0, renderWidth - 32.0);
+	const qsizetype boxFnBefore = st.footnotes() ? st.footnotes()->size() : 0;
 	boxSt.ownedFootnotes.clear();
 	boxSt.externalFootnotes = st.footnotes();
+	boxSt.externalFootnoteCounter = st.footnoteCounter();
 	QVector<int> dummyS2B;
 	QVector<int> dummyB2S;
 	renderBoxNode(boxCur, *root, boxSt, dummyS2B, dummyB2S, nullptr, 0);
@@ -4524,6 +4921,14 @@ int parseAndInsertBoxBlock(
 	QTextBlockFormat bf;
 	bf.setTopMargin(4.0);
 	bf.setBottomMargin(4.0);
+	if( st.footnotes() && st.footnotes()->size() > boxFnBefore ) {
+		QVariantList boxFns;
+		for( qsizetype k = boxFnBefore; k < st.footnotes()->size(); ++k ) {
+			boxFns.append((*st.footnotes())[k].number);
+			boxFns.append((*st.footnotes())[k].text);
+		}
+		bf.setProperty(kPropBoxFootnotes, boxFns);
+	}
 	cursor.setBlockFormat(bf);
 	cursor.setBlockCharFormat(QTextCharFormat());
 	cursor.block().setUserState(kBlockNormal);
@@ -4604,6 +5009,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	st.tableZebraColor2 = m_tableZebraColor2;
 	st.codeBlockBgColor = m_codeBlockBgColor;
 	st.quoteBgColor = m_quoteBgColor;
+	st.suppressInlineFootnotes = m_pageLayoutMode;
 	st.dynamicResources = &m_dynamicResources;
 	const QStringList rawLines = markdown.split(QChar('\n'));
 	const int nLines = static_cast<int>(rawLines.size());
@@ -4771,6 +5177,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_hasImages = st.hasImages;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
+	if( m_pageLayoutMode )
+		scheduleSyncPageScrollBar();
 	doc->setModified(false);
 	moveCursor(QTextCursor::Start);
 }
@@ -5018,6 +5426,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_keisenBlocks.clear();
 		clearKeisenCursor();
 		m_footnoteSrcLines.clear();
+		m_pageFootnotes.clear();
 		clearDynamicResources();
 		m_hasImages = false;
 		m_lastImageMaxWidth = -1;
@@ -5044,6 +5453,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	st.tableZebraColor2 = m_tableZebraColor2;
 	st.codeBlockBgColor = m_codeBlockBgColor;
 	st.quoteBgColor = m_quoteBgColor;
+	st.suppressInlineFootnotes = m_pageLayoutMode;
 	st.dynamicResources = &m_dynamicResources;
 	ViewLineMgr &mgr = srcDoc->lineMgr();
 	const int nLines = mgr.lineCount();
@@ -5103,6 +5513,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_hasImages = st.hasImages;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
+	if( m_pageLayoutMode )
+		scheduleSyncPageScrollBar();
 	doc->setModified(false);
 	if( QScrollBar *sb = verticalScrollBar() )
 		sb->setValue(qMin(prevScroll, sb->maximum()));
@@ -5115,7 +5527,7 @@ static bool isSimpleLineType(LineMgr::LineType t)
 
 static bool isSimpleSingleLine(const QString &line)
 {
-	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) || line.contains(QStringLiteral("[^](")) )
+	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) || line.contains(QStringLiteral("^[")) )
 		return false;
 	qsizetype i = 0;
 	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
@@ -5593,9 +6005,12 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	}
 
 	//	Fast Path S: 脚注等を含む単一行編集を、該当 # / ## セクション単位で部分再構築
+	//	※脚注は文書通し連番のため、脚注が存在する文書または脚注編集時は全文再構築へフォールバック
 	if( !m_async && !m_prevHasMultiLineState
+		&& m_footnoteSrcLines.isEmpty()
 		&& nLines == m_prevSrcLineCount
 		&& hintSrcLine >= 0 && hintSrcLine < nLines
+		&& !srcDoc->findBlockByNumber(hintSrcLine).text().contains(QStringLiteral("^["))
 		&& m_srcLineToBlock.size() == nLines
 		&& mgr.lineType(hintSrcLine) != LineMgr::LT_HEADING )
 	{

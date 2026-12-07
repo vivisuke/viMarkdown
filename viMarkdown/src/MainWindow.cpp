@@ -631,8 +631,12 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_tabWidget) {
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1)))
+                    auto *ed = dynamic_cast<TextEdit *>(sp->widget(0));
+                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1))) {
                         pv->setPageLayoutMode(m_pageLayoutMode);
+                        if (ed && ed->markdownHighlight() && !ed->isDiffMode())
+                            pv->setMarkdown(ed->document());
+                    }
                 }
             }
         }
