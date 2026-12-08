@@ -49,12 +49,12 @@ Prototype development began in December 2025, and development is currently under
 
 |ver.| Phase | Description | Schedule |
 |---|---|---|---|
-|0.2.xxx| Stable | Maintenance mode | Late Apr 2026 – |
-|0.3.0xx| dev | Feature implementation & verification | Early May 2026 – |
-|0.3.1xx| alpha | Bug fixes, refactoring, EN/JA localization, documentation, automated test development, minor feature additions as needed | Early Aug 2026 – |
-|0.3.2xx| beta | Bug fixes, minor refactoring, documentation, and automated test improvements | Early Oct 2026 – |
-|0.3.3xx| rc | Only low-risk bug fixes with minimal chance of side effects | Late Nov 2026 –  (**Current**)|
-|0.3.3xx| Stable | Maintenance mode | Early Dec 2026 – |
+|0.2.xxx| Stable | Maintenance mode |  Dec 2026 – |
+|0.4.0xx| dev | Feature implementation & verification | Dec 2027 – (**Current**)|
+|0.4.1xx| alpha | Bug fixes, refactoring, EN/JA localization, documentation, automated test development, minor feature additions as needed | Early Mar 2027 – |
+|0.4.2xx| beta | Bug fixes, minor refactoring, documentation, and automated test improvements | Early May 2027 – |
+|0.4.3xx| rc | Only low-risk bug fixes with minimal chance of side effects | Early Jun 2027 –|
+|0.4.3xx| Stable | Maintenance mode | Mid Jun 2027 – |
 
 \* Note: The schedule above is current and subject to change without notice at the author's sole discretion.
 ## Roadmap
