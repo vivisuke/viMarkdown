@@ -118,6 +118,26 @@ private:
     void onGrep();
     void doGrep(const QString &searchText, const QString &dirPath, const QString &filterText, bool subDir, bool clearOutput);
     bool jumpToOutputLine(int blockNumber);
+    struct ThemeColors {
+        QColor heading;
+        QColor emphasis;
+        QColor searchMatch;
+        QColor lineNumBg;
+        QColor savedLine;
+        QColor modifiedLine;
+        QColor tableHeader;
+        QColor tableZebra1;
+        QColor tableZebra2;
+        QColor codeBlockBg;
+        QColor quoteBg;
+        static ThemeColors defaultLight();
+        static ThemeColors defaultDark();
+    };
+
+    static bool isSystemDarkMode();
+    ThemeColors &activeColors() { return isSystemDarkMode() ? m_darkColors : m_lightColors; }
+    const ThemeColors &activeColors() const { return isSystemDarkMode() ? m_darkColors : m_lightColors; }
+    void applyActiveThemeColors();
     void applyLineSpacing(int percent);
     void applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch);
     void applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified);
@@ -174,17 +194,8 @@ private:
     QCalendarWidget *m_calendarWidget = nullptr;
     int m_tabNumber = 0;
     int m_lineSpacingPercent = 0;
-    QColor m_headingColor = QColor(0x80, 0x00, 0x00);
-    QColor m_emphasisColor = QColor(0x00, 0x33, 0xAA);
-    QColor m_searchMatchColor = QColor(0xFF, 0xF5, 0x9D);
-    QColor m_lineNumBgColor = QColor(0xDC, 0xDC, 0xDC);
-    QColor m_savedLineColor = QColor(0xC0, 0xE0, 0xC0);
-    QColor m_modifiedLineColor = QColor(0xFF, 0xFF, 0xFF);
-    QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
-    QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
-    QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
-    QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
-    QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
+    ThemeColors m_lightColors;
+    ThemeColors m_darkColors;
     QString m_editorFontFamily;
     int m_editorFontSize = 10;
     QString m_previewFontFamily;

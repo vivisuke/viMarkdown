@@ -59,6 +59,7 @@
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QStyle>
+#include <QStyleHints>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextBlock>
@@ -114,6 +115,17 @@ const QStringView KEY_TABLE_ZEBRA_COLOR1(u"preview/tableZebraColor1");
 const QStringView KEY_TABLE_ZEBRA_COLOR2(u"preview/tableZebraColor2");
 const QStringView KEY_CODE_BLOCK_BG_COLOR(u"preview/codeBlockBgColor");
 const QStringView KEY_QUOTE_BG_COLOR(u"preview/quoteBgColor");
+const QStringView KEY_DARK_HEADING_COLOR(u"editor/dark/headingColor");
+const QStringView KEY_DARK_EMPHASIS_COLOR(u"editor/dark/emphasisColor");
+const QStringView KEY_DARK_SEARCH_MATCH_COLOR(u"editor/dark/searchMatchColor");
+const QStringView KEY_DARK_LINENUM_BG_COLOR(u"editor/dark/lineNumBgColor");
+const QStringView KEY_DARK_SAVED_LINE_COLOR(u"editor/dark/savedLineColor");
+const QStringView KEY_DARK_MODIFIED_LINE_COLOR(u"editor/dark/modifiedLineColor");
+const QStringView KEY_DARK_TABLE_HEADER_COLOR(u"preview/dark/tableHeaderColor");
+const QStringView KEY_DARK_TABLE_ZEBRA_COLOR1(u"preview/dark/tableZebraColor1");
+const QStringView KEY_DARK_TABLE_ZEBRA_COLOR2(u"preview/dark/tableZebraColor2");
+const QStringView KEY_DARK_CODE_BLOCK_BG_COLOR(u"preview/dark/codeBlockBgColor");
+const QStringView KEY_DARK_QUOTE_BG_COLOR(u"preview/dark/quoteBgColor");
 const QStringView KEY_VI_KEYBIND(u"editor/viKeybind");
 const QStringView KEY_AUTO_SVG_CMPL(u"editor/autoSvgCompleter");
 const QStringView KEY_PRINT_MARGIN_LEFT(u"print/marginLeftMm");
@@ -397,9 +409,52 @@ public:
 };
 }
 
+MainWindow::ThemeColors MainWindow::ThemeColors::defaultLight()
+{
+    ThemeColors c;
+    c.heading      = QColor(0x80, 0x00, 0x00);
+    c.emphasis     = QColor(0x00, 0x33, 0xAA);
+    c.searchMatch  = QColor(0xFF, 0xF5, 0x9D);
+    c.lineNumBg    = QColor(0xDC, 0xDC, 0xDC);
+    c.savedLine    = QColor(0xC0, 0xE0, 0xC0);
+    c.modifiedLine = QColor(0xFF, 0xFF, 0xFF);
+    c.tableHeader  = QColor(0xE6, 0xF0, 0xFF);
+    c.tableZebra1  = QColor(0xFF, 0xFF, 0xFF);
+    c.tableZebra2  = QColor(0xFF, 0xFF, 0xE0);
+    c.codeBlockBg  = QColor(0xF8, 0xF8, 0xF8);
+    c.quoteBg      = QColor(0xF0, 0xF8, 0xFF);
+    return c;
+}
+
+MainWindow::ThemeColors MainWindow::ThemeColors::defaultDark()
+{
+    ThemeColors c;
+    c.heading      = QColor(0xFF, 0x8A, 0x80);
+    c.emphasis     = QColor(0x82, 0xB1, 0xFF);
+    c.searchMatch  = QColor(0x66, 0x55, 0x00);
+    c.lineNumBg    = QColor(0x2D, 0x2D, 0x30);
+    c.savedLine    = QColor(0x2E, 0x4A, 0x36);
+    c.modifiedLine = QColor(0x4A, 0x4A, 0x52);
+    c.tableHeader  = QColor(0x2C, 0x3E, 0x50);
+    c.tableZebra1  = QColor(0x1E, 0x1E, 0x1E);
+    c.tableZebra2  = QColor(0x2A, 0x2A, 0x2E);
+    c.codeBlockBg  = QColor(0x28, 0x2C, 0x34);
+    c.quoteBg      = QColor(0x1E, 0x2A, 0x38);
+    return c;
+}
+
+bool MainWindow::isSystemDarkMode()
+{
+    if (const QStyleHints *hints = QGuiApplication::styleHints())
+        return hints->colorScheme() == Qt::ColorScheme::Dark;
+    return false;
+}
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindowClass())
+    , m_lightColors(ThemeColors::defaultLight())
+    , m_darkColors(ThemeColors::defaultDark())
 {
     ui->setupUi(this);
     setFocusPolicy(Qt::StrongFocus);
@@ -407,21 +462,37 @@ MainWindow::MainWindow(QWidget *parent)
     ui->plainTextEdit->viewport()->installEventFilter(this);
     {
         QSettings settings;
+        auto loadColor = [&](QStringView key, QColor &dst) {
+            QColor c = settings.value(key, dst).value<QColor>();
+            if (c.isValid()) dst = c;
+        };
         int pct = settings.value(KEY_LINE_SPACING_PERCENT, 0).toInt();
         pct = qBound(0, (pct / 10) * 10, 100);
         m_lineSpacingPercent = pct;
-        QColor hc = settings.value(KEY_HEADING_COLOR, m_headingColor).value<QColor>();
-        if (hc.isValid()) m_headingColor = hc;
-        QColor ec = settings.value(KEY_EMPHASIS_COLOR, m_emphasisColor).value<QColor>();
-        if (ec.isValid()) m_emphasisColor = ec;
-        QColor smc = settings.value(KEY_SEARCH_MATCH_COLOR, m_searchMatchColor).value<QColor>();
-        if (smc.isValid()) m_searchMatchColor = smc;
-        QColor lnbg = settings.value(KEY_LINENUM_BG_COLOR, m_lineNumBgColor).value<QColor>();
-        if (lnbg.isValid()) m_lineNumBgColor = lnbg;
-        QColor slc = settings.value(KEY_SAVED_LINE_COLOR, m_savedLineColor).value<QColor>();
-        if (slc.isValid()) m_savedLineColor = slc;
-        QColor mlc = settings.value(KEY_MODIFIED_LINE_COLOR, m_modifiedLineColor).value<QColor>();
-        if (mlc.isValid()) m_modifiedLineColor = mlc;
+        loadColor(KEY_HEADING_COLOR, m_lightColors.heading);
+        loadColor(KEY_EMPHASIS_COLOR, m_lightColors.emphasis);
+        loadColor(KEY_SEARCH_MATCH_COLOR, m_lightColors.searchMatch);
+        loadColor(KEY_LINENUM_BG_COLOR, m_lightColors.lineNumBg);
+        loadColor(KEY_SAVED_LINE_COLOR, m_lightColors.savedLine);
+        loadColor(KEY_MODIFIED_LINE_COLOR, m_lightColors.modifiedLine);
+        loadColor(KEY_TABLE_HEADER_COLOR, m_lightColors.tableHeader);
+        loadColor(KEY_TABLE_ZEBRA_COLOR1, m_lightColors.tableZebra1);
+        loadColor(KEY_TABLE_ZEBRA_COLOR2, m_lightColors.tableZebra2);
+        loadColor(KEY_CODE_BLOCK_BG_COLOR, m_lightColors.codeBlockBg);
+        loadColor(KEY_QUOTE_BG_COLOR, m_lightColors.quoteBg);
+
+        loadColor(KEY_DARK_HEADING_COLOR, m_darkColors.heading);
+        loadColor(KEY_DARK_EMPHASIS_COLOR, m_darkColors.emphasis);
+        loadColor(KEY_DARK_SEARCH_MATCH_COLOR, m_darkColors.searchMatch);
+        loadColor(KEY_DARK_LINENUM_BG_COLOR, m_darkColors.lineNumBg);
+        loadColor(KEY_DARK_SAVED_LINE_COLOR, m_darkColors.savedLine);
+        loadColor(KEY_DARK_MODIFIED_LINE_COLOR, m_darkColors.modifiedLine);
+        loadColor(KEY_DARK_TABLE_HEADER_COLOR, m_darkColors.tableHeader);
+        loadColor(KEY_DARK_TABLE_ZEBRA_COLOR1, m_darkColors.tableZebra1);
+        loadColor(KEY_DARK_TABLE_ZEBRA_COLOR2, m_darkColors.tableZebra2);
+        loadColor(KEY_DARK_CODE_BLOCK_BG_COLOR, m_darkColors.codeBlockBg);
+        loadColor(KEY_DARK_QUOTE_BG_COLOR, m_darkColors.quoteBg);
+
         m_editorFontFamily = settings.value(KEY_EDITOR_FONT_FAMILY).toString();
         m_editorFontSize = qBound(3, settings.value(KEY_EDITOR_FONT_SIZE, 10).toInt(), 64);
         m_previewFontFamily = settings.value(KEY_PREVIEW_FONT_FAMILY).toString();
@@ -430,16 +501,6 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_outputFontFamily.trimmed().isEmpty())
             m_outputFontFamily = QStringLiteral("Courier New");
         m_outputFontSize = qBound(3, settings.value(KEY_OUTPUT_FONT_SIZE, 10).toInt(), 64);
-        QColor thc = settings.value(KEY_TABLE_HEADER_COLOR, m_tableHeaderColor).value<QColor>();
-        if (thc.isValid()) m_tableHeaderColor = thc;
-        QColor tz1 = settings.value(KEY_TABLE_ZEBRA_COLOR1, m_tableZebraColor1).value<QColor>();
-        if (tz1.isValid()) m_tableZebraColor1 = tz1;
-        QColor tz2 = settings.value(KEY_TABLE_ZEBRA_COLOR2, m_tableZebraColor2).value<QColor>();
-        if (tz2.isValid()) m_tableZebraColor2 = tz2;
-        QColor cbg = settings.value(KEY_CODE_BLOCK_BG_COLOR, m_codeBlockBgColor).value<QColor>();
-        if (cbg.isValid()) m_codeBlockBgColor = cbg;
-        QColor qbg = settings.value(KEY_QUOTE_BG_COLOR, m_quoteBgColor).value<QColor>();
-        if (qbg.isValid()) m_quoteBgColor = qbg;
         m_viKeybind = settings.value(KEY_VI_KEYBIND, false).toBool();
         m_autoSvgCompleter = settings.value(KEY_AUTO_SVG_CMPL, true).toBool();
         m_printMarginLeftMm = qBound(0, settings.value(KEY_PRINT_MARGIN_LEFT, 10).toInt(), 100);
@@ -476,6 +537,11 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabWidget = new HoverCloseTabWidget(this);
     m_fileWatcher = new QFileSystemWatcher(this);
     connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this, &MainWindow::onWatchedFileChanged);
+    if (QStyleHints *hints = QGuiApplication::styleHints()) {
+        connect(hints, &QStyleHints::colorSchemeChanged, this, [this]() {
+            applyActiveThemeColors();
+        });
+    }
     m_tabWidget->setTabsClosable(false);
     m_tabWidget->setMovable(true);
     m_tabWidget->setDocumentMode(true);
@@ -1173,12 +1239,13 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         edit->setEditorFont(f);
     }
     edit->setLineSpacing(qRound(edit->fontMetrics().height() * m_lineSpacingPercent / 100.0));
-    edit->setHeadingColor(m_headingColor);
-    edit->setEmphasisColor(m_emphasisColor);
-    edit->setSearchMatchColor(m_searchMatchColor);
-    edit->setLineNumBgColor(m_lineNumBgColor);
-    edit->setSavedLineColor(m_savedLineColor);
-    edit->setModifiedLineColor(m_modifiedLineColor);
+    const ThemeColors &tc = activeColors();
+    edit->setHeadingColor(tc.heading);
+    edit->setEmphasisColor(tc.emphasis);
+    edit->setSearchMatchColor(tc.searchMatch);
+    edit->setLineNumBgColor(tc.lineNumBg);
+    edit->setSavedLineColor(tc.savedLine);
+    edit->setModifiedLineColor(tc.modifiedLine);
     edit->setViEnabled(m_viKeybind);
     edit->setAutoSvgCompleter(m_autoSvgCompleter);
     edit->setKeisenMode(m_keisenMode);
@@ -1240,8 +1307,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         pf.setPointSize(m_previewFontSize);
         preview->setFont(pf);
         preview->document()->setDefaultFont(pf);
-        preview->setTableColors(m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2);
-        preview->setBlockBgColors(m_codeBlockBgColor, m_quoteBgColor);
+        preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
+        preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
         preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
         preview->setPageLayoutMode(m_pageLayoutMode);
     }
@@ -1366,12 +1433,12 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     diffEdit->setMarkdownHighlight(false);
     diffEdit->setEditorFont(edit->font());
     diffEdit->setLineSpacing(qRound(diffEdit->fontMetrics().height() * m_lineSpacingPercent / 100.0));
-    diffEdit->setHeadingColor(m_headingColor);
-    diffEdit->setEmphasisColor(m_emphasisColor);
-    diffEdit->setSearchMatchColor(m_searchMatchColor);
-    diffEdit->setLineNumBgColor(m_lineNumBgColor);
-    diffEdit->setSavedLineColor(m_savedLineColor);
-    diffEdit->setModifiedLineColor(m_modifiedLineColor);
+    diffEdit->setHeadingColor(tc.heading);
+    diffEdit->setEmphasisColor(tc.emphasis);
+    diffEdit->setSearchMatchColor(tc.searchMatch);
+    diffEdit->setLineNumBgColor(tc.lineNumBg);
+    diffEdit->setSavedLineColor(tc.savedLine);
+    diffEdit->setModifiedLineColor(tc.modifiedLine);
     diffEdit->setViEnabled(m_viKeybind);
     diffEdit->setKeisenMode(m_keisenMode);
     diffEdit->setThickKeisen(m_thickKeisen);
@@ -2137,53 +2204,65 @@ void MainWindow::applyLineSpacing(int percent)
     }
 }
 
+void MainWindow::applyActiveThemeColors()
+{
+    const ThemeColors &tc = activeColors();
+    applyColors(tc.heading, tc.emphasis, tc.searchMatch);
+    applyLineNumColors(tc.lineNumBg, tc.savedLine, tc.modifiedLine);
+    applyTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
+    applyPreviewBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+}
+
 void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch)
 {
-    if (heading.isValid()) m_headingColor = heading;
-    if (emphasis.isValid()) m_emphasisColor = emphasis;
-    if (searchMatch.isValid()) m_searchMatchColor = searchMatch;
+    ThemeColors &tc = activeColors();
+    if (heading.isValid()) tc.heading = heading;
+    if (emphasis.isValid()) tc.emphasis = emphasis;
+    if (searchMatch.isValid()) tc.searchMatch = searchMatch;
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (TextEdit *edit = textEditAt(i)) {
-            edit->setHeadingColor(m_headingColor);
-            edit->setEmphasisColor(m_emphasisColor);
-            edit->setSearchMatchColor(m_searchMatchColor);
+            edit->setHeadingColor(tc.heading);
+            edit->setEmphasisColor(tc.emphasis);
+            edit->setSearchMatchColor(tc.searchMatch);
         }
         if (TextEdit *de = diffEditAt(i)) {
-            de->setHeadingColor(m_headingColor);
-            de->setEmphasisColor(m_emphasisColor);
-            de->setSearchMatchColor(m_searchMatchColor);
+            de->setHeadingColor(tc.heading);
+            de->setEmphasisColor(tc.emphasis);
+            de->setSearchMatchColor(tc.searchMatch);
         }
     }
 }
 
 void MainWindow::applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified)
 {
-    if (bg.isValid()) m_lineNumBgColor = bg;
-    if (saved.isValid()) m_savedLineColor = saved;
-    if (modified.isValid()) m_modifiedLineColor = modified;
+    ThemeColors &tc = activeColors();
+    if (bg.isValid()) tc.lineNumBg = bg;
+    if (saved.isValid()) tc.savedLine = saved;
+    if (modified.isValid()) tc.modifiedLine = modified;
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (TextEdit *edit = textEditAt(i)) {
-            edit->setLineNumBgColor(m_lineNumBgColor);
-            edit->setSavedLineColor(m_savedLineColor);
-            edit->setModifiedLineColor(m_modifiedLineColor);
+            edit->setLineNumBgColor(tc.lineNumBg);
+            edit->setSavedLineColor(tc.savedLine);
+            edit->setModifiedLineColor(tc.modifiedLine);
         }
         if (TextEdit *de = diffEditAt(i)) {
-            de->setLineNumBgColor(m_lineNumBgColor);
-            de->setSavedLineColor(m_savedLineColor);
-            de->setModifiedLineColor(m_modifiedLineColor);
+            de->setLineNumBgColor(tc.lineNumBg);
+            de->setSavedLineColor(tc.savedLine);
+            de->setModifiedLineColor(tc.modifiedLine);
         }
     }
 }
 
 void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2)
 {
-    if (header.isValid()) m_tableHeaderColor = header;
-    if (zebra1.isValid()) m_tableZebraColor1 = zebra1;
-    if (zebra2.isValid()) m_tableZebraColor2 = zebra2;
+    ThemeColors &tc = activeColors();
+    if (header.isValid()) tc.tableHeader = header;
+    if (zebra1.isValid()) tc.tableZebra1 = zebra1;
+    if (zebra2.isValid()) tc.tableZebra2 = zebra2;
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
@@ -2191,7 +2270,7 @@ void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, co
         auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
         auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
         if (preview) {
-            preview->setTableColors(m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2);
+            preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
         }
@@ -2200,14 +2279,15 @@ void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, co
 
 void MainWindow::applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg)
 {
-    if (codeBg.isValid()) m_codeBlockBgColor = codeBg;
-    if (quoteBg.isValid()) m_quoteBgColor = quoteBg;
+    ThemeColors &tc = activeColors();
+    if (codeBg.isValid()) tc.codeBlockBg = codeBg;
+    if (quoteBg.isValid()) tc.quoteBg = quoteBg;
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         if (auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr)
-            preview->setBlockBgColors(m_codeBlockBgColor, m_quoteBgColor);
+            preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
     }
 }
 
@@ -2349,23 +2429,14 @@ void MainWindow::syncKeisenActionsFromVi(bool isKeisen, bool thick)
 void MainWindow::onSettings(int initialTab)
 {
     const int origPercent = m_lineSpacingPercent;
-    const QColor origHeading = m_headingColor;
-    const QColor origEmphasis = m_emphasisColor;
-    const QColor origSearchMatch = m_searchMatchColor;
-    const QColor origLineNumBg = m_lineNumBgColor;
-    const QColor origSavedLine = m_savedLineColor;
-    const QColor origModifiedLine = m_modifiedLineColor;
+    const ThemeColors origLightColors = m_lightColors;
+    const ThemeColors origDarkColors = m_darkColors;
     const QString origFontFamily = m_editorFontFamily;
     const int origFontSize = m_editorFontSize;
     const QString origPreviewFontFamily = m_previewFontFamily;
     const int origPreviewFontSize = m_previewFontSize;
     const QString origOutputFontFamily = m_outputFontFamily;
     const int origOutputFontSize = m_outputFontSize;
-    const QColor origTableHeader = m_tableHeaderColor;
-    const QColor origTableZebra1 = m_tableZebraColor1;
-    const QColor origTableZebra2 = m_tableZebraColor2;
-    const QColor origCodeBlockBg = m_codeBlockBgColor;
-    const QColor origQuoteBg = m_quoteBgColor;
     const QString origDefaultDir = defaultDiaryBaseDir();
     const bool origViKeybind = m_viKeybind;
 
@@ -2471,71 +2542,79 @@ void MainWindow::onSettings(int initialTab)
     });
     editorForm->addRow(tr("Line Spacing:"), lineSpacingSpin);
 
-    auto *headingColorBtn = new QPushButton(editorGroup);
-    setColorButtonStyle(headingColorBtn, m_headingColor);
-    connect(headingColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, headingColorBtn]() {
-        QColor c = QColorDialog::getColor(m_headingColor, &dlg, tr("Select Heading Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(headingColorBtn, c);
-            applyColors(c, m_emphasisColor, m_searchMatchColor);
-        }
-    });
-    editorForm->addRow(tr("Heading Color:"), headingColorBtn);
+    struct ColorPairEntry {
+        QPushButton *lightBtn = nullptr;
+        QPushButton *darkBtn = nullptr;
+        QColor *lightColor = nullptr;
+        QColor *darkColor = nullptr;
+    };
+    QVector<ColorPairEntry> colorPairs;
 
-    auto *emphasisColorBtn = new QPushButton(editorGroup);
-    setColorButtonStyle(emphasisColorBtn, m_emphasisColor);
-    connect(emphasisColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, emphasisColorBtn]() {
-        QColor c = QColorDialog::getColor(m_emphasisColor, &dlg, tr("Select Emphasis Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(emphasisColorBtn, c);
-            applyColors(m_headingColor, c, m_searchMatchColor);
-        }
-    });
-    editorForm->addRow(tr("Emphasis Color:"), emphasisColorBtn);
+    auto addLightDarkHeader = [&](QFormLayout *form, QWidget *parentW) {
+        auto *row = new QHBoxLayout();
+        row->setContentsMargins(0, 4, 0, 0);
+        auto *lblLight = new QLabel(tr("Light"), parentW);
+        auto *lblDark = new QLabel(tr("Dark"), parentW);
+        lblLight->setAlignment(Qt::AlignCenter);
+        lblDark->setAlignment(Qt::AlignCenter);
+        row->addWidget(lblLight, 1);
+        row->addWidget(lblDark, 1);
+        form->addRow(QString(), row);
+    };
 
-    auto *searchMatchColorBtn = new QPushButton(editorGroup);
-    setColorButtonStyle(searchMatchColorBtn, m_searchMatchColor);
-    connect(searchMatchColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, searchMatchColorBtn]() {
-        QColor c = QColorDialog::getColor(m_searchMatchColor, &dlg, tr("Select Search Match Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(searchMatchColorBtn, c);
-            applyColors(m_headingColor, m_emphasisColor, c);
-        }
-    });
-    editorForm->addRow(tr("Search Match Color:"), searchMatchColorBtn);
+    auto addColorPairRow = [&](QFormLayout *form, QWidget *parentW, const QString &label,
+                               const QString &dlgTitle, QColor &lightVal, QColor &darkVal,
+                               std::function<void()> applyActiveFn) {
+        auto *row = new QHBoxLayout();
+        auto *btnLight = new QPushButton(parentW);
+        auto *btnDark = new QPushButton(parentW);
+        setColorButtonStyle(btnLight, lightVal);
+        setColorButtonStyle(btnDark, darkVal);
+        connect(btnLight, &QPushButton::clicked, &dlg, [&dlg, btnLight, dlgTitle, &lightVal, applyActiveFn]() {
+            QColor c = QColorDialog::getColor(lightVal, &dlg, dlgTitle);
+            if (c.isValid()) {
+                lightVal = c;
+                setColorButtonStyle(btnLight, c);
+                if (!MainWindow::isSystemDarkMode())
+                    applyActiveFn();
+            }
+        });
+        connect(btnDark, &QPushButton::clicked, &dlg, [&dlg, btnDark, dlgTitle, &darkVal, applyActiveFn]() {
+            QColor c = QColorDialog::getColor(darkVal, &dlg, dlgTitle);
+            if (c.isValid()) {
+                darkVal = c;
+                setColorButtonStyle(btnDark, c);
+                if (MainWindow::isSystemDarkMode())
+                    applyActiveFn();
+            }
+        });
+        row->addWidget(btnLight, 1);
+        row->addWidget(btnDark, 1);
+        form->addRow(label, row);
+        colorPairs.push_back({btnLight, btnDark, &lightVal, &darkVal});
+    };
 
-    auto *lineNumBgColorBtn = new QPushButton(editorGroup);
-    setColorButtonStyle(lineNumBgColorBtn, m_lineNumBgColor);
-    connect(lineNumBgColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, lineNumBgColorBtn]() {
-        QColor c = QColorDialog::getColor(m_lineNumBgColor, &dlg, tr("Select Line Number Background Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(lineNumBgColorBtn, c);
-            applyLineNumColors(c, m_savedLineColor, m_modifiedLineColor);
-        }
-    });
-    editorForm->addRow(tr("Line Number Bg Color:"), lineNumBgColorBtn);
-
-    auto *savedLineColorBtn = new QPushButton(editorGroup);
-    setColorButtonStyle(savedLineColorBtn, m_savedLineColor);
-    connect(savedLineColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, savedLineColorBtn]() {
-        QColor c = QColorDialog::getColor(m_savedLineColor, &dlg, tr("Select Saved Line Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(savedLineColorBtn, c);
-            applyLineNumColors(m_lineNumBgColor, c, m_modifiedLineColor);
-        }
-    });
-    editorForm->addRow(tr("Saved Line Color:"), savedLineColorBtn);
-
-    auto *modifiedLineColorBtn = new QPushButton(editorGroup);
-    setColorButtonStyle(modifiedLineColorBtn, m_modifiedLineColor);
-    connect(modifiedLineColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, modifiedLineColorBtn]() {
-        QColor c = QColorDialog::getColor(m_modifiedLineColor, &dlg, tr("Select Unsaved Line Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(modifiedLineColorBtn, c);
-            applyLineNumColors(m_lineNumBgColor, m_savedLineColor, c);
-        }
-    });
-    editorForm->addRow(tr("Unsaved Line Color:"), modifiedLineColorBtn);
+    addLightDarkHeader(editorForm, editorGroup);
+    auto applyEditorColorsNow = [this]() {
+        const ThemeColors &tc = activeColors();
+        applyColors(tc.heading, tc.emphasis, tc.searchMatch);
+    };
+    auto applyLineNumColorsNow = [this]() {
+        const ThemeColors &tc = activeColors();
+        applyLineNumColors(tc.lineNumBg, tc.savedLine, tc.modifiedLine);
+    };
+    addColorPairRow(editorForm, editorGroup, tr("Heading Color:"), tr("Select Heading Color"),
+        m_lightColors.heading, m_darkColors.heading, applyEditorColorsNow);
+    addColorPairRow(editorForm, editorGroup, tr("Emphasis Color:"), tr("Select Emphasis Color"),
+        m_lightColors.emphasis, m_darkColors.emphasis, applyEditorColorsNow);
+    addColorPairRow(editorForm, editorGroup, tr("Search Match Color:"), tr("Select Search Match Color"),
+        m_lightColors.searchMatch, m_darkColors.searchMatch, applyEditorColorsNow);
+    addColorPairRow(editorForm, editorGroup, tr("Line Number Bg Color:"), tr("Select Line Number Background Color"),
+        m_lightColors.lineNumBg, m_darkColors.lineNumBg, applyLineNumColorsNow);
+    addColorPairRow(editorForm, editorGroup, tr("Saved Line Color:"), tr("Select Saved Line Color"),
+        m_lightColors.savedLine, m_darkColors.savedLine, applyLineNumColorsNow);
+    addColorPairRow(editorForm, editorGroup, tr("Unsaved Line Color:"), tr("Select Unsaved Line Color"),
+        m_lightColors.modifiedLine, m_darkColors.modifiedLine, applyLineNumColorsNow);
     groupsRow->addWidget(editorGroup, 1);
 
     auto *previewGroup = new QGroupBox(tr("Preview"), &dlg);
@@ -2558,60 +2637,30 @@ void MainWindow::onSettings(int initialTab)
     });
     previewForm->addRow(tr("Font Size:"), previewFontSizeSpin);
 
-    auto *tableHeaderColorBtn = new QPushButton(previewGroup);
-    setColorButtonStyle(tableHeaderColorBtn, m_tableHeaderColor);
-    connect(tableHeaderColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, tableHeaderColorBtn]() {
-        QColor c = QColorDialog::getColor(m_tableHeaderColor, &dlg, tr("Select Table Header Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(tableHeaderColorBtn, c);
-            applyTableColors(c, m_tableZebraColor1, m_tableZebraColor2);
-        }
-    });
-    previewForm->addRow(tr("Table Header Color:"), tableHeaderColorBtn);
+    //	エディタ側の「行間」行と高さを揃えるダミー行
+    auto *previewSpacerLbl = new QLabel(previewGroup);
+    previewSpacerLbl->setFixedHeight(lineSpacingSpin->sizeHint().height());
+    previewForm->addRow(QString(), previewSpacerLbl);
 
-    auto *tableZebra1ColorBtn = new QPushButton(previewGroup);
-    setColorButtonStyle(tableZebra1ColorBtn, m_tableZebraColor1);
-    connect(tableZebra1ColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, tableZebra1ColorBtn]() {
-        QColor c = QColorDialog::getColor(m_tableZebraColor1, &dlg, tr("Select Table Zebra Color 1"));
-        if (c.isValid()) {
-            setColorButtonStyle(tableZebra1ColorBtn, c);
-            applyTableColors(m_tableHeaderColor, c, m_tableZebraColor2);
-        }
-    });
-    previewForm->addRow(tr("Table Zebra Color 1:"), tableZebra1ColorBtn);
-
-    auto *tableZebra2ColorBtn = new QPushButton(previewGroup);
-    setColorButtonStyle(tableZebra2ColorBtn, m_tableZebraColor2);
-    connect(tableZebra2ColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, tableZebra2ColorBtn]() {
-        QColor c = QColorDialog::getColor(m_tableZebraColor2, &dlg, tr("Select Table Zebra Color 2"));
-        if (c.isValid()) {
-            setColorButtonStyle(tableZebra2ColorBtn, c);
-            applyTableColors(m_tableHeaderColor, m_tableZebraColor1, c);
-        }
-    });
-    previewForm->addRow(tr("Table Zebra Color 2:"), tableZebra2ColorBtn);
-
-    auto *codeBlockBgBtn = new QPushButton(previewGroup);
-    setColorButtonStyle(codeBlockBgBtn, m_codeBlockBgColor);
-    connect(codeBlockBgBtn, &QPushButton::clicked, &dlg, [this, &dlg, codeBlockBgBtn]() {
-        QColor c = QColorDialog::getColor(m_codeBlockBgColor, &dlg, tr("Select Code Block Background Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(codeBlockBgBtn, c);
-            applyPreviewBlockBgColors(c, m_quoteBgColor);
-        }
-    });
-    previewForm->addRow(tr("Code Block Color:"), codeBlockBgBtn);
-
-    auto *quoteBgBtn = new QPushButton(previewGroup);
-    setColorButtonStyle(quoteBgBtn, m_quoteBgColor);
-    connect(quoteBgBtn, &QPushButton::clicked, &dlg, [this, &dlg, quoteBgBtn]() {
-        QColor c = QColorDialog::getColor(m_quoteBgColor, &dlg, tr("Select Quote Background Color"));
-        if (c.isValid()) {
-            setColorButtonStyle(quoteBgBtn, c);
-            applyPreviewBlockBgColors(m_codeBlockBgColor, c);
-        }
-    });
-    previewForm->addRow(tr("Quote Color:"), quoteBgBtn);
+    addLightDarkHeader(previewForm, previewGroup);
+    auto applyTableColorsNow = [this]() {
+        const ThemeColors &tc = activeColors();
+        applyTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
+    };
+    auto applyPreviewBlockBgNow = [this]() {
+        const ThemeColors &tc = activeColors();
+        applyPreviewBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+    };
+    addColorPairRow(previewForm, previewGroup, tr("Table Header Color:"), tr("Select Table Header Color"),
+        m_lightColors.tableHeader, m_darkColors.tableHeader, applyTableColorsNow);
+    addColorPairRow(previewForm, previewGroup, tr("Table Zebra Color 1:"), tr("Select Table Zebra Color 1"),
+        m_lightColors.tableZebra1, m_darkColors.tableZebra1, applyTableColorsNow);
+    addColorPairRow(previewForm, previewGroup, tr("Table Zebra Color 2:"), tr("Select Table Zebra Color 2"),
+        m_lightColors.tableZebra2, m_darkColors.tableZebra2, applyTableColorsNow);
+    addColorPairRow(previewForm, previewGroup, tr("Code Block Color:"), tr("Select Code Block Background Color"),
+        m_lightColors.codeBlockBg, m_darkColors.codeBlockBg, applyPreviewBlockBgNow);
+    addColorPairRow(previewForm, previewGroup, tr("Quote Color:"), tr("Select Quote Background Color"),
+        m_lightColors.quoteBg, m_darkColors.quoteBg, applyPreviewBlockBgNow);
     groupsRow->addWidget(previewGroup, 1);
 
     fontColorLayout->addLayout(groupsRow);
@@ -2645,35 +2694,17 @@ void MainWindow::onSettings(int initialTab)
 
     auto *bottomRow = new QHBoxLayout();
     auto *resetColorsBtn = new QPushButton(tr("Reset Colors"), &dlg);
-    connect(resetColorsBtn, &QPushButton::clicked, &dlg, [=]() {
-        const QColor defHeading(0x80, 0x00, 0x00);
-        const QColor defEmphasis(0x00, 0x33, 0xAA);
-        const QColor defSearchMatch(0xFF, 0xF5, 0x9D);
-        const QColor defLineNumBg(0xDC, 0xDC, 0xDC);
-        const QColor defSavedLine(0xC0, 0xE0, 0xC0);
-        const QColor defModifiedLine(0xFF, 0xFF, 0xFF);
-        const QColor defTableHeader(0xE6, 0xF0, 0xFF);
-        const QColor defTableZebra1(0xFF, 0xFF, 0xFF);
-        const QColor defTableZebra2(0xFF, 0xFF, 0xE0);
-        const QColor defCodeBlockBg(0xF8, 0xF8, 0xF8);
-        const QColor defQuoteBg(0xF0, 0xF8, 0xFF);
-
-        setColorButtonStyle(headingColorBtn, defHeading);
-        setColorButtonStyle(emphasisColorBtn, defEmphasis);
-        setColorButtonStyle(searchMatchColorBtn, defSearchMatch);
-        setColorButtonStyle(lineNumBgColorBtn, defLineNumBg);
-        setColorButtonStyle(savedLineColorBtn, defSavedLine);
-        setColorButtonStyle(modifiedLineColorBtn, defModifiedLine);
-        setColorButtonStyle(tableHeaderColorBtn, defTableHeader);
-        setColorButtonStyle(tableZebra1ColorBtn, defTableZebra1);
-        setColorButtonStyle(tableZebra2ColorBtn, defTableZebra2);
-        setColorButtonStyle(codeBlockBgBtn, defCodeBlockBg);
-        setColorButtonStyle(quoteBgBtn, defQuoteBg);
-
-        applyColors(defHeading, defEmphasis, defSearchMatch);
-        applyLineNumColors(defLineNumBg, defSavedLine, defModifiedLine);
-        applyTableColors(defTableHeader, defTableZebra1, defTableZebra2);
-        applyPreviewBlockBgColors(defCodeBlockBg, defQuoteBg);
+    connect(resetColorsBtn, &QPushButton::clicked, &dlg, [this, colorPairs]() {
+        if (isSystemDarkMode()) {
+            m_darkColors = ThemeColors::defaultDark();
+            for (const ColorPairEntry &e : colorPairs)
+                setColorButtonStyle(e.darkBtn, *e.darkColor);
+        } else {
+            m_lightColors = ThemeColors::defaultLight();
+            for (const ColorPairEntry &e : colorPairs)
+                setColorButtonStyle(e.lightBtn, *e.lightColor);
+        }
+        applyActiveThemeColors();
     });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -2726,17 +2757,30 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PREVIEW_FONT_FAMILY, m_previewFontFamily);
         settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
         settings.setValue(KEY_LINE_SPACING_PERCENT, m_lineSpacingPercent);
-        settings.setValue(KEY_HEADING_COLOR, m_headingColor);
-        settings.setValue(KEY_EMPHASIS_COLOR, m_emphasisColor);
-        settings.setValue(KEY_SEARCH_MATCH_COLOR, m_searchMatchColor);
-        settings.setValue(KEY_LINENUM_BG_COLOR, m_lineNumBgColor);
-        settings.setValue(KEY_SAVED_LINE_COLOR, m_savedLineColor);
-        settings.setValue(KEY_MODIFIED_LINE_COLOR, m_modifiedLineColor);
-        settings.setValue(KEY_TABLE_HEADER_COLOR, m_tableHeaderColor);
-        settings.setValue(KEY_TABLE_ZEBRA_COLOR1, m_tableZebraColor1);
-        settings.setValue(KEY_TABLE_ZEBRA_COLOR2, m_tableZebraColor2);
-        settings.setValue(KEY_CODE_BLOCK_BG_COLOR, m_codeBlockBgColor);
-        settings.setValue(KEY_QUOTE_BG_COLOR, m_quoteBgColor);
+        settings.setValue(KEY_HEADING_COLOR, m_lightColors.heading);
+        settings.setValue(KEY_EMPHASIS_COLOR, m_lightColors.emphasis);
+        settings.setValue(KEY_SEARCH_MATCH_COLOR, m_lightColors.searchMatch);
+        settings.setValue(KEY_LINENUM_BG_COLOR, m_lightColors.lineNumBg);
+        settings.setValue(KEY_SAVED_LINE_COLOR, m_lightColors.savedLine);
+        settings.setValue(KEY_MODIFIED_LINE_COLOR, m_lightColors.modifiedLine);
+        settings.setValue(KEY_TABLE_HEADER_COLOR, m_lightColors.tableHeader);
+        settings.setValue(KEY_TABLE_ZEBRA_COLOR1, m_lightColors.tableZebra1);
+        settings.setValue(KEY_TABLE_ZEBRA_COLOR2, m_lightColors.tableZebra2);
+        settings.setValue(KEY_CODE_BLOCK_BG_COLOR, m_lightColors.codeBlockBg);
+        settings.setValue(KEY_QUOTE_BG_COLOR, m_lightColors.quoteBg);
+
+        settings.setValue(KEY_DARK_HEADING_COLOR, m_darkColors.heading);
+        settings.setValue(KEY_DARK_EMPHASIS_COLOR, m_darkColors.emphasis);
+        settings.setValue(KEY_DARK_SEARCH_MATCH_COLOR, m_darkColors.searchMatch);
+        settings.setValue(KEY_DARK_LINENUM_BG_COLOR, m_darkColors.lineNumBg);
+        settings.setValue(KEY_DARK_SAVED_LINE_COLOR, m_darkColors.savedLine);
+        settings.setValue(KEY_DARK_MODIFIED_LINE_COLOR, m_darkColors.modifiedLine);
+        settings.setValue(KEY_DARK_TABLE_HEADER_COLOR, m_darkColors.tableHeader);
+        settings.setValue(KEY_DARK_TABLE_ZEBRA_COLOR1, m_darkColors.tableZebra1);
+        settings.setValue(KEY_DARK_TABLE_ZEBRA_COLOR2, m_darkColors.tableZebra2);
+        settings.setValue(KEY_DARK_CODE_BLOCK_BG_COLOR, m_darkColors.codeBlockBg);
+        settings.setValue(KEY_DARK_QUOTE_BG_COLOR, m_darkColors.quoteBg);
+
         settings.setValue(KEY_OUTPUT_FONT_FAMILY, m_outputFontFamily);
         settings.setValue(KEY_OUTPUT_FONT_SIZE, m_outputFontSize);
     } else {
@@ -2744,10 +2788,9 @@ void MainWindow::onSettings(int initialTab)
         applyPreviewFont(origPreviewFontFamily, origPreviewFontSize);
         applyOutputFont(origOutputFontFamily, origOutputFontSize);
         applyLineSpacing(origPercent);
-        applyColors(origHeading, origEmphasis, origSearchMatch);
-        applyLineNumColors(origLineNumBg, origSavedLine, origModifiedLine);
-        applyTableColors(origTableHeader, origTableZebra1, origTableZebra2);
-        applyPreviewBlockBgColors(origCodeBlockBg, origQuoteBg);
+        m_lightColors = origLightColors;
+        m_darkColors = origDarkColors;
+        applyActiveThemeColors();
     }
 }
 
@@ -4527,6 +4570,7 @@ void MainWindow::onSlideShow(bool fromCurrent)
     if (MarkdownPreview *prev = currentPreviewEdit(); prev && prev->document())
         baseUrl = prev->document()->baseUrl();
 
+    const ThemeColors &tc = activeColors();
     auto *slide = new SlideShow(this);
     slide->setSlidesFromMarkdown(
         md,
@@ -4534,11 +4578,11 @@ void MainWindow::onSlideShow(bool fromCurrent)
         fromCurrent,
         baseUrl,
         m_previewFontFamily,
-        m_tableHeaderColor,
-        m_tableZebraColor1,
-        m_tableZebraColor2,
-        m_codeBlockBgColor,
-        m_quoteBgColor);
+        tc.tableHeader,
+        tc.tableZebra1,
+        tc.tableZebra2,
+        tc.codeBlockBg,
+        tc.quoteBg);
     slide->startPresentation();
 }
 

@@ -416,6 +416,14 @@ Do you want to save your changes?</source>
         <translation>色設定リセット</translation>
     </message>
     <message>
+        <source>Light</source>
+        <translation>ライト</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>ダーク</translation>
+    </message>
+    <message>
         <source>User Authentication</source>
         <translation>ユーザ認証</translation>
     </message>
