@@ -91,6 +91,15 @@ public:
 	void setSearchMatchColor(const QColor &color);
 	QColor searchMatchColor() const { return m_searchMatchColor; }
 
+	void setLineNumBgColor(const QColor &color);
+	QColor lineNumBgColor() const { return m_lineNumBgColor; }
+
+	void setSavedLineColor(const QColor &color);
+	QColor savedLineColor() const { return m_savedLineColor; }
+
+	void setModifiedLineColor(const QColor &color);
+	QColor modifiedLineColor() const { return m_modifiedLineColor; }
+
 	void setSearchHighlight(const QString &pattern, bool ignoreCase = false, bool useRegExp = true);
 	void clearSearchHighlight();
 	void updateSearchMarkers();
@@ -229,6 +238,9 @@ private:
 	QColor m_emphasisColor = QColor(0x00, 0x33, 0xAA);
 	QColor m_selectionColor = QColor(0xC8, 0xF0, 0xC8);
 	QColor m_searchMatchColor = QColor(0xFF, 0xF5, 0x9D);
+	QColor m_lineNumBgColor = QColor(0xDC, 0xDC, 0xDC);
+	QColor m_savedLineColor = QColor(0xC0, 0xE0, 0xC0);
+	QColor m_modifiedLineColor = QColor(0xFF, 0xFF, 0xFF);
 	QString m_searchHighlightPat;
 	QRegularExpression m_searchHighlightRe;
 	bool m_dragging = false;

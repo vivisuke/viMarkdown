@@ -354,6 +354,30 @@ Do you want to save your changes?</source>
         <translation>検索一致色:</translation>
     </message>
     <message>
+        <source>Line Number Bg Color:</source>
+        <translation>行番号背景色:</translation>
+    </message>
+    <message>
+        <source>Saved Line Color:</source>
+        <translation>保存済み色:</translation>
+    </message>
+    <message>
+        <source>Unsaved Line Color:</source>
+        <translation>未保存色:</translation>
+    </message>
+    <message>
+        <source>Select Line Number Background Color</source>
+        <translation>行番号背景色を選択</translation>
+    </message>
+    <message>
+        <source>Select Saved Line Color</source>
+        <translation>保存済み色を選択</translation>
+    </message>
+    <message>
+        <source>Select Unsaved Line Color</source>
+        <translation>未保存色を選択</translation>
+    </message>
+    <message>
         <source>Table Header Color:</source>
         <translation>表ヘッダ色:</translation>
     </message>

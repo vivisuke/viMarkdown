@@ -98,6 +98,9 @@ const QStringView KEY_LINE_SPACING_PERCENT(u"editor/lineSpacingPercent");
 const QStringView KEY_HEADING_COLOR(u"editor/headingColor");
 const QStringView KEY_EMPHASIS_COLOR(u"editor/emphasisColor");
 const QStringView KEY_SEARCH_MATCH_COLOR(u"editor/searchMatchColor");
+const QStringView KEY_LINENUM_BG_COLOR(u"editor/lineNumBgColor");
+const QStringView KEY_SAVED_LINE_COLOR(u"editor/savedLineColor");
+const QStringView KEY_MODIFIED_LINE_COLOR(u"editor/modifiedLineColor");
 const QStringView KEY_EDITOR_FONT_FAMILY(u"editor/fontFamily");
 const QStringView KEY_EDITOR_FONT_SIZE(u"editor/fontSize");
 const QStringView KEY_PREVIEW_FONT_FAMILY(u"preview/fontFamily");
@@ -409,6 +412,12 @@ MainWindow::MainWindow(QWidget *parent)
         if (ec.isValid()) m_emphasisColor = ec;
         QColor smc = settings.value(KEY_SEARCH_MATCH_COLOR, m_searchMatchColor).value<QColor>();
         if (smc.isValid()) m_searchMatchColor = smc;
+        QColor lnbg = settings.value(KEY_LINENUM_BG_COLOR, m_lineNumBgColor).value<QColor>();
+        if (lnbg.isValid()) m_lineNumBgColor = lnbg;
+        QColor slc = settings.value(KEY_SAVED_LINE_COLOR, m_savedLineColor).value<QColor>();
+        if (slc.isValid()) m_savedLineColor = slc;
+        QColor mlc = settings.value(KEY_MODIFIED_LINE_COLOR, m_modifiedLineColor).value<QColor>();
+        if (mlc.isValid()) m_modifiedLineColor = mlc;
         m_editorFontFamily = settings.value(KEY_EDITOR_FONT_FAMILY).toString();
         m_editorFontSize = qBound(3, settings.value(KEY_EDITOR_FONT_SIZE, 10).toInt(), 64);
         m_previewFontFamily = settings.value(KEY_PREVIEW_FONT_FAMILY).toString();
@@ -1161,6 +1170,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setHeadingColor(m_headingColor);
     edit->setEmphasisColor(m_emphasisColor);
     edit->setSearchMatchColor(m_searchMatchColor);
+    edit->setLineNumBgColor(m_lineNumBgColor);
+    edit->setSavedLineColor(m_savedLineColor);
+    edit->setModifiedLineColor(m_modifiedLineColor);
     edit->setViEnabled(m_viKeybind);
     edit->setAutoSvgCompleter(m_autoSvgCompleter);
     edit->setKeisenMode(m_keisenMode);
@@ -1351,6 +1363,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     diffEdit->setHeadingColor(m_headingColor);
     diffEdit->setEmphasisColor(m_emphasisColor);
     diffEdit->setSearchMatchColor(m_searchMatchColor);
+    diffEdit->setLineNumBgColor(m_lineNumBgColor);
+    diffEdit->setSavedLineColor(m_savedLineColor);
+    diffEdit->setModifiedLineColor(m_modifiedLineColor);
     diffEdit->setViEnabled(m_viKeybind);
     diffEdit->setKeisenMode(m_keisenMode);
     diffEdit->setThickKeisen(m_thickKeisen);
@@ -2134,6 +2149,27 @@ void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, cons
     }
 }
 
+void MainWindow::applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified)
+{
+    if (bg.isValid()) m_lineNumBgColor = bg;
+    if (saved.isValid()) m_savedLineColor = saved;
+    if (modified.isValid()) m_modifiedLineColor = modified;
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        if (TextEdit *edit = textEditAt(i)) {
+            edit->setLineNumBgColor(m_lineNumBgColor);
+            edit->setSavedLineColor(m_savedLineColor);
+            edit->setModifiedLineColor(m_modifiedLineColor);
+        }
+        if (TextEdit *de = diffEditAt(i)) {
+            de->setLineNumBgColor(m_lineNumBgColor);
+            de->setSavedLineColor(m_savedLineColor);
+            de->setModifiedLineColor(m_modifiedLineColor);
+        }
+    }
+}
+
 void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2)
 {
     if (header.isValid()) m_tableHeaderColor = header;
@@ -2307,6 +2343,9 @@ void MainWindow::onSettings(int initialTab)
     const QColor origHeading = m_headingColor;
     const QColor origEmphasis = m_emphasisColor;
     const QColor origSearchMatch = m_searchMatchColor;
+    const QColor origLineNumBg = m_lineNumBgColor;
+    const QColor origSavedLine = m_savedLineColor;
+    const QColor origModifiedLine = m_modifiedLineColor;
     const QString origFontFamily = m_editorFontFamily;
     const int origFontSize = m_editorFontSize;
     const QString origPreviewFontFamily = m_previewFontFamily;
@@ -2455,6 +2494,39 @@ void MainWindow::onSettings(int initialTab)
         }
     });
     editorForm->addRow(tr("Search Match Color:"), searchMatchColorBtn);
+
+    auto *lineNumBgColorBtn = new QPushButton(editorGroup);
+    setColorButtonStyle(lineNumBgColorBtn, m_lineNumBgColor);
+    connect(lineNumBgColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, lineNumBgColorBtn]() {
+        QColor c = QColorDialog::getColor(m_lineNumBgColor, &dlg, tr("Select Line Number Background Color"));
+        if (c.isValid()) {
+            setColorButtonStyle(lineNumBgColorBtn, c);
+            applyLineNumColors(c, m_savedLineColor, m_modifiedLineColor);
+        }
+    });
+    editorForm->addRow(tr("Line Number Bg Color:"), lineNumBgColorBtn);
+
+    auto *savedLineColorBtn = new QPushButton(editorGroup);
+    setColorButtonStyle(savedLineColorBtn, m_savedLineColor);
+    connect(savedLineColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, savedLineColorBtn]() {
+        QColor c = QColorDialog::getColor(m_savedLineColor, &dlg, tr("Select Saved Line Color"));
+        if (c.isValid()) {
+            setColorButtonStyle(savedLineColorBtn, c);
+            applyLineNumColors(m_lineNumBgColor, c, m_modifiedLineColor);
+        }
+    });
+    editorForm->addRow(tr("Saved Line Color:"), savedLineColorBtn);
+
+    auto *modifiedLineColorBtn = new QPushButton(editorGroup);
+    setColorButtonStyle(modifiedLineColorBtn, m_modifiedLineColor);
+    connect(modifiedLineColorBtn, &QPushButton::clicked, &dlg, [this, &dlg, modifiedLineColorBtn]() {
+        QColor c = QColorDialog::getColor(m_modifiedLineColor, &dlg, tr("Select Unsaved Line Color"));
+        if (c.isValid()) {
+            setColorButtonStyle(modifiedLineColorBtn, c);
+            applyLineNumColors(m_lineNumBgColor, m_savedLineColor, c);
+        }
+    });
+    editorForm->addRow(tr("Unsaved Line Color:"), modifiedLineColorBtn);
     groupsRow->addWidget(editorGroup, 1);
 
     auto *previewGroup = new QGroupBox(tr("Preview"), &dlg);
@@ -2613,6 +2685,9 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_HEADING_COLOR, m_headingColor);
         settings.setValue(KEY_EMPHASIS_COLOR, m_emphasisColor);
         settings.setValue(KEY_SEARCH_MATCH_COLOR, m_searchMatchColor);
+        settings.setValue(KEY_LINENUM_BG_COLOR, m_lineNumBgColor);
+        settings.setValue(KEY_SAVED_LINE_COLOR, m_savedLineColor);
+        settings.setValue(KEY_MODIFIED_LINE_COLOR, m_modifiedLineColor);
         settings.setValue(KEY_TABLE_HEADER_COLOR, m_tableHeaderColor);
         settings.setValue(KEY_TABLE_ZEBRA_COLOR1, m_tableZebraColor1);
         settings.setValue(KEY_TABLE_ZEBRA_COLOR2, m_tableZebraColor2);
@@ -2626,6 +2701,7 @@ void MainWindow::onSettings(int initialTab)
         applyOutputFont(origOutputFontFamily, origOutputFontSize);
         applyLineSpacing(origPercent);
         applyColors(origHeading, origEmphasis, origSearchMatch);
+        applyLineNumColors(origLineNumBg, origSavedLine, origModifiedLine);
         applyTableColors(origTableHeader, origTableZebra1, origTableZebra2);
         applyPreviewBlockBgColors(origCodeBlockBg, origQuoteBg);
     }

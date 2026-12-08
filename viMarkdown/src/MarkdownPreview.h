@@ -153,6 +153,7 @@ private:
 	qreal m_pageHeightPx = 0.0;
 	QMap<int, PageFootnoteLayout> m_pageFootnotes;
 	bool m_inSyncPageScrollBar = false;
+	bool m_inAdjustPageRange = false;
 	bool m_pageSyncScheduled = false;
 	QTimer *m_blinkTimer = nullptr;
 	bool m_caretVisible = true;

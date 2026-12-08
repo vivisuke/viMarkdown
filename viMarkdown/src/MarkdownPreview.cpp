@@ -72,6 +72,7 @@ constexpr int kPropBoxFootnotes = QTextFormat::UserProperty + 107;
 constexpr int kPropHrPageBreak = QTextFormat::UserProperty + 108;
 constexpr int kPropHrOrigTopMargin = QTextFormat::UserProperty + 109;
 constexpr int kPropHorizontalRule = QTextFormat::UserProperty + 110;
+constexpr int kPropLastPageOrigBottomMargin = QTextFormat::UserProperty + 111;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
 
@@ -2307,6 +2308,24 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 			m_blinkTimer->start();
 		viewport()->update();
 	});
+	if( QScrollBar *sb = verticalScrollBar() ) {
+		connect(sb, &QScrollBar::rangeChanged, this, [this](int /*min*/, int max) {
+			if( !m_pageLayoutMode || m_pageHeightPx <= 0.0 || m_inAdjustPageRange )
+				return;
+			QTextDocument *doc = document();
+			if( !doc )
+				return;
+			const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
+			const int byHeight = (docH > 0.0) ? static_cast<int>(std::ceil(docH / m_pageHeightPx)) : 1;
+			const int pages = qMax(1, qMax(doc->pageCount(), byHeight));
+			const int needMax = qMax(0, static_cast<int>(std::ceil(pages * m_pageHeightPx + 4.0)) - viewport()->height());
+			if( max < needMax ) {
+				m_inAdjustPageRange = true;
+				verticalScrollBar()->setRange(0, needMax);
+				m_inAdjustPageRange = false;
+			}
+		});
+	}
 }
 
 MarkdownPreview::~MarkdownPreview()
@@ -3022,7 +3041,8 @@ void clearAutoPageBreaks(QTextDocument *doc)
 	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
 		const QTextBlockFormat bf = b.blockFormat();
 		if( bf.boolProperty(kPropKeepWithNextBreak) || bf.boolProperty(kPropFootnotePageBreak)
-			|| bf.boolProperty(kPropHrPageBreak) || bf.hasProperty(kPropHrOrigTopMargin) )
+			|| bf.boolProperty(kPropHrPageBreak) || bf.hasProperty(kPropHrOrigTopMargin)
+			|| bf.hasProperty(kPropLastPageOrigBottomMargin) )
 		{
 			if( !began ) {
 				cur.beginEditBlock();
@@ -3032,6 +3052,10 @@ void clearAutoPageBreaks(QTextDocument *doc)
 			if( nbf.hasProperty(kPropHrOrigTopMargin) ) {
 				nbf.setTopMargin(nbf.doubleProperty(kPropHrOrigTopMargin));
 				nbf.clearProperty(kPropHrOrigTopMargin);
+			}
+			if( nbf.hasProperty(kPropLastPageOrigBottomMargin) ) {
+				nbf.setBottomMargin(nbf.doubleProperty(kPropLastPageOrigBottomMargin));
+				nbf.clearProperty(kPropLastPageOrigBottomMargin);
 			}
 			nbf.clearProperty(kPropKeepWithNextBreak);
 			nbf.clearProperty(kPropFootnotePageBreak);
@@ -3046,7 +3070,7 @@ void clearAutoPageBreaks(QTextDocument *doc)
 			if( auto *tbl = dynamic_cast<QTextTable *>(cf) ) {
 				QTextTableFormat tf = tbl->format();
 				if( tf.boolProperty(kPropFootnotePageBreak) || tf.boolProperty(kPropHrPageBreak)
-					|| tf.hasProperty(kPropHrOrigTopMargin) )
+					|| tf.hasProperty(kPropHrOrigTopMargin) || tf.hasProperty(kPropLastPageOrigBottomMargin) )
 				{
 					if( !began ) {
 						cur.beginEditBlock();
@@ -3055,6 +3079,10 @@ void clearAutoPageBreaks(QTextDocument *doc)
 					if( tf.hasProperty(kPropHrOrigTopMargin) ) {
 						tf.setTopMargin(tf.doubleProperty(kPropHrOrigTopMargin));
 						tf.clearProperty(kPropHrOrigTopMargin);
+					}
+					if( tf.hasProperty(kPropLastPageOrigBottomMargin) ) {
+						tf.setBottomMargin(tf.doubleProperty(kPropLastPageOrigBottomMargin));
+						tf.clearProperty(kPropLastPageOrigBottomMargin);
 					}
 					tf.clearProperty(kPropFootnotePageBreak);
 					tf.clearProperty(kPropHrPageBreak);
@@ -3446,13 +3474,17 @@ void MarkdownPreview::syncPageScrollBar()
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
 	const qreal basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
 	layoutPagesWithKeepAndFootnotes(doc, m_pageWidthPx, m_pageHeightPx, basePt, m_pageFootnotes);
-	const int pages = qMax(1, doc->pageCount());
 	const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
-	const qreal totalH = qMax(docH, pages * m_pageHeightPx);
+	const int byHeight = (docH > 0.0) ? static_cast<int>(std::ceil(docH / m_pageHeightPx)) : 1;
+	const int pages = qMax(1, qMax(doc->pageCount(), byHeight));
+	const qreal totalH = qMax(docH, pages * m_pageHeightPx + 4.0);
 	if( QScrollBar *sb = verticalScrollBar() ) {
 		const int needMax = qMax(0, static_cast<int>(std::ceil(totalH)) - viewport()->height());
-		if( sb->maximum() < needMax )
+		if( sb->maximum() < needMax ) {
+			m_inAdjustPageRange = true;
 			sb->setRange(0, needMax);
+			m_inAdjustPageRange = false;
+		}
 	}
 	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
@@ -3777,27 +3809,19 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 				p.setPen(QColor(0x33, 0x55, 0x88));
 				p.drawText(badgeRect, Qt::AlignCenter, label);
 			};
-			bool drewLastBadge = false;
 			for( int pg = 1; pg <= pageCount; ++pg ) {
-				const int y = qRound(pg * m_pageHeightPx - scrollY);
+				int y = qRound(pg * m_pageHeightPx - scrollY);
 				if( y < -24 )
 					continue;
 				if( y > vr.bottom() + 24 )
 					break;
+				if( pg == pageCount && y > vr.bottom() - 1 && y <= vr.bottom() + 6 )
+					y = vr.bottom() - 1;
 				if( lineRight > lineLeft ) {
 					p.setPen(dashPen);
 					p.drawLine(lineLeft, y, lineRight, y);
 				}
 				drawPageBadge(pg, y - 2);
-				if( pg == pageCount )
-					drewLastBadge = true;
-			}
-			//	最終ページの末尾がビューポート下端より下にある場合も、最終ページ表示中なら右下に Page N / N を表示
-			if( !drewLastBadge ) {
-				const int lastPageTop = qRound((pageCount - 1) * m_pageHeightPx - scrollY);
-				const int th = fm.height() + 2;
-				if( lastPageTop < vr.bottom() - th - 8 )
-					drawPageBadge(pageCount, vr.bottom() - 4);
 			}
 		}
 	}

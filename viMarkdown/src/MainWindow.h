@@ -118,6 +118,7 @@ private:
     bool jumpToOutputLine(int blockNumber);
     void applyLineSpacing(int percent);
     void applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch);
+    void applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified);
     void applyTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
     void applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
     void applyEditorFont(const QString &family, int pointSize);
@@ -169,6 +170,9 @@ private:
     QColor m_headingColor = QColor(0x80, 0x00, 0x00);
     QColor m_emphasisColor = QColor(0x00, 0x33, 0xAA);
     QColor m_searchMatchColor = QColor(0xFF, 0xF5, 0x9D);
+    QColor m_lineNumBgColor = QColor(0xDC, 0xDC, 0xDC);
+    QColor m_savedLineColor = QColor(0xC0, 0xE0, 0xC0);
+    QColor m_modifiedLineColor = QColor(0xFF, 0xFF, 0xFF);
     QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
     QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
     QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);

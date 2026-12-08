@@ -849,6 +849,27 @@ void TextEdit::setSearchMatchColor(const QColor &color)
 	viewport()->update();
 }
 
+void TextEdit::setLineNumBgColor(const QColor &color)
+{
+	if( !color.isValid() || m_lineNumBgColor == color ) return;
+	m_lineNumBgColor = color;
+	if( m_lineNumberArea ) m_lineNumberArea->update();
+}
+
+void TextEdit::setSavedLineColor(const QColor &color)
+{
+	if( !color.isValid() || m_savedLineColor == color ) return;
+	m_savedLineColor = color;
+	if( m_lineNumberArea ) m_lineNumberArea->update();
+}
+
+void TextEdit::setModifiedLineColor(const QColor &color)
+{
+	if( !color.isValid() || m_modifiedLineColor == color ) return;
+	m_modifiedLineColor = color;
+	if( m_lineNumberArea ) m_lineNumberArea->update();
+}
+
 void TextEdit::setSearchHighlight(const QString &pattern, bool ignoreCase, bool useRegExp)
 {
 	m_searchHighlightPat = pattern;
@@ -2410,12 +2431,8 @@ bool TextEdit::isDiffHunkStartRow(int r) const
 
 void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 {
-	static const QColor kColorUnmodified(0xDC, 0xDC, 0xDC);	//	未編集（明グレー）
-	static const QColor kColorModified(0xFF, 0xFF, 0xFF);	//	編集＆未保存（白）
-	static const QColor kColorSaved(0xC0, 0xE0, 0xC0);		//	編集＆保存済み（淡い緑）
-
 	QPainter painter(m_lineNumberArea);
-	painter.fillRect(event->rect(), kColorUnmodified);
+	painter.fillRect(event->rect(), m_lineNumBgColor);
 	const QFontMetrics fm = fontMetrics();
 	const int lh = lineHeight();
 	const int top = verticalScrollBar()->value();
@@ -2458,7 +2475,7 @@ void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 			if( row.line >= 0 && row.line < mgr.lineCount() ) {
 				const LineMgr::LineState st = mgr.lineState(row.line);
 				if( st != LineMgr::LS_UNMODIFIED ) {
-					const QColor &bg = (st == LineMgr::LS_SAVED) ? kColorSaved : kColorModified;
+					const QColor &bg = (st == LineMgr::LS_SAVED) ? m_savedLineColor : m_modifiedLineColor;
 					painter.fillRect(0, i * lh, areaW, lh, bg);
 				}
 				if( row.seg == 0 ) {
@@ -2478,7 +2495,7 @@ void TextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 		int ln = mgr.viewLineToLine(viewLine);
 		const LineMgr::LineState st = mgr.lineState(ln);
 		if( st != LineMgr::LS_UNMODIFIED ) {
-			const QColor &bg = (st == LineMgr::LS_SAVED) ? kColorSaved : kColorModified;
+			const QColor &bg = (st == LineMgr::LS_SAVED) ? m_savedLineColor : m_modifiedLineColor;
 			painter.fillRect(0, i * lh, areaW, lh, bg);
 		}
 		if( viewLine != mgr.lineToViewLine(ln) ) continue;	//	折り返しの継続行には番号を付けない
