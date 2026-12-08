@@ -284,6 +284,20 @@
         <translation>未保存の変更</translation>
     </message>
     <message>
+        <source>File Modified Externally</source>
+        <translation>ファイルの外部変更</translation>
+    </message>
+    <message>
+        <source>&apos;%1&apos; has been modified outside viMarkdown.
+Do you want to reload it? (Unsaved changes will be lost.)</source>
+        <translation>「%1」は外部で変更されました。
+再読み込みしますか？（未保存の変更は失われます。）</translation>
+    </message>
+    <message>
+        <source>Reloaded (modified externally): %1</source>
+        <translation>外部変更を検知して再読み込みしました: %1</translation>
+    </message>
+    <message>
         <source>&apos;%1&apos; has been modified.
 Do you want to save your changes?</source>
         <translation>「%1」は変更されています。

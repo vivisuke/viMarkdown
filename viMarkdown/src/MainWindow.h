@@ -22,6 +22,7 @@ class QCalendarWidget;
 class QComboBox;
 class QDate;
 class QDockWidget;
+class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
 class QPrinter;
@@ -46,6 +47,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *event) override;
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
@@ -127,6 +129,11 @@ private:
     void applyKeisenState(bool enabled, bool thick, bool syncActiveVi = true);
     void syncKeisenActionsFromVi(bool isKeisen, bool thick);
     bool openFile(const QString &filePath);
+    void watchFilePath(const QString &cleanPath);
+    void unwatchFilePath(const QString &cleanPath);
+    void onWatchedFileChanged(const QString &path);
+    void checkExternalFileChanges(const QString &onlyPath = QString());
+    bool reloadTabFromDisk(int index);
     void addToRecentFiles(const QString &fullPath);
     void onAboutToShow_RecentFiles();
     void onAboutToShow_FavoriteFiles();
@@ -229,5 +236,7 @@ private:
     QList<QPointer<QWidget>> m_tabHistory;
     bool m_loadingFile = false;
     bool m_automationMode = false;
+    QFileSystemWatcher *m_fileWatcher = nullptr;
+    bool m_checkingExternalChanges = false;
 };
 

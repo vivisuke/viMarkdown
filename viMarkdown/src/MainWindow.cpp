@@ -15,6 +15,7 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDate>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -25,6 +26,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFontComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -138,6 +140,8 @@ const char PROP_BASE_TITLE[] = "baseTitle";
 const char PROP_ENCODING[] = "encoding";
 const char PROP_WITH_BOM[] = "withBOM";
 const char PROP_USE_CRLF[] = "useCRLF";
+const char PROP_FILE_MTIME[] = "fileMtime";
+const char PROP_FILE_SIZE[] = "fileSize";
 }
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
@@ -470,6 +474,8 @@ MainWindow::MainWindow(QWidget *parent)
     ui->action_ViKeybind->setChecked(m_viKeybind);
     applyOutputFont(m_outputFontFamily, m_outputFontSize);
     m_tabWidget = new HoverCloseTabWidget(this);
+    m_fileWatcher = new QFileSystemWatcher(this);
+    connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this, &MainWindow::onWatchedFileChanged);
     m_tabWidget->setTabsClosable(false);
     m_tabWidget->setMovable(true);
     m_tabWidget->setDocumentMode(true);
@@ -2068,6 +2074,7 @@ void MainWindow::closeTabForce(int index)
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return;
     QWidget *w = m_tabWidget->widget(index);
+    const QString oldPath = w ? w->property(PROP_FILE_PATH).toString() : QString();
     if (m_pendingDiffTab == w) {
         if (m_diffTimer)
             m_diffTimer->stop();
@@ -2075,6 +2082,8 @@ void MainWindow::closeTabForce(int index)
     }
     removeOutlineForTab(w);
     m_tabWidget->removeTab(index);
+    if (!oldPath.isEmpty())
+        unwatchFilePath(oldPath);
     if (w)
         w->deleteLater();
 }
@@ -3019,7 +3028,8 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     if (!tab || !edit)
         return false;
 
-    QString filePath = explicitPath.isEmpty() ? tab->property(PROP_FILE_PATH).toString() : explicitPath;
+    const QString oldPath = tab->property(PROP_FILE_PATH).toString();
+    QString filePath = explicitPath.isEmpty() ? oldPath : explicitPath;
     const bool isNewPath = !explicitPath.isEmpty() || filePath.isEmpty();
     if (filePath.isEmpty()) {
         const QString defaultPath = buildDefaultSavePath(edit->document(), m_lastDir);
@@ -3060,9 +3070,12 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     if (useCRLF)
         outText.replace(QChar('\n'), QStringLiteral("\r\n"));
 
+    if (m_fileWatcher && !filePath.isEmpty())
+        m_fileWatcher->removePath(QDir::cleanPath(filePath));
     QSaveFile file(filePath);
     file.setDirectWriteFallback(true);
     if (!file.open(QIODevice::WriteOnly)) {
+        watchFilePath(filePath);
         QMessageBox::warning(this, tr("Save Error"),
             tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
         return false;
@@ -3073,10 +3086,19 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     out << outText;
     out.flush();
     if (out.status() != QTextStream::Ok || !file.commit()) {
+        watchFilePath(filePath);
         QMessageBox::warning(this, tr("Save Error"),
             tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
         return false;
     }
+    {
+        const QFileInfo savedFi(filePath);
+        tab->setProperty(PROP_FILE_MTIME, savedFi.lastModified().toMSecsSinceEpoch());
+        tab->setProperty(PROP_FILE_SIZE, savedFi.size());
+    }
+    if (isNewPath && !oldPath.isEmpty() && oldPath != filePath)
+        unwatchFilePath(oldPath);
+    watchFilePath(filePath);
 
     if (isNewPath) {
         QFileInfo fi(filePath);
@@ -3245,7 +3267,10 @@ bool MainWindow::openFile(const QString &filePath)
         activeTab->setProperty(PROP_ENCODING, static_cast<int>(encoding));
         activeTab->setProperty(PROP_WITH_BOM, withBOM);
         activeTab->setProperty(PROP_USE_CRLF, useCRLF);
+        activeTab->setProperty(PROP_FILE_MTIME, fi.lastModified().toMSecsSinceEpoch());
+        activeTab->setProperty(PROP_FILE_SIZE, fi.size());
     }
+    watchFilePath(cleanPath);
     updateEncodingCombo();
 
     m_loadingFile = true;
@@ -3293,6 +3318,172 @@ bool MainWindow::openFile(const QString &filePath)
     addToRecentFiles(cleanPath);
     updateDirBar(fi.absolutePath());
     edit->setFocus();
+    return true;
+}
+
+void MainWindow::watchFilePath(const QString &cleanPath)
+{
+    if (!m_fileWatcher || cleanPath.isEmpty())
+        return;
+    const QString norm = QDir::cleanPath(cleanPath);
+    if (!QFileInfo::exists(norm))
+        return;
+    if (!m_fileWatcher->files().contains(norm))
+        m_fileWatcher->addPath(norm);
+}
+
+void MainWindow::unwatchFilePath(const QString &cleanPath)
+{
+    if (!m_fileWatcher || cleanPath.isEmpty())
+        return;
+    const QString norm = QDir::cleanPath(cleanPath);
+    if (m_tabWidget) {
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            if (QWidget *tab = m_tabWidget->widget(i)) {
+                const QString tp = QDir::cleanPath(tab->property(PROP_FILE_PATH).toString());
+                if (tp.compare(norm, Qt::CaseInsensitive) == 0)
+                    return;
+            }
+        }
+    }
+    m_fileWatcher->removePath(norm);
+}
+
+void MainWindow::onWatchedFileChanged(const QString &path)
+{
+    if (path.isEmpty() || m_automationMode)
+        return;
+    const QString norm = QDir::cleanPath(path);
+    //	外部ツールのアトミック保存（リネーム置換）や複数回書き込みの完了を待ってから再読込チェックする
+    QTimer::singleShot(120, this, [this, norm]() {
+        checkExternalFileChanges(norm);
+    });
+}
+
+void MainWindow::checkExternalFileChanges(const QString &onlyPath)
+{
+    if (m_checkingExternalChanges || m_loadingFile || m_automationMode || !m_tabWidget)
+        return;
+    m_checkingExternalChanges = true;
+    const QString filterPath = onlyPath.isEmpty() ? QString() : QDir::cleanPath(onlyPath);
+
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        QWidget *tab = m_tabWidget->widget(i);
+        TextEdit *edit = textEditAt(i);
+        if (!tab || !edit)
+            continue;
+        const QString tabPath = QDir::cleanPath(tab->property(PROP_FILE_PATH).toString());
+        if (tabPath.isEmpty())
+            continue;
+        if (!filterPath.isEmpty() && tabPath.compare(filterPath, Qt::CaseInsensitive) != 0)
+            continue;
+
+        QFileInfo fi(tabPath);
+        if (!fi.exists() || !fi.isFile())
+            continue;
+        //	アトミック保存で監視対象から外れていた場合は再登録
+        watchFilePath(tabPath);
+
+        const qint64 curMtime = fi.lastModified().toMSecsSinceEpoch();
+        const qint64 curSize = fi.size();
+        const bool hasMeta = tab->property(PROP_FILE_MTIME).isValid();
+        const qint64 prevMtime = tab->property(PROP_FILE_MTIME).toLongLong();
+        const qint64 prevSize = tab->property(PROP_FILE_SIZE).toLongLong();
+        if (hasMeta && curMtime == prevMtime && curSize == prevSize)
+            continue;
+
+        //	同じ変更に対して重複ダイアログが出ないよう先にメタデータを更新
+        tab->setProperty(PROP_FILE_MTIME, curMtime);
+        tab->setProperty(PROP_FILE_SIZE, curSize);
+
+        if (edit->document()->isModified()) {
+            const QMessageBox::StandardButton ret = QMessageBox::question(
+                this,
+                tr("File Modified Externally"),
+                tr("'%1' has been modified outside viMarkdown.\nDo you want to reload it? (Unsaved changes will be lost.)").arg(fi.fileName()),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No);
+            if (ret == QMessageBox::Yes)
+                reloadTabFromDisk(i);
+        } else {
+            reloadTabFromDisk(i);
+        }
+    }
+    m_checkingExternalChanges = false;
+}
+
+bool MainWindow::reloadTabFromDisk(int index)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return false;
+    QWidget *tab = m_tabWidget->widget(index);
+    TextEdit *edit = textEditAt(index);
+    if (!tab || !edit)
+        return false;
+    const QString filePath = tab->property(PROP_FILE_PATH).toString();
+    if (filePath.isEmpty())
+        return false;
+
+    QString text;
+    QStringConverter::Encoding encoding = QStringConverter::Utf8;
+    bool withBOM = false;
+    bool useCRLF = false;
+    QString errMsg;
+    if (!readTextFileWithMeta(filePath, text, encoding, withBOM, useCRLF, errMsg))
+        return false;
+
+    const QFileInfo fi(filePath);
+    const bool isMarkdown = (fi.suffix().compare(QStringLiteral("md"), Qt::CaseInsensitive) == 0
+        || fi.suffix().compare(QStringLiteral("markdown"), Qt::CaseInsensitive) == 0);
+    if (isMarkdown)
+        text.replace(QChar('\t'), QStringLiteral("  "));
+
+    const int prevCursorPos = static_cast<int>(edit->textCursor().position());
+    const int prevScroll = edit->verticalScrollBar() ? edit->verticalScrollBar()->value() : 0;
+
+    tab->setProperty(PROP_ENCODING, static_cast<int>(encoding));
+    tab->setProperty(PROP_WITH_BOM, withBOM);
+    tab->setProperty(PROP_USE_CRLF, useCRLF);
+    tab->setProperty(PROP_FILE_MTIME, fi.lastModified().toMSecsSinceEpoch());
+    tab->setProperty(PROP_FILE_SIZE, fi.size());
+
+    m_loadingFile = true;
+    edit->setMarkdownHighlight(isMarkdown);
+    edit->setPlainText(text);
+    edit->document()->setModified(false);
+    {
+        TextCursor cur = edit->textCursor();
+        cur.setPosition(qBound(0, prevCursorPos, static_cast<int>(edit->document()->characterCount())));
+        edit->setTextCursor(cur);
+    }
+    if (QScrollBar *sb = edit->verticalScrollBar())
+        sb->setValue(qBound(sb->minimum(), prevScroll, sb->maximum()));
+    m_loadingFile = false;
+
+    if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
+        if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
+            if (isMarkdown) {
+                preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
+                preview->setMarkdown(edit->document());
+                preview->setCursorFromSrcPos(static_cast<int>(edit->textCursor().position()), -1);
+            } else {
+                preview->clear();
+            }
+        }
+    }
+    edit->updateSearchMarkers();
+    edit->viewport()->update();
+    updateOutlineForTab(tab);
+    if (tab->property(PROP_MINDMAP_MODE).toBool())
+        updateMindMapForTab(tab);
+    if (tab->property(PROP_DIFF_MODE).toBool())
+        scheduleDiffUpdate(tab);
+    updateTabTitle(tab);
+    if (index == m_tabWidget->currentIndex()) {
+        updateEncodingCombo();
+        updateUndoRedoEnabled();
+    }
+    statusBar()->showMessage(tr("Reloaded (modified externally): %1").arg(fi.fileName()), 5000);
     return true;
 }
 
@@ -3906,6 +4097,16 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
         }
     }
     return QMainWindow::eventFilter(obj, event);
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (event && event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        QTimer::singleShot(50, this, [this]() {
+            checkExternalFileChanges();
+        });
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
