@@ -2643,10 +2643,45 @@ void MainWindow::onSettings(int initialTab)
     tabs->setCurrentIndex(qBound(0, initialTab, tabs->count() - 1));
     layout->addWidget(tabs, 1);
 
+    auto *bottomRow = new QHBoxLayout();
+    auto *resetColorsBtn = new QPushButton(tr("Reset Colors"), &dlg);
+    connect(resetColorsBtn, &QPushButton::clicked, &dlg, [=]() {
+        const QColor defHeading(0x80, 0x00, 0x00);
+        const QColor defEmphasis(0x00, 0x33, 0xAA);
+        const QColor defSearchMatch(0xFF, 0xF5, 0x9D);
+        const QColor defLineNumBg(0xDC, 0xDC, 0xDC);
+        const QColor defSavedLine(0xC0, 0xE0, 0xC0);
+        const QColor defModifiedLine(0xFF, 0xFF, 0xFF);
+        const QColor defTableHeader(0xE6, 0xF0, 0xFF);
+        const QColor defTableZebra1(0xFF, 0xFF, 0xFF);
+        const QColor defTableZebra2(0xFF, 0xFF, 0xE0);
+        const QColor defCodeBlockBg(0xF8, 0xF8, 0xF8);
+        const QColor defQuoteBg(0xF0, 0xF8, 0xFF);
+
+        setColorButtonStyle(headingColorBtn, defHeading);
+        setColorButtonStyle(emphasisColorBtn, defEmphasis);
+        setColorButtonStyle(searchMatchColorBtn, defSearchMatch);
+        setColorButtonStyle(lineNumBgColorBtn, defLineNumBg);
+        setColorButtonStyle(savedLineColorBtn, defSavedLine);
+        setColorButtonStyle(modifiedLineColorBtn, defModifiedLine);
+        setColorButtonStyle(tableHeaderColorBtn, defTableHeader);
+        setColorButtonStyle(tableZebra1ColorBtn, defTableZebra1);
+        setColorButtonStyle(tableZebra2ColorBtn, defTableZebra2);
+        setColorButtonStyle(codeBlockBgBtn, defCodeBlockBg);
+        setColorButtonStyle(quoteBgBtn, defQuoteBg);
+
+        applyColors(defHeading, defEmphasis, defSearchMatch);
+        applyLineNumColors(defLineNumBg, defSavedLine, defModifiedLine);
+        applyTableColors(defTableHeader, defTableZebra1, defTableZebra2);
+        applyPreviewBlockBgColors(defCodeBlockBg, defQuoteBg);
+    });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    layout->addWidget(buttons);
+    bottomRow->addWidget(resetColorsBtn);
+    bottomRow->addStretch();
+    bottomRow->addWidget(buttons);
+    layout->addLayout(bottomRow);
 
     if (dlg.exec() == QDialog::Accepted) {
         const QString newDefaultDir = QDir::cleanPath(defaultDirEdit->text().trimmed());

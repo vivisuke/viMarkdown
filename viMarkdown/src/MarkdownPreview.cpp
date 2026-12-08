@@ -1763,7 +1763,7 @@ LineMgr::LineType parseAndAppendLine(
 		if( QTextList *curList = cursor.currentList() )
 			curList->remove(cursor.block());
 		QTextBlockFormat bf;
-		bf.setLeftMargin(24.0);
+		bf.setLeftMargin(16.0);
 		bf.setRightMargin(14.0);
 		bf.setTopMargin(st.inQuote ? 0.0 : 8.0);
 		bf.setBottomMargin(0.0);
@@ -2213,6 +2213,7 @@ void insertKeisenBlock(
 		curList->remove(cursor.block());
 
 	QTextBlockFormat bf;
+	bf.setLeftMargin(8.0);
 	bf.setTopMargin(lineHeight / 2.0);
 	bf.setBottomMargin(6.0);
 	cursor.setBlockFormat(bf);

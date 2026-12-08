@@ -412,6 +412,10 @@ Do you want to save your changes?</source>
         <translation>引用背景色:</translation>
     </message>
     <message>
+        <source>Reset Colors</source>
+        <translation>色設定リセット</translation>
+    </message>
+    <message>
         <source>User Authentication</source>
         <translation>ユーザ認証</translation>
     </message>
