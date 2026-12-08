@@ -64,6 +64,7 @@ public:
 	bool hasFootnotes() const { return !m_footnoteSrcLines.isEmpty(); }
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
+	bool jumpToHeadingAnchor(const QString &anchor);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	int srcToPrvPos(int srcPos) const;
 	int prvToSrcPos(int prvPos) const;

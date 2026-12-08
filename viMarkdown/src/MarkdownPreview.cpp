@@ -2469,7 +2469,9 @@ void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
 		if( !textCursor().hasSelection()
 			&& (event->pos() - m_pressPos).manhattanLength() <= QApplication::startDragDistance()
 			&& anchorAt(event->pos()) == href ) {
-			if( !href.startsWith(QChar('#')) ) {
+			if( href.startsWith(QChar('#')) ) {
+				jumpToHeadingAnchor(href.mid(1));
+			} else {
 				QUrl url(href);
 				if( url.isRelative() && document() && document()->baseUrl().isValid() )
 					url = document()->baseUrl().resolved(url);
@@ -4093,6 +4095,68 @@ void MarkdownPreview::scrollToSourceLine(int srcLine, qreal subLineFrac)
 	const QRectF rect = layout->blockBoundingRect(b);
 	const int targetY = qRound(rect.top() + rect.height() * qBound(0.0, subLineFrac, 1.0));
 	sb->setValue(qBound(sb->minimum(), targetY, sb->maximum()));
+}
+
+bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
+{
+	const QString target = QUrl::fromPercentEncoding(anchor.toUtf8()).trimmed();
+	if( target.isEmpty() )
+		return false;
+	QTextDocument *doc = document();
+	if( !doc )
+		return false;
+
+	auto normalizeSlug = [](const QString &s) -> QString {
+		QString out;
+		out.reserve(s.size());
+		bool prevDash = false;
+		for( const QChar ch : s.trimmed().toLower() ) {
+			if( ch.isSpace() || ch == QChar('-') ) {
+				if( !out.isEmpty() && !prevDash ) {
+					out.append(QChar('-'));
+					prevDash = true;
+				}
+			} else if( ch.isLetterOrNumber() || ch == QChar('_') ) {
+				out.append(ch);
+				prevDash = false;
+			}
+		}
+		if( out.endsWith(QChar('-')) )
+			out.chop(1);
+		return out;
+	};
+
+	const QString targetSlug = normalizeSlug(target);
+	QTextBlock exactBlock;
+	QTextBlock slugBlock;
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		if( b.blockFormat().headingLevel() <= 0 )
+			continue;
+		const QString headingText = b.text().trimmed();
+		if( headingText.compare(target, Qt::CaseInsensitive) == 0 ) {
+			exactBlock = b;
+			break;
+		}
+		if( !slugBlock.isValid() && !targetSlug.isEmpty() && normalizeSlug(headingText) == targetSlug )
+			slugBlock = b;
+	}
+
+	const QTextBlock dest = exactBlock.isValid() ? exactBlock : slugBlock;
+	if( !dest.isValid() )
+		return false;
+
+	clearKeisenCursor();
+	QTextCursor cur(dest);
+	setTextCursor(cur);
+	if( QScrollBar *sb = verticalScrollBar() ) {
+		if( QAbstractTextDocumentLayout *layout = doc->documentLayout() ) {
+			const QRectF rect = layout->blockBoundingRect(dest);
+			const int targetY = qRound(rect.top());
+			sb->setValue(qBound(sb->minimum(), targetY, sb->maximum()));
+		}
+	}
+	viewport()->update();
+	return true;
 }
 
 bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const
