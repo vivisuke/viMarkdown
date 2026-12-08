@@ -94,6 +94,82 @@
 
 namespace {
 const int N_RECENT_FILES = 10 + 26;
+
+QIcon makeIgnoreCaseIcon(bool dark)
+{
+    const QColor fg = dark ? QColor(0xF0, 0xF0, 0xF0) : QColor(0x20, 0x20, 0x20);
+    QPixmap pm(48, 48);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    QFont f = QApplication::font();
+    f.setPixelSize(24);
+    p.setFont(f);
+    p.setPen(fg);
+    p.drawText(pm.rect(), Qt::AlignCenter, QStringLiteral("Aa"));
+    p.setPen(QPen(fg, 2.5));
+    p.drawLine(8, 8, 40, 40);
+    return QIcon(pm);
+}
+
+QIcon makeRegExpIcon(bool dark)
+{
+    const QColor fg = dark ? QColor(0xF0, 0xF0, 0xF0) : QColor(0x20, 0x20, 0x20);
+    QPixmap pm(48, 48);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    QFont f = QApplication::font();
+    f.setPixelSize(18);
+    p.setFont(f);
+    p.setPen(fg);
+    p.drawText(QRect(0, 3, 48, 22), Qt::AlignCenter, QStringLiteral("reg"));
+    p.drawText(QRect(0, 22, 48, 22), Qt::AlignCenter, QStringLiteral("exp"));
+    return QIcon(pm);
+}
+
+QPixmap tintPixmap(const QPixmap &src, const QColor &color)
+{
+    if (src.isNull())
+        return src;
+    QPixmap tinted(src.size());
+    tinted.setDevicePixelRatio(src.devicePixelRatio());
+    tinted.fill(Qt::transparent);
+    QPainter p(&tinted);
+    p.drawPixmap(0, 0, src);
+    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    p.fillRect(tinted.rect(), color);
+    return tinted;
+}
+
+QIcon tintIconForDarkMode(const QIcon &src)
+{
+    if (src.isNull())
+        return src;
+    QList<QSize> sizes = src.availableSizes();
+    if (sizes.isEmpty())
+        sizes.append(QSize(48, 48));
+    QIcon out;
+    const QColor normalFg(0xF0, 0xF0, 0xF0);
+    const QColor disabledFg(0x70, 0x70, 0x70);
+    for (const QSize &sz : sizes) {
+        const QPixmap base = src.pixmap(sz);
+        if (base.isNull())
+            continue;
+        const QPixmap normalPm = tintPixmap(base, normalFg);
+        const QPixmap disabledPm = tintPixmap(base, disabledFg);
+        out.addPixmap(normalPm, QIcon::Normal, QIcon::Off);
+        out.addPixmap(normalPm, QIcon::Normal, QIcon::On);
+        out.addPixmap(normalPm, QIcon::Active, QIcon::Off);
+        out.addPixmap(normalPm, QIcon::Active, QIcon::On);
+        out.addPixmap(normalPm, QIcon::Selected, QIcon::Off);
+        out.addPixmap(normalPm, QIcon::Selected, QIcon::On);
+        out.addPixmap(disabledPm, QIcon::Disabled, QIcon::Off);
+        out.addPixmap(disabledPm, QIcon::Disabled, QIcon::On);
+    }
+    return out;
+}
 const QStringView KEY_RECENT_FILES(u"recentFilePaths");
 const QStringView KEY_RECENT_DIFF_FILES(u"recentDiffFilePaths");
 const QStringView KEY_FAVORITE_FILES(u"favoriteFilePaths");
@@ -540,6 +616,7 @@ MainWindow::MainWindow(QWidget *parent)
     if (QStyleHints *hints = QGuiApplication::styleHints()) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, [this]() {
             applyActiveThemeColors();
+            applyThemeIcons();
         });
     }
     m_tabWidget->setTabsClosable(false);
@@ -763,34 +840,6 @@ MainWindow::MainWindow(QWidget *parent)
     //	メニューバーをメインツールバーに統合（viMarkdown と同じ方式）
     ui->mainToolBar->insertWidget(ui->action_Undo, ui->menuBar);
 #endif
-    auto makeIgnoreCaseIcon = []() -> QIcon {
-        QPixmap pm(48, 48);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setRenderHint(QPainter::TextAntialiasing, true);
-        QFont f = QApplication::font();
-        f.setPixelSize(24);
-        p.setFont(f);
-        p.setPen(QColor(0x20, 0x20, 0x20));
-        p.drawText(pm.rect(), Qt::AlignCenter, QStringLiteral("Aa"));
-        p.setPen(QPen(QColor(0x20, 0x20, 0x20), 2.5));
-        p.drawLine(8, 8, 40, 40);
-        return QIcon(pm);
-    };
-    auto makeRegExpIcon = []() -> QIcon {
-        QPixmap pm(48, 48);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::TextAntialiasing, true);
-        QFont f = QApplication::font();
-        f.setPixelSize(18);
-        p.setFont(f);
-        p.setPen(QColor(0x20, 0x20, 0x20));
-        p.drawText(QRect(0, 3, 48, 22), Qt::AlignCenter, QStringLiteral("reg"));
-        p.drawText(QRect(0, 22, 48, 22), Qt::AlignCenter, QStringLiteral("exp"));
-        return QIcon(pm);
-    };
     m_actDiffMode->setIcon(QIcon(QStringLiteral(":/MainWindow/images/difference.png")));
     m_actDiffMode->setToolTip(tr("Diff mode"));
     m_searchCB = new QComboBox(this);
@@ -811,26 +860,16 @@ MainWindow::MainWindow(QWidget *parent)
         m_searchCB->setCurrentIndex(-1);
         m_searchCB->clearEditText();
     }
-    m_actIgnoreCase = new QAction(makeIgnoreCaseIcon(), tr("Ignore Case"), this);
+    m_actIgnoreCase = new QAction(makeIgnoreCaseIcon(isSystemDarkMode()), tr("Ignore Case"), this);
     m_actIgnoreCase->setCheckable(true);
     m_actIgnoreCase->setChecked(m_searchIgnoreCase);
     m_actIgnoreCase->setToolTip(tr("Ignore Case (Aa)"));
-    m_actRegExp = new QAction(makeRegExpIcon(), tr("RegExp"), this);
+    m_actRegExp = new QAction(makeRegExpIcon(isSystemDarkMode()), tr("RegExp"), this);
     m_actRegExp->setCheckable(true);
     m_actRegExp->setChecked(m_searchRegExp);
     m_actRegExp->setToolTip(tr("Regular Expression"));
 
     //	Redo ボタンのすぐ右（AlignLeft の手前）に検索コンボ＋Aa＋regexp を配置
-    ui->mainToolBar->setStyleSheet(
-        "QToolButton:checked {"
-        "   background-color: rgba(0, 120, 215, 60);"
-        "   border: 1px solid #0078d7;"
-        "   border-radius: 2px;"
-        "   color: black;"
-        "}"
-        "QToolButton:hover {"
-        "   background-color: rgba(0, 120, 215, 30);"
-        "}");
     ui->mainToolBar->insertWidget(ui->action_AlignLeft, m_searchCB);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actIgnoreCase);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actRegExp);
@@ -1223,6 +1262,16 @@ MainWindow::MainWindow(QWidget *parent)
         }
     }
     updateDirBar(QDir::currentPath());
+
+    // テーマ切替時にライト／ダーク用アイコンを動的生成できるよう、元アイコンを保持する
+    const auto allActions = findChildren<QAction *>();
+    for (QAction *act : allActions) {
+        if (!act || act == m_actIgnoreCase || act == m_actRegExp)
+            continue;
+        if (!act->icon().isNull())
+            m_origActionIcons.append({act, act->icon()});
+    }
+    applyThemeIcons();
 }
 
 TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath)
@@ -2211,6 +2260,44 @@ void MainWindow::applyActiveThemeColors()
     applyLineNumColors(tc.lineNumBg, tc.savedLine, tc.modifiedLine);
     applyTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
     applyPreviewBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+}
+
+void MainWindow::applyThemeIcons()
+{
+    const bool dark = isSystemDarkMode();
+    for (const auto &entry : m_origActionIcons) {
+        if (entry.first)
+            entry.first->setIcon(dark ? tintIconForDarkMode(entry.second) : entry.second);
+    }
+    if (m_actIgnoreCase)
+        m_actIgnoreCase->setIcon(makeIgnoreCaseIcon(dark));
+    if (m_actRegExp)
+        m_actRegExp->setIcon(makeRegExpIcon(dark));
+    if (ui && ui->mainToolBar) {
+        if (dark) {
+            ui->mainToolBar->setStyleSheet(
+                "QToolButton:checked {"
+                "   background-color: rgba(0, 120, 215, 90);"
+                "   border: 1px solid #4aa3ff;"
+                "   border-radius: 2px;"
+                "   color: white;"
+                "}"
+                "QToolButton:hover {"
+                "   background-color: rgba(255, 255, 255, 30);"
+                "}");
+        } else {
+            ui->mainToolBar->setStyleSheet(
+                "QToolButton:checked {"
+                "   background-color: rgba(0, 120, 215, 60);"
+                "   border: 1px solid #0078d7;"
+                "   border-radius: 2px;"
+                "   color: black;"
+                "}"
+                "QToolButton:hover {"
+                "   background-color: rgba(0, 120, 215, 30);"
+                "}");
+        }
+    }
 }
 
 void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch)

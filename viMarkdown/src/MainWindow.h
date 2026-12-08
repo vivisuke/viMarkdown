@@ -2,6 +2,8 @@
 
 #include <QtWidgets/QMainWindow>
 #include <QColor>
+#include <QIcon>
+#include <QPair>
 #include <QPointer>
 #include "ui_MainWindow.h"
 
@@ -138,6 +140,7 @@ private:
     ThemeColors &activeColors() { return isSystemDarkMode() ? m_darkColors : m_lightColors; }
     const ThemeColors &activeColors() const { return isSystemDarkMode() ? m_darkColors : m_lightColors; }
     void applyActiveThemeColors();
+    void applyThemeIcons();
     void applyLineSpacing(int percent);
     void applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch);
     void applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified);
@@ -249,5 +252,6 @@ private:
     bool m_automationMode = false;
     QFileSystemWatcher *m_fileWatcher = nullptr;
     bool m_checkingExternalChanges = false;
+    QList<QPair<QAction *, QIcon>> m_origActionIcons;
 };
 
