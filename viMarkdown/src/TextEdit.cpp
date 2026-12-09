@@ -582,6 +582,7 @@ enum class CompleterMode {
 	SvgTag,
 	SvgElem,
 	HtmlTag,
+	HtmlEntity,
 };
 
 class SvgCompleter : public QTextEdit
@@ -621,20 +622,46 @@ public:
 			QStringLiteral(R"(<!-- align:center -->)"),
 			QStringLiteral(R"(<!-- align:right -->)"),
 		};
-		if( mode == CompleterMode::SvgTag )
+		static const QStringList kHtmlEntityList = {
+			QStringLiteral("&nbsp;"),
+			QStringLiteral("&amp;"),
+			QStringLiteral("&lt;"),
+			QStringLiteral("&gt;"),
+			QStringLiteral("&quot;"),
+			QStringLiteral("&apos;"),
+		};
+		static const QStringList kHtmlEntityDispList = {
+			QStringLiteral("' ': &nbsp;"),
+			QStringLiteral("'&': &amp;"),
+			QStringLiteral("'<': &lt;"),
+			QStringLiteral("'>': &gt;"),
+			QStringLiteral("'\"': &quot;"),
+			QStringLiteral("\"'\"" ": &apos;"),
+		};
+		QStringList dispList;
+		if( mode == CompleterMode::SvgTag ) {
 			m_cmplList = kSvgTagList;
-		else if( mode == CompleterMode::HtmlTag )
+			dispList = kSvgTagList;
+		} else if( mode == CompleterMode::HtmlTag ) {
 			m_cmplList = kHtmlTagList;
-		else
+			dispList = kHtmlTagList;
+		} else if( mode == CompleterMode::HtmlEntity ) {
+			m_cmplList = kHtmlEntityList;
+			dispList = kHtmlEntityDispList;
+		} else {
 			m_cmplList = kSvgElemList;
+			dispList = kSvgElemList;
+		}
 		QTextCursor cur = textCursor();
-		for( const QString &txt : m_cmplList )
+		for( const QString &txt : dispList )
 			cur.insertText(txt + QLatin1Char('\n'));
 		highlightCurLine();
 	}
 
 	const QString &completerText() const { return m_cmplList[m_curIx]; }
-	int replaceCharsBefore() const { return (m_mode == CompleterMode::HtmlTag) ? 1 : 0; }
+	int replaceCharsBefore() const {
+		return (m_mode == CompleterMode::HtmlTag || m_mode == CompleterMode::HtmlEntity) ? 1 : 0;
+	}
 
 protected:
 	void keyPressEvent(QKeyEvent *e) override {
@@ -672,11 +699,23 @@ protected:
 		}
 		const QString txt = e->text();
 		if( !txt.isEmpty() ) {
+			if( m_mode == CompleterMode::HtmlEntity ) {
+				static const QString kEntityChars = QStringLiteral(" &<>\"'");
+				const QChar ch = txt[0];
+				const qsizetype found = kEntityChars.indexOf(ch);
+				if( found >= 0 && found < m_cmplList.size() ) {
+					m_curIx = static_cast<int>(found);
+					highlightCurLine();
+					viewport()->update();
+					return;
+				}
+			}
+			const QString lead = (m_mode == CompleterMode::HtmlEntity) ? QStringLiteral("&") : QStringLiteral("<");
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
 				if( ix == m_curIx ) break;
-				if( m_cmplList[ix].startsWith(QStringLiteral("<") + txt, Qt::CaseInsensitive) ) {
+				if( m_cmplList[ix].startsWith(lead + txt, Qt::CaseInsensitive) ) {
 					m_curIx = ix;
 					highlightCurLine();
 					viewport()->update();
@@ -2059,13 +2098,17 @@ void TextEdit::checkSvgCompleter(bool force)
 	CompleterMode mode = CompleterMode::SvgElem;
 	int popupW = 600;
 	int popupH = 300;
-	const bool isAfterLt = force && m_cursor.position() > 0
-		&& m_doc.characterAt(m_cursor.position() - 1) == QChar('<')
-		&& mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK;
-	if( isAfterLt ) {
+	const QChar prevCh = (force && m_cursor.position() > 0 && mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK)
+		? m_doc.characterAt(m_cursor.position() - 1)
+		: QChar();
+	if( prevCh == QChar('<') ) {
 		mode = CompleterMode::HtmlTag;
 		popupW = 460;
 		popupH = 220;
+	} else if( prevCh == QChar('&') ) {
+		mode = CompleterMode::HtmlEntity;
+		popupW = 360;
+		popupH = 160;
 	} else {
 		if( !rawLineText(curLine).trimmed().isEmpty() ) {
 			closeSvgCompleter();
