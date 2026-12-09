@@ -21,6 +21,8 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QDockWidget>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -40,6 +42,7 @@
 #include <QLocale>
 #include <QMarginsF>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPageLayout>
 #include <QPageSize>
@@ -1262,6 +1265,9 @@ MainWindow::MainWindow(QWidget *parent)
         }
     }
     updateDirBar(QDir::currentPath());
+    setAcceptDrops(true);
+    if (ui->plainTextEdit)
+        ui->plainTextEdit->setAcceptDrops(false);
 
     // テーマ切替時にライト／ダーク用アイコンを動的生成できるよう、元アイコンを保持する
     const auto allActions = findChildren<QAction *>();
@@ -4271,6 +4277,53 @@ void MainWindow::changeEvent(QEvent *event)
         QTimer::singleShot(50, this, [this]() {
             checkExternalFileChanges();
         });
+    }
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (event->mimeData() && event->mimeData()->hasUrls()) {
+        for (const QUrl &url : event->mimeData()->urls()) {
+            if (url.isLocalFile()) {
+                const QFileInfo fi(url.toLocalFile());
+                if (fi.isFile() || fi.isDir()) {
+                    event->acceptProposedAction();
+                    return;
+                }
+            }
+        }
+    }
+    QMainWindow::dragEnterEvent(event);
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    if (!event->mimeData() || !event->mimeData()->hasUrls()) {
+        QMainWindow::dropEvent(event);
+        return;
+    }
+    bool handled = false;
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (!url.isLocalFile())
+            continue;
+        const QString localPath = QDir::cleanPath(url.toLocalFile());
+        const QFileInfo fi(localPath);
+        if (fi.isFile()) {
+            openFile(localPath);
+            handled = true;
+        } else if (fi.isDir()) {
+            updateDirBar(localPath);
+            if (m_dirDock)
+                m_dirDock->show();
+            handled = true;
+        }
+    }
+    if (handled) {
+        event->acceptProposedAction();
+        activateWindow();
+        raise();
+    } else {
+        QMainWindow::dropEvent(event);
     }
 }
 

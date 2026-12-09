@@ -6,6 +6,7 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
+#include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QFont>
@@ -3192,6 +3193,19 @@ void MarkdownPreview::insertFromMimeData(const QMimeData *source)
 	const int srcStart = pc.hasSelection() ? prvToSrcPos(pc.selectionStart()) : cursorSrcPos(pc);
 	const int srcEnd = pc.hasSelection() ? prvToSrcPos(pc.selectionEnd()) : srcStart;
 	m_onEdit(srcStart, srcEnd, text);
+}
+
+void MarkdownPreview::dragEnterEvent(QDragEnterEvent *event)
+{
+	if( event->mimeData() && event->mimeData()->hasUrls() ) {
+		for( const QUrl &u : event->mimeData()->urls() ) {
+			if( u.isLocalFile() ) {
+				event->ignore();
+				return;
+			}
+		}
+	}
+	QTextEdit::dragEnterEvent(event);
 }
 
 void MarkdownPreview::dropEvent(QDropEvent *event)

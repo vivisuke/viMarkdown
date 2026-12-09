@@ -10,6 +10,7 @@
 #include <memory>
 
 class QContextMenuEvent;
+class QDragEnterEvent;
 class QDropEvent;
 class QMimeData;
 class QPagedPaintDevice;
@@ -98,6 +99,7 @@ protected:
 	QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void insertFromMimeData(const QMimeData *source) override;
+	void dragEnterEvent(QDragEnterEvent *event) override;
 	void dropEvent(QDropEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;

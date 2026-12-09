@@ -30,6 +30,7 @@
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTimer>
+#include <QUrl>
 #include <QWheelEvent>
 
 #ifdef Q_OS_WIN
@@ -3739,8 +3740,23 @@ void TextEdit::mouseReleaseEvent(QMouseEvent *event)
 	QAbstractScrollArea::mouseReleaseEvent(event);
 }
 
+static bool hasLocalFileUrls(const QMimeData *md)
+{
+	if( !md || !md->hasUrls() )
+		return false;
+	for( const QUrl &u : md->urls() ) {
+		if( u.isLocalFile() )
+			return true;
+	}
+	return false;
+}
+
 void TextEdit::dragEnterEvent(QDragEnterEvent *event)
 {
+	if( hasLocalFileUrls(event->mimeData()) ) {
+		event->ignore();
+		return;
+	}
 	if( event->mimeData() && event->mimeData()->hasText() ) {
 		const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
 			|| (event->possibleActions() & Qt::MoveAction) == 0;
@@ -3756,6 +3772,10 @@ void TextEdit::dragEnterEvent(QDragEnterEvent *event)
 
 void TextEdit::dragMoveEvent(QDragMoveEvent *event)
 {
+	if( hasLocalFileUrls(event->mimeData()) ) {
+		event->ignore();
+		return;
+	}
 	if( event->mimeData() && event->mimeData()->hasText() ) {
 		const QPoint pt = event->position().toPoint();
 		const int margin = qMax(12, lineHeight());
@@ -3787,7 +3807,7 @@ void TextEdit::dragLeaveEvent(QDragLeaveEvent *event)
 void TextEdit::dropEvent(QDropEvent *event)
 {
 	m_dropIndicatorVisible = false;
-	if( !event->mimeData() || !event->mimeData()->hasText() ) {
+	if( hasLocalFileUrls(event->mimeData()) || !event->mimeData() || !event->mimeData()->hasText() ) {
 		event->ignore();
 		viewport()->update();
 		return;
