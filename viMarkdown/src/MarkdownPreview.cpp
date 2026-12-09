@@ -548,6 +548,26 @@ void insertInlineFormatted(
 			}
 		}
 
+		//	HTML 上付き・下付きタグ（<sup>text</sup> / <sub>text</sub>、大文字小文字不問）
+		if( ch == QChar('<') && i + 5 <= len ) {
+			const QStringView rest = QStringView(text).mid(i);
+			const bool isSup = rest.startsWith(u"<sup>", Qt::CaseInsensitive);
+			const bool isSub = !isSup && rest.startsWith(u"<sub>", Qt::CaseInsensitive);
+			if( isSup || isSub ) {
+				const QStringView closeTag = isSup ? u"</sup>" : u"</sub>";
+				const qsizetype closeIdx = text.indexOf(closeTag, i + 5, Qt::CaseInsensitive);
+				if( closeIdx > i + 5 ) {
+					flushPlain();
+					QTextCharFormat cf = baseFmt;
+					cf.setVerticalAlignment(isSup ? QTextCharFormat::AlignSuperScript : QTextCharFormat::AlignSubScript);
+					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 5)) : -1;
+					insertInlineFormatted(cursor, text.mid(i + 5, closeIdx - (i + 5)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
+					i = closeIdx + closeTag.size();
+					continue;
+				}
+			}
+		}
+
 		if( plainBuf.isEmpty() )
 			plainSrcStart = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i)) : -1;
 		plainBuf.append(ch);
