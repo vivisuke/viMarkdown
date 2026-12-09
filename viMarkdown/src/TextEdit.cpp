@@ -583,6 +583,7 @@ enum class CompleterMode {
 	SvgElem,
 	HtmlTag,
 	HtmlEntity,
+	FontFamily,
 };
 
 class SvgCompleter : public QTextEdit
@@ -613,11 +614,10 @@ public:
 		};
 		static const QStringList kHtmlTagList = {
 			QStringLiteral(R"(<br/>)"),
-			QStringLiteral(R"(<sup>|</sup>)"),
-			QStringLiteral(R"(<sub>|</sub>)"),
 			QStringLiteral(R"(<font size="5" face="Meiryo" color="#0066cc">|</font>)"),
 			QStringLiteral(R"(<img src="|" width="" height=""/>)"),
-			QStringLiteral(R"(<img "|" width="50%"/>)"),
+			QStringLiteral(R"(<sub>|</sub>)"),
+			QStringLiteral(R"(<sup>|</sup>)"),
 			QStringLiteral(R"(<!-- | -->)"),
 			QStringLiteral(R"(<!-- align:left -->)"),
 			QStringLiteral(R"(<!-- align:center -->)"),
@@ -649,6 +649,9 @@ public:
 		} else if( mode == CompleterMode::HtmlEntity ) {
 			m_cmplList = kHtmlEntityList;
 			dispList = kHtmlEntityDispList;
+		} else if( mode == CompleterMode::FontFamily ) {
+			m_cmplList = QFontDatabase::families();
+			dispList = m_cmplList;
 		} else {
 			m_cmplList = kSvgElemList;
 			dispList = kSvgElemList;
@@ -698,6 +701,16 @@ protected:
 			}
 			return;
 		}
+		if( e->key() == Qt::Key_PageUp ) {
+			m_curIx = qMax(0, m_curIx - 10);
+			highlightCurLine();
+			return;
+		}
+		if( e->key() == Qt::Key_PageDown ) {
+			m_curIx = qMin(static_cast<int>(m_cmplList.size()) - 1, m_curIx + 10);
+			highlightCurLine();
+			return;
+		}
 		const QString txt = e->text();
 		if( !txt.isEmpty() ) {
 			if( m_mode == CompleterMode::HtmlEntity ) {
@@ -711,7 +724,9 @@ protected:
 					return;
 				}
 			}
-			const QString lead = (m_mode == CompleterMode::HtmlEntity) ? QStringLiteral("&") : QStringLiteral("<");
+			const QString lead = (m_mode == CompleterMode::HtmlEntity)
+				? QStringLiteral("&")
+				: (m_mode == CompleterMode::FontFamily ? QString() : QStringLiteral("<"));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
@@ -2099,10 +2114,21 @@ void TextEdit::checkSvgCompleter(bool force)
 	CompleterMode mode = CompleterMode::SvgElem;
 	int popupW = 600;
 	int popupH = 300;
-	const QChar prevCh = (force && m_cursor.position() > 0 && mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK)
-		? m_doc.characterAt(m_cursor.position() - 1)
-		: QChar();
-	if( prevCh == QChar('<') ) {
+	const bool inNonCodeForce = force && m_cursor.position() > 0 && mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK;
+	const QChar prevCh = inNonCodeForce ? m_doc.characterAt(m_cursor.position() - 1) : QChar();
+	bool isAfterFaceQuote = false;
+	if( inNonCodeForce && (prevCh == QChar('"') || prevCh == QChar('\'')) ) {
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
+		const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
+		const QString before = rawLineText(curLine).left(col);
+		static const QRegularExpression reFaceAttr(QStringLiteral(R"((?:^|[^A-Za-z0-9_])face\s*=\s*["']$)"), QRegularExpression::CaseInsensitiveOption);
+		isAfterFaceQuote = reFaceAttr.match(before).hasMatch();
+	}
+	if( isAfterFaceQuote ) {
+		mode = CompleterMode::FontFamily;
+		popupW = 360;
+		popupH = 280;
+	} else if( prevCh == QChar('<') ) {
 		mode = CompleterMode::HtmlTag;
 		popupW = 460;
 		popupH = 220;

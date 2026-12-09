@@ -341,6 +341,58 @@ void insertInlineFormatted(
 					QString src = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
 					if( src.startsWith(QChar('<')) && src.endsWith(QChar('>')) && src.size() >= 2 )
 						src = src.mid(1, src.size() - 2);
+					QString widthSpec, heightSpec;
+					qsizetype nextIdx = closeParen + 1;
+					//	![alt](src) 直後の {width=... height=...} 属性ブロック（px / pt / % / 単位なし）をパース
+					qsizetype braceStart = nextIdx;
+					while( braceStart < len && (text[braceStart] == QChar(' ') || text[braceStart] == QChar('\t')) )
+						++braceStart;
+					if( braceStart < len && text[braceStart] == QChar('{') ) {
+						const qsizetype closeBrace = text.indexOf(QChar('}'), braceStart + 1);
+						if( closeBrace > braceStart + 1 ) {
+							QString candW, candH;
+							qsizetype p = braceStart + 1;
+							while( p < closeBrace ) {
+								while( p < closeBrace && text[p].isSpace() )
+									++p;
+								if( p >= closeBrace )
+									break;
+								const qsizetype kStart = p;
+								while( p < closeBrace && !text[p].isSpace() && text[p] != QChar('=') )
+									++p;
+								const QString key = text.mid(kStart, p - kStart).toLower();
+								while( p < closeBrace && text[p].isSpace() )
+									++p;
+								if( p < closeBrace && text[p] == QChar('=') ) {
+									++p;
+									while( p < closeBrace && text[p].isSpace() )
+										++p;
+									QString val;
+									if( p < closeBrace && (text[p] == QChar('"') || text[p] == QChar('\'')) ) {
+										const QChar q = text[p++];
+										const qsizetype vStart = p;
+										while( p < closeBrace && text[p] != q )
+											++p;
+										val = text.mid(vStart, p - vStart);
+										if( p < closeBrace && text[p] == q )
+											++p;
+									} else {
+										const qsizetype vStart = p;
+										while( p < closeBrace && !text[p].isSpace() )
+											++p;
+										val = text.mid(vStart, p - vStart);
+									}
+									if( key == QStringLiteral("width") ) candW = val.trimmed();
+									else if( key == QStringLiteral("height") ) candH = val.trimmed();
+								}
+							}
+							if( !candW.isEmpty() || !candH.isEmpty() ) {
+								widthSpec = candW;
+								heightSpec = candH;
+								nextIdx = closeBrace + 1;
+							}
+						}
+					}
 					QTextDocument *doc = cursor.document();
 					QUrl url(src);
 					if( url.isRelative() && doc && doc->baseUrl().isValid() )
@@ -353,19 +405,19 @@ void insertInlineFormatted(
 						doc->addResource(QTextDocument::ImageResource, resUrl, img);
 						QTextImageFormat imgFmt;
 						imgFmt.setName(resUrl.toString());
-						if( maxImgWidth > 0.0 && img.width() > maxImgWidth ) {
-							imgFmt.setWidth(maxImgWidth);
-							imgFmt.setHeight(img.height() * maxImgWidth / img.width());
-						} else {
-							imgFmt.setWidth(img.width());
-							imgFmt.setHeight(img.height());
-						}
+						if( !widthSpec.isEmpty() )
+							imgFmt.setProperty(kPropImgWidthSpec, widthSpec);
+						if( !heightSpec.isEmpty() )
+							imgFmt.setProperty(kPropImgHeightSpec, heightSpec);
+						const QSizeF targetSz = computeImageTargetSize(img.deviceIndependentSize(), maxImgWidth, widthSpec, heightSpec);
+						imgFmt.setWidth(targetSz.width());
+						imgFmt.setHeight(targetSz.height());
 						cursor.insertImage(imgFmt);
 						if( outHasImages )
 							*outHasImages = true;
 						if( spans && srcBasePos >= 0 ) {
 							spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0});
-							spans->push_back({srcBasePos + static_cast<int>(closeParen + 1), cursor.position(), 0});
+							spans->push_back({srcBasePos + static_cast<int>(nextIdx), cursor.position(), 0});
 						}
 					} else {
 						QTextCharFormat cf = baseFmt;
@@ -373,10 +425,10 @@ void insertInlineFormatted(
 						cursor.insertText(alt.isEmpty() ? src : QStringLiteral("[%1]").arg(alt), cf);
 						if( spans && srcBasePos >= 0 ) {
 							spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0});
-							spans->push_back({srcBasePos + static_cast<int>(closeParen + 1), cursor.position(), 0});
+							spans->push_back({srcBasePos + static_cast<int>(nextIdx), cursor.position(), 0});
 						}
 					}
-					i = closeParen + 1;
+					i = nextIdx;
 					continue;
 				}
 			}
