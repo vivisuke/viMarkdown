@@ -777,6 +777,145 @@ void insertInlineFormatted(
 					continue;
 				}
 			}
+			//	HTML フォントタグ（<font size="..." face="..." color="...">text</font>）
+			if( i + 6 <= len && rest.startsWith(u"<font", Qt::CaseInsensitive)
+				&& (text[i + 5] == QChar(' ') || text[i + 5] == QChar('\t') || text[i + 5] == QChar('>')) )
+			{
+				qsizetype openGt = -1;
+				QChar inQuote = QChar();
+				for( qsizetype p = i + 5; p < len; ++p ) {
+					const QChar qc = text[p];
+					if( !inQuote.isNull() ) {
+						if( qc == inQuote ) inQuote = QChar();
+					} else if( qc == QChar('"') || qc == QChar('\'') ) {
+						inQuote = qc;
+					} else if( qc == QChar('>') ) {
+						openGt = p;
+						break;
+					}
+				}
+				if( openGt >= i + 5 ) {
+					//	ネストを考慮して対応する </font> を探索
+					int fdepth = 1;
+					qsizetype closeIdx = -1;
+					for( qsizetype p = openGt + 1; p < len; ++p ) {
+						if( text[p] != QChar('<') )
+							continue;
+						const QStringView sub = QStringView(text).mid(p);
+						if( sub.startsWith(u"<font", Qt::CaseInsensitive)
+							&& p + 5 < len && (text[p + 5] == QChar(' ') || text[p + 5] == QChar('\t') || text[p + 5] == QChar('>')) )
+						{
+							++fdepth;
+							p += 4;
+						} else if( sub.startsWith(u"</font>", Qt::CaseInsensitive) ) {
+							if( --fdepth == 0 ) {
+								closeIdx = p;
+								break;
+							}
+							p += 6;
+						}
+					}
+					if( closeIdx > openGt ) {
+						QString sizeSpec, faceSpec, colorSpec;
+						qsizetype p = i + 5;
+						while( p < openGt ) {
+							while( p < openGt && text[p].isSpace() )
+								++p;
+							if( p >= openGt )
+								break;
+							const qsizetype kStart = p;
+							while( p < openGt && !text[p].isSpace() && text[p] != QChar('=') )
+								++p;
+							const QString key = text.mid(kStart, p - kStart).toLower();
+							while( p < openGt && text[p].isSpace() )
+								++p;
+							if( p < openGt && text[p] == QChar('=') ) {
+								++p;
+								while( p < openGt && text[p].isSpace() )
+									++p;
+								QString val;
+								if( p < openGt && (text[p] == QChar('"') || text[p] == QChar('\'')) ) {
+									const QChar q = text[p++];
+									const qsizetype vStart = p;
+									while( p < openGt && text[p] != q )
+										++p;
+									val = text.mid(vStart, p - vStart);
+									if( p < openGt && text[p] == q )
+										++p;
+								} else {
+									const qsizetype vStart = p;
+									while( p < openGt && !text[p].isSpace() )
+										++p;
+									val = text.mid(vStart, p - vStart);
+								}
+								if( key == QStringLiteral("size") ) sizeSpec = val.trimmed();
+								else if( key == QStringLiteral("face") ) faceSpec = val.trimmed();
+								else if( key == QStringLiteral("color") ) colorSpec = val.trimmed();
+							}
+						}
+						flushPlain();
+						QTextCharFormat cf = baseFmt;
+						if( !colorSpec.isEmpty() ) {
+							const QColor col = QColor::fromString(colorSpec);
+							if( col.isValid() )
+								cf.setForeground(col);
+						}
+						if( !faceSpec.isEmpty() ) {
+							QString chosenFamily;
+							for( const QString &part : faceSpec.split(QChar(','), Qt::SkipEmptyParts) ) {
+								QString fam = part.trimmed();
+								if( (fam.startsWith(QChar('"')) && fam.endsWith(QChar('"')))
+									|| (fam.startsWith(QChar('\'')) && fam.endsWith(QChar('\''))) )
+									fam = fam.mid(1, fam.size() - 2).trimmed();
+								if( fam.isEmpty() )
+									continue;
+								if( chosenFamily.isEmpty() )
+									chosenFamily = fam;
+								if( QFontDatabase::hasFamily(fam) ) {
+									chosenFamily = fam;
+									break;
+								}
+							}
+							if( !chosenFamily.isEmpty() )
+								cf.setFontFamilies({chosenFamily});
+						}
+						if( !sizeSpec.isEmpty() ) {
+							const qreal curPt = (baseFmt.fontPointSize() > 0.0) ? baseFmt.fontPointSize() : basePt;
+							QString s = sizeSpec.toLower();
+							qreal newPt = 0.0;
+							if( s.endsWith(QStringLiteral("pt")) ) {
+								bool ok = false;
+								const qreal v = s.left(s.size() - 2).trimmed().toDouble(&ok);
+								if( ok && v > 0.0 ) newPt = v;
+							} else if( s.endsWith(QStringLiteral("px")) ) {
+								bool ok = false;
+								const qreal v = s.left(s.size() - 2).trimmed().toDouble(&ok);
+								if( ok && v > 0.0 ) newPt = v * 72.0 / 96.0;
+							} else if( s.endsWith(QChar('%')) ) {
+								bool ok = false;
+								const qreal v = s.left(s.size() - 1).trimmed().toDouble(&ok);
+								if( ok && v > 0.0 ) newPt = curPt * v / 100.0;
+							} else {
+								static const qreal kHtmlFontScale[8] = { 1.0, 0.63, 0.82, 1.0, 1.18, 1.50, 2.00, 3.00 };
+								bool ok = false;
+								const int n = s.toInt(&ok);
+								if( ok ) {
+									const int lv = (s.startsWith(QChar('+')) || s.startsWith(QChar('-')))
+										? qBound(1, 3 + n, 7)
+										: qBound(1, n, 7);
+									newPt = curPt * kHtmlFontScale[lv];
+								}
+							}
+							if( newPt > 0.0 )
+								cf.setFontPointSize(qBound(3.0, newPt, 144.0));
+						}
+						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(openGt + 1)) : -1;
+						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
+						i = closeIdx + 7;	//	"</font>"
+						continue;
+					}
+				}
+			}
 		}
 
 		if( plainBuf.isEmpty() )

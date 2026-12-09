@@ -615,6 +615,7 @@ public:
 			QStringLiteral(R"(<br/>)"),
 			QStringLiteral(R"(<sup>|</sup>)"),
 			QStringLiteral(R"(<sub>|</sub>)"),
+			QStringLiteral(R"(<font size="5" face="Meiryo" color="#0066cc">|</font>)"),
 			QStringLiteral(R"(<img src="|" width="" height=""/>)"),
 			QStringLiteral(R"(<img "|" width="50%"/>)"),
 			QStringLiteral(R"(<!-- | -->)"),

@@ -353,7 +353,7 @@ SPR# 状 P Open Close ver     Type  概要
 0349 ◎ C 12/09 12/10 04003│ToDo│マークダウン→リッチテキスト変換：&amp; &lt &gt &quot &apos サポート
 0350 ◎ C 12/09 12/10 04003│ToDo│< 直後にカーソルがある場合に Ctrl + Space：補完ダイアログポップアップ表示
 0351 ◎ C 12/09 12/10 04003│ToDo│& 直後にカーソルがある場合に Ctrl + Space：補完ダイアログポップアップ表示
-0352 ● C 12/09            │ToDo│
+0352 ◎ C 12/09 12/10 04003│ToDo│<font size="5" face="Meiryo" color="#0066cc">text</text> サポート
 0353 ● C 12/09            │ToDo│
 0354 ● C 12/09            │ToDo│
 0355 ● C 12/09            │ToDo│
