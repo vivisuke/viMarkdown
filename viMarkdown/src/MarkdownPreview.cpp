@@ -244,17 +244,28 @@ void insertInlineFormatted(
 			continue;
 		}
 
-		//	&nbsp;（非改行スペース：6文字→1文字なので境界でフラッシュし、前後アンカーを登録）
-		if( ch == QChar('&') && i + 6 <= len && QStringView(text).mid(i, 6) == u"&nbsp;" ) {
-			flushPlain();
-			const int prvPos = cursor.position();
-			cursor.insertText(QString(QChar(0x00A0)), baseFmt);
-			if( spans && srcBasePos >= 0 ) {
-				spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
-				spans->push_back({srcBasePos + static_cast<int>(i + 6), prvPos + 1, 0, depth});
+		//	HTML 文字実体参照（&nbsp; / &amp; / &lt; / &gt; / &quot; / &apos;）
+		if( ch == QChar('&') ) {
+			const QStringView rest = QStringView(text).mid(i);
+			qsizetype entLen = 0;
+			QChar entChar;
+			if( rest.startsWith(u"&nbsp;", Qt::CaseInsensitive) )      { entLen = 6; entChar = QChar(0x00A0); }
+			else if( rest.startsWith(u"&amp;", Qt::CaseInsensitive) )  { entLen = 5; entChar = QChar('&'); }
+			else if( rest.startsWith(u"&lt;", Qt::CaseInsensitive) )   { entLen = 4; entChar = QChar('<'); }
+			else if( rest.startsWith(u"&gt;", Qt::CaseInsensitive) )   { entLen = 4; entChar = QChar('>'); }
+			else if( rest.startsWith(u"&quot;", Qt::CaseInsensitive) ) { entLen = 6; entChar = QChar('"'); }
+			else if( rest.startsWith(u"&apos;", Qt::CaseInsensitive) ) { entLen = 6; entChar = QChar('\''); }
+			if( entLen > 0 ) {
+				flushPlain();
+				const int prvPos = cursor.position();
+				cursor.insertText(QString(entChar), baseFmt);
+				if( spans && srcBasePos >= 0 ) {
+					spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+					spans->push_back({srcBasePos + static_cast<int>(i + entLen), prvPos + 1, 0, depth});
+				}
+				i += entLen;
+				continue;
 			}
-			i += 6;
-			continue;
 		}
 
 		//	インラインコード（`...` / ``...``）
