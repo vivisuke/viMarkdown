@@ -2290,7 +2290,7 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 	m_blinkTimer->setInterval(500);
 	connect(m_blinkTimer, &QTimer::timeout, this, [this]() {
 		m_caretVisible = !m_caretVisible;
-		if( !textCursor().hasSelection() ) {
+		if( !hasKeisenCursor() && !hasBoxCursor() && !textCursor().hasSelection() ) {
 			const QRect r = cursorRect();
 			if( r.height() > 0 ) {
 				viewport()->update(r.adjusted(-4, -2, 4, 2));
@@ -2381,6 +2381,7 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 	m_pressedAnchor.clear();
 	m_pressedCheckbox = false;
 	m_pressedKeisen = false;
+	m_pressedBox = false;
 	if( event->button() == Qt::LeftButton ) {
 		//	罫線ブロック画像内クリック：仮想カーソルを行・列へ設定してエディタと同期
 		for( int idx = 0; idx < m_keisenBlocks.size(); ++idx ) {
@@ -2403,6 +2404,7 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 					bestCol = c;
 				}
 			}
+			clearBoxCursor();
 			m_keisenCursorBlockIdx = idx;
 			m_keisenCursorRow = row;
 			m_keisenCursorCol = bestCol;
@@ -2425,6 +2427,62 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 			return;
 		}
 		clearKeisenCursor();
+
+		//	BOX 画像内クリック：boxDoc のレイアウトでヒットテストし仮想カーソルを設定してエディタと同期
+		for( int idx = 0; idx < m_boxBlocks.size(); ++idx ) {
+			const BoxBlockInfo &bb = m_boxBlocks[idx];
+			if( !bb.boxDoc || bb.syncSpans.isEmpty() )
+				continue;
+			const QRectF r = boxImageViewportRect(bb);
+			if( !r.isValid() || !r.contains(event->pos()) )
+				continue;
+			const qreal scaleX = (bb.logW > 0.0) ? (r.width() / bb.logW) : 1.0;
+			const qreal scaleY = (bb.logH > 0.0) ? (r.height() / bb.logH) : 1.0;
+			const qreal lx = (scaleX > 0.0) ? ((event->pos().x() - r.left()) / scaleX) : 0.0;
+			const qreal ly = (scaleY > 0.0) ? ((event->pos().y() - r.top()) / scaleY) : 0.0;
+			QAbstractTextDocumentLayout *bl = bb.boxDoc->documentLayout();
+			int docPos = bl ? bl->hitTest(QPointF(lx, ly), Qt::FuzzyHit) : 0;
+			const int maxValidDocPos = bb.syncSpans.last().prvPos + bb.syncSpans.last().len;
+			if( docPos < 0 )
+				docPos = 0;
+			docPos = qBound(0, docPos, qMin(maxValidDocPos, qMax(0, bb.boxDoc->characterCount() - 1)));
+
+			auto it = std::upper_bound(bb.syncSpans.begin(), bb.syncSpans.end(), docPos,
+				[](int pos, const SyncSpan &s) { return pos < s.prvPos; });
+			int srcPos = bb.startSrcPos;
+			if( it == bb.syncSpans.begin() ) {
+				srcPos = bb.syncSpans.front().srcPos;
+			} else {
+				const SyncSpan &prev = *(it - 1);
+				if( docPos <= prev.prvPos + prev.len )
+					srcPos = prev.srcPos + (docPos - prev.prvPos);
+				else if( it != bb.syncSpans.end() )
+					srcPos = it->srcPos;
+				else
+					srcPos = prev.srcPos + prev.len;
+			}
+
+			m_boxCursorBlockIdx = idx;
+			m_boxCursorDocPos = docPos;
+			m_boxCursorSrcPos = srcPos;
+			m_pressedBox = true;
+			setFocus(Qt::MouseFocusReason);
+			{
+				const QSignalBlocker blocker(this);
+				const QSignalBlocker sbBlocker(verticalScrollBar());
+				QTextCursor cur = textCursor();
+				cur.setPosition(qBound(0, bb.prvPos, qMax(0, document()->characterCount() - 1)));
+				setTextCursor(cur);
+			}
+			m_caretVisible = true;
+			if( m_blinkTimer )
+				m_blinkTimer->start();
+			viewport()->update();
+			emit cursorPositionChanged();
+			event->accept();
+			return;
+		}
+		clearBoxCursor();
 		QTextCursor cur = cursorForPosition(event->pos());
 		QTextBlock block = cur.block();
 		if( block.isValid() && block.userState() == kBlockCheckbox ) {
@@ -2454,6 +2512,11 @@ void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
 {
 	if( m_pressedKeisen && event->button() == Qt::LeftButton ) {
 		m_pressedKeisen = false;
+		event->accept();
+		return;
+	}
+	if( m_pressedBox && event->button() == Qt::LeftButton ) {
+		m_pressedBox = false;
 		event->accept();
 		return;
 	}
@@ -2753,6 +2816,193 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 		clearKeisenCursor();
 	}
 
+	//	BOX ブロック内の仮想カーソル移動・直接編集
+	if( hasBoxCursor() ) {
+		const BoxBlockInfo &bb = m_boxBlocks[m_boxCursorBlockIdx];
+		QTextDocument *bdoc = bb.boxDoc.get();
+		const int maxDocPos = qMin(
+			bb.syncSpans.isEmpty() ? 0 : (bb.syncSpans.last().prvPos + bb.syncSpans.last().len),
+			qMax(0, bdoc->characterCount() - 1));
+		auto boxDocPosToSrc = [&](int docPos) -> int {
+			if( bb.syncSpans.isEmpty() )
+				return bb.startSrcPos;
+			auto it = std::upper_bound(bb.syncSpans.begin(), bb.syncSpans.end(), docPos,
+				[](int pos, const SyncSpan &s) { return pos < s.prvPos; });
+			if( it == bb.syncSpans.begin() )
+				return bb.syncSpans.front().srcPos;
+			const SyncSpan &prev = *(it - 1);
+			if( prev.prvPos == docPos && (it - 1) != bb.syncSpans.begin() ) {
+				const SyncSpan &before = *(it - 2);
+				if( before.len > 0 && before.prvPos + before.len == docPos && before.depth > prev.depth )
+					return before.srcPos + before.len;
+			}
+			if( docPos <= prev.prvPos + prev.len )
+				return prev.srcPos + (docPos - prev.prvPos);
+			if( it != bb.syncSpans.end() )
+				return it->srcPos;
+			return prev.srcPos + prev.len;
+		};
+		auto isArrowCellBlock = [](const QTextBlock &blk) -> bool {
+			return blk.isValid() && blk.text() == QStringLiteral("\u2192");
+		};
+		auto moveBoxToDocPos = [&](int newDocPos) {
+			m_boxCursorDocPos = qBound(0, newDocPos, maxDocPos);
+			m_boxCursorSrcPos = boxDocPosToSrc(m_boxCursorDocPos);
+			m_caretVisible = true;
+			if( m_blinkTimer )
+				m_blinkTimer->start();
+			viewport()->update();
+			emit cursorPositionChanged();
+		};
+		auto exitBoxToPrvPos = [&](int targetPrvPos, QTextCursor::MoveOperation stepOp = QTextCursor::NoMove) {
+			const int maxPos = document() ? qMax(0, document()->characterCount() - 1) : 0;
+			clearBoxCursor();
+			QTextCursor cur = textCursor();
+			cur.setPosition(qBound(0, targetPrvPos, maxPos));
+			if( stepOp != QTextCursor::NoMove )
+				cur.movePosition(stepOp);
+			setTextCursor(cur);
+			viewport()->update();
+		};
+
+		if( event->key() == Qt::Key_Left ) {
+			QTextCursor bc(bdoc);
+			bc.setPosition(m_boxCursorDocPos);
+			bool moved = false;
+			while( bc.movePosition(QTextCursor::PreviousCharacter) ) {
+				if( !isArrowCellBlock(bc.block()) ) {
+					moved = true;
+					break;
+				}
+			}
+			if( moved )
+				moveBoxToDocPos(bc.position());
+			else
+				exitBoxToPrvPos(bb.prvPos, QTextCursor::PreviousCharacter);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Right ) {
+			QTextCursor bc(bdoc);
+			bc.setPosition(m_boxCursorDocPos);
+			bool moved = false;
+			while( bc.movePosition(QTextCursor::NextCharacter) && bc.position() <= maxDocPos ) {
+				if( !isArrowCellBlock(bc.block()) ) {
+					moved = true;
+					break;
+				}
+			}
+			if( moved )
+				moveBoxToDocPos(bc.position());
+			else
+				exitBoxToPrvPos(bb.prvPos + 1);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Up || event->key() == Qt::Key_Down ) {
+			const bool goUp = (event->key() == Qt::Key_Up);
+			QAbstractTextDocumentLayout *bl = bdoc->documentLayout();
+			const QTextBlock curBlk = bdoc->findBlock(m_boxCursorDocPos);
+			if( bl && curBlk.isValid() ) {
+				const QRectF br = bl->blockBoundingRect(curBlk);
+				const int rel = m_boxCursorDocPos - curBlk.position();
+				QTextLayout *tl = curBlk.layout();
+				const QTextLine line = tl ? tl->lineForTextPosition(rel) : QTextLine();
+				const qreal lx = br.left() + (line.isValid() ? line.cursorToX(rel) : 0.0);
+				const qreal ly = br.top() + (line.isValid() ? line.y() : 0.0);
+				const qreal lh = (line.isValid() && line.height() > 0.0) ? line.height() : qMax(12.0, br.height());
+				const qreal curLineTop = ly;
+				const qreal curLineBot = ly + lh;
+				const qreal step = qMax(4.0, lh * 0.5);
+				int foundPos = -1;
+				for( qreal probeY = goUp ? (curLineTop - step) : (curLineBot + step);
+					goUp ? (probeY >= 0.0) : (probeY <= bb.logH);
+					probeY += goUp ? -step : step )
+				{
+					const int hit = bl->hitTest(QPointF(lx, probeY), Qt::FuzzyHit);
+					if( hit < 0 || hit > maxDocPos )
+						continue;
+					const QTextBlock hb = bdoc->findBlock(hit);
+					if( !hb.isValid() || isArrowCellBlock(hb) )
+						continue;
+					const QRectF hbr = bl->blockBoundingRect(hb);
+					const int hrel = hit - hb.position();
+					QTextLayout *htl = hb.layout();
+					const QTextLine hline = htl ? htl->lineForTextPosition(hrel) : QTextLine();
+					const qreal hTop = hbr.top() + (hline.isValid() ? hline.y() : 0.0);
+					if( goUp ? (hTop < curLineTop - 1.0) : (hTop > curLineTop + 1.0) ) {
+						foundPos = hit;
+						break;
+					}
+				}
+				if( foundPos >= 0 )
+					moveBoxToDocPos(foundPos);
+				else
+					exitBoxToPrvPos(goUp ? bb.prvPos : (bb.prvPos + 1), goUp ? QTextCursor::Up : QTextCursor::Down);
+			} else {
+				exitBoxToPrvPos(goUp ? bb.prvPos : (bb.prvPos + 1), goUp ? QTextCursor::Up : QTextCursor::Down);
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Home ) {
+			QTextCursor bc(bdoc);
+			bc.setPosition(m_boxCursorDocPos);
+			bc.movePosition(QTextCursor::StartOfLine);
+			moveBoxToDocPos(bc.position());
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_End ) {
+			QTextCursor bc(bdoc);
+			bc.setPosition(m_boxCursorDocPos);
+			bc.movePosition(QTextCursor::EndOfLine);
+			moveBoxToDocPos(qMin(bc.position(), maxDocPos));
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Backspace ) {
+			QTextCursor prev(bdoc);
+			prev.setPosition(m_boxCursorDocPos);
+			if( prev.movePosition(QTextCursor::PreviousCharacter) ) {
+				const int srcEnd = m_boxCursorSrcPos;
+				int srcStart = boxDocPosToSrc(prev.position());
+				if( srcStart >= srcEnd && srcEnd > bb.startSrcPos )
+					srcStart = srcEnd - 1;
+				if( srcStart >= bb.startSrcPos && srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
+					m_onEdit(srcStart, srcEnd, QString());
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Delete ) {
+			QTextCursor next(bdoc);
+			next.setPosition(m_boxCursorDocPos);
+			if( next.movePosition(QTextCursor::NextCharacter) && next.position() <= maxDocPos ) {
+				const int srcStart = m_boxCursorSrcPos;
+				int srcEnd = boxDocPosToSrc(next.position());
+				if( srcEnd <= srcStart )
+					srcEnd = srcStart + 1;
+				if( srcEnd <= bb.endSrcPos && srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
+					m_onEdit(srcStart, srcEnd, QString());
+			}
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ) {
+			m_onEdit(m_boxCursorSrcPos, m_boxCursorSrcPos, QStringLiteral("\n"));
+			event->accept();
+			return;
+		}
+		const QString ktxt = event->text();
+		if( !ctrl && !alt && !ktxt.isEmpty() && ktxt[0] >= QChar(0x20) && ktxt[0] != QChar(0x7f) ) {
+			m_onEdit(m_boxCursorSrcPos, m_boxCursorSrcPos, ktxt);
+			event->accept();
+			return;
+		}
+		clearBoxCursor();
+	}
+
 	const QTextCursor pc = textCursor();
 	auto isPastSyncRange = [&](int prvPos) -> bool {
 		if( m_syncSpans.isEmpty() )
@@ -3010,6 +3260,11 @@ QVariant MarkdownPreview::inputMethodQuery(Qt::InputMethodQuery query) const
 {
 	if( hasKeisenCursor() && (query & (Qt::ImCursorRectangle | Qt::ImAnchorRectangle)) ) {
 		const QRect r = keisenCaretViewportRect();
+		if( r.isValid() )
+			return r.translated(viewport()->pos());
+	}
+	if( hasBoxCursor() && (query & (Qt::ImCursorRectangle | Qt::ImAnchorRectangle)) ) {
+		const QRect r = boxCaretViewportRect();
 		if( r.isValid() )
 			return r.translated(viewport()->pos());
 	}
@@ -3829,8 +4084,8 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 		}
 	}
 	//	カーソル（フォーカス時は赤 2px 点滅、非フォーカス時は黒 2px 幅 I ビーム）
-	if( hasKeisenCursor() ) {
-		const QRect r = keisenCaretViewportRect();
+	if( hasKeisenCursor() || hasBoxCursor() ) {
+		const QRect r = hasKeisenCursor() ? keisenCaretViewportRect() : boxCaretViewportRect();
 		const int h = qMax(4, r.height());
 		const QRect caretBounds(r.left() - 2, r.top(), 6, h);
 		if( r.height() > 0 && viewport()->rect().intersects(caretBounds) ) {
@@ -4146,6 +4401,7 @@ bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
 		return false;
 
 	clearKeisenCursor();
+	clearBoxCursor();
 	QTextCursor cur(dest);
 	setTextCursor(cur);
 	if( QScrollBar *sb = verticalScrollBar() ) {
@@ -4217,6 +4473,8 @@ int MarkdownPreview::cursorSrcPos(const QTextCursor &pc) const
 {
 	if( !pc.hasSelection() && hasKeisenCursor() )
 		return m_keisenCursorSrcPos;
+	if( !pc.hasSelection() && hasBoxCursor() )
+		return m_boxCursorSrcPos;
 	if( !pc.hasSelection() && m_clampedPrvPos >= 0 && pc.position() == m_clampedPrvPos && m_clampedSrcPos >= 0 )
 		return m_clampedSrcPos;
 	return prvToSrcPos(pc.position());
@@ -4323,11 +4581,101 @@ void MarkdownPreview::shiftKeisenBlocks(int afterPrvPos, int deltaPrv, int delta
 		m_keisenCursorSrcPos = m_keisenBlocks[m_keisenCursorBlockIdx].lineStartSrcPos[m_keisenCursorRow] + m_keisenCursorCol;
 }
 
+bool MarkdownPreview::hasBoxCursor() const
+{
+	return m_boxCursorBlockIdx >= 0
+		&& m_boxCursorBlockIdx < m_boxBlocks.size()
+		&& m_boxBlocks[m_boxCursorBlockIdx].boxDoc != nullptr
+		&& m_boxCursorDocPos >= 0;
+}
+
+void MarkdownPreview::clearBoxCursor()
+{
+	m_boxCursorBlockIdx = -1;
+	m_boxCursorDocPos = -1;
+	m_boxCursorSrcPos = -1;
+}
+
+QRectF MarkdownPreview::boxImageViewportRect(const BoxBlockInfo &bb) const
+{
+	QTextDocument *doc = document();
+	if( !doc || bb.blockNumber < 0 || bb.blockNumber >= doc->blockCount() || bb.prvPos < 0 )
+		return QRectF();
+	const QTextBlock blk = doc->findBlockByNumber(bb.blockNumber);
+	if( !blk.isValid() )
+		return QRectF();
+	qreal dispW = bb.logW;
+	qreal dispH = bb.logH;
+	for( QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it ) {
+		const QTextFragment frag = it.fragment();
+		if( frag.isValid() && frag.charFormat().isImageFormat() ) {
+			const QTextImageFormat fmt = frag.charFormat().toImageFormat();
+			if( fmt.width() > 0.0 ) dispW = fmt.width();
+			if( fmt.height() > 0.0 ) dispH = fmt.height();
+			break;
+		}
+	}
+	QTextCursor c(doc);
+	c.setPosition(qBound(0, bb.prvPos, qMax(0, doc->characterCount() - 1)));
+	const QRect cr = cursorRect(c);
+	return QRectF(cr.left(), cr.top(), dispW, dispH);
+}
+
+QRect MarkdownPreview::boxCaretViewportRect() const
+{
+	if( !hasBoxCursor() )
+		return QRect();
+	const BoxBlockInfo &bb = m_boxBlocks[m_boxCursorBlockIdx];
+	QTextDocument *bdoc = bb.boxDoc.get();
+	QAbstractTextDocumentLayout *bl = bdoc ? bdoc->documentLayout() : nullptr;
+	if( !bdoc || !bl )
+		return QRect();
+	const QRectF imgR = boxImageViewportRect(bb);
+	if( !imgR.isValid() || bb.logW <= 0.0 || bb.logH <= 0.0 )
+		return QRect();
+	const int docPos = qBound(0, m_boxCursorDocPos, qMax(0, bdoc->characterCount() - 1));
+	const QTextBlock blk = bdoc->findBlock(docPos);
+	if( !blk.isValid() )
+		return QRect();
+	const QRectF br = bl->blockBoundingRect(blk);
+	const int rel = docPos - blk.position();
+	QTextLayout *tl = blk.layout();
+	const QTextLine line = tl ? tl->lineForTextPosition(rel) : QTextLine();
+	const qreal lx = br.left() + (line.isValid() ? line.cursorToX(rel) : 0.0);
+	const qreal ly = br.top() + (line.isValid() ? line.y() : 0.0);
+	const qreal lh = (line.isValid() && line.height() > 0.0) ? line.height() : qMax(12.0, br.height());
+	const qreal scaleX = imgR.width() / bb.logW;
+	const qreal scaleY = imgR.height() / bb.logH;
+	const int x = qRound(imgR.left() + lx * scaleX);
+	const int y = qRound(imgR.top() + ly * scaleY);
+	const int h = qMax(4, qRound(lh * scaleY));
+	return QRect(x, y, 2, h);
+}
+
+void MarkdownPreview::shiftBoxBlocks(int afterPrvPos, int deltaPrv, int deltaSrc, int deltaBlocks)
+{
+	if( deltaPrv == 0 && deltaSrc == 0 && deltaBlocks == 0 )
+		return;
+	for( BoxBlockInfo &bb : m_boxBlocks ) {
+		if( bb.prvPos > afterPrvPos ) {
+			bb.prvPos += deltaPrv;
+			bb.blockNumber += deltaBlocks;
+			bb.startSrcPos += deltaSrc;
+			bb.endSrcPos += deltaSrc;
+			for( SyncSpan &sp : bb.syncSpans )
+				sp.srcPos += deltaSrc;
+		}
+	}
+	if( hasBoxCursor() && m_boxBlocks[m_boxCursorBlockIdx].prvPos > afterPrvPos )
+		m_boxCursorSrcPos += deltaSrc;
+}
+
 void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 {
 	m_clampedPrvPos = -1;
 	m_clampedSrcPos = -1;
 	clearKeisenCursor();
+	clearBoxCursor();
 	if( m_async ) {
 		m_async->hasPendingCursor = true;
 		m_async->pendingSrcPos = srcPos;
@@ -4358,6 +4706,42 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 					viewport()->update();
 					return;
 				}
+			}
+		}
+		for( int idx = 0; idx < m_boxBlocks.size(); ++idx ) {
+			const BoxBlockInfo &bb = m_boxBlocks[idx];
+			if( !bb.boxDoc || bb.syncSpans.isEmpty() )
+				continue;
+			if( srcPos >= bb.startSrcPos && srcPos <= bb.endSrcPos ) {
+				auto it = std::upper_bound(bb.syncSpans.begin(), bb.syncSpans.end(), srcPos,
+					[](int pos, const SyncSpan &s) { return pos < s.srcPos; });
+				int docPos = 0;
+				if( it == bb.syncSpans.begin() ) {
+					docPos = bb.syncSpans.front().prvPos;
+				} else {
+					const SyncSpan &prev = *(it - 1);
+					if( srcPos <= prev.srcPos + prev.len )
+						docPos = prev.prvPos + (srcPos - prev.srcPos);
+					else if( prev.srcTrailing > 0 && srcPos <= prev.srcPos + prev.len + prev.srcTrailing )
+						docPos = prev.prvPos + prev.len;
+					else if( it != bb.syncSpans.end() )
+						docPos = it->prvPos;
+					else
+						docPos = prev.prvPos + prev.len;
+				}
+				const int maxDocPos = qMin(
+					bb.syncSpans.last().prvPos + bb.syncSpans.last().len,
+					qMax(0, bb.boxDoc->characterCount() - 1));
+				m_boxCursorBlockIdx = idx;
+				m_boxCursorDocPos = qBound(0, docPos, maxDocPos);
+				m_boxCursorSrcPos = srcPos;
+				const QSignalBlocker blocker(this);
+				const QSignalBlocker sbBlocker(verticalScrollBar());
+				QTextCursor cur = textCursor();
+				cur.setPosition(qBound(0, bb.prvPos, maxPos));
+				setTextCursor(cur);
+				viewport()->update();
+				return;
 			}
 		}
 	}
@@ -4835,7 +5219,8 @@ int parseAndInsertBoxBlock(
 	ParseState &st,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> *spans)
+	QVector<MarkdownPreview::SyncSpan> *spans,
+	QVector<MarkdownPreview::BoxBlockInfo> *boxBlocks = nullptr)
 {
 	const int nLines = static_cast<int>(lines.size());
 	int rootIndent = 0;
@@ -4931,14 +5316,14 @@ int parseAndInsertBoxBlock(
 	if( !doc )
 		return lastConsumedLn;
 
-	QTextDocument boxDoc;
-	boxDoc.setDefaultFont(doc->defaultFont());
-	boxDoc.setBaseUrl(doc->baseUrl());
-	boxDoc.setDocumentMargin(4.0);
+	auto boxDoc = std::make_shared<QTextDocument>();
+	boxDoc->setDefaultFont(doc->defaultFont());
+	boxDoc->setBaseUrl(doc->baseUrl());
+	boxDoc->setDocumentMargin(4.0);
 	const qreal renderWidth = (st.maxImgWidth > 0.0) ? qBound(320.0, st.maxImgWidth, 960.0) : 640.0;
-	boxDoc.setTextWidth(renderWidth);
+	boxDoc->setTextWidth(renderWidth);
 
-	QTextCursor boxCur(&boxDoc);
+	QTextCursor boxCur(boxDoc.get());
 	ParseState boxSt = st;
 	boxSt.activeListIndent = 0;
 	boxSt.listNum = 0;
@@ -4956,7 +5341,8 @@ int parseAndInsertBoxBlock(
 	boxSt.externalFootnoteCounter = st.footnoteCounter();
 	QVector<int> dummyS2B;
 	QVector<int> dummyB2S;
-	renderBoxNode(boxCur, *root, boxSt, dummyS2B, dummyB2S, nullptr, 0);
+	QVector<MarkdownPreview::SyncSpan> boxSyncSpans;
+	renderBoxNode(boxCur, *root, boxSt, dummyS2B, dummyB2S, boxBlocks ? &boxSyncSpans : nullptr, 0);
 	{
 		//	テーブル直後の末尾空ブロックによる余分な縦余白を極小化
 		QTextCharFormat tinyCf;
@@ -4964,8 +5350,8 @@ int parseAndInsertBoxBlock(
 		boxCur.setBlockCharFormat(tinyCf);
 	}
 
-	QAbstractTextDocumentLayout *boxLayout = boxDoc.documentLayout();
-	const QSizeF docSz = boxLayout ? boxLayout->documentSize() : boxDoc.size();
+	QAbstractTextDocumentLayout *boxLayout = boxDoc->documentLayout();
+	const QSizeF docSz = boxLayout ? boxLayout->documentSize() : boxDoc->size();
 	const QRectF cropRect(0.0, 0.0, qMax(1.0, docSz.width()), qMax(1.0, docSz.height()));
 	const qreal logW = qBound(1.0, std::ceil(cropRect.width()), 4096.0);
 	const qreal logH = qBound(1.0, std::ceil(cropRect.height()), 4096.0);
@@ -4984,7 +5370,7 @@ int parseAndInsertBoxBlock(
 		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 		if( dpr != 1.0 )
 			p.scale(dpr, dpr);
-		drawCustomBlockDecorations(p, &boxDoc, QPointF(0.0, 0.0), cropRect, st.quoteBgColor, st.codeBlockBgColor, QTextBlock(), true);
+		drawCustomBlockDecorations(p, boxDoc.get(), QPointF(0.0, 0.0), cropRect, st.quoteBgColor, st.codeBlockBgColor, QTextBlock(), true);
 		QAbstractTextDocumentLayout::PaintContext ctx;
 		ctx.clip = cropRect;
 		if( boxLayout )
@@ -5042,14 +5428,28 @@ int parseAndInsertBoxBlock(
 	}
 
 	const int bn = cursor.block().blockNumber();
-	if( spans && startLn >= 0 && startLn < lineStarts.size() ) {
+	if( startLn >= 0 && startLn < lineStarts.size() ) {
 		const int startSrcPos = lineStarts[startLn];
 		const int endSrcPos = (lastConsumedLn >= 0 && lastConsumedLn < lineStarts.size())
 			? (lineStarts[lastConsumedLn] + static_cast<int>(lines[lastConsumedLn].size()))
 			: startSrcPos;
-		spans->push_back({startSrcPos, prvBefore, 0});
-		if( endSrcPos >= startSrcPos )
-			spans->push_back({endSrcPos, cursor.position(), 0});
+		if( spans ) {
+			spans->push_back({startSrcPos, prvBefore, 0});
+			if( endSrcPos >= startSrcPos )
+				spans->push_back({endSrcPos, cursor.position(), 0});
+		}
+		if( boxBlocks && !boxSyncSpans.isEmpty() ) {
+			MarkdownPreview::BoxBlockInfo info;
+			info.blockNumber = bn;
+			info.prvPos = prvBefore;
+			info.startSrcPos = startSrcPos;
+			info.endSrcPos = endSrcPos;
+			info.logW = logW;
+			info.logH = logH;
+			info.boxDoc = std::move(boxDoc);
+			info.syncSpans = std::move(boxSyncSpans);
+			boxBlocks->append(std::move(info));
+		}
 	}
 	if( blockToSrcLine.size() <= bn )
 		blockToSrcLine.resize(bn + 1, startLn);
@@ -5120,6 +5520,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_syncSpans.reserve(nLines * 2);
 	m_keisenBlocks.clear();
 	clearKeisenCursor();
+	m_boxBlocks.clear();
+	clearBoxCursor();
 	m_footnoteSrcLines.clear();
 	st.footnoteSrcLines = &m_footnoteSrcLines;
 
@@ -5201,7 +5603,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			BoxOptions boxOpt;
 			QString boxText;
 			if( parseBoxLine(line, boxIndent, boxOpt, boxText) ) {
-				ln = parseAndInsertBoxBlock(cursor, lines, lineStarts, ln, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				ln = parseAndInsertBoxBlock(cursor, lines, lineStarts, ln, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, &m_boxBlocks);
 				continue;
 			}
 		}
@@ -5283,7 +5685,8 @@ static int appendMarkdownLinesRange(
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
 	QVector<MarkdownPreview::SyncSpan> &syncSpans,
-	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks = nullptr)
+	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks = nullptr,
+	QVector<MarkdownPreview::BoxBlockInfo> *boxBlocks = nullptr)
 {
 	const int nLines = static_cast<int>(lines.size());
 	const int limitLn = qMin(stopLn, nLines);
@@ -5379,7 +5782,7 @@ static int appendMarkdownLinesRange(
 			BoxOptions boxOpt;
 			QString boxText;
 			if( parseBoxLine(line, boxIndent, boxOpt, boxText) ) {
-				const int endLn = parseAndInsertBoxBlock(cursor, lines, lineStarts, ln, st, srcLineToBlock, blockToSrcLine, &syncSpans);
+				const int endLn = parseAndInsertBoxBlock(cursor, lines, lineStarts, ln, st, srcLineToBlock, blockToSrcLine, &syncSpans, boxBlocks);
 				for( int k = ln; k <= endLn; ++k )
 					mgr.setLineType(k, LineMgr::LT_TABLE);
 				ln = endLn;
@@ -5468,7 +5871,7 @@ void MarkdownPreview::processAsyncChunk()
 	}
 	a.nextLine = appendMarkdownLinesRange(
 		cursor, a.lines, a.lineStarts, a.nextLine, a.nextLine + kChunkLines,
-		a.st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans, &m_keisenBlocks);
+		a.st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans, &m_keisenBlocks, &m_boxBlocks);
 
 	if( a.nextLine < a.nLines ) {
 		cursor.endEditBlock();
@@ -5514,6 +5917,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_syncSpans.clear();
 		m_keisenBlocks.clear();
 		clearKeisenCursor();
+		m_boxBlocks.clear();
+		clearBoxCursor();
 		m_footnoteSrcLines.clear();
 		m_pageFootnotes.clear();
 		clearDynamicResources();
@@ -5563,6 +5968,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_syncSpans.reserve(nLines * 2);
 	m_keisenBlocks.clear();
 	clearKeisenCursor();
+	m_boxBlocks.clear();
+	clearBoxCursor();
 	m_footnoteSrcLines.clear();
 	st.footnoteSrcLines = &m_footnoteSrcLines;
 
@@ -5588,7 +5995,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 
 	QTextCursor cursor(doc);
 	cursor.beginEditBlock();
-	appendMarkdownLinesRange(cursor, lines, lineStarts, 0, nLines, st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans, &m_keisenBlocks);
+	appendMarkdownLinesRange(cursor, lines, lineStarts, 0, nLines, st, mgr, m_srcLineToBlock, m_blockToSrcLine, m_syncSpans, &m_keisenBlocks, &m_boxBlocks);
 	if( st.inQuote )
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	if( st.inCodeBlock && st.codeHasLines )
@@ -5674,6 +6081,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		m_syncSpans.clear();
 		m_keisenBlocks.clear();
 		clearKeisenCursor();
+		m_boxBlocks.clear();
+		clearBoxCursor();
 		m_footnoteSrcLines.clear();
 		m_prevSrcLineCount = 0;
 		m_prevSrcCharCount = 0;
@@ -5806,6 +6215,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								m_syncSpans[k].prvPos += deltaPrv;
 							}
 							shiftKeisenBlocks(oldBlockEnd, deltaPrv, deltaSrc, 0);
+							shiftBoxBlocks(oldBlockEnd, deltaPrv, deltaSrc, 0);
 						}
 
 						mgr.setLineType(hintSrcLine, newType);
@@ -5922,6 +6332,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 								}
 							}
 							shiftKeisenBlocks(oldBlockEnd, deltaPrv, deltaSrc, 1);
+							shiftBoxBlocks(oldBlockEnd, deltaPrv, deltaSrc, 1);
 
 							m_srcLineToBlock.insert(ln1, bn1);
 							for( int k = ln1 + 1; k < m_srcLineToBlock.size(); ++k ) {
@@ -6054,6 +6465,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 									}
 								}
 								shiftKeisenBlocks(oldEnd, deltaPrv, deltaSrc, -1);
+								shiftBoxBlocks(oldEnd, deltaPrv, deltaSrc, -1);
 
 								m_srcLineToBlock.removeAt(ln0 + 1);
 								for( int k = ln0 + 1; k < m_srcLineToBlock.size(); ++k ) {
@@ -6226,6 +6638,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 									}
 								}
 								shiftKeisenBlocks(oldEnd, deltaPrv, deltaSrc, deltaBlocks);
+								shiftBoxBlocks(oldEnd, deltaPrv, deltaSrc, deltaBlocks);
 
 								for( int ln = secStartLn; ln < secEndLn; ++ln )
 									m_srcLineToBlock[ln] = secSrcToBlock[ln];

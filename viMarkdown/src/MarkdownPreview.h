@@ -37,6 +37,17 @@ public:
 		QVector<QVector<int>> lineCharX;	//	各行の raw 文字インデックス [0..len] → 画像内 X 座標
 	};
 
+	struct BoxBlockInfo {
+		int blockNumber = -1;
+		int prvPos = -1;
+		int startSrcPos = -1;
+		int endSrcPos = -1;
+		qreal logW = 1.0;
+		qreal logH = 1.0;
+		std::shared_ptr<QTextDocument> boxDoc;
+		QVector<SyncSpan> syncSpans;	//	srcPos <-> boxDoc prvPos
+	};
+
 	struct PageFootnoteLayout {
 		qreal areaHeight = 0.0;
 		qreal sepOffsetY = 0.0;
@@ -115,6 +126,11 @@ private:
 	QRectF keisenImageViewportRect(const KeisenBlockInfo &kb) const;
 	QRect keisenCaretViewportRect() const;
 	void shiftKeisenBlocks(int afterPrvPos, int deltaPrv, int deltaSrc, int deltaBlocks);
+	bool hasBoxCursor() const;
+	void clearBoxCursor();
+	QRectF boxImageViewportRect(const BoxBlockInfo &bb) const;
+	QRect boxCaretViewportRect() const;
+	void shiftBoxBlocks(int afterPrvPos, int deltaPrv, int deltaSrc, int deltaBlocks);
 
 	QVector<int> m_srcLineToBlock;
 	QVector<int> m_blockToSrcLine;
@@ -125,6 +141,11 @@ private:
 	int m_keisenCursorCol = -1;
 	int m_keisenCursorSrcPos = -1;
 	bool m_pressedKeisen = false;
+	QVector<BoxBlockInfo> m_boxBlocks;
+	int m_boxCursorBlockIdx = -1;
+	int m_boxCursorDocPos = -1;
+	int m_boxCursorSrcPos = -1;
+	bool m_pressedBox = false;
 	int m_clampedPrvPos = -1;
 	int m_clampedSrcPos = -1;
 	QSet<int> m_footnoteSrcLines;
