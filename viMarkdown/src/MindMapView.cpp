@@ -340,6 +340,7 @@ QString cleanInlineMarkdown(QString s)
 	static const QRegularExpression reStrike(QStringLiteral(R"(~~([^~]+)~~)"));
 	static const QRegularExpression reItalic(QStringLiteral(R"(\*([^*]+)\*)"));
 	static const QRegularExpression reCode(QStringLiteral(R"(`([^`]+)`)"));
+	static const QRegularExpression reBr(QStringLiteral(R"(<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
 	s.remove(reComment);
 	s.remove(reFootnote);
 	s.replace(reImg, QStringLiteral("[\\1]"));
@@ -349,6 +350,7 @@ QString cleanInlineMarkdown(QString s)
 	s.replace(reStrike, QStringLiteral("\\1"));
 	s.replace(reItalic, QStringLiteral("\\1"));
 	s.replace(reCode, QStringLiteral("\\1"));
+	s.replace(reBr, QStringLiteral("\n"));
 	return s.trimmed();
 }
 QString extractPrefix(const QString &line, const QString &parsed)
@@ -832,7 +834,10 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 		for( int r = 0; r < nRows; ++r ) {
 			const QFontMetricsF &fm = (r == 0) ? fmHeader : fmBody;
 			for( int c = 0; c < nCols && c < node.tableRows[r].size(); ++c ) {
-				const qreal tw = std::ceil(fm.horizontalAdvance(node.tableRows[r][c])) + kTableCellPadX * 2.0;
+				qreal maxLineW = 0.0;
+				for( const QString &part : node.tableRows[r][c].split(QChar('\n')) )
+					maxLineW = qMax(maxLineW, fm.horizontalAdvance(part));
+				const qreal tw = std::ceil(maxLineW) + kTableCellPadX * 2.0;
 				node.tableColWidths[c] = qMax(node.tableColWidths[c], qMin(kMaxTableColWidth, tw));
 			}
 		}

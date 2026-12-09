@@ -548,11 +548,32 @@ void insertInlineFormatted(
 			}
 		}
 
-		//	HTML 上付き・下付きタグ（<sup>text</sup> / <sub>text</sub>、大文字小文字不問）
-		if( ch == QChar('<') && i + 5 <= len ) {
+		//	HTML 上付き・下付きタグ（<sup>text</sup> / <sub>text</sub>、大文字小文字不問）および改行タグ（<br> / <br/> / <br />）
+		if( ch == QChar('<') && i + 4 <= len ) {
 			const QStringView rest = QStringView(text).mid(i);
-			const bool isSup = rest.startsWith(u"<sup>", Qt::CaseInsensitive);
-			const bool isSub = !isSup && rest.startsWith(u"<sub>", Qt::CaseInsensitive);
+			if( rest.startsWith(u"<br", Qt::CaseInsensitive) ) {
+				qsizetype p = i + 3;
+				while( p < len && (text[p] == QChar(' ') || text[p] == QChar('\t')) )
+					++p;
+				if( p < len && text[p] == QChar('/') ) {
+					++p;
+					while( p < len && (text[p] == QChar(' ') || text[p] == QChar('\t')) )
+						++p;
+				}
+				if( p < len && text[p] == QChar('>') ) {
+					flushPlain();
+					const int prvStart = cursor.position();
+					cursor.insertText(QString(QChar::LineSeparator), baseFmt);
+					if( spans && srcBasePos >= 0 ) {
+						spans->push_back({srcBasePos + static_cast<int>(i), prvStart, 0, depth});
+						spans->push_back({srcBasePos + static_cast<int>(p + 1), cursor.position(), 0, depth});
+					}
+					i = p + 1;
+					continue;
+				}
+			}
+			const bool isSup = i + 5 <= len && rest.startsWith(u"<sup>", Qt::CaseInsensitive);
+			const bool isSub = !isSup && i + 5 <= len && rest.startsWith(u"<sub>", Qt::CaseInsensitive);
 			if( isSup || isSub ) {
 				const QStringView closeTag = isSup ? u"</sup>" : u"</sub>";
 				const qsizetype closeIdx = text.indexOf(closeTag, i + 5, Qt::CaseInsensitive);
