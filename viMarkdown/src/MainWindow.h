@@ -150,6 +150,8 @@ private:
     void applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
+    void applyPrintFontSize(int pointSize);
+    int effectivePreviewFontSize() const { return m_pageLayoutMode ? m_printFontSize : m_previewFontSize; }
     void applyOutputFont(const QString &family, int pointSize);
     void applyKeisenState(bool enabled, bool thick, bool syncActiveVi = true);
     void syncKeisenActionsFromVi(bool isKeisen, bool thick);
@@ -205,6 +207,7 @@ private:
     int m_editorFontSize = 10;
     QString m_previewFontFamily;
     int m_previewFontSize = 10;
+    int m_printFontSize = 10;
     QString m_outputFontFamily = QStringLiteral("Courier New");
     int m_outputFontSize = 10;
     bool m_viKeybind = false;

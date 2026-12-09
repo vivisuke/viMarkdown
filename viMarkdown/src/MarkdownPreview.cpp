@@ -3832,6 +3832,11 @@ void MarkdownPreview::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int 
 		applyPageLayout();
 }
 
+void MarkdownPreview::setPrintFontSize(int pointSize)
+{
+	m_printFontSize = qBound(3, pointSize, 64);
+}
+
 void MarkdownPreview::updateImageSizes()
 {
 	if( !m_hasImages )
@@ -4135,7 +4140,7 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 	}
 }
 
-void MarkdownPreview::print(QPagedPaintDevice *printer) const
+void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
 {
 	if( !printer )
 		return;
@@ -4150,6 +4155,42 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	std::unique_ptr<QTextDocument> printDoc(srcDoc->clone());
 	if( !printDoc )
 		return;
+
+	//	印刷 / PDF 専用のベースフォントサイズを適用（画面プレビューのフォントサイズから独立させる）
+	const qreal srcBasePt = printDoc->defaultFont().pointSizeF() > 0.0 ? printDoc->defaultFont().pointSizeF() : 10.0;
+	const qreal targetBasePt = (baseFontPt > 0.0) ? baseFontPt : static_cast<qreal>(m_printFontSize);
+	if( qAbs(targetBasePt - srcBasePt) > 0.05 ) {
+		const qreal fontScale = targetBasePt / srcBasePt;
+		QFont df = printDoc->defaultFont();
+		df.setPointSizeF(targetBasePt);
+		printDoc->setDefaultFont(df);
+
+		QTextCursor sc(printDoc.get());
+		sc.beginEditBlock();
+		for( QTextBlock blk = printDoc->begin(); blk.isValid(); blk = blk.next() ) {
+			const QTextCharFormat bcf = blk.charFormat();
+			if( bcf.fontPointSize() > 0.5 ) {
+				QTextCharFormat nbcf = bcf;
+				nbcf.setFontPointSize(bcf.fontPointSize() * fontScale);
+				sc.setPosition(blk.position());
+				sc.setBlockCharFormat(nbcf);
+			}
+			for( QTextBlock::iterator it = blk.begin(); !it.atEnd(); ++it ) {
+				const QTextFragment frag = it.fragment();
+				if( !frag.isValid() || frag.charFormat().isImageFormat() )
+					continue;
+				const QTextCharFormat cf = frag.charFormat();
+				if( cf.fontPointSize() > 0.5 ) {
+					QTextCharFormat ncf = cf;
+					ncf.setFontPointSize(cf.fontPointSize() * fontScale);
+					sc.setPosition(frag.position());
+					sc.setPosition(frag.position() + frag.length(), QTextCursor::KeepAnchor);
+					sc.setCharFormat(ncf);
+				}
+			}
+		}
+		sc.endEditBlock();
+	}
 
 	const qreal devDpiX = (p.device()->logicalDpiX() > 0) ? p.device()->logicalDpiX() : 96.0;
 	const qreal devDpiY = (p.device()->logicalDpiY() > 0) ? p.device()->logicalDpiY() : 96.0;
@@ -4291,7 +4332,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer) const
 	}
 
 	printDoc->setPageSize(pageSize);
-	const qreal printBasePt = printDoc->defaultFont().pointSizeF() > 0.0 ? printDoc->defaultFont().pointSizeF() : 10.0;
+	const qreal printBasePt = targetBasePt;
 	QMap<int, PageFootnoteLayout> printFootnotes;
 	layoutPagesWithKeepAndFootnotes(printDoc.get(), pageSize.width(), pageSize.height(), printBasePt, printFootnotes);
 

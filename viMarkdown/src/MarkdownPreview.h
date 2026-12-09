@@ -75,6 +75,8 @@ public:
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
 	bool hasFootnotes() const { return !m_footnoteSrcLines.isEmpty(); }
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
+	void setPrintFontSize(int pointSize);
+	int printFontSize() const { return m_printFontSize; }
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
 	bool jumpToHeadingAnchor(const QString &anchor);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
@@ -90,7 +92,7 @@ public:
 
 	void cutToSource();
 	void pasteToSource();
-	void print(QPagedPaintDevice *printer) const;
+	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0) const;
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
@@ -173,6 +175,7 @@ private:
 	int m_printMarginRightMm = 10;
 	int m_printMarginTopMm = 10;
 	int m_printMarginBottomMm = 10;
+	int m_printFontSize = 10;
 	qreal m_pageWidthPx = 0.0;
 	qreal m_pageHeightPx = 0.0;
 	QMap<int, PageFootnoteLayout> m_pageFootnotes;
