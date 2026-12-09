@@ -74,8 +74,66 @@ constexpr int kPropHrPageBreak = QTextFormat::UserProperty + 108;
 constexpr int kPropHrOrigTopMargin = QTextFormat::UserProperty + 109;
 constexpr int kPropHorizontalRule = QTextFormat::UserProperty + 110;
 constexpr int kPropLastPageOrigBottomMargin = QTextFormat::UserProperty + 111;
+constexpr int kPropImgWidthSpec = QTextFormat::UserProperty + 112;
+constexpr int kPropImgHeightSpec = QTextFormat::UserProperty + 113;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
+
+bool parseImgDimSpec(const QString &spec, qreal refPx, qreal origPx, qreal &outPx)
+{
+	QString s = spec.trimmed().toLower();
+	if( s.isEmpty() )
+		return false;
+	qreal mult = 1.0;
+	bool isPercent = false;
+	if( s.endsWith(QStringLiteral("px")) ) {
+		s.chop(2);
+	} else if( s.endsWith(QStringLiteral("pt")) ) {
+		s.chop(2);
+		mult = 96.0 / 72.0;
+	} else if( s.endsWith(QChar('%')) ) {
+		s.chop(1);
+		isPercent = true;
+	}
+	bool ok = false;
+	const qreal val = s.trimmed().toDouble(&ok);
+	if( !ok || val <= 0.0 )
+		return false;
+	if( isPercent ) {
+		const qreal base = (refPx > 0.0) ? refPx : origPx;
+		outPx = base * val / 100.0;
+	} else {
+		outPx = val * mult;
+	}
+	return outPx > 0.0;
+}
+
+QSizeF computeImageTargetSize(const QSizeF &origSz, qreal maxW, const QString &widthSpec, const QString &heightSpec)
+{
+	if( origSz.width() <= 0.0 || origSz.height() <= 0.0 )
+		return origSz;
+	qreal reqW = 0.0;
+	qreal reqH = 0.0;
+	const bool hasW = parseImgDimSpec(widthSpec, maxW, origSz.width(), reqW);
+	const bool hasH = parseImgDimSpec(heightSpec, 0.0, origSz.height(), reqH);
+	qreal targetW = origSz.width();
+	qreal targetH = origSz.height();
+	if( hasW && hasH ) {
+		targetW = reqW;
+		targetH = reqH;
+	} else if( hasW ) {
+		targetW = reqW;
+		targetH = origSz.height() * (targetW / origSz.width());
+	} else if( hasH ) {
+		targetH = reqH;
+		targetW = origSz.width() * (targetH / origSz.height());
+	}
+	if( maxW > 0.0 && targetW > maxW ) {
+		targetH = targetH * (maxW / targetW);
+		targetW = maxW;
+	}
+	return QSizeF(qMax(1.0, targetW), qMax(1.0, targetH));
+}
 
 struct FootnoteEntry {
 	int number = 0;
@@ -570,6 +628,127 @@ void insertInlineFormatted(
 					}
 					i = p + 1;
 					continue;
+				}
+			}
+			//	HTML 画像タグ（<img src="..." width="..." height="..." alt="...">）
+			if( i + 5 <= len && rest.startsWith(u"<img", Qt::CaseInsensitive)
+				&& (text[i + 4] == QChar(' ') || text[i + 4] == QChar('\t')) )
+			{
+				qsizetype closeGt = -1;
+				QChar inQuote = QChar();
+				for( qsizetype p = i + 4; p < len; ++p ) {
+					const QChar qc = text[p];
+					if( !inQuote.isNull() ) {
+						if( qc == inQuote )
+							inQuote = QChar();
+					} else if( qc == QChar('"') || qc == QChar('\'') ) {
+						inQuote = qc;
+					} else if( qc == QChar('>') ) {
+						closeGt = p;
+						break;
+					}
+				}
+				if( closeGt > i + 4 ) {
+					QString src, alt, widthSpec, heightSpec;
+					qsizetype p = i + 4;
+					while( p < closeGt ) {
+						while( p < closeGt && (text[p].isSpace() || text[p] == QChar('/')) )
+							++p;
+						if( p >= closeGt )
+							break;
+						//	src= 省略＋引用符付き（例: <img "screen.png"> / <img 'screen.png'>）
+						if( text[p] == QChar('"') || text[p] == QChar('\'') ) {
+							const QChar q = text[p++];
+							const qsizetype vStart = p;
+							while( p < closeGt && text[p] != q )
+								++p;
+							const QString val = text.mid(vStart, p - vStart).trimmed();
+							if( p < closeGt && text[p] == q )
+								++p;
+							if( src.isEmpty() && !val.isEmpty() )
+								src = val;
+							continue;
+						}
+						const qsizetype kStart = p;
+						while( p < closeGt && !text[p].isSpace() && text[p] != QChar('=') )
+							++p;
+						QString rawTok = text.mid(kStart, p - kStart);
+						if( p >= closeGt && rawTok.endsWith(QChar('/')) )
+							rawTok.chop(1);
+						const QString key = rawTok.toLower();
+						while( p < closeGt && text[p].isSpace() )
+							++p;
+						if( p < closeGt && text[p] == QChar('=') ) {
+							++p;
+							while( p < closeGt && text[p].isSpace() )
+								++p;
+							QString val;
+							if( p < closeGt && (text[p] == QChar('"') || text[p] == QChar('\'')) ) {
+								const QChar q = text[p++];
+								const qsizetype vStart = p;
+								while( p < closeGt && text[p] != q )
+									++p;
+								val = text.mid(vStart, p - vStart);
+								if( p < closeGt && text[p] == q )
+									++p;
+							} else {
+								const qsizetype vStart = p;
+								while( p < closeGt && !text[p].isSpace() )
+									++p;
+								val = text.mid(vStart, p - vStart);
+								if( p >= closeGt && val.endsWith(QChar('/')) )
+									val.chop(1);
+							}
+							if( key == QStringLiteral("src") ) src = val.trimmed();
+							else if( key == QStringLiteral("alt") ) alt = val;
+							else if( key == QStringLiteral("width") ) widthSpec = val.trimmed();
+							else if( key == QStringLiteral("height") ) heightSpec = val.trimmed();
+						} else if( src.isEmpty() && !rawTok.isEmpty() ) {
+							//	src=・"" ともに省略（例: <img screen.png width=50%>）
+							src = rawTok;
+						}
+					}
+					if( !src.isEmpty() ) {
+						flushPlain();
+						QTextDocument *doc = cursor.document();
+						QUrl url(src);
+						if( url.isRelative() && doc && doc->baseUrl().isValid() )
+							url = doc->baseUrl().resolved(url);
+						const QString localPath = url.isLocalFile() ? url.toLocalFile() : src;
+						QImage img(localPath);
+						const int prvPos = cursor.position();
+						if( !img.isNull() && doc ) {
+							const QUrl resUrl = QUrl::fromLocalFile(QFileInfo(localPath).absoluteFilePath());
+							doc->addResource(QTextDocument::ImageResource, resUrl, img);
+							QTextImageFormat imgFmt;
+							imgFmt.setName(resUrl.toString());
+							if( !widthSpec.isEmpty() )
+								imgFmt.setProperty(kPropImgWidthSpec, widthSpec);
+							if( !heightSpec.isEmpty() )
+								imgFmt.setProperty(kPropImgHeightSpec, heightSpec);
+							const QSizeF dipSz = img.deviceIndependentSize();
+							const QSizeF targetSz = computeImageTargetSize(dipSz, maxImgWidth, widthSpec, heightSpec);
+							imgFmt.setWidth(targetSz.width());
+							imgFmt.setHeight(targetSz.height());
+							cursor.insertImage(imgFmt);
+							if( outHasImages )
+								*outHasImages = true;
+							if( spans && srcBasePos >= 0 ) {
+								spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+								spans->push_back({srcBasePos + static_cast<int>(closeGt + 1), cursor.position(), 0, depth});
+							}
+						} else {
+							QTextCharFormat cf = baseFmt;
+							cf.setForeground(QColor(0x88, 0x88, 0x88));
+							cursor.insertText(alt.isEmpty() ? src : QStringLiteral("[%1]").arg(alt), cf);
+							if( spans && srcBasePos >= 0 ) {
+								spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+								spans->push_back({srcBasePos + static_cast<int>(closeGt + 1), cursor.position(), 0, depth});
+							}
+						}
+						i = closeGt + 1;
+						continue;
+					}
 				}
 			}
 			const bool isSup = i + 5 <= len && rest.startsWith(u"<sup>", Qt::CaseInsensitive);
@@ -3904,8 +4083,11 @@ void MarkdownPreview::updateImageSizes()
 			const QSizeF dipSize = img.deviceIndependentSize();
 			if( img.isNull() || dipSize.width() <= 0.0 )
 				continue;
-			const qreal targetW = (dipSize.width() > maxW) ? maxW : dipSize.width();
-			const qreal targetH = dipSize.height() * targetW / dipSize.width();
+			const QString wSpec = imgFmt.stringProperty(kPropImgWidthSpec);
+			const QString hSpec = imgFmt.stringProperty(kPropImgHeightSpec);
+			const QSizeF targetSz = computeImageTargetSize(dipSize, maxW, wSpec, hSpec);
+			const qreal targetW = targetSz.width();
+			const qreal targetH = targetSz.height();
 			if( qAbs(imgFmt.width() - targetW) > 0.5 || qAbs(imgFmt.height() - targetH) > 0.5 ) {
 				if( !began ) {
 					cur.beginEditBlock();
@@ -4359,6 +4541,23 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
 				if( !frag.isValid() || !frag.charFormat().isImageFormat() )
 					continue;
 				QTextImageFormat imgFmt = frag.charFormat().toImageFormat();
+				const QString wSpec = imgFmt.stringProperty(kPropImgWidthSpec);
+				const QString hSpec = imgFmt.stringProperty(kPropImgHeightSpec);
+				if( !wSpec.isEmpty() || !hSpec.isEmpty() ) {
+					const QImage img = printDoc->resource(QTextDocument::ImageResource, QUrl(imgFmt.name())).value<QImage>();
+					const QSizeF dipSize = img.deviceIndependentSize();
+					if( !img.isNull() && dipSize.width() > 0.0 ) {
+						const QSizeF targetSz = computeImageTargetSize(dipSize, maxPrintImgW, wSpec, hSpec);
+						if( qAbs(imgFmt.width() - targetSz.width()) > 0.5 || qAbs(imgFmt.height() - targetSz.height()) > 0.5 ) {
+							imgFmt.setWidth(targetSz.width());
+							imgFmt.setHeight(targetSz.height());
+							imgCur.setPosition(frag.position());
+							imgCur.setPosition(frag.position() + frag.length(), QTextCursor::KeepAnchor);
+							imgCur.setCharFormat(imgFmt);
+						}
+						continue;
+					}
+				}
 				const qreal w = imgFmt.width();
 				const qreal h = imgFmt.height();
 				if( w > maxPrintImgW && h > 0.0 ) {
