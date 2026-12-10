@@ -140,6 +140,261 @@ struct FootnoteEntry {
 	QString text;
 };
 
+struct DivStyle {
+	QString id;
+	QStringList classes;
+	bool hasAlign = false;
+	Qt::Alignment align = Qt::AlignLeft;
+	QColor color;
+	QColor bgColor;
+	QString fontFamily;
+	qreal fontSizePt = 0.0;
+	bool bold = false;
+	bool italic = false;
+	qreal marginLeft = -1.0;
+	QString widthSpec;
+	QString heightSpec;
+};
+
+struct CssRule {
+	QString selector;
+	QString declarations;
+};
+
+void parseCssRules(const QString &cssText, QVector<CssRule> &outRules)
+{
+	//	/* ... */ コメントを除去
+	QString cleaned;
+	cleaned.reserve(cssText.size());
+	for( qsizetype i = 0; i < cssText.size(); ) {
+		if( i + 1 < cssText.size() && cssText[i] == QChar('/') && cssText[i + 1] == QChar('*') ) {
+			const qsizetype endC = cssText.indexOf(QStringLiteral("*/"), i + 2);
+			if( endC < 0 ) break;
+			i = endC + 2;
+		} else {
+			cleaned.append(cssText[i++]);
+		}
+	}
+	qsizetype p = 0;
+	const qsizetype len = cleaned.size();
+	while( p < len ) {
+		const qsizetype openB = cleaned.indexOf(QChar('{'), p);
+		if( openB < 0 ) break;
+		const qsizetype closeB = cleaned.indexOf(QChar('}'), openB + 1);
+		if( closeB < 0 ) break;
+		const QString selGroup = cleaned.mid(p, openB - p).trimmed();
+		const QString decls = cleaned.mid(openB + 1, closeB - (openB + 1)).trimmed();
+		if( !selGroup.isEmpty() && !decls.isEmpty() ) {
+			for( const QString &sel : selGroup.split(QChar(','), Qt::SkipEmptyParts) ) {
+				const QString s = sel.trimmed();
+				if( !s.isEmpty() )
+					outRules.append({s, decls});
+			}
+		}
+		p = closeB + 1;
+	}
+}
+
+bool matchesCssSelector(const QString &selector, const QString &tagName, const QString &id, const QStringList &classes)
+{
+	const QString s = selector.trimmed();
+	if( s.isEmpty() )
+		return false;
+	if( s == QStringLiteral("*") )
+		return true;
+	//	単純・複合セレクタ（tag, #id, .class, tag.class, tag#id, .c1.c2 等）を分解して全条件一致を判定
+	QString reqTag;
+	QString reqId;
+	QStringList reqClasses;
+	qsizetype p = 0;
+	const qsizetype len = s.size();
+	while( p < len ) {
+		const QChar ch = s[p];
+		if( ch == QChar('#') || ch == QChar('.') ) {
+			++p;
+			const qsizetype st = p;
+			while( p < len && s[p] != QChar('#') && s[p] != QChar('.') && !s[p].isSpace() )
+				++p;
+			const QString tok = s.mid(st, p - st);
+			if( tok.isEmpty() ) return false;
+			if( ch == QChar('#') ) reqId = tok;
+			else reqClasses.append(tok);
+		} else if( ch.isSpace() ) {
+			return false;	//	子孫結合子等は未対象
+		} else {
+			const qsizetype st = p;
+			while( p < len && s[p] != QChar('#') && s[p] != QChar('.') && !s[p].isSpace() )
+				++p;
+			reqTag = s.mid(st, p - st).toLower();
+		}
+	}
+	if( !reqTag.isEmpty() && reqTag != tagName.toLower() )
+		return false;
+	if( !reqId.isEmpty() && reqId != id )
+		return false;
+	for( const QString &rc : reqClasses ) {
+		if( !classes.contains(rc) )
+			return false;
+	}
+	return !reqTag.isEmpty() || !reqId.isEmpty() || !reqClasses.isEmpty();
+}
+
+void applyCssDeclarations(const QString &decls, DivStyle &ds, qreal basePt)
+{
+	for( const QString &decl : decls.split(QChar(';'), Qt::SkipEmptyParts) ) {
+		const qsizetype colon = decl.indexOf(QChar(':'));
+		if( colon < 0 ) continue;
+		const QString prop = decl.left(colon).trimmed().toLower();
+		const QString pval = decl.mid(colon + 1).trimmed();
+		if( prop == QStringLiteral("text-align") ) {
+			const QString a = pval.toLower();
+			if( a == QStringLiteral("center") )      { ds.hasAlign = true; ds.align = Qt::AlignCenter; }
+			else if( a == QStringLiteral("right") )  { ds.hasAlign = true; ds.align = Qt::AlignRight; }
+			else if( a == QStringLiteral("left") )   { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+		} else if( prop == QStringLiteral("color") ) {
+			const QColor c = QColor::fromString(pval);
+			if( c.isValid() ) ds.color = c;
+		} else if( prop == QStringLiteral("background-color") || prop == QStringLiteral("background") ) {
+			const QColor c = QColor::fromString(pval);
+			if( c.isValid() ) ds.bgColor = c;
+		} else if( prop == QStringLiteral("font-family") ) {
+			for( const QString &part : pval.split(QChar(','), Qt::SkipEmptyParts) ) {
+				QString fam = part.trimmed();
+				if( (fam.startsWith(QChar('"')) && fam.endsWith(QChar('"')))
+					|| (fam.startsWith(QChar('\'')) && fam.endsWith(QChar('\''))) )
+					fam = fam.mid(1, fam.size() - 2).trimmed();
+				if( fam.isEmpty() ) continue;
+				if( ds.fontFamily.isEmpty() ) ds.fontFamily = fam;
+				if( QFontDatabase::hasFamily(fam) ) { ds.fontFamily = fam; break; }
+			}
+		} else if( prop == QStringLiteral("font-size") ) {
+			QString s = pval.toLower();
+			bool ok = false;
+			if( s.endsWith(QStringLiteral("pt")) ) {
+				const qreal v = s.left(s.size() - 2).trimmed().toDouble(&ok);
+				if( ok && v > 0.0 ) ds.fontSizePt = qBound(3.0, v, 144.0);
+			} else if( s.endsWith(QStringLiteral("px")) ) {
+				const qreal v = s.left(s.size() - 2).trimmed().toDouble(&ok);
+				if( ok && v > 0.0 ) ds.fontSizePt = qBound(3.0, v * 72.0 / 96.0, 144.0);
+			} else if( s.endsWith(QChar('%')) ) {
+				const qreal v = s.left(s.size() - 1).trimmed().toDouble(&ok);
+				if( ok && v > 0.0 ) ds.fontSizePt = qBound(3.0, basePt * v / 100.0, 144.0);
+			}
+		} else if( prop == QStringLiteral("font-weight") ) {
+			const QString w = pval.toLower();
+			if( w == QStringLiteral("bold") || w.toInt() >= 600 ) ds.bold = true;
+			else if( w == QStringLiteral("normal") ) ds.bold = false;
+		} else if( prop == QStringLiteral("font-style") ) {
+			const QString st = pval.toLower();
+			if( st == QStringLiteral("italic") ) ds.italic = true;
+			else if( st == QStringLiteral("normal") ) ds.italic = false;
+		} else if( prop == QStringLiteral("margin-left") || prop == QStringLiteral("padding-left") ) {
+			QString s = pval.toLower();
+			bool ok = false;
+			if( s.endsWith(QStringLiteral("px")) ) s.chop(2);
+			else if( s.endsWith(QStringLiteral("pt")) ) s.chop(2);
+			const qreal v = s.trimmed().toDouble(&ok);
+			if( ok && v >= 0.0 ) ds.marginLeft = qBound(0.0, v, 400.0);
+		} else if( prop == QStringLiteral("width") ) {
+			ds.widthSpec = pval;
+		} else if( prop == QStringLiteral("height") ) {
+			ds.heightSpec = pval;
+		}
+	}
+}
+
+void applyMatchingCssRules(const QVector<CssRule> *cssRules, const QString &tagName, const QString &id, const QStringList &classes, DivStyle &ds, qreal basePt)
+{
+	if( !cssRules || cssRules->isEmpty() )
+		return;
+	for( const CssRule &rule : *cssRules ) {
+		if( matchesCssSelector(rule.selector, tagName, id, classes) )
+			applyCssDeclarations(rule.declarations, ds, basePt);
+	}
+}
+
+DivStyle parseDivAttributes(const QString &attrStr, qreal basePt, const QVector<CssRule> *cssRules = nullptr, const QString &tagName = QStringLiteral("div"))
+{
+	DivStyle ds;
+	QString inlineStyle;
+	const qsizetype len = attrStr.size();
+	qsizetype p = 0;
+	while( p < len ) {
+		while( p < len && attrStr[p].isSpace() )
+			++p;
+		if( p >= len )
+			break;
+		const qsizetype kStart = p;
+		while( p < len && !attrStr[p].isSpace() && attrStr[p] != QChar('=') )
+			++p;
+		const QString key = attrStr.mid(kStart, p - kStart).toLower();
+		while( p < len && attrStr[p].isSpace() )
+			++p;
+		if( p < len && attrStr[p] == QChar('=') ) {
+			++p;
+			while( p < len && attrStr[p].isSpace() )
+				++p;
+			QString val;
+			if( p < len && (attrStr[p] == QChar('"') || attrStr[p] == QChar('\'')) ) {
+				const QChar q = attrStr[p++];
+				const qsizetype vStart = p;
+				while( p < len && attrStr[p] != q )
+					++p;
+				val = attrStr.mid(vStart, p - vStart);
+				if( p < len && attrStr[p] == q )
+					++p;
+			} else {
+				const qsizetype vStart = p;
+				while( p < len && !attrStr[p].isSpace() )
+					++p;
+				val = attrStr.mid(vStart, p - vStart);
+			}
+			if( key == QStringLiteral("id") ) {
+				ds.id = val.trimmed();
+			} else if( key == QStringLiteral("class") ) {
+				ds.classes = val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+			} else if( key == QStringLiteral("align") ) {
+				const QString a = val.trimmed().toLower();
+				if( a == QStringLiteral("center") )      { ds.hasAlign = true; ds.align = Qt::AlignCenter; }
+				else if( a == QStringLiteral("right") )  { ds.hasAlign = true; ds.align = Qt::AlignRight; }
+				else if( a == QStringLiteral("left") )   { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+			} else if( key == QStringLiteral("style") ) {
+				inlineStyle = val;
+			}
+		}
+	}
+	//	まず <style> 内の該当 CSS ルールを適用し、その後インライン style="..." で上書きする
+	applyMatchingCssRules(cssRules, tagName, ds.id, ds.classes, ds, basePt);
+	if( !inlineStyle.isEmpty() )
+		applyCssDeclarations(inlineStyle, ds, basePt);
+	return ds;
+}
+
+DivStyle mergeDivStack(const QVector<DivStyle> &stack)
+{
+	DivStyle out;
+	for( const DivStyle &d : stack ) {
+		if( d.hasAlign ) { out.hasAlign = true; out.align = d.align; }
+		if( d.color.isValid() ) out.color = d.color;
+		if( d.bgColor.isValid() ) out.bgColor = d.bgColor;
+		if( !d.fontFamily.isEmpty() ) out.fontFamily = d.fontFamily;
+		if( d.fontSizePt > 0.0 ) out.fontSizePt = d.fontSizePt;
+		if( d.bold ) out.bold = true;
+		if( d.italic ) out.italic = true;
+		if( d.marginLeft >= 0.0 ) out.marginLeft = (out.marginLeft >= 0.0 ? out.marginLeft : 0.0) + d.marginLeft;
+	}
+	return out;
+}
+
+void applyDivStyleToCharFormat(const DivStyle &ds, QTextCharFormat &cf)
+{
+	if( ds.color.isValid() ) cf.setForeground(ds.color);
+	if( !ds.fontFamily.isEmpty() ) cf.setFontFamilies({ds.fontFamily});
+	if( ds.fontSizePt > 0.0 ) cf.setFontPointSize(ds.fontSizePt);
+	if( ds.bold ) cf.setFontWeight(QFont::Bold);
+	if( ds.italic ) cf.setFontItalic(true);
+}
+
 QFont codeBlockFont(qreal basePt)
 {
 	static const QStringList candidates = {
@@ -201,7 +456,8 @@ void insertInlineFormatted(
 	QVector<MarkdownPreview::SyncSpan> *spans = nullptr,
 	int depth = 0,
 	QVector<FootnoteEntry> *footnotes = nullptr,
-	int *footnoteCounter = nullptr)
+	int *footnoteCounter = nullptr,
+	const QVector<CssRule> *cssRules = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
 		if( !text.isEmpty() ) {
@@ -712,7 +968,7 @@ void insertInlineFormatted(
 					}
 				}
 				if( closeGt > i + 4 ) {
-					QString src, alt, widthSpec, heightSpec;
+					QString src, alt, widthSpec, heightSpec, imgId, imgClass;
 					qsizetype p = i + 4;
 					while( p < closeGt ) {
 						while( p < closeGt && (text[p].isSpace() || text[p] == QChar('/')) )
@@ -766,10 +1022,21 @@ void insertInlineFormatted(
 							else if( key == QStringLiteral("alt") ) alt = val;
 							else if( key == QStringLiteral("width") ) widthSpec = val.trimmed();
 							else if( key == QStringLiteral("height") ) heightSpec = val.trimmed();
+							else if( key == QStringLiteral("id") ) imgId = val.trimmed();
+							else if( key == QStringLiteral("class") ) imgClass = val.trimmed();
 						} else if( src.isEmpty() && !rawTok.isEmpty() ) {
 							//	src=・"" ともに省略（例: <img screen.png width=50%>）
 							src = rawTok;
 						}
+					}
+					if( cssRules && !cssRules->isEmpty() ) {
+						DivStyle imgCss;
+						const QStringList clsList = imgClass.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+						applyMatchingCssRules(cssRules, QStringLiteral("img"), imgId, clsList, imgCss, basePt);
+						if( widthSpec.isEmpty() && !imgCss.widthSpec.isEmpty() )
+							widthSpec = imgCss.widthSpec;
+						if( heightSpec.isEmpty() && !imgCss.heightSpec.isEmpty() )
+							heightSpec = imgCss.heightSpec;
 					}
 					if( !src.isEmpty() ) {
 						flushPlain();
@@ -868,7 +1135,7 @@ void insertInlineFormatted(
 						}
 					}
 					if( closeIdx > openGt ) {
-						QString sizeSpec, faceSpec, colorSpec;
+						QString sizeSpec, faceSpec, colorSpec, fontId, fontClass, fontInlineStyle;
 						qsizetype p = i + 5;
 						while( p < openGt ) {
 							while( p < openGt && text[p].isSpace() )
@@ -903,10 +1170,23 @@ void insertInlineFormatted(
 								if( key == QStringLiteral("size") ) sizeSpec = val.trimmed();
 								else if( key == QStringLiteral("face") ) faceSpec = val.trimmed();
 								else if( key == QStringLiteral("color") ) colorSpec = val.trimmed();
+								else if( key == QStringLiteral("id") ) fontId = val.trimmed();
+								else if( key == QStringLiteral("class") ) fontClass = val.trimmed();
+								else if( key == QStringLiteral("style") ) fontInlineStyle = val.trimmed();
 							}
 						}
 						flushPlain();
 						QTextCharFormat cf = baseFmt;
+						if( (cssRules && !cssRules->isEmpty()) || !fontInlineStyle.isEmpty() ) {
+							DivStyle fds;
+							const QStringList clsList = fontClass.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+							applyMatchingCssRules(cssRules, QStringLiteral("font"), fontId, clsList, fds, basePt);
+							if( !fontInlineStyle.isEmpty() )
+								applyCssDeclarations(fontInlineStyle, fds, basePt);
+							applyDivStyleToCharFormat(fds, cf);
+							if( fds.bgColor.isValid() )
+								cf.setBackground(fds.bgColor);
+						}
 						if( !colorSpec.isEmpty() ) {
 							const QColor col = QColor::fromString(colorSpec);
 							if( col.isValid() )
@@ -964,6 +1244,61 @@ void insertInlineFormatted(
 						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(openGt + 1)) : -1;
 						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
 						i = closeIdx + 7;	//	"</font>"
+						continue;
+					}
+				}
+			}
+			//	行中（インライン）の <div>...</div>：HTML ブロック要素として前後を改行して描画
+			if( i + 5 <= len && rest.startsWith(u"<div", Qt::CaseInsensitive)
+				&& (text[i + 4] == QChar(' ') || text[i + 4] == QChar('\t') || text[i + 4] == QChar('>')) )
+			{
+				qsizetype openGt = -1;
+				QChar inQuote = QChar();
+				for( qsizetype p = i + 4; p < len; ++p ) {
+					const QChar qc = text[p];
+					if( !inQuote.isNull() ) {
+						if( qc == inQuote ) inQuote = QChar();
+					} else if( qc == QChar('"') || qc == QChar('\'') ) {
+						inQuote = qc;
+					} else if( qc == QChar('>') ) {
+						openGt = p;
+						break;
+					}
+				}
+				if( openGt >= i + 4 ) {
+					int ddepth = 1;
+					qsizetype closeIdx = -1;
+					for( qsizetype p = openGt + 1; p < len; ++p ) {
+						if( text[p] != QChar('<') ) continue;
+						const QStringView sub = QStringView(text).mid(p);
+						if( sub.startsWith(u"<div", Qt::CaseInsensitive)
+							&& p + 4 < len && (text[p + 4] == QChar(' ') || text[p + 4] == QChar('\t') || text[p + 4] == QChar('>')) )
+						{
+							++ddepth;
+							p += 3;
+						} else if( sub.startsWith(u"</div>", Qt::CaseInsensitive) ) {
+							if( --ddepth == 0 ) {
+								closeIdx = p;
+								break;
+							}
+							p += 5;
+						}
+					}
+					if( closeIdx > openGt ) {
+						flushPlain();
+						if( i > 0 )
+							cursor.insertText(QString(QChar::LineSeparator), baseFmt);
+						const DivStyle ds = parseDivAttributes(text.mid(i + 4, openGt - (i + 4)), basePt, cssRules, QStringLiteral("div"));
+						QTextCharFormat cf = baseFmt;
+						applyDivStyleToCharFormat(ds, cf);
+						if( ds.bgColor.isValid() )
+							cf.setBackground(ds.bgColor);
+						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(openGt + 1)) : -1;
+						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+						const qsizetype afterClose = closeIdx + 6;	//	"</div>"
+						if( afterClose < len )
+							cursor.insertText(QString(QChar::LineSeparator), baseFmt);
+						i = afterClose;
 						continue;
 					}
 				}
@@ -1701,6 +2036,12 @@ struct ParseState {
 	bool codeInBlockComment = false;
 	bool inHtmlComment = false;
 	bool sawHtmlComment = false;
+	bool inStyleBlock = false;
+	bool sawStyle = false;
+	QString styleBuf;
+	QVector<CssRule> cssRules;
+	QVector<DivStyle> divStack;
+	bool sawDiv = false;
 	bool hasEmittedBlock = false;
 	bool lastLineEmitted = false;
 	bool hasImages = false;
@@ -1956,7 +2297,7 @@ LineMgr::LineType parseAndAppendLine(
 		const int prvStart = cursor.position();
 		QVector<FootnoteEntry> *fns = st.footnotes();
 		const qsizetype fnBefore = fns ? fns->size() : 0;
-		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns, st.footnoteCounter());
+		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns, st.footnoteCounter(), &st.cssRules);
 		if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
 			st.footnoteSrcLines->insert(srcLine);
 		if( spans && srcBase >= 0 && spans->size() == before )
@@ -2011,18 +2352,158 @@ LineMgr::LineType parseAndAppendLine(
 	bool commentOnly = false;
 	qsizetype leadStrip = 0;
 	const bool wasInComment = st.inHtmlComment;
-	const QString line = stripHtmlComments(rawLine, st.inHtmlComment, commentOnly, &leadStrip);
+	QString line = stripHtmlComments(rawLine, st.inHtmlComment, commentOnly, &leadStrip);
 	if( wasInComment || st.inHtmlComment || commentOnly || line.size() != rawLine.size() )
 		st.sawHtmlComment = true;
 	if( commentOnly )
 		return LineMgr::LT_BODY;
-	const int strippedLineStart = (lineStartPos >= 0) ? (lineStartPos + static_cast<int>(leadStrip)) : -1;
+	int strippedLineStart = (lineStartPos >= 0) ? (lineStartPos + static_cast<int>(leadStrip)) : -1;
+
+	//	HTML <style> ... </style> ブロック（非表示にし、中身を CSS ルールとして登録）
+	if( st.inStyleBlock ) {
+		st.sawStyle = true;
+		const qsizetype closeIdx = line.indexOf(QStringLiteral("</style>"), 0, Qt::CaseInsensitive);
+		if( closeIdx >= 0 ) {
+			st.styleBuf.append(line.left(closeIdx));
+			parseCssRules(st.styleBuf, st.cssRules);
+			st.styleBuf.clear();
+			st.inStyleBlock = false;
+		} else {
+			st.styleBuf.append(line);
+			st.styleBuf.append(QChar('\n'));
+		}
+		return LineMgr::LT_BODY;
+	}
+	{
+		const QString trimmedStyle = line.trimmed();
+		if( trimmedStyle.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
+			&& trimmedStyle.size() >= 7
+			&& (trimmedStyle[6] == QChar('>') || trimmedStyle[6] == QChar(' ') || trimmedStyle[6] == QChar('\t')) )
+		{
+			const qsizetype openGt = trimmedStyle.indexOf(QChar('>'), 6);
+			if( openGt >= 6 ) {
+				st.sawStyle = true;
+				const QString afterOpen = trimmedStyle.mid(openGt + 1);
+				const qsizetype closeIdx = afterOpen.indexOf(QStringLiteral("</style>"), 0, Qt::CaseInsensitive);
+				if( closeIdx >= 0 ) {
+					parseCssRules(afterOpen.left(closeIdx), st.cssRules);
+				} else {
+					st.inStyleBlock = true;
+					st.styleBuf = afterOpen + QChar('\n');
+				}
+				return LineMgr::LT_BODY;
+			}
+		}
+	}
+
+	//	HTML <div> ... </div> ブロック判定（単一行・複数行・ネスト対応）
+	int popDivAfterLine = 0;
+	{
+		qsizetype wsLead = 0;
+		while( wsLead < line.size() && (line[wsLead] == QChar(' ') || line[wsLead] == QChar('\t')) )
+			++wsLead;
+		qsizetype wsEnd = line.size();
+		while( wsEnd > wsLead && (line[wsEnd - 1] == QChar(' ') || line[wsEnd - 1] == QChar('\t')) )
+			--wsEnd;
+		const QStringView tv = QStringView(line).mid(wsLead, wsEnd - wsLead);
+		if( tv.compare(u"</div>", Qt::CaseInsensitive) == 0 ) {
+			finishQuoteIfNeeded();
+			st.activeListIndent = 0;
+			st.listNum = 0;
+			if( !st.divStack.isEmpty() )
+				st.divStack.pop_back();
+			st.sawDiv = true;
+			return LineMgr::LT_BODY;
+		}
+		if( tv.startsWith(u"<div", Qt::CaseInsensitive)
+			&& tv.size() >= 5
+			&& (tv[4] == QChar(' ') || tv[4] == QChar('\t') || tv[4] == QChar('>')) )
+		{
+			qsizetype openGt = -1;
+			QChar inQuote = QChar();
+			for( qsizetype p = wsLead + 4; p < wsEnd; ++p ) {
+				const QChar qc = line[p];
+				if( !inQuote.isNull() ) {
+					if( qc == inQuote ) inQuote = QChar();
+				} else if( qc == QChar('"') || qc == QChar('\'') ) {
+					inQuote = qc;
+				} else if( qc == QChar('>') ) {
+					openGt = p;
+					break;
+				}
+			}
+			if( openGt >= wsLead + 4 ) {
+				const DivStyle ds = parseDivAttributes(line.mid(wsLead + 4, openGt - (wsLead + 4)), st.basePt, &st.cssRules, QStringLiteral("div"));
+				st.divStack.push_back(ds);
+				st.sawDiv = true;
+				finishQuoteIfNeeded();
+				st.activeListIndent = 0;
+				st.listNum = 0;
+				const QString restAfterOpen = line.mid(openGt + 1, wsEnd - (openGt + 1));
+				if( restAfterOpen.trimmed().isEmpty() )
+					return LineMgr::LT_BODY;
+				//	同一行に </div> が末尾にある場合（例: <div>text</div>）
+				if( restAfterOpen.endsWith(QStringLiteral("</div>"), Qt::CaseInsensitive) ) {
+					const QString inner = restAfterOpen.left(restAfterOpen.size() - 6);
+					if( !inner.contains(QStringLiteral("</div>"), Qt::CaseInsensitive) ) {
+						line = inner;
+						if( strippedLineStart >= 0 )
+							strippedLineStart += static_cast<int>(openGt + 1);
+						++popDivAfterLine;
+					}
+				} else {
+					line = restAfterOpen;
+					if( strippedLineStart >= 0 )
+						strippedLineStart += static_cast<int>(openGt + 1);
+				}
+			}
+		} else if( !st.divStack.isEmpty() && tv.endsWith(u"</div>", Qt::CaseInsensitive) ) {
+			const QString inner = line.left(wsEnd - 6);
+			if( !inner.contains(QStringLiteral("<div"), Qt::CaseInsensitive) ) {
+				line = inner;
+				st.sawDiv = true;
+				++popDivAfterLine;
+			}
+		}
+	}
+
+	struct DivPopGuard {
+		ParseState &st;
+		int count;
+		~DivPopGuard() {
+			for( int k = 0; k < count && !st.divStack.isEmpty(); ++k )
+				st.divStack.pop_back();
+		}
+	} divPopGuard{ st, popDivAfterLine };
+
+	const bool hasActiveDiv = !st.divStack.isEmpty();
+	const DivStyle activeDivStyle = hasActiveDiv ? mergeDivStack(st.divStack) : DivStyle();
+	QTextCharFormat effectiveBodyCharFmt = bodyCharFmt;
+	if( hasActiveDiv )
+		applyDivStyleToCharFormat(activeDivStyle, effectiveBodyCharFmt);
 
 	auto applyAlignIfNeeded = [&]() {
-		if( !hasAlign ) return;
 		QTextBlockFormat bf = cursor.blockFormat();
-		bf.setAlignment(lineAlign);
-		cursor.setBlockFormat(bf);
+		bool changed = false;
+		if( hasAlign ) {
+			bf.setAlignment(lineAlign);
+			changed = true;
+		} else if( hasActiveDiv && activeDivStyle.hasAlign ) {
+			bf.setAlignment(activeDivStyle.align);
+			changed = true;
+		}
+		if( hasActiveDiv ) {
+			if( activeDivStyle.bgColor.isValid() ) {
+				bf.setBackground(activeDivStyle.bgColor);
+				changed = true;
+			}
+			if( activeDivStyle.marginLeft >= 0.0 ) {
+				bf.setLeftMargin(bf.leftMargin() + activeDivStyle.marginLeft);
+				changed = true;
+			}
+		}
+		if( changed )
+			cursor.setBlockFormat(bf);
 	};
 
 	QString parsedText;
@@ -2235,7 +2716,9 @@ LineMgr::LineType parseAndAppendLine(
 	st.listNum = 0;
 	cursor.setBlockFormat(bodyBlockFmt);
 	applyAlignIfNeeded();
-	emitInlineWithAnchor(line, bodyCharFmt, strippedLineStart);
+	if( hasActiveDiv )
+		cursor.setBlockCharFormat(effectiveBodyCharFmt);
+	emitInlineWithAnchor(line, effectiveBodyCharFmt, strippedLineStart);
 	return LineMgr::LT_BODY;
 }
 
@@ -6024,6 +6507,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 
 	for( int ln = 0; ln < nLines; ++ln ) {
 		const QString &line = lines[ln];
+		if( st.inStyleBlock ) {
+			parseAndAppendLine(cursor, line, st, ln, lineStarts[ln], &m_syncSpans);
+			continue;
+		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line) ) {
 			QList<QStringList> rows;
 			QVector<int> rowSrcLines;
@@ -6190,6 +6677,11 @@ static int appendMarkdownLinesRange(
 	int ln = startLn;
 	for( ; ln < limitLn; ++ln ) {
 		const QString &line = lines[ln];
+		if( st.inStyleBlock ) {
+			const LineMgr::LineType type = parseAndAppendLine(cursor, line, st, ln, lineStarts[ln], &syncSpans);
+			mgr.setLineType(ln, type);
+			continue;
+		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line) ) {
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QList<QStringList> rows;
@@ -6387,7 +6879,7 @@ void MarkdownPreview::processAsyncChunk()
 
 	m_prevSrcLineCount = a.nLines;
 	m_prevSrcCharCount = a.totalSrcChars;
-	m_prevHasMultiLineState = a.st.inCodeBlock || a.st.inHtmlComment || a.st.inQuote || a.st.sawHtmlComment;
+	m_prevHasMultiLineState = a.st.inCodeBlock || a.st.inHtmlComment || a.st.inQuote || a.st.sawHtmlComment || a.st.inStyleBlock || a.st.sawStyle || a.st.sawDiv || !a.st.divStack.isEmpty();
 	m_hasImages = a.st.hasImages;
 	m_lastImageMaxWidth = a.maxWInt;
 	syncPageScrollBar();
@@ -6502,7 +6994,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	cursor.endEditBlock();
 	m_prevSrcLineCount = nLines;
 	m_prevSrcCharCount = static_cast<int>(srcDoc->characterCount());
-	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment;
+	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment || st.inStyleBlock || st.sawStyle || st.sawDiv || !st.divStack.isEmpty();
 	m_hasImages = st.hasImages;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
@@ -6520,7 +7012,9 @@ static bool isSimpleLineType(LineMgr::LineType t)
 
 static bool isSimpleSingleLine(const QString &line)
 {
-	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) || line.contains(QStringLiteral("^[")) )
+	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) || line.contains(QStringLiteral("^["))
+		|| line.contains(QStringLiteral("<div"), Qt::CaseInsensitive) || line.contains(QStringLiteral("</div"), Qt::CaseInsensitive)
+		|| line.contains(QStringLiteral("<style"), Qt::CaseInsensitive) || line.contains(QStringLiteral("</style"), Qt::CaseInsensitive) )
 		return false;
 	qsizetype i = 0;
 	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )

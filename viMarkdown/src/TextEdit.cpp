@@ -614,8 +614,10 @@ public:
 		};
 		static const QStringList kHtmlTagList = {
 			QStringLiteral(R"(<br/>)"),
-			QStringLiteral(R"(<font size="5" face="Meiryo" color="#0066cc">|</font>)"),
-			QStringLiteral(R"(<img src="|" width="" height=""/>)"),
+			QStringLiteral(R"(<div id="" class="">|</div>)"),
+			QStringLiteral(R"(<font size="5" face="Meiryo" color="#0066cc" id="" class="">|</font>)"),
+			QStringLiteral(R"(<img src="|" width="" height="" id="" class=""/>)"),
+			QStringLiteral(R"(<style>|</style>)"),
 			QStringLiteral(R"(<sub>|</sub>)"),
 			QStringLiteral(R"(<sup>|</sup>)"),
 			QStringLiteral(R"(<!-- | -->)"),
@@ -2130,8 +2132,8 @@ void TextEdit::checkSvgCompleter(bool force)
 		popupH = 280;
 	} else if( prevCh == QChar('<') ) {
 		mode = CompleterMode::HtmlTag;
-		popupW = 460;
-		popupH = 220;
+		popupW = 560;
+		popupH = 250;
 	} else if( prevCh == QChar('&') ) {
 		mode = CompleterMode::HtmlEntity;
 		popupW = 360;
