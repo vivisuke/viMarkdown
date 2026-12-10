@@ -152,6 +152,8 @@ struct DivStyle {
 	qreal fontSizePt = 0.0;
 	bool bold = false;
 	bool italic = false;
+	bool underline = false;
+	bool strikeOut = false;
 	qreal marginLeft = -1.0;
 	QString widthSpec;
 	QString heightSpec;
@@ -280,6 +282,12 @@ void applyCssDeclarations(const QString &decls, DivStyle &ds, qreal basePt)
 			} else if( s.endsWith(QChar('%')) ) {
 				const qreal v = s.left(s.size() - 1).trimmed().toDouble(&ok);
 				if( ok && v > 0.0 ) ds.fontSizePt = qBound(3.0, basePt * v / 100.0, 144.0);
+			} else if( s.endsWith(QStringLiteral("rem")) ) {
+				const qreal v = s.left(s.size() - 3).trimmed().toDouble(&ok);
+				if( ok && v > 0.0 ) ds.fontSizePt = qBound(3.0, basePt * v, 144.0);
+			} else if( s.endsWith(QStringLiteral("em")) ) {
+				const qreal v = s.left(s.size() - 2).trimmed().toDouble(&ok);
+				if( ok && v > 0.0 ) ds.fontSizePt = qBound(3.0, basePt * v, 144.0);
 			}
 		} else if( prop == QStringLiteral("font-weight") ) {
 			const QString w = pval.toLower();
@@ -289,6 +297,11 @@ void applyCssDeclarations(const QString &decls, DivStyle &ds, qreal basePt)
 			const QString st = pval.toLower();
 			if( st == QStringLiteral("italic") ) ds.italic = true;
 			else if( st == QStringLiteral("normal") ) ds.italic = false;
+		} else if( prop == QStringLiteral("text-decoration") ) {
+			const QString td = pval.toLower();
+			if( td.contains(QStringLiteral("none")) ) { ds.underline = false; ds.strikeOut = false; }
+			if( td.contains(QStringLiteral("underline")) ) ds.underline = true;
+			if( td.contains(QStringLiteral("line-through")) ) ds.strikeOut = true;
 		} else if( prop == QStringLiteral("margin-left") || prop == QStringLiteral("padding-left") ) {
 			QString s = pval.toLower();
 			bool ok = false;
@@ -382,6 +395,8 @@ DivStyle mergeDivStack(const QVector<DivStyle> &stack)
 		if( d.fontSizePt > 0.0 ) out.fontSizePt = d.fontSizePt;
 		if( d.bold ) out.bold = true;
 		if( d.italic ) out.italic = true;
+		if( d.underline ) out.underline = true;
+		if( d.strikeOut ) out.strikeOut = true;
 		if( d.marginLeft >= 0.0 ) out.marginLeft = (out.marginLeft >= 0.0 ? out.marginLeft : 0.0) + d.marginLeft;
 	}
 	return out;
@@ -394,6 +409,8 @@ void applyDivStyleToCharFormat(const DivStyle &ds, QTextCharFormat &cf)
 	if( ds.fontSizePt > 0.0 ) cf.setFontPointSize(ds.fontSizePt);
 	if( ds.bold ) cf.setFontWeight(QFont::Bold);
 	if( ds.italic ) cf.setFontItalic(true);
+	if( ds.underline ) cf.setFontUnderline(true);
+	if( ds.strikeOut ) cf.setFontStrikeOut(true);
 }
 
 QFont codeBlockFont(qreal basePt)
@@ -781,9 +798,104 @@ void insertInlineFormatted(
 					const int subSrcBase = (srcBasePos >= 0)
 						? (srcBasePos + static_cast<int>(label.isEmpty() ? (closeBracket + 2) : (i + 1)))
 						: -1;
-					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter);
+					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
 					i = closeParen + 1;
 					continue;
+				}
+			}
+			//	Pandoc ブラケットスパン（[text]{style="..." .class #id}）
+			if( closeBracket >= 0 && closeBracket + 1 < len && text[closeBracket + 1] == QChar('{') ) {
+				qsizetype closeBrace = -1;
+				QChar inQuote = QChar();
+				for( qsizetype pos = closeBracket + 2; pos < len; ++pos ) {
+					const QChar qc = text[pos];
+					if( !inQuote.isNull() ) {
+						if( qc == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
+						if( qc == inQuote ) inQuote = QChar();
+					} else if( qc == QChar('"') || qc == QChar('\'') ) {
+						inQuote = qc;
+					} else if( qc == QChar('}') ) {
+						closeBrace = pos;
+						break;
+					}
+				}
+				if( closeBrace > closeBracket + 2 ) {
+					const QString attrStr = text.mid(closeBracket + 2, closeBrace - (closeBracket + 2));
+					DivStyle ds;
+					QString inlineStyle;
+					bool hasValidAttr = false;
+					qsizetype p = 0;
+					const qsizetype alen = attrStr.size();
+					while( p < alen ) {
+						while( p < alen && attrStr[p].isSpace() )
+							++p;
+						if( p >= alen )
+							break;
+						if( attrStr[p] == QChar('#') || attrStr[p] == QChar('.') ) {
+							const QChar prefix = attrStr[p++];
+							const qsizetype tStart = p;
+							while( p < alen && !attrStr[p].isSpace() )
+								++p;
+							const QString tok = attrStr.mid(tStart, p - tStart);
+							if( !tok.isEmpty() ) {
+								if( prefix == QChar('#') ) ds.id = tok;
+								else ds.classes.append(tok);
+								hasValidAttr = true;
+							}
+							continue;
+						}
+						const qsizetype kStart = p;
+						while( p < alen && !attrStr[p].isSpace() && attrStr[p] != QChar('=') )
+							++p;
+						const QString key = attrStr.mid(kStart, p - kStart).toLower();
+						while( p < alen && attrStr[p].isSpace() )
+							++p;
+						if( p < alen && attrStr[p] == QChar('=') ) {
+							++p;
+							while( p < alen && attrStr[p].isSpace() )
+								++p;
+							QString val;
+							if( p < alen && (attrStr[p] == QChar('"') || attrStr[p] == QChar('\'')) ) {
+								const QChar q = attrStr[p++];
+								const qsizetype vStart = p;
+								while( p < alen && attrStr[p] != q )
+									++p;
+								val = attrStr.mid(vStart, p - vStart);
+								if( p < alen && attrStr[p] == q )
+									++p;
+							} else {
+								const qsizetype vStart = p;
+								while( p < alen && !attrStr[p].isSpace() )
+									++p;
+								val = attrStr.mid(vStart, p - vStart);
+							}
+							if( key == QStringLiteral("style") ) {
+								inlineStyle = val;
+								hasValidAttr = true;
+							} else if( key == QStringLiteral("id") ) {
+								ds.id = val.trimmed();
+								hasValidAttr = true;
+							} else if( key == QStringLiteral("class") ) {
+								ds.classes.append(val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts));
+								hasValidAttr = true;
+							}
+						}
+					}
+					if( hasValidAttr ) {
+						flushPlain();
+						const qreal curPt = (baseFmt.fontPointSize() > 0.0) ? baseFmt.fontPointSize() : basePt;
+						applyMatchingCssRules(cssRules, QStringLiteral("span"), ds.id, ds.classes, ds, curPt);
+						if( !inlineStyle.isEmpty() )
+							applyCssDeclarations(inlineStyle, ds, curPt);
+						QTextCharFormat cf = baseFmt;
+						applyDivStyleToCharFormat(ds, cf);
+						if( ds.bgColor.isValid() )
+							cf.setBackground(ds.bgColor);
+						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 1)) : -1;
+						insertInlineFormatted(cursor, text.mid(i + 1, closeBracket - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+						i = closeBrace + 1;
+						continue;
+					}
 				}
 			}
 		}
