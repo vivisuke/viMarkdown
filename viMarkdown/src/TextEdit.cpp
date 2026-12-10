@@ -3344,19 +3344,16 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 	if( !hasErase && !hasInsert )
 		return;
 
-	//	単一行編集かつ右側に罫線文字がある場合、罫線の表示カラム位置を半角空白で保つ
-	//	ただし、罫線直前の半角空白 1 文字を直接削除する場合は罫線保護を行わない
-	const bool deletingSpaceRightBeforeKeisen =
-		hasErase && !hasInsert && (delEnd - delStart == 1)
-		&& m_doc.characterAt(delStart) == QChar(' ')
-		&& delEnd < maxPos && getKeisenBits(m_doc.characterAt(delEnd)) != 0;
-	int keisenLn = -1;
-	int keisenIdxBefore = -1;
-	int keisenColBefore = 0;
+	//	単一行編集かつ右側に罫線文字（または GFM 表の '|'）がある場合、表示カラム位置を半角空白で保つ
+	//	ただし、罫線／'|' 直前の半角空白 1 文字を直接削除する場合は保護を行わない
 	const ViewLineMgr &mgr = m_doc.lineMgr();
 	const QFontMetrics fm = fontMetrics();
 	const int tw = qMax(1, mgr.tabWidth());
-	if( !deletingSpaceRightBeforeKeisen && !insText.contains(QChar('\n')) && !insText.contains(QChar('\r')) ) {
+	int keisenLn = -1;
+	int keisenIdxBefore = -1;
+	int keisenColBefore = 0;
+	bool barrierIsPipe = false;
+	if( !insText.contains(QChar('\n')) && !insText.contains(QChar('\r')) ) {
 		const int ln0 = mgr.lineAtPos(delStart);
 		const int ln1 = mgr.lineAtPos(delEnd);
 		if( ln0 == ln1 ) {
@@ -3364,13 +3361,52 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 			QString lineText = m_doc.findBlockByNumber(ln0).text();
 			if( lineText.endsWith(QChar('\n')) ) lineText.chop(1);
 			if( lineText.endsWith(QChar('\r')) ) lineText.chop(1);
-			const int searchFrom = qBound(0, static_cast<int>(delEnd - lineStart), static_cast<int>(lineText.size()));
-			for( int i = searchFrom; i < lineText.size(); ++i ) {
-				if( getKeisenBits(lineText[i]) != 0 ) {
-					keisenLn = ln0;
-					keisenIdxBefore = i;
-					keisenColBefore = visualColOfText(lineText.left(i), fm, tw);
-					break;
+			const bool isGfmTableLine = m_markdownHighlight
+				&& mgr.lineType(ln0) == LineMgr::LT_TABLE
+				&& lineText.contains(QChar('|'))
+				&& !isGfmSepRow(lineText);
+			auto isUnescapedPipe = [&](int idx) -> bool {
+				if( idx < 0 || idx >= lineText.size() || lineText[idx] != QChar('|') )
+					return false;
+				int bs = 0;
+				for( int k = idx - 1; k >= 0 && lineText[k] == QChar('\\'); --k )
+					++bs;
+				return (bs % 2) == 0;
+			};
+			bool erasingPipe = false;
+			if( isGfmTableLine && hasErase ) {
+				const int ds = qBound(0, static_cast<int>(delStart - lineStart), static_cast<int>(lineText.size()));
+				const int de = qBound(ds, static_cast<int>(delEnd - lineStart), static_cast<int>(lineText.size()));
+				for( int k = ds; k < de; ++k ) {
+					if( isUnescapedPipe(k) ) {
+						erasingPipe = true;
+						break;
+					}
+				}
+			}
+			const int nextIdx = qBound(0, static_cast<int>(delEnd - lineStart), static_cast<int>(lineText.size()));
+			const bool nextIsKeisen = (nextIdx < lineText.size() && getKeisenBits(lineText[nextIdx]) != 0);
+			const bool nextIsPipe = (isGfmTableLine && isUnescapedPipe(nextIdx));
+			const bool deletingSpaceRightBeforeBarrier =
+				hasErase && !hasInsert && (delEnd - delStart == 1)
+				&& m_doc.characterAt(delStart) == QChar(' ')
+				&& (nextIsKeisen || nextIsPipe);
+			if( !deletingSpaceRightBeforeBarrier && !erasingPipe ) {
+				for( int i = nextIdx; i < lineText.size(); ++i ) {
+					if( getKeisenBits(lineText[i]) != 0 ) {
+						keisenLn = ln0;
+						keisenIdxBefore = i;
+						keisenColBefore = visualColOfText(lineText.left(i), fm, tw);
+						barrierIsPipe = false;
+						break;
+					}
+					if( isGfmTableLine && isUnescapedPipe(i) ) {
+						keisenLn = ln0;
+						keisenIdxBefore = i;
+						keisenColBefore = visualColOfText(lineText.left(i), fm, tw);
+						barrierIsPipe = true;
+						break;
+					}
 				}
 			}
 		}
@@ -3391,7 +3427,9 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 		QString newLine = m_doc.findBlockByNumber(keisenLn).text();
 		if( newLine.endsWith(QChar('\n')) ) newLine.chop(1);
 		if( newLine.endsWith(QChar('\r')) ) newLine.chop(1);
-		if( keisenIdxAfter >= 0 && keisenIdxAfter < newLine.size() && getKeisenBits(newLine[keisenIdxAfter]) != 0 ) {
+		const bool barrierIntact = (keisenIdxAfter >= 0 && keisenIdxAfter < newLine.size())
+			&& (barrierIsPipe ? (newLine[keisenIdxAfter] == QChar('|')) : (getKeisenBits(newLine[keisenIdxAfter]) != 0));
+		if( barrierIntact ) {
 			const int keisenColAfter = visualColOfText(newLine.left(keisenIdxAfter), fm, tw);
 			int diffCols = keisenColAfter - keisenColBefore;
 			const TextDocument::pos_t keisenPos = lineStart + keisenIdxAfter;
@@ -3540,7 +3578,10 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 			TextDocument::pos_t p = pos;
 			while( p < lineEnd && m_doc.characterAt(p) == QChar(' ') )
 				++p;
-			if( p > pos && p < lineEnd && getKeisenBits(m_doc.characterAt(p)) != 0 ) {
+			const bool hitKeisenOrTablePipe = (p < lineEnd)
+				&& (getKeisenBits(m_doc.characterAt(p)) != 0
+					|| (m_markdownHighlight && mgr.lineType(ln) == LineMgr::LT_TABLE && m_doc.characterAt(p) == QChar('|')));
+			if( p > pos && hitKeisenOrTablePipe ) {
 				m_doc.erase(pos, p);
 				m_cursor.setPosition(pos);
 				textChanged = true;
