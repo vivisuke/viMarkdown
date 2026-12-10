@@ -77,6 +77,7 @@ constexpr int kPropHorizontalRule = QTextFormat::UserProperty + 110;
 constexpr int kPropLastPageOrigBottomMargin = QTextFormat::UserProperty + 111;
 constexpr int kPropImgWidthSpec = QTextFormat::UserProperty + 112;
 constexpr int kPropImgHeightSpec = QTextFormat::UserProperty + 113;
+constexpr int kPropTableCaption = QTextFormat::UserProperty + 114;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
 
@@ -1435,11 +1436,13 @@ bool isCodeFence(const QString &line)
 	return QStringView(line).mid(i).startsWith(u"```");
 }
 
-//	CSV フェンス開始行（先頭 0〜3 個の空白 + "```csv" [+ 任意オプション {header=N}]、大文字小文字不問）を判定
-bool isCsvFence(const QString &line, int *outHeaderRows = nullptr)
+//	CSV フェンス開始行（先頭 0〜3 個の空白 + "```csv" [+ 任意オプション {header=N width=...}]、大文字小文字不問）を判定
+bool isCsvFence(const QString &line, int *outHeaderRows = nullptr, QString *outWidthSpec = nullptr)
 {
 	if( outHeaderRows )
 		*outHeaderRows = 1;
+	if( outWidthSpec )
+		outWidthSpec->clear();
 	qsizetype i = 0;
 	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
 		++i;
@@ -1456,6 +1459,7 @@ bool isCsvFence(const QString &line, int *outHeaderRows = nullptr)
 		return false;
 	const QStringView body = after.mid(1, after.size() - 2);
 	int headerRows = 1;
+	QString widthSpec;
 	qsizetype p = 0;
 	const qsizetype blen = body.size();
 	while( p < blen ) {
@@ -1493,11 +1497,15 @@ bool isCsvFence(const QString &line, int *outHeaderRows = nullptr)
 				const int n = val.trimmed().toInt(&ok);
 				if( ok && n >= 0 )
 					headerRows = n;
+			} else if( key == QStringLiteral("width") ) {
+				widthSpec = val.trimmed();
 			}
 		}
 	}
 	if( outHeaderRows )
 		*outHeaderRows = headerRows;
+	if( outWidthSpec )
+		*outWidthSpec = widthSpec;
 	return true;
 }
 
@@ -2210,6 +2218,7 @@ struct ParseState {
 	bool sawDiv = false;
 	bool hasEmittedBlock = false;
 	bool lastLineEmitted = false;
+	bool pendingTableCaption = false;
 	bool hasImages = false;
 	qreal basePt = 10.0;
 	qreal maxImgWidth = 0.0;
@@ -4627,7 +4636,7 @@ bool applyHeadingKeepWithNextPass(QTextDocument *doc, qreal pageHeightPx)
 	bool changed = false;
 	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
 		const QTextBlockFormat bf = b.blockFormat();
-		const bool isHeading = (bf.headingLevel() > 0);
+		const bool isHeading = (bf.headingLevel() > 0) || bf.boolProperty(kPropTableCaption);
 		const bool isListItem = (b.textList() != nullptr);
 		if( (!isHeading && !isListItem) || bf.boolProperty(kPropKeepWithNextBreak) )
 			continue;
@@ -6030,6 +6039,105 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 	viewport()->update();
 }
 
+//	表キャプション／フッタ行（先頭 0〜3 個の空白 + "Table:" + テキスト、大文字小文字不問）を判定
+bool parseTableCaptionLine(const QString &line, QString &outText, int *outTextCol = nullptr)
+{
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	const QStringView rest = QStringView(line).mid(i);
+	if( !rest.startsWith(u"Table:", Qt::CaseInsensitive) )
+		return false;
+	qsizetype p = i + 6;	//	"Table:"
+	while( p < line.size() && (line[p] == QChar(' ') || line[p] == QChar('\t')) )
+		++p;
+	outText = line.mid(p);
+	if( outTextCol )
+		*outTextCol = static_cast<int>(p);
+	return !outText.trimmed().isEmpty();
+}
+
+bool isTableStartAt(const QStringList &lines, int ln)
+{
+	const int nLines = static_cast<int>(lines.size());
+	if( ln < 0 || ln >= nLines )
+		return false;
+	if( isCsvFence(lines[ln]) )
+		return true;
+	if( ln + 1 < nLines ) {
+		QStringList dummyCells;
+		QVector<Qt::Alignment> dummyAligns;
+		if( parseGfmTableRow(lines[ln], dummyCells) && parseGfmTableSeparator(lines[ln + 1], dummyAligns) )
+			return true;
+	}
+	return false;
+}
+
+void insertTableCaptionBlock(
+	QTextCursor &cursor,
+	const QString &captionText,
+	bool isTopCaption,
+	ParseState &st,
+	int srcLine,
+	int textSrcPos,
+	QVector<int> &srcLineToBlock,
+	QVector<int> &blockToSrcLine,
+	QVector<MarkdownPreview::SyncSpan> *spans)
+{
+	if( st.inQuote ) {
+		st.inQuote = false;
+		finishBlockMarginIfNeeded(cursor, kBlockQuote);
+	}
+	st.activeListIndent = 0;
+	st.listNum = 0;
+	if( st.hasEmittedBlock )
+		cursor.insertBlock();
+	st.hasEmittedBlock = true;
+	st.lastLineEmitted = true;
+	if( QTextList *curList = cursor.currentList() )
+		curList->remove(cursor.block());
+
+	QTextBlockFormat bf;
+	if( isTopCaption ) {
+		bf.setTopMargin(6.0);
+		bf.setBottomMargin(2.0);
+		bf.setProperty(kPropTableCaption, true);
+	} else {
+		bf.setTopMargin(2.0);
+		bf.setBottomMargin(6.0);
+	}
+	QTextCharFormat cf;
+	if( isTopCaption ) {
+		cf.setFontPointSize(qMax(7.5, st.basePt * 0.92));
+		cf.setFontWeight(QFont::DemiBold);
+	} else {
+		cf.setFontPointSize(qMax(7.5, st.basePt * 0.88));
+		cf.setForeground(QColor(0x70, 0x70, 0x70));
+	}
+	cursor.setBlockFormat(bf);
+	cursor.setBlockCharFormat(cf);
+	cursor.block().setUserState(kBlockNormal);
+
+	const qsizetype spansBefore = spans ? spans->size() : 0;
+	const int prvStart = cursor.position();
+	QVector<FootnoteEntry> *fns = st.footnotes();
+	const qsizetype fnBefore = fns ? fns->size() : 0;
+	insertInlineFormatted(cursor, captionText, cf, cf.fontPointSize(), st.maxImgWidth, &st.hasImages, textSrcPos, spans, 0, fns, st.footnoteCounter(), &st.cssRules);
+	if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
+		st.footnoteSrcLines->insert(srcLine);
+	if( spans && textSrcPos >= 0 && spans->size() == spansBefore )
+		spans->push_back({textSrcPos, prvStart, 0});
+
+	const int bn = cursor.block().blockNumber();
+	if( srcLine >= 0 ) {
+		if( srcLine < srcLineToBlock.size() )
+			srcLineToBlock[srcLine] = bn;
+		if( blockToSrcLine.size() <= bn )
+			blockToSrcLine.resize(bn + 1, srcLine);
+		blockToSrcLine[bn] = srcLine;
+	}
+}
+
 void insertStyledTable(
 	QTextCursor &cursor,
 	const QList<QStringList> &rows,
@@ -6042,7 +6150,10 @@ void insertStyledTable(
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
 	QVector<MarkdownPreview::SyncSpan> *spans,
-	int headerRows = 1)
+	int headerRows = 1,
+	const QString &widthSpec = QString(),
+	bool hasTopCaption = false,
+	bool hasBottomFooter = false)
 {
 	if( rows.isEmpty() )
 		return;
@@ -6070,8 +6181,29 @@ void insertStyledTable(
 	tableFmt.setBorderCollapse(true);
 	tableFmt.setCellPadding(5.0);
 	tableFmt.setCellSpacing(0.0);
-	tableFmt.setTopMargin(6.0);
-	tableFmt.setBottomMargin(6.0);
+	tableFmt.setTopMargin(hasTopCaption ? 2.0 : 6.0);
+	tableFmt.setBottomMargin(hasBottomFooter ? 2.0 : 6.0);
+	if( !widthSpec.isEmpty() ) {
+		const QString ws = widthSpec.trimmed().toLower();
+		bool ok = false;
+		if( ws.endsWith(QChar('%')) ) {
+			const qreal pct = ws.left(ws.size() - 1).trimmed().toDouble(&ok);
+			if( ok && pct > 0.0 )
+				tableFmt.setWidth(QTextLength(QTextLength::PercentageLength, qBound(1.0, pct, 100.0)));
+		} else if( ws.endsWith(QStringLiteral("px")) ) {
+			const qreal px = ws.left(ws.size() - 2).trimmed().toDouble(&ok);
+			if( ok && px > 0.0 )
+				tableFmt.setWidth(QTextLength(QTextLength::FixedLength, qBound(16.0, px, 4096.0)));
+		} else if( ws.endsWith(QStringLiteral("pt")) ) {
+			const qreal pt = ws.left(ws.size() - 2).trimmed().toDouble(&ok);
+			if( ok && pt > 0.0 )
+				tableFmt.setWidth(QTextLength(QTextLength::FixedLength, qBound(16.0, pt * 96.0 / 72.0, 4096.0)));
+		} else {
+			const qreal px = ws.toDouble(&ok);
+			if( ok && px > 0.0 )
+				tableFmt.setWidth(QTextLength(QTextLength::FixedLength, qBound(16.0, px, 4096.0)));
+		}
+	}
 
 	QTextTable *table = cursor.insertTable(static_cast<int>(rows.size()), maxCols, tableFmt);
 	if( !table )
@@ -6799,8 +6931,18 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			parseAndAppendLine(cursor, line, st, ln, lineStarts[ln], &m_syncSpans);
 			continue;
 		}
+		if( !st.inCodeBlock && !st.inHtmlComment ) {
+			QString capText;
+			int capCol = 0;
+			if( ln + 1 < nLines && parseTableCaptionLine(line, capText, &capCol) && isTableStartAt(lines, ln + 1) ) {
+				insertTableCaptionBlock(cursor, capText, true, st, ln, lineStarts[ln] + capCol, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				st.pendingTableCaption = true;
+				continue;
+			}
+		}
 		int csvHeaderRows = 1;
-		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows) ) {
+		QString csvWidthSpec;
+		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows, &csvWidthSpec) ) {
 			QList<QStringList> rows;
 			QVector<int> rowSrcLines;
 			QVector<int> rowStartPos;
@@ -6842,7 +6984,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				rowCellCols.append(curCols);
 				rowCellRawEnds.append(curRawEnds);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, csvHeaderRows);
+			const bool hasTopCap = st.pendingTableCaption;
+			st.pendingTableCaption = false;
+			QString footText;
+			int footCol = 0;
+			const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, csvHeaderRows, csvWidthSpec, hasTopCap, hasFooter);
+			if( hasFooter ) {
+				++ln;
+				insertTableCaptionBlock(cursor, footText, false, st, ln, lineStarts[ln] + footCol, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+			}
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {
@@ -6917,7 +7068,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					rowCellCols.append(rowCols);
 					rowCellRawEnds.append(rowRawEnds);
 				}
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				const bool hasTopCap = st.pendingTableCaption;
+				st.pendingTableCaption = false;
+				QString footText;
+				int footCol = 0;
+				const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, 1, QString(), hasTopCap, hasFooter);
+				if( hasFooter ) {
+					++ln;
+					insertTableCaptionBlock(cursor, footText, false, st, ln, lineStarts[ln] + footCol, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+				}
 				continue;
 			}
 		}
@@ -6971,8 +7131,19 @@ static int appendMarkdownLinesRange(
 			mgr.setLineType(ln, type);
 			continue;
 		}
+		if( !st.inCodeBlock && !st.inHtmlComment ) {
+			QString capText;
+			int capCol = 0;
+			if( ln + 1 < nLines && parseTableCaptionLine(line, capText, &capCol) && isTableStartAt(lines, ln + 1) ) {
+				mgr.setLineType(ln, LineMgr::LT_BODY);
+				insertTableCaptionBlock(cursor, capText, true, st, ln, lineStarts[ln] + capCol, srcLineToBlock, blockToSrcLine, &syncSpans);
+				st.pendingTableCaption = true;
+				continue;
+			}
+		}
 		int csvHeaderRows = 1;
-		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows) ) {
+		QString csvWidthSpec;
+		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows, &csvWidthSpec) ) {
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QList<QStringList> rows;
 			QVector<int> rowSrcLines;
@@ -7018,7 +7189,17 @@ static int appendMarkdownLinesRange(
 				rowCellCols.append(curCols);
 				rowCellRawEnds.append(curRawEnds);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans, csvHeaderRows);
+			const bool hasTopCap = st.pendingTableCaption;
+			st.pendingTableCaption = false;
+			QString footText;
+			int footCol = 0;
+			const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans, csvHeaderRows, csvWidthSpec, hasTopCap, hasFooter);
+			if( hasFooter ) {
+				++ln;
+				mgr.setLineType(ln, LineMgr::LT_BODY);
+				insertTableCaptionBlock(cursor, footText, false, st, ln, lineStarts[ln] + footCol, srcLineToBlock, blockToSrcLine, &syncSpans);
+			}
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {
@@ -7109,7 +7290,17 @@ static int appendMarkdownLinesRange(
 					rowCellCols.append(rowCols);
 					rowCellRawEnds.append(rowRawEnds);
 				}
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans);
+				const bool hasTopCap = st.pendingTableCaption;
+				st.pendingTableCaption = false;
+				QString footText;
+				int footCol = 0;
+				const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans, 1, QString(), hasTopCap, hasFooter);
+				if( hasFooter ) {
+					++ln;
+					mgr.setLineType(ln, LineMgr::LT_BODY);
+					insertTableCaptionBlock(cursor, footText, false, st, ln, lineStarts[ln] + footCol, srcLineToBlock, blockToSrcLine, &syncSpans);
+				}
 				continue;
 			}
 		}
@@ -7316,6 +7507,8 @@ static bool isSimpleSingleLine(const QString &line)
 	if( c0 == QChar('`') && rest.startsWith(u"```") )
 		return false;
 	if( c0 == QChar('>') )
+		return false;
+	if( rest.startsWith(u"Table:", Qt::CaseInsensitive) )
 		return false;
 	if( c0 == QChar('[') ) {
 		int dummyIndent = 0;
