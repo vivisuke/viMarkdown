@@ -3345,36 +3345,70 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 		return;
 
 	//	単一行編集かつ右側に罫線文字（または GFM 表の '|'）がある場合、表示カラム位置を半角空白で保つ
-	//	ただし、罫線／'|' 直前の半角空白 1 文字を直接削除する場合は保護を行わない
+	//	ただし、罫線／'|' 直前の半角空白を直接削除する場合は単一行保護を行わない
+	//	また、GFM 表の全行で対象 '|' の表示カラム位置が揃っている場合、'|' の左右移動に他行も追従させる（案A）
 	const ViewLineMgr &mgr = m_doc.lineMgr();
 	const QFontMetrics fm = fontMetrics();
 	const int tw = qMax(1, mgr.tabWidth());
+	auto stripEol = [](QString s) -> QString {
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+	auto isUnescapedPipeIn = [](const QString &s, int idx) -> bool {
+		if( idx < 0 || idx >= s.size() || s[idx] != QChar('|') )
+			return false;
+		int bs = 0;
+		for( int k = idx - 1; k >= 0 && s[k] == QChar('\\'); --k )
+			++bs;
+		return (bs % 2) == 0;
+	};
+	auto findNthUnescapedPipe = [&](const QString &s, int ordinal, int *prevPipeOut = nullptr) -> int {
+		int cnt = 0;
+		int prevIdx = -1;
+		for( int i = 0; i < s.size(); ++i ) {
+			if( isUnescapedPipeIn(s, i) ) {
+				if( cnt == ordinal ) {
+					if( prevPipeOut ) *prevPipeOut = prevIdx;
+					return i;
+				}
+				prevIdx = i;
+				++cnt;
+			}
+		}
+		if( prevPipeOut ) *prevPipeOut = prevIdx;
+		return -1;
+	};
+	struct AlignedRowInfo {
+		int ln = -1;
+		int pipeIdx = -1;
+		int prevPipeIdx = -1;
+		bool isSep = false;
+	};
 	int keisenLn = -1;
 	int keisenIdxBefore = -1;
 	int keisenColBefore = 0;
 	bool barrierIsPipe = false;
+	int gfmEditLn = -1;
+	int gfmPipeOrdinal = -1;
+	int gfmPipeColBefore = 0;
+	QVector<AlignedRowInfo> alignedRows;
 	if( !insText.contains(QChar('\n')) && !insText.contains(QChar('\r')) ) {
 		const int ln0 = mgr.lineAtPos(delStart);
 		const int ln1 = mgr.lineAtPos(delEnd);
 		if( ln0 == ln1 ) {
 			const TextDocument::pos_t lineStart = mgr.lineStartPos(ln0);
-			QString lineText = m_doc.findBlockByNumber(ln0).text();
-			if( lineText.endsWith(QChar('\n')) ) lineText.chop(1);
-			if( lineText.endsWith(QChar('\r')) ) lineText.chop(1);
-			const bool isGfmTableLine = m_markdownHighlight
+			const QString lineText = stripEol(m_doc.findBlockByNumber(ln0).text());
+			const bool isAnyGfmTableLine = m_markdownHighlight
 				&& mgr.lineType(ln0) == LineMgr::LT_TABLE
-				&& lineText.contains(QChar('|'))
-				&& !isGfmSepRow(lineText);
+				&& lineText.contains(QChar('|'));
+			const bool isSepLine = isAnyGfmTableLine && isGfmSepRow(lineText);
+			const bool isGfmTableLine = isAnyGfmTableLine && !isSepLine;
 			auto isUnescapedPipe = [&](int idx) -> bool {
-				if( idx < 0 || idx >= lineText.size() || lineText[idx] != QChar('|') )
-					return false;
-				int bs = 0;
-				for( int k = idx - 1; k >= 0 && lineText[k] == QChar('\\'); --k )
-					++bs;
-				return (bs % 2) == 0;
+				return isUnescapedPipeIn(lineText, idx);
 			};
 			bool erasingPipe = false;
-			if( isGfmTableLine && hasErase ) {
+			if( isAnyGfmTableLine && hasErase ) {
 				const int ds = qBound(0, static_cast<int>(delStart - lineStart), static_cast<int>(lineText.size()));
 				const int de = qBound(ds, static_cast<int>(delEnd - lineStart), static_cast<int>(lineText.size()));
 				for( int k = ds; k < de; ++k ) {
@@ -3387,10 +3421,16 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 			const int nextIdx = qBound(0, static_cast<int>(delEnd - lineStart), static_cast<int>(lineText.size()));
 			const bool nextIsKeisen = (nextIdx < lineText.size() && getKeisenBits(lineText[nextIdx]) != 0);
 			const bool nextIsPipe = (isGfmTableLine && isUnescapedPipe(nextIdx));
-			const bool deletingSpaceRightBeforeBarrier =
-				hasErase && !hasInsert && (delEnd - delStart == 1)
-				&& m_doc.characterAt(delStart) == QChar(' ')
-				&& (nextIsKeisen || nextIsPipe);
+			bool allDeletedAreSpaces = hasErase && !hasInsert;
+			if( allDeletedAreSpaces ) {
+				for( TextDocument::pos_t p = delStart; p < delEnd; ++p ) {
+					if( m_doc.characterAt(p) != QChar(' ') ) {
+						allDeletedAreSpaces = false;
+						break;
+					}
+				}
+			}
+			const bool deletingSpaceRightBeforeBarrier = allDeletedAreSpaces && (nextIsKeisen || nextIsPipe);
 			if( !deletingSpaceRightBeforeBarrier && !erasingPipe ) {
 				for( int i = nextIdx; i < lineText.size(); ++i ) {
 					if( getKeisenBits(lineText[i]) != 0 ) {
@@ -3409,10 +3449,82 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 					}
 				}
 			}
+			//	GFM 表の他行追従対象（編集前の時点で全行の同じ列 '|' が同一カラムに揃っているか確認）
+			if( isAnyGfmTableLine && !erasingPipe && !insText.contains(QChar('|'))
+				&& !(keisenIdxBefore >= 0 && !barrierIsPipe) )
+			{
+				int targetPipeIdx = -1;
+				for( int i = nextIdx; i < lineText.size(); ++i ) {
+					if( getKeisenBits(lineText[i]) != 0 )
+						break;
+					if( isUnescapedPipe(i) ) {
+						targetPipeIdx = i;
+						break;
+					}
+				}
+				if( targetPipeIdx > 0 ) {
+					int ord = 0;
+					for( int i = 0; i < targetPipeIdx; ++i ) {
+						if( isUnescapedPipe(i) )
+							++ord;
+					}
+					const int colBefore = visualColOfText(lineText.left(targetPipeIdx), fm, tw);
+					if( colBefore > 0 ) {
+						int tblTop = ln0;
+						while( tblTop > 0 && mgr.lineType(tblTop - 1) == LineMgr::LT_TABLE ) {
+							if( !stripEol(m_doc.findBlockByNumber(tblTop - 1).text()).contains(QChar('|')) )
+								break;
+							--tblTop;
+						}
+						int tblBot = ln0;
+						const int totalLines = mgr.lineCount();
+						while( tblBot + 1 < totalLines && mgr.lineType(tblBot + 1) == LineMgr::LT_TABLE ) {
+							if( !stripEol(m_doc.findBlockByNumber(tblBot + 1).text()).contains(QChar('|')) )
+								break;
+							++tblBot;
+						}
+						if( tblBot > tblTop ) {
+							bool allAligned = true;
+							for( int ln = tblTop; ln <= tblBot; ++ln ) {
+								if( ln == ln0 ) continue;
+								const QString rowText = stripEol(m_doc.findBlockByNumber(ln).text());
+								int prevP = -1;
+								const int pIdx = findNthUnescapedPipe(rowText, ord, &prevP);
+								if( pIdx < 0 || visualColOfText(rowText.left(pIdx), fm, tw) != colBefore ) {
+									allAligned = false;
+									break;
+								}
+								const bool rowIsSep = isGfmSepRow(rowText);
+								if( rowIsSep ) {
+									bool hasDash = false;
+									for( int k = prevP + 1; k < pIdx; ++k ) {
+										if( rowText[k] == QChar('-') ) {
+											hasDash = true;
+											break;
+										}
+									}
+									if( !hasDash ) {
+										allAligned = false;
+										break;
+									}
+								}
+								alignedRows.append({ ln, pIdx, prevP, rowIsSep });
+							}
+							if( allAligned && !alignedRows.isEmpty() ) {
+								gfmEditLn = ln0;
+								gfmPipeOrdinal = ord;
+								gfmPipeColBefore = colBefore;
+							} else {
+								alignedRows.clear();
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 
-	const bool useUndoBlock = (hasErase && hasInsert) || (keisenIdxBefore >= 0);
+	const bool useUndoBlock = (hasErase && hasInsert) || (keisenIdxBefore >= 0) || !alignedRows.isEmpty();
 	if( useUndoBlock )
 		m_doc.undoMgr().openBlock();
 	if( hasErase )
@@ -3420,13 +3532,11 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 	if( hasInsert )
 		m_doc.insert(delStart, insText);
 
-	const TextDocument::pos_t afterEditPos = delStart + static_cast<TextDocument::pos_t>(insText.size());
+	TextDocument::pos_t afterEditPos = delStart + static_cast<TextDocument::pos_t>(insText.size());
 	if( keisenIdxBefore >= 0 ) {
 		const int keisenIdxAfter = keisenIdxBefore + static_cast<int>(insText.size()) - static_cast<int>(delEnd - delStart);
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(keisenLn);
-		QString newLine = m_doc.findBlockByNumber(keisenLn).text();
-		if( newLine.endsWith(QChar('\n')) ) newLine.chop(1);
-		if( newLine.endsWith(QChar('\r')) ) newLine.chop(1);
+		const QString newLine = stripEol(m_doc.findBlockByNumber(keisenLn).text());
 		const bool barrierIntact = (keisenIdxAfter >= 0 && keisenIdxAfter < newLine.size())
 			&& (barrierIsPipe ? (newLine[keisenIdxAfter] == QChar('|')) : (getKeisenBits(newLine[keisenIdxAfter]) != 0));
 		if( barrierIntact ) {
@@ -3463,6 +3573,104 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 			} else if( diffCols < 0 ) {
 				//	左へずれた分、罫線直前に半角空白を挿入して位置を戻す
 				m_doc.insert(keisenPos, QString(-diffCols, QChar(' ')));
+			}
+		}
+	}
+
+	//	GFM 表の他行 '|' 位置追従（編集行の '|' が実際に左右に動いた場合のみ）
+	if( !alignedRows.isEmpty() && gfmEditLn >= 0 ) {
+		const QString curRowAfter = stripEol(m_doc.findBlockByNumber(gfmEditLn).text());
+		const int pipeIdxAfter = findNthUnescapedPipe(curRowAfter, gfmPipeOrdinal);
+		if( pipeIdxAfter >= 0 ) {
+			const int actualShift = visualColOfText(curRowAfter.left(pipeIdxAfter), fm, tw) - gfmPipeColBefore;
+			if( actualShift > 0 ) {
+				for( int ri = static_cast<int>(alignedRows.size()) - 1; ri >= 0; --ri ) {
+					const AlignedRowInfo &r = alignedRows[ri];
+					const TextDocument::pos_t rowStart = mgr.lineStartPos(r.ln);
+					if( r.isSep ) {
+						const QString rowText = stripEol(m_doc.findBlockByNumber(r.ln).text());
+						int insIdx = r.pipeIdx;
+						while( insIdx > r.prevPipeIdx + 1 && rowText[insIdx - 1] == QChar(' ') )
+							--insIdx;
+						if( insIdx > r.prevPipeIdx + 1 && rowText[insIdx - 1] == QChar(':') )
+							--insIdx;
+						m_doc.insert(rowStart + insIdx, QString(actualShift, QChar('-')));
+					} else {
+						m_doc.insert(rowStart + r.pipeIdx, QString(actualShift, QChar(' ')));
+					}
+					if( r.ln < gfmEditLn )
+						afterEditPos += actualShift;
+				}
+			} else if( actualShift < 0 ) {
+				//	案A：全行が同じ幅だけ詰められる場合のみ他行も左に追従
+				struct ShrinkPlan {
+					int delFrom = 0;
+					int delTo = 0;
+					bool insertSpace = false;
+				};
+				const int need = -actualShift;
+				QVector<ShrinkPlan> plans(alignedRows.size());
+				bool canShrinkAll = true;
+				for( int ri = 0; ri < alignedRows.size(); ++ri ) {
+					const AlignedRowInfo &r = alignedRows[ri];
+					const QString rowText = stripEol(m_doc.findBlockByNumber(r.ln).text());
+					if( r.isSep ) {
+						int dashEnd = r.pipeIdx;
+						while( dashEnd > r.prevPipeIdx + 1 && rowText[dashEnd - 1] == QChar(' ') )
+							--dashEnd;
+						if( dashEnd > r.prevPipeIdx + 1 && rowText[dashEnd - 1] == QChar(':') )
+							--dashEnd;
+						int dashStart = dashEnd;
+						while( dashStart > r.prevPipeIdx + 1 && rowText[dashStart - 1] == QChar('-') )
+							--dashStart;
+						if( (dashEnd - dashStart) - 1 < need ) {
+							canShrinkAll = false;
+							break;
+						}
+						plans[ri] = { dashEnd - need, dashEnd, false };
+					} else {
+						int scanIdx = r.pipeIdx;
+						int rem = need;
+						bool splitFull = false;
+						while( rem > 0 && scanIdx > r.prevPipeIdx + 1 ) {
+							const QChar ch = rowText[scanIdx - 1];
+							if( ch == QChar(' ') ) {
+								--scanIdx;
+								--rem;
+							} else if( ch == QChar(0x3000) ) {
+								if( rem >= 2 ) {
+									--scanIdx;
+									rem -= 2;
+								} else {
+									--scanIdx;
+									splitFull = true;
+									rem = 0;
+								}
+							} else {
+								break;
+							}
+						}
+						if( rem != 0 ) {
+							canShrinkAll = false;
+							break;
+						}
+						plans[ri] = { scanIdx, r.pipeIdx, splitFull };
+					}
+				}
+				if( canShrinkAll ) {
+					for( int ri = static_cast<int>(alignedRows.size()) - 1; ri >= 0; --ri ) {
+						const AlignedRowInfo &r = alignedRows[ri];
+						const ShrinkPlan &pl = plans[ri];
+						const TextDocument::pos_t rowStart = mgr.lineStartPos(r.ln);
+						m_doc.erase(rowStart + pl.delFrom, rowStart + pl.delTo);
+						if( pl.insertSpace )
+							m_doc.insert(rowStart + pl.delFrom, QStringLiteral(" "));
+						if( r.ln < gfmEditLn ) {
+							const int deltaChars = (pl.insertSpace ? 1 : 0) - (pl.delTo - pl.delFrom);
+							afterEditPos += deltaChars;
+						}
+					}
+				}
 			}
 		}
 	}
@@ -3582,8 +3790,7 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 				&& (getKeisenBits(m_doc.characterAt(p)) != 0
 					|| (m_markdownHighlight && mgr.lineType(ln) == LineMgr::LT_TABLE && m_doc.characterAt(p) == QChar('|')));
 			if( p > pos && hitKeisenOrTablePipe ) {
-				m_doc.erase(pos, p);
-				m_cursor.setPosition(pos);
+				replaceRangeKeepingKeisen(pos, p, QString());
 				textChanged = true;
 				break;
 			}
