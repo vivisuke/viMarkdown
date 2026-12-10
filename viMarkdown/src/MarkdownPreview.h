@@ -56,6 +56,20 @@ public:
 		std::shared_ptr<QTextDocument> fnDoc;
 	};
 
+	struct PrintHeaderFooter {
+		bool showHeader = false;
+		bool headerLine = true;
+		QString headerLeft = QStringLiteral("{title}");
+		QString headerCenter;
+		QString headerRight = QStringLiteral("{date}");
+		bool showFooter = true;
+		bool footerLine = false;
+		QString footerLeft;
+		QString footerCenter = QStringLiteral("- {page} / {pages} -");
+		QString footerRight;
+		bool skipFirstPage = false;
+	};
+
 	explicit MarkdownPreview(QWidget *parent = nullptr);
 	~MarkdownPreview() override;
 
@@ -77,6 +91,8 @@ public:
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void setPrintFontSize(int pointSize);
 	int printFontSize() const { return m_printFontSize; }
+	void setPrintHeaderFooter(const PrintHeaderFooter &hf);
+	const PrintHeaderFooter &printHeaderFooter() const { return m_printHF; }
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
 	bool jumpToHeadingAnchor(const QString &anchor);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
@@ -92,7 +108,7 @@ public:
 
 	void cutToSource();
 	void pasteToSource();
-	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0) const;
+	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
@@ -176,6 +192,7 @@ private:
 	int m_printMarginTopMm = 10;
 	int m_printMarginBottomMm = 10;
 	int m_printFontSize = 10;
+	PrintHeaderFooter m_printHF;
 	qreal m_pageWidthPx = 0.0;
 	qreal m_pageHeightPx = 0.0;
 	QMap<int, PageFootnoteLayout> m_pageFootnotes;

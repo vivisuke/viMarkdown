@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QPair>
 #include <QPointer>
+#include "MarkdownPreview.h"
 #include "ui_MainWindow.h"
 
 QT_BEGIN_NAMESPACE
@@ -151,6 +152,8 @@ private:
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
     void applyPrintFontSize(int pointSize);
+    void applyPrintHeaderFooter();
+    QString currentPrintDocFileName() const;
     int effectivePreviewFontSize() const { return m_pageLayoutMode ? m_printFontSize : m_previewFontSize; }
     void applyOutputFont(const QString &family, int pointSize);
     void applyKeisenState(bool enabled, bool thick, bool syncActiveVi = true);
@@ -208,6 +211,7 @@ private:
     QString m_previewFontFamily;
     int m_previewFontSize = 10;
     int m_printFontSize = 10;
+    MarkdownPreview::PrintHeaderFooter m_printHF;
     QString m_outputFontFamily = QStringLiteral("Courier New");
     int m_outputFontSize = 10;
     bool m_viKeybind = false;

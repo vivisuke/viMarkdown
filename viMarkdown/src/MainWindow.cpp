@@ -31,6 +31,7 @@
 #include <QFileSystemWatcher>
 #include <QFontComboBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHelpEvent>
@@ -216,6 +217,17 @@ const QStringView KEY_PRINT_MARGIN_RIGHT(u"print/marginRightMm");
 const QStringView KEY_PAGE_LAYOUT_MODE(u"preview/pageLayoutMode");
 const QStringView KEY_PRINT_MARGIN_TOP(u"print/marginTopMm");
 const QStringView KEY_PRINT_MARGIN_BOTTOM(u"print/marginBottomMm");
+const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
+const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
+const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
+const QStringView KEY_PRINT_HF_HEADER_CENTER(u"print/hf/headerCenter");
+const QStringView KEY_PRINT_HF_HEADER_RIGHT(u"print/hf/headerRight");
+const QStringView KEY_PRINT_HF_SHOW_FOOTER(u"print/hf/showFooter");
+const QStringView KEY_PRINT_HF_FOOTER_LINE(u"print/hf/footerLine");
+const QStringView KEY_PRINT_HF_FOOTER_LEFT(u"print/hf/footerLeft");
+const QStringView KEY_PRINT_HF_FOOTER_CENTER(u"print/hf/footerCenter");
+const QStringView KEY_PRINT_HF_FOOTER_RIGHT(u"print/hf/footerRight");
+const QStringView KEY_PRINT_HF_SKIP_FIRST(u"print/hf/skipFirstPage");
 const QStringView KEY_SEARCH_HISTORY(u"search/history");
 const QStringView KEY_REPLACE_HISTORY(u"search/replace");
 const QStringView KEY_SEARCH_IGNORE_CASE(u"search/ignoreCase");
@@ -591,6 +603,17 @@ MainWindow::MainWindow(QWidget *parent)
         m_printMarginRightMm = qBound(0, settings.value(KEY_PRINT_MARGIN_RIGHT, 10).toInt(), 100);
         m_printMarginTopMm = qBound(0, settings.value(KEY_PRINT_MARGIN_TOP, 10).toInt(), 100);
         m_printMarginBottomMm = qBound(0, settings.value(KEY_PRINT_MARGIN_BOTTOM, 10).toInt(), 100);
+        m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
+        m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
+        m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
+        m_printHF.headerCenter = settings.value(KEY_PRINT_HF_HEADER_CENTER, m_printHF.headerCenter).toString();
+        m_printHF.headerRight = settings.value(KEY_PRINT_HF_HEADER_RIGHT, m_printHF.headerRight).toString();
+        m_printHF.showFooter = settings.value(KEY_PRINT_HF_SHOW_FOOTER, m_printHF.showFooter).toBool();
+        m_printHF.footerLine = settings.value(KEY_PRINT_HF_FOOTER_LINE, m_printHF.footerLine).toBool();
+        m_printHF.footerLeft = settings.value(KEY_PRINT_HF_FOOTER_LEFT, m_printHF.footerLeft).toString();
+        m_printHF.footerCenter = settings.value(KEY_PRINT_HF_FOOTER_CENTER, m_printHF.footerCenter).toString();
+        m_printHF.footerRight = settings.value(KEY_PRINT_HF_FOOTER_RIGHT, m_printHF.footerRight).toString();
+        m_printHF.skipFirstPage = settings.value(KEY_PRINT_HF_SKIP_FIRST, m_printHF.skipFirstPage).toBool();
         m_pageLayoutMode = settings.value(KEY_PAGE_LAYOUT_MODE, false).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
@@ -1376,6 +1399,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
         preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
         preview->setPrintFontSize(m_printFontSize);
+        preview->setPrintHeaderFooter(m_printHF);
         preview->setPageLayoutMode(m_pageLayoutMode);
     }
     preview->setFontSizeChangeCallback([this](int delta) {
@@ -2479,6 +2503,31 @@ void MainWindow::applyPrintFontSize(int pointSize)
     }
 }
 
+void MainWindow::applyPrintHeaderFooter()
+{
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                preview->setPrintHeaderFooter(m_printHF);
+        }
+    }
+}
+
+QString MainWindow::currentPrintDocFileName() const
+{
+    if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
+        const QString filePath = curTab->property(PROP_FILE_PATH).toString();
+        if (!filePath.isEmpty())
+            return QFileInfo(filePath).fileName();
+        const QString base = curTab->property(PROP_BASE_TITLE).toString();
+        if (!base.isEmpty())
+            return base;
+    }
+    return QString();
+}
+
 void MainWindow::applyOutputFont(const QString &family, int pointSize)
 {
     if (!family.isEmpty())
@@ -2576,6 +2625,7 @@ void MainWindow::onSettings(int initialTab)
     const QString origPreviewFontFamily = m_previewFontFamily;
     const int origPreviewFontSize = m_previewFontSize;
     const int origPrintFontSize = m_printFontSize;
+    const MarkdownPreview::PrintHeaderFooter origPrintHF = m_printHF;
     const QString origOutputFontFamily = m_outputFontFamily;
     const int origOutputFontSize = m_outputFontSize;
     const QString origDefaultDir = defaultDiaryBaseDir();
@@ -2611,34 +2661,6 @@ void MainWindow::onSettings(int initialTab)
     autoSvgCmplChk->setChecked(m_autoSvgCompleter);
     generalForm->addRow(QString(), autoSvgCmplChk);
     generalLayout->addLayout(generalForm);
-
-    auto *printMarginGroup = new QGroupBox(tr("Print Margins"), generalPage);
-    auto *printMarginRow = new QHBoxLayout(printMarginGroup);
-    auto makeMarginSpin = [&](int val) {
-        auto *sb = new QSpinBox(printMarginGroup);
-        sb->setRange(0, 100);
-        sb->setSingleStep(1);
-        sb->setSuffix(QStringLiteral(" mm"));
-        sb->setValue(val);
-        return sb;
-    };
-    auto *marginLeftSpin = makeMarginSpin(m_printMarginLeftMm);
-    auto *marginRightSpin = makeMarginSpin(m_printMarginRightMm);
-    auto *marginTopSpin = makeMarginSpin(m_printMarginTopMm);
-    auto *marginBottomSpin = makeMarginSpin(m_printMarginBottomMm);
-    printMarginRow->addWidget(new QLabel(tr("Left:"), printMarginGroup));
-    printMarginRow->addWidget(marginLeftSpin);
-    printMarginRow->addSpacing(8);
-    printMarginRow->addWidget(new QLabel(tr("Right:"), printMarginGroup));
-    printMarginRow->addWidget(marginRightSpin);
-    printMarginRow->addSpacing(8);
-    printMarginRow->addWidget(new QLabel(tr("Top:"), printMarginGroup));
-    printMarginRow->addWidget(marginTopSpin);
-    printMarginRow->addSpacing(8);
-    printMarginRow->addWidget(new QLabel(tr("Bottom:"), printMarginGroup));
-    printMarginRow->addWidget(marginBottomSpin);
-    printMarginRow->addStretch();
-    generalLayout->addWidget(printMarginGroup);
 
     generalLayout->addStretch();
     tabs->addTab(generalPage, tr("General"));
@@ -2835,6 +2857,221 @@ void MainWindow::onSettings(int initialTab)
     fontColorLayout->addStretch();
     tabs->addTab(fontColorPage, tr("Font / Color"));
 
+    //	Page 2: Print / PDF
+    auto *printPage = new QWidget(tabs);
+    auto *printLayout = new QVBoxLayout(printPage);
+
+    auto *printLayoutGroup = new QGroupBox(tr("Layout"), printPage);
+    auto *printLayoutRow = new QHBoxLayout(printLayoutGroup);
+    auto *printTabFontSpin = new QSpinBox(printLayoutGroup);
+    printTabFontSpin->setRange(3, 64);
+    printTabFontSpin->setSingleStep(1);
+    printTabFontSpin->setSuffix(QStringLiteral(" pt"));
+    printTabFontSpin->setValue(m_printFontSize);
+    connect(printTabFontSpin, &QSpinBox::valueChanged, this, [this, printFontSizeSpin](int val) {
+        if (printFontSizeSpin->value() != val) {
+            QSignalBlocker sb(printFontSizeSpin);
+            printFontSizeSpin->setValue(val);
+        }
+        applyPrintFontSize(val);
+    });
+    connect(printFontSizeSpin, &QSpinBox::valueChanged, this, [printTabFontSpin](int val) {
+        if (printTabFontSpin->value() != val) {
+            QSignalBlocker sb(printTabFontSpin);
+            printTabFontSpin->setValue(val);
+        }
+    });
+    auto makeMarginSpin = [&](int val) {
+        auto *sb = new QSpinBox(printLayoutGroup);
+        sb->setRange(0, 100);
+        sb->setSingleStep(1);
+        sb->setSuffix(QStringLiteral(" mm"));
+        sb->setValue(val);
+        return sb;
+    };
+    auto *marginTopSpin = makeMarginSpin(m_printMarginTopMm);
+    auto *marginBottomSpin = makeMarginSpin(m_printMarginBottomMm);
+    auto *marginLeftSpin = makeMarginSpin(m_printMarginLeftMm);
+    auto *marginRightSpin = makeMarginSpin(m_printMarginRightMm);
+    printLayoutRow->addWidget(new QLabel(tr("Base Font Size:"), printLayoutGroup));
+    printLayoutRow->addWidget(printTabFontSpin);
+    printLayoutRow->addSpacing(12);
+    printLayoutRow->addWidget(new QLabel(tr("Margins:"), printLayoutGroup));
+    printLayoutRow->addWidget(new QLabel(tr("Top"), printLayoutGroup));
+    printLayoutRow->addWidget(marginTopSpin);
+    printLayoutRow->addWidget(new QLabel(tr("Bottom"), printLayoutGroup));
+    printLayoutRow->addWidget(marginBottomSpin);
+    printLayoutRow->addWidget(new QLabel(tr("Left"), printLayoutGroup));
+    printLayoutRow->addWidget(marginLeftSpin);
+    printLayoutRow->addWidget(new QLabel(tr("Right"), printLayoutGroup));
+    printLayoutRow->addWidget(marginRightSpin);
+    printLayoutRow->addStretch();
+    printLayout->addWidget(printLayoutGroup);
+
+    auto *hfGroup = new QGroupBox(tr("Header / Footer"), printPage);
+    auto *hfLayout = new QVBoxLayout(hfGroup);
+
+    auto *presetRow = new QHBoxLayout();
+    presetRow->addWidget(new QLabel(tr("Preset:"), hfGroup));
+    auto *presetCombo = new QComboBox(hfGroup);
+    presetCombo->addItem(tr("(Custom)"));
+    presetCombo->addItem(tr("None"));
+    presetCombo->addItem(tr("Simple (Footer: Page Number)"));
+    presetCombo->addItem(tr("Business (Header: Title & Date / Footer: Page)"));
+    presetCombo->addItem(tr("Technical (Header: Filename & Date / Footer: Confidential & Page)"));
+    presetRow->addWidget(presetCombo, 1);
+    hfLayout->addLayout(presetRow);
+
+    const QStringList hfCandidates = {
+        QString(),
+        QStringLiteral("{title}"),
+        QStringLiteral("{filename}"),
+        QStringLiteral("{date}"),
+        QStringLiteral("{time}"),
+        QStringLiteral("{page}"),
+        QStringLiteral("{page} / {pages}"),
+        QStringLiteral("- {page} / {pages} -"),
+    };
+    auto makeHfCombo = [&](const QString &initial) {
+        auto *cb = new QComboBox(hfGroup);
+        cb->setEditable(true);
+        cb->addItems(hfCandidates);
+        cb->setCurrentText(initial);
+        if (QLineEdit *le = cb->lineEdit())
+            le->setPlaceholderText(tr("(none)"));
+        return cb;
+    };
+
+    auto *headerChkRow = new QHBoxLayout();
+    auto *showHeaderChk = new QCheckBox(tr("Show Header"), hfGroup);
+    showHeaderChk->setChecked(m_printHF.showHeader);
+    auto *headerLineChk = new QCheckBox(tr("Separator Line"), hfGroup);
+    headerLineChk->setChecked(m_printHF.headerLine);
+    headerChkRow->addWidget(showHeaderChk);
+    headerChkRow->addSpacing(16);
+    headerChkRow->addWidget(headerLineChk);
+    headerChkRow->addStretch();
+    hfLayout->addLayout(headerChkRow);
+
+    auto *headerCols = new QGridLayout();
+    auto *hlLbl = new QLabel(tr("Left"), hfGroup);
+    auto *hcLbl = new QLabel(tr("Center"), hfGroup);
+    auto *hrLbl = new QLabel(tr("Right"), hfGroup);
+    hlLbl->setAlignment(Qt::AlignCenter);
+    hcLbl->setAlignment(Qt::AlignCenter);
+    hrLbl->setAlignment(Qt::AlignCenter);
+    auto *headerLeftCB = makeHfCombo(m_printHF.headerLeft);
+    auto *headerCenterCB = makeHfCombo(m_printHF.headerCenter);
+    auto *headerRightCB = makeHfCombo(m_printHF.headerRight);
+    headerCols->addWidget(hlLbl, 0, 0);
+    headerCols->addWidget(hcLbl, 0, 1);
+    headerCols->addWidget(hrLbl, 0, 2);
+    headerCols->addWidget(headerLeftCB, 1, 0);
+    headerCols->addWidget(headerCenterCB, 1, 1);
+    headerCols->addWidget(headerRightCB, 1, 2);
+    hfLayout->addLayout(headerCols);
+
+    auto *footerChkRow = new QHBoxLayout();
+    auto *showFooterChk = new QCheckBox(tr("Show Footer"), hfGroup);
+    showFooterChk->setChecked(m_printHF.showFooter);
+    auto *footerLineChk = new QCheckBox(tr("Separator Line"), hfGroup);
+    footerLineChk->setChecked(m_printHF.footerLine);
+    footerChkRow->addWidget(showFooterChk);
+    footerChkRow->addSpacing(16);
+    footerChkRow->addWidget(footerLineChk);
+    footerChkRow->addStretch();
+    hfLayout->addLayout(footerChkRow);
+
+    auto *footerCols = new QGridLayout();
+    auto *flLbl = new QLabel(tr("Left"), hfGroup);
+    auto *fcLbl = new QLabel(tr("Center"), hfGroup);
+    auto *frLbl = new QLabel(tr("Right"), hfGroup);
+    flLbl->setAlignment(Qt::AlignCenter);
+    fcLbl->setAlignment(Qt::AlignCenter);
+    frLbl->setAlignment(Qt::AlignCenter);
+    auto *footerLeftCB = makeHfCombo(m_printHF.footerLeft);
+    auto *footerCenterCB = makeHfCombo(m_printHF.footerCenter);
+    auto *footerRightCB = makeHfCombo(m_printHF.footerRight);
+    footerCols->addWidget(flLbl, 0, 0);
+    footerCols->addWidget(fcLbl, 0, 1);
+    footerCols->addWidget(frLbl, 0, 2);
+    footerCols->addWidget(footerLeftCB, 1, 0);
+    footerCols->addWidget(footerCenterCB, 1, 1);
+    footerCols->addWidget(footerRightCB, 1, 2);
+    hfLayout->addLayout(footerCols);
+
+    auto syncHeaderEnabled = [showHeaderChk, headerLineChk, headerLeftCB, headerCenterCB, headerRightCB]() {
+        const bool on = showHeaderChk->isChecked();
+        headerLineChk->setEnabled(on);
+        headerLeftCB->setEnabled(on);
+        headerCenterCB->setEnabled(on);
+        headerRightCB->setEnabled(on);
+    };
+    auto syncFooterEnabled = [showFooterChk, footerLineChk, footerLeftCB, footerCenterCB, footerRightCB]() {
+        const bool on = showFooterChk->isChecked();
+        footerLineChk->setEnabled(on);
+        footerLeftCB->setEnabled(on);
+        footerCenterCB->setEnabled(on);
+        footerRightCB->setEnabled(on);
+    };
+    syncHeaderEnabled();
+    syncFooterEnabled();
+    connect(showHeaderChk, &QCheckBox::toggled, &dlg, [syncHeaderEnabled](bool) { syncHeaderEnabled(); });
+    connect(showFooterChk, &QCheckBox::toggled, &dlg, [syncFooterEnabled](bool) { syncFooterEnabled(); });
+
+    auto *skipFirstChk = new QCheckBox(tr("Do not show header/footer on first page (for cover page)"), hfGroup);
+    skipFirstChk->setChecked(m_printHF.skipFirstPage);
+    hfLayout->addWidget(skipFirstChk);
+
+    auto *varHintLbl = new QLabel(
+        tr("Variables: {page} Page  {pages} Total Pages  {title} Title/H1  {filename} Filename  {date} Date  {time} Time"),
+        hfGroup);
+    varHintLbl->setWordWrap(true);
+    varHintLbl->setStyleSheet(QStringLiteral("color: gray;"));
+    hfLayout->addWidget(varHintLbl);
+
+    connect(presetCombo, &QComboBox::currentIndexChanged, &dlg,
+        [showHeaderChk, headerLineChk, headerLeftCB, headerCenterCB, headerRightCB,
+         showFooterChk, footerLineChk, footerLeftCB, footerCenterCB, footerRightCB](int idx) {
+            if (idx == 1) { // None
+                showHeaderChk->setChecked(false);
+                showFooterChk->setChecked(false);
+            } else if (idx == 2) { // Simple
+                showHeaderChk->setChecked(false);
+                showFooterChk->setChecked(true);
+                footerLineChk->setChecked(false);
+                footerLeftCB->setCurrentText(QString());
+                footerCenterCB->setCurrentText(QStringLiteral("- {page} / {pages} -"));
+                footerRightCB->setCurrentText(QString());
+            } else if (idx == 3) { // Business
+                showHeaderChk->setChecked(true);
+                headerLineChk->setChecked(true);
+                headerLeftCB->setCurrentText(QStringLiteral("{title}"));
+                headerCenterCB->setCurrentText(QString());
+                headerRightCB->setCurrentText(QStringLiteral("{date}"));
+                showFooterChk->setChecked(true);
+                footerLineChk->setChecked(false);
+                footerLeftCB->setCurrentText(QString());
+                footerCenterCB->setCurrentText(QStringLiteral("- {page} / {pages} -"));
+                footerRightCB->setCurrentText(QString());
+            } else if (idx == 4) { // Technical
+                showHeaderChk->setChecked(true);
+                headerLineChk->setChecked(true);
+                headerLeftCB->setCurrentText(QStringLiteral("{filename}"));
+                headerCenterCB->setCurrentText(QString());
+                headerRightCB->setCurrentText(QStringLiteral("{date}"));
+                showFooterChk->setChecked(true);
+                footerLineChk->setChecked(true);
+                footerLeftCB->setCurrentText(QStringLiteral("Confidential"));
+                footerCenterCB->setCurrentText(QString());
+                footerRightCB->setCurrentText(QStringLiteral("{page} / {pages}"));
+            }
+        });
+
+    printLayout->addWidget(hfGroup);
+    printLayout->addStretch();
+    tabs->addTab(printPage, tr("Print / PDF"));
+
     tabs->setCurrentIndex(qBound(0, initialTab, tabs->count() - 1));
     layout->addWidget(tabs, 1);
 
@@ -2878,6 +3115,18 @@ void MainWindow::onSettings(int initialTab)
         m_printMarginRightMm = marginRightSpin->value();
         m_printMarginTopMm = marginTopSpin->value();
         m_printMarginBottomMm = marginBottomSpin->value();
+        m_printHF.showHeader = showHeaderChk->isChecked();
+        m_printHF.headerLine = headerLineChk->isChecked();
+        m_printHF.headerLeft = headerLeftCB->currentText();
+        m_printHF.headerCenter = headerCenterCB->currentText();
+        m_printHF.headerRight = headerRightCB->currentText();
+        m_printHF.showFooter = showFooterChk->isChecked();
+        m_printHF.footerLine = footerLineChk->isChecked();
+        m_printHF.footerLeft = footerLeftCB->currentText();
+        m_printHF.footerCenter = footerCenterCB->currentText();
+        m_printHF.footerRight = footerRightCB->currentText();
+        m_printHF.skipFirstPage = skipFirstChk->isChecked();
+        applyPrintHeaderFooter();
         if (m_tabWidget) {
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (TextEdit *ed = textEditAt(i))
@@ -2900,6 +3149,17 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_MARGIN_RIGHT, m_printMarginRightMm);
         settings.setValue(KEY_PRINT_MARGIN_TOP, m_printMarginTopMm);
         settings.setValue(KEY_PRINT_MARGIN_BOTTOM, m_printMarginBottomMm);
+        settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
+        settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
+        settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);
+        settings.setValue(KEY_PRINT_HF_HEADER_CENTER, m_printHF.headerCenter);
+        settings.setValue(KEY_PRINT_HF_HEADER_RIGHT, m_printHF.headerRight);
+        settings.setValue(KEY_PRINT_HF_SHOW_FOOTER, m_printHF.showFooter);
+        settings.setValue(KEY_PRINT_HF_FOOTER_LINE, m_printHF.footerLine);
+        settings.setValue(KEY_PRINT_HF_FOOTER_LEFT, m_printHF.footerLeft);
+        settings.setValue(KEY_PRINT_HF_FOOTER_CENTER, m_printHF.footerCenter);
+        settings.setValue(KEY_PRINT_HF_FOOTER_RIGHT, m_printHF.footerRight);
+        settings.setValue(KEY_PRINT_HF_SKIP_FIRST, m_printHF.skipFirstPage);
         settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
         settings.setValue(KEY_PREVIEW_FONT_FAMILY, m_previewFontFamily);
         settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
@@ -2935,6 +3195,8 @@ void MainWindow::onSettings(int initialTab)
         applyEditorFont(origFontFamily, origFontSize);
         applyPreviewFont(origPreviewFontFamily, origPreviewFontSize);
         applyPrintFontSize(origPrintFontSize);
+        m_printHF = origPrintHF;
+        applyPrintHeaderFooter();
         applyOutputFont(origOutputFontFamily, origOutputFontSize);
         applyLineSpacing(origPercent);
         m_lightColors = origLightColors;
@@ -3866,6 +4128,7 @@ void MainWindow::configureDefaultPrinter(QPrinter &printer) const
     printer.setPageMargins(
         QMarginsF(m_printMarginLeftMm, m_printMarginTopMm, m_printMarginRightMm, m_printMarginBottomMm),
         QPageLayout::Millimeter);
+    printer.setFullPage(true);
 }
 
 void MainWindow::onExportPDF()
@@ -3902,7 +4165,7 @@ void MainWindow::onExportPDF()
     printer.setOutputFormat(QPrinter::PdfFormat);
     configureDefaultPrinter(printer);
     printer.setOutputFileName(fileName);
-    preview->print(&printer, m_printFontSize);
+    preview->print(&printer, m_printFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("PDF exported: %1").arg(fileName), 5000);
 }
 
@@ -4043,7 +4306,7 @@ void MainWindow::onPrint()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    preview->print(&printer, m_printFontSize);
+    preview->print(&printer, m_printFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("Print completed."), 5000);
 }
 
@@ -4055,13 +4318,9 @@ void MainWindow::onPrintPreview()
 
     QPrinter printer(QPrinter::HighResolution);
     configureDefaultPrinter(printer);
-    if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
-        const QString filePath = curTab->property(PROP_FILE_PATH).toString();
-        if (!filePath.isEmpty())
-            printer.setDocName(QFileInfo(filePath).fileName());
-        else if (m_tabWidget)
-            printer.setDocName(m_tabWidget->tabText(m_tabWidget->currentIndex()));
-    }
+    const QString docFileName = currentPrintDocFileName();
+    if (!docFileName.isEmpty())
+        printer.setDocName(docFileName);
     QPrintPreviewDialog dialog(&printer, this);
     dialog.setWindowTitle(tr("Print Preview"));
     dialog.resize(900, 700);
@@ -4094,10 +4353,29 @@ void MainWindow::onPrintPreview()
             if (QPrintPreviewWidget *ppw = dialog.findChild<QPrintPreviewWidget *>())
                 ppw->updatePreview();
         });
+        tb->addSeparator();
+        QAction *actPageSettings = tb->addAction(tr("Header/Footer..."));
+        connect(actPageSettings, &QAction::triggered, &dialog, [this, &dialog, &printer, cb, &previewPrintPt]() {
+            onSettings(2);
+            configureDefaultPrinter(printer);
+            if (m_printFontSize != previewPrintPt) {
+                previewPrintPt = m_printFontSize;
+                QSignalBlocker sb(cb);
+                int idx = cb->findData(previewPrintPt);
+                if (idx < 0) {
+                    cb->addItem(QStringLiteral("%1 pt").arg(previewPrintPt), previewPrintPt);
+                    idx = cb->findData(previewPrintPt);
+                }
+                if (idx >= 0)
+                    cb->setCurrentIndex(idx);
+            }
+            if (QPrintPreviewWidget *ppw = dialog.findChild<QPrintPreviewWidget *>())
+                ppw->updatePreview();
+        });
     }
 
-    connect(&dialog, &QPrintPreviewDialog::paintRequested, this, [preview, &previewPrintPt](QPrinter *p) {
-        preview->print(p, previewPrintPt);
+    connect(&dialog, &QPrintPreviewDialog::paintRequested, this, [preview, &previewPrintPt, docFileName](QPrinter *p) {
+        preview->print(p, previewPrintPt, docFileName);
     });
     dialog.exec();
 }

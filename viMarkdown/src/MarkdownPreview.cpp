@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -4742,6 +4743,11 @@ void MarkdownPreview::setPrintFontSize(int pointSize)
 	m_printFontSize = qBound(3, pointSize, 64);
 }
 
+void MarkdownPreview::setPrintHeaderFooter(const PrintHeaderFooter &hf)
+{
+	m_printHF = hf;
+}
+
 void MarkdownPreview::updateImageSizes()
 {
 	if( !m_hasImages )
@@ -5048,7 +5054,7 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 	}
 }
 
-void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
+void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const QString &docFileName) const
 {
 	if( !printer )
 		return;
@@ -5212,7 +5218,20 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
 		}
 	}
 
-	const QSizeF pageSize(p.viewport().width() / scaleX, p.viewport().height() / scaleY);
+	qreal pageOriginX = 0.0;
+	qreal pageOriginY = 0.0;
+	QSizeF pageSize(p.viewport().width() / scaleX, p.viewport().height() / scaleY);
+	const qreal fullPageH = p.viewport().height() / scaleY;
+	if( auto *qp = dynamic_cast<QPrinter *>(printer); qp && qp->fullPage() ) {
+		const QMargins mPx = qp->pageLayout().marginsPixels(qp->resolution());
+		const qreal bodyW = (p.viewport().width() - mPx.left() - mPx.right()) / scaleX;
+		const qreal bodyH = (p.viewport().height() - mPx.top() - mPx.bottom()) / scaleY;
+		if( bodyW > 1.0 && bodyH > 1.0 ) {
+			pageOriginX = mPx.left() / scaleX;
+			pageOriginY = mPx.top() / scaleY;
+			pageSize = QSizeF(bodyW, bodyH);
+		}
+	}
 	if( pageSize.width() <= 0.0 || pageSize.height() <= 0.0 )
 		return;
 
@@ -5256,8 +5275,29 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
 		}
 	}
 
-	printDoc->setPageSize(pageSize);
+	//	本文＋脚注は Page Layout Mode と完全に同一の pageSize.height() でページ割りし、
+	//	ヘッダ・フッタは上下の余白領域へ描画する（ページ数・改ページ位置の完全一致を保証）
+	//	※p.scale(scaleX, scaleY) 内側で QPainter::drawText() するため、二重DPI拡大を防ぐよう pixelSize 指定にする
 	const qreal printBasePt = targetBasePt;
+	const qreal hfPt = qMax(7.0, printBasePt * 0.85);
+	QFont hfFont = printDoc->defaultFont();
+	hfFont.setPixelSize(qMax(8, qRound(hfPt * screenDpiY / 72.0)));
+	hfFont.setBold(false);
+	hfFont.setItalic(false);
+	const QFontMetricsF hfFm(hfFont);
+	const qreal hfTextH = hfFm.height();
+	const bool anyHeaderText = !m_printHF.headerLeft.trimmed().isEmpty()
+		|| !m_printHF.headerCenter.trimmed().isEmpty()
+		|| !m_printHF.headerRight.trimmed().isEmpty();
+	const bool anyFooterText = !m_printHF.footerLeft.trimmed().isEmpty()
+		|| !m_printHF.footerCenter.trimmed().isEmpty()
+		|| !m_printHF.footerRight.trimmed().isEmpty();
+	const bool drawHeader = m_printHF.showHeader && (anyHeaderText || m_printHF.headerLine);
+	const bool drawFooter = m_printHF.showFooter && (anyFooterText || m_printHF.footerLine);
+	const qreal topMarginPx = pageOriginY;
+	const qreal botMarginPx = qMax(0.0, fullPageH - (pageOriginY + pageSize.height()));
+
+	printDoc->setPageSize(pageSize);
 	QMap<int, PageFootnoteLayout> printFootnotes;
 	layoutPagesWithKeepAndFootnotes(printDoc.get(), pageSize.width(), pageSize.height(), printBasePt, printFootnotes);
 
@@ -5271,15 +5311,93 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
 			toPage = qBound(fromPage, qp->toPage(), pageCount);
 	}
 
+	//	{title} は最初の H1 見出し、なければ拡張子なしファイル名
+	QString resolvedTitle;
+	for( QTextBlock blk = printDoc->begin(); blk.isValid(); blk = blk.next() ) {
+		if( blk.blockFormat().headingLevel() == 1 ) {
+			const QString t = blk.text().trimmed();
+			if( !t.isEmpty() ) {
+				resolvedTitle = t;
+				break;
+			}
+		}
+	}
+	const QString resolvedFileName = docFileName;
+	if( resolvedTitle.isEmpty() && !resolvedFileName.isEmpty() )
+		resolvedTitle = QFileInfo(resolvedFileName).completeBaseName();
+	const QDateTime now = QDateTime::currentDateTime();
+	const QString dateStr = now.toString(QStringLiteral("yyyy-MM-dd"));
+	const QString timeStr = now.toString(QStringLiteral("HH:mm"));
+	auto expandHf = [&](const QString &tmpl, int pageNum) -> QString {
+		if( tmpl.isEmpty() )
+			return QString();
+		QString s = tmpl;
+		s.replace(QStringLiteral("{page}"), QString::number(pageNum));
+		s.replace(QStringLiteral("{pages}"), QString::number(pageCount));
+		s.replace(QStringLiteral("{title}"), resolvedTitle);
+		s.replace(QStringLiteral("{filename}"), resolvedFileName);
+		s.replace(QStringLiteral("{date}"), dateStr);
+		s.replace(QStringLiteral("{time}"), timeStr);
+		return s;
+	};
+
 	QAbstractTextDocumentLayout *layout = printDoc->documentLayout();
 	for( int page = fromPage; page <= toPage; ++page ) {
 		if( page > fromPage )
 			printer->newPage();
 		p.save();
 		p.scale(scaleX, scaleY);
+
+		const bool showHfThisPage = !(m_printHF.skipFirstPage && page == 1);
+		if( drawHeader && showHfThisPage && topMarginPx > 2.0 ) {
+			p.save();
+			p.setFont(hfFont);
+			p.setPen(QColor(0x55, 0x55, 0x55));
+			const qreal lineGap = m_printHF.headerLine ? 6.0 : 4.0;
+			const qreal textTop = qMax(2.0, pageOriginY - hfTextH - lineGap);
+			const QRectF hRect(pageOriginX, textTop, pageSize.width(), hfTextH);
+			const QString hl = expandHf(m_printHF.headerLeft, page);
+			const QString hc = expandHf(m_printHF.headerCenter, page);
+			const QString hr = expandHf(m_printHF.headerRight, page);
+			if( !hl.isEmpty() ) p.drawText(hRect, Qt::AlignLeft | Qt::AlignVCenter, hl);
+			if( !hc.isEmpty() ) p.drawText(hRect, Qt::AlignHCenter | Qt::AlignVCenter, hc);
+			if( !hr.isEmpty() ) p.drawText(hRect, Qt::AlignRight | Qt::AlignVCenter, hr);
+			if( m_printHF.headerLine ) {
+				const qreal ly = textTop + hfTextH + 2.0;
+				p.setPen(QPen(QColor(0xCC, 0xCC, 0xCC), 0.75));
+				p.drawLine(QPointF(pageOriginX, ly), QPointF(pageOriginX + pageSize.width(), ly));
+			}
+			p.restore();
+		}
+
+		if( drawFooter && showHfThisPage && botMarginPx > 2.0 ) {
+			p.save();
+			p.setFont(hfFont);
+			p.setPen(QColor(0x55, 0x55, 0x55));
+			const qreal bodyBottom = pageOriginY + pageSize.height();
+			const qreal lineGap = m_printHF.footerLine ? 6.0 : 4.0;
+			const qreal textTop = qMin(fullPageH - hfTextH - 2.0, bodyBottom + lineGap);
+			if( m_printHF.footerLine ) {
+				const qreal ly = textTop - 2.0;
+				p.setPen(QPen(QColor(0xCC, 0xCC, 0xCC), 0.75));
+				p.drawLine(QPointF(pageOriginX, ly), QPointF(pageOriginX + pageSize.width(), ly));
+				p.setPen(QColor(0x55, 0x55, 0x55));
+			}
+			const QRectF fRect(pageOriginX, textTop, pageSize.width(), hfTextH);
+			const QString fl = expandHf(m_printHF.footerLeft, page);
+			const QString fc = expandHf(m_printHF.footerCenter, page);
+			const QString fr = expandHf(m_printHF.footerRight, page);
+			if( !fl.isEmpty() ) p.drawText(fRect, Qt::AlignLeft | Qt::AlignVCenter, fl);
+			if( !fc.isEmpty() ) p.drawText(fRect, Qt::AlignHCenter | Qt::AlignVCenter, fc);
+			if( !fr.isEmpty() ) p.drawText(fRect, Qt::AlignRight | Qt::AlignVCenter, fr);
+			p.restore();
+		}
+
+		//	本文＋ページ最下部脚注を [pageOriginX..+W, pageOriginY..+H] 内に描画
+		p.save();
 		const qreal pageTop = (page - 1) * pageSize.height();
 		const QRectF pageClip(0.0, pageTop, pageSize.width(), pageSize.height());
-		p.translate(0.0, -pageTop);
+		p.translate(pageOriginX, pageOriginY - pageTop);
 		p.setClipRect(pageClip);
 		drawCustomBlockDecorations(p, printDoc.get(), QPointF(0.0, 0.0), pageClip, m_quoteBgColor, m_codeBlockBgColor);
 		QAbstractTextDocumentLayout::PaintContext ctx;
@@ -5287,6 +5405,8 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt) const
 		if( layout )
 			layout->draw(&p, ctx);
 		drawPageFootnotes(p, printFootnotes, page - 1, pageSize.width(), pageSize.height(), QPointF(0.0, 0.0));
+		p.restore();
+
 		p.restore();
 	}
 }
