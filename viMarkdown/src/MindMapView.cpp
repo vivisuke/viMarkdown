@@ -441,7 +441,19 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		auto n = std::make_shared<Node>();
 		n->srcLine = codeStartLine;
 		n->srcEndLine = qMax(codeStartLine, endLine);
-		if( codeLang.compare(QStringLiteral("CSV"), Qt::CaseInsensitive) == 0 ) {
+		int csvHeaderRows = 1;
+		bool isCsvLang = (codeLang.compare(QStringLiteral("CSV"), Qt::CaseInsensitive) == 0);
+		if( !isCsvLang && codeLang.startsWith(QStringLiteral("CSV"), Qt::CaseInsensitive) ) {
+			const QString after = codeLang.mid(3).trimmed();
+			if( after.size() >= 2 && after.front() == QChar('{') && after.back() == QChar('}') ) {
+				isCsvLang = true;
+				static const QRegularExpression reHdr(QStringLiteral(R"(\bheader\s*=\s*["']?(\d+)["']?)"), QRegularExpression::CaseInsensitiveOption);
+				const QRegularExpressionMatch hm = reHdr.match(after.mid(1, after.size() - 2));
+				if( hm.hasMatch() )
+					csvHeaderRows = hm.captured(1).toInt();
+			}
+		}
+		if( isCsvLang ) {
 			QVector<QStringList> rows;
 			int maxCols = 0;
 			for( const QString &cl : codeLines ) {
@@ -459,6 +471,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 						r.append(QString());
 				}
 				n->isTable = true;
+				n->tableHeaderRows = csvHeaderRows;
 				n->tableRows = std::move(rows);
 				n->tableAligns.fill(Qt::AlignLeft | Qt::AlignVCenter, maxCols);
 				n->text = QStringLiteral("[CSV:%1x%2]").arg(n->tableRows.size()).arg(maxCols);
@@ -832,7 +845,7 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 
 		node.tableColWidths.assign(nCols, 36.0);
 		for( int r = 0; r < nRows; ++r ) {
-			const QFontMetricsF &fm = (r == 0) ? fmHeader : fmBody;
+			const QFontMetricsF &fm = (r < node.tableHeaderRows) ? fmHeader : fmBody;
 			for( int c = 0; c < nCols && c < node.tableRows[r].size(); ++c ) {
 				qreal maxLineW = 0.0;
 				for( const QString &part : node.tableRows[r][c].split(QChar('\n')) )
@@ -843,7 +856,7 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 		}
 		node.tableRowHeights.assign(nRows, 22.0);
 		for( int r = 0; r < nRows; ++r ) {
-			const QFontMetricsF &fm = (r == 0) ? fmHeader : fmBody;
+			const QFontMetricsF &fm = (r < node.tableHeaderRows) ? fmHeader : fmBody;
 			qreal maxH = std::ceil(fm.height()) + kTableCellPadY * 2.0;
 			for( int c = 0; c < nCols && c < node.tableRows[r].size(); ++c ) {
 				const qreal availW = qMax(16.0, node.tableColWidths[c] - kTableCellPadX * 2.0);
@@ -1028,12 +1041,13 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 			qreal y = node.rect.top();
 			for( int r = 0; r < nRows && r < node.tableRowHeights.size(); ++r ) {
 				const qreal rh = node.tableRowHeights[r];
-				const QColor rowBg = (r == 0)
+				const bool isHdr = (r < node.tableHeaderRows);
+				const QColor rowBg = isHdr
 					? QColor(0xE6, 0xF0, 0xFF)
-					: ((r % 2 == 1) ? Qt::white : QColor(0xF8, 0xFA, 0xFC));
+					: (((r - node.tableHeaderRows) % 2 == 0) ? Qt::white : QColor(0xF8, 0xFA, 0xFC));
 				p.fillRect(QRectF(node.rect.left(), y, node.rect.width(), rh), rowBg);
 
-				p.setFont(r == 0 ? headerFont : bodyFont);
+				p.setFont(isHdr ? headerFont : bodyFont);
 				p.setPen(st.text);
 				qreal x = node.rect.left();
 				for( int c = 0; c < nCols; ++c ) {

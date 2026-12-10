@@ -1435,9 +1435,11 @@ bool isCodeFence(const QString &line)
 	return QStringView(line).mid(i).startsWith(u"```");
 }
 
-//	CSV フェンス開始行（先頭 0〜3 個の空白 + "```csv"、大文字小文字不問）を判定
-bool isCsvFence(const QString &line)
+//	CSV フェンス開始行（先頭 0〜3 個の空白 + "```csv" [+ 任意オプション {header=N}]、大文字小文字不問）を判定
+bool isCsvFence(const QString &line, int *outHeaderRows = nullptr)
 {
+	if( outHeaderRows )
+		*outHeaderRows = 1;
 	qsizetype i = 0;
 	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
 		++i;
@@ -1445,7 +1447,58 @@ bool isCsvFence(const QString &line)
 	if( !rest.startsWith(u"```") )
 		return false;
 	const QStringView lang = rest.mid(3).trimmed();
-	return lang.compare(u"csv", Qt::CaseInsensitive) == 0;
+	if( lang.compare(u"csv", Qt::CaseInsensitive) == 0 )
+		return true;
+	if( !lang.startsWith(u"csv", Qt::CaseInsensitive) )
+		return false;
+	const QStringView after = lang.mid(3).trimmed();
+	if( after.size() < 2 || after.front() != QChar('{') || after.back() != QChar('}') )
+		return false;
+	const QStringView body = after.mid(1, after.size() - 2);
+	int headerRows = 1;
+	qsizetype p = 0;
+	const qsizetype blen = body.size();
+	while( p < blen ) {
+		while( p < blen && (body[p].isSpace() || body[p] == QChar(',') || body[p] == QChar(';')) )
+			++p;
+		if( p >= blen )
+			break;
+		const qsizetype kStart = p;
+		while( p < blen && !body[p].isSpace() && body[p] != QChar('=') && body[p] != QChar(',') && body[p] != QChar(';') )
+			++p;
+		const QString key = body.mid(kStart, p - kStart).toString().toLower();
+		while( p < blen && body[p].isSpace() )
+			++p;
+		if( p < blen && body[p] == QChar('=') ) {
+			++p;
+			while( p < blen && body[p].isSpace() )
+				++p;
+			QString val;
+			if( p < blen && (body[p] == QChar('"') || body[p] == QChar('\'')) ) {
+				const QChar q = body[p++];
+				const qsizetype vStart = p;
+				while( p < blen && body[p] != q )
+					++p;
+				val = body.mid(vStart, p - vStart).toString();
+				if( p < blen && body[p] == q )
+					++p;
+			} else {
+				const qsizetype vStart = p;
+				while( p < blen && !body[p].isSpace() && body[p] != QChar(',') && body[p] != QChar(';') )
+					++p;
+				val = body.mid(vStart, p - vStart).toString();
+			}
+			if( key == QStringLiteral("header") ) {
+				bool ok = false;
+				const int n = val.trimmed().toInt(&ok);
+				if( ok && n >= 0 )
+					headerRows = n;
+			}
+		}
+	}
+	if( outHeaderRows )
+		*outHeaderRows = headerRows;
+	return true;
 }
 
 //	SVG フェンス開始行（先頭 0〜3 個の空白 + "```svg"、大文字小文字不問）を判定
@@ -5988,7 +6041,8 @@ void insertStyledTable(
 	ParseState &st,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> *spans)
+	QVector<MarkdownPreview::SyncSpan> *spans,
+	int headerRows = 1)
 {
 	if( rows.isEmpty() )
 		return;
@@ -6078,8 +6132,10 @@ void insertStyledTable(
 			if( !cell.isValid() )
 				continue;
 
+			const bool isHeader = (r < headerRows);
+			const int bodyRowIdx = r - headerRows;
 			QTextTableCellFormat cellFmt = cell.format().toTableCellFormat();
-			cellFmt.setBackground(r == 0 ? headerBg : ((r % 2) != 0 ? zebraBg1 : zebraBg2));
+			cellFmt.setBackground(isHeader ? headerBg : ((bodyRowIdx % 2) == 0 ? zebraBg1 : zebraBg2));
 			if( rowSpan > 1 )
 				cellFmt.setVerticalAlignment(QTextCharFormat::AlignMiddle);
 			cell.setFormat(cellFmt);
@@ -6087,7 +6143,7 @@ void insertStyledTable(
 			const QString cellText = cellTextAt(r, c);
 			QTextCursor cellCur = cell.firstCursorPosition();
 			QTextBlockFormat bf;
-			if( r == 0 || colSpan > 1 ) {
+			if( isHeader || colSpan > 1 ) {
 				bf.setAlignment(Qt::AlignCenter);
 			} else if( !aligns.isEmpty() ) {
 				bf.setAlignment(c < aligns.size() ? aligns[c] : Qt::AlignLeft);
@@ -6099,7 +6155,7 @@ void insertStyledTable(
 			cellCur.setBlockFormat(bf);
 
 			QTextCharFormat cf;
-			if( r == 0 )
+			if( isHeader )
 				cf.setFontWeight(QFont::Bold);
 			cellCur.setCharFormat(cf);
 			int cellSrcBase = -1;
@@ -6743,7 +6799,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			parseAndAppendLine(cursor, line, st, ln, lineStarts[ln], &m_syncSpans);
 			continue;
 		}
-		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line) ) {
+		int csvHeaderRows = 1;
+		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows) ) {
 			QList<QStringList> rows;
 			QVector<int> rowSrcLines;
 			QVector<int> rowStartPos;
@@ -6785,7 +6842,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				rowCellCols.append(curCols);
 				rowCellRawEnds.append(curRawEnds);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, csvHeaderRows);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {
@@ -6914,7 +6971,8 @@ static int appendMarkdownLinesRange(
 			mgr.setLineType(ln, type);
 			continue;
 		}
-		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line) ) {
+		int csvHeaderRows = 1;
+		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows) ) {
 			mgr.setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QList<QStringList> rows;
 			QVector<int> rowSrcLines;
@@ -6960,7 +7018,7 @@ static int appendMarkdownLinesRange(
 				rowCellCols.append(curCols);
 				rowCellRawEnds.append(curRawEnds);
 			}
-			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans);
+			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans, csvHeaderRows);
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && isSvgFence(line) ) {

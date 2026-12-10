@@ -77,6 +77,7 @@ private:
 		QVector<Qt::Alignment> tableAligns;
 		QVector<qreal> tableColWidths;
 		QVector<qreal> tableRowHeights;
+		int tableHeaderRows = 1;
 		bool collapsed = false;
 		int hiddenCount = 0;
 		QRectF rect;
