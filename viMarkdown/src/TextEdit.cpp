@@ -584,6 +584,7 @@ enum class CompleterMode {
 	HtmlTag,
 	HtmlEntity,
 	FontFamily,
+	CssStyle,
 };
 
 class SvgCompleter : public QTextEdit
@@ -641,6 +642,23 @@ public:
 			QStringLiteral("'\"': &quot;"),
 			QStringLiteral("\"'\"" ": &apos;"),
 		};
+		static const QStringList kCssStyleList = {
+			QStringLiteral("background-color: |;"),
+			QStringLiteral("color: |;"),
+			QStringLiteral("font-family: |;"),
+			QStringLiteral("font-size: |;"),
+			QStringLiteral("font-style: italic;"),
+			QStringLiteral("font-weight: bold;"),
+			QStringLiteral("height: |;"),
+			QStringLiteral("margin-left: |px;"),
+			QStringLiteral("padding-left: |px;"),
+			QStringLiteral("text-align: center;"),
+			QStringLiteral("text-align: left;"),
+			QStringLiteral("text-align: right;"),
+			QStringLiteral("text-decoration: line-through;"),
+			QStringLiteral("text-decoration: underline;"),
+			QStringLiteral("width: |;"),
+		};
 		QStringList dispList;
 		if( mode == CompleterMode::SvgTag ) {
 			m_cmplList = kSvgTagList;
@@ -654,6 +672,9 @@ public:
 		} else if( mode == CompleterMode::FontFamily ) {
 			m_cmplList = QFontDatabase::families();
 			dispList = m_cmplList;
+		} else if( mode == CompleterMode::CssStyle ) {
+			m_cmplList = kCssStyleList;
+			dispList = kCssStyleList;
 		} else {
 			m_cmplList = kSvgElemList;
 			dispList = kSvgElemList;
@@ -728,7 +749,7 @@ protected:
 			}
 			const QString lead = (m_mode == CompleterMode::HtmlEntity)
 				? QStringLiteral("&")
-				: (m_mode == CompleterMode::FontFamily ? QString() : QStringLiteral("<"));
+				: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle) ? QString() : QStringLiteral("<"));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
@@ -2147,16 +2168,31 @@ void TextEdit::checkSvgCompleter(bool force)
 	const bool inNonCodeForce = force && m_cursor.position() > 0 && mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK;
 	const QChar prevCh = inNonCodeForce ? m_doc.characterAt(m_cursor.position() - 1) : QChar();
 	bool isAfterFaceQuote = false;
-	if( inNonCodeForce && (prevCh == QChar('"') || prevCh == QChar('\'')) ) {
+	bool isAfterStyleAttr = false;
+	if( inNonCodeForce ) {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
 		const QString before = rawLineText(curLine).left(col);
-		static const QRegularExpression reFaceAttr(QStringLiteral(R"((?:^|[^A-Za-z0-9_])face\s*=\s*["']$)"), QRegularExpression::CaseInsensitiveOption);
-		isAfterFaceQuote = reFaceAttr.match(before).hasMatch();
+		if( prevCh == QChar('"') || prevCh == QChar('\'') ) {
+			static const QRegularExpression reFaceAttr(QStringLiteral(R"((?:^|[^A-Za-z0-9_])face\s*=\s*["']$)"), QRegularExpression::CaseInsensitiveOption);
+			isAfterFaceQuote = reFaceAttr.match(before).hasMatch();
+			if( !isAfterFaceQuote ) {
+				static const QRegularExpression reStyleAttr(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*["']$)"), QRegularExpression::CaseInsensitiveOption);
+				isAfterStyleAttr = reStyleAttr.match(before).hasMatch();
+			}
+		} else if( prevCh == QChar(';') || prevCh == QChar(' ') || prevCh == QChar('\t') ) {
+			static const QRegularExpression reStyleSemiD(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*"[^"]*;\s*$)"), QRegularExpression::CaseInsensitiveOption);
+			static const QRegularExpression reStyleSemiS(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*'[^']*;\s*$)"), QRegularExpression::CaseInsensitiveOption);
+			isAfterStyleAttr = reStyleSemiD.match(before).hasMatch() || reStyleSemiS.match(before).hasMatch();
+		}
 	}
 	if( isAfterFaceQuote ) {
 		mode = CompleterMode::FontFamily;
 		popupW = 360;
+		popupH = 280;
+	} else if( isAfterStyleAttr ) {
+		mode = CompleterMode::CssStyle;
+		popupW = 340;
 		popupH = 280;
 	} else if( prevCh == QChar('<') ) {
 		mode = CompleterMode::HtmlTag;
