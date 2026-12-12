@@ -4045,10 +4045,11 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	case Qt::Key_PageDown: {
 		const ViewLineMgr &mgr = m_doc.lineMgr();
 		if( mgr.viewLineCount() <= 0 ) break;
+		const int step = (event->key() == Qt::Key_PageDown ? pageLines() : -pageLines());
+		if( QScrollBar *vbar = verticalScrollBar() )
+			vbar->setValue(qBound(vbar->minimum(), vbar->value() + step, vbar->maximum()));
 		int cv = mgr.viewLineAtPos(m_cursor.position());
-		int target = cv + (event->key() == Qt::Key_PageDown ? pageLines() : -pageLines());
-		if( target < 0 ) target = 0;
-		if( target >= mgr.viewLineCount() ) target = mgr.viewLineCount() - 1;
+		int target = qBound(0, cv + step, mgr.viewLineCount() - 1);
 		//	表示カラムを保って目標表示行へ
 		TextDocument::pos_t s = mgr.viewLineStartPos(cv);
 		int col = 0;

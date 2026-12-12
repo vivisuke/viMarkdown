@@ -1916,12 +1916,34 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return false;
 	}
 
-	//	Normal / Keisen モードの矢印キー（修飾なし / Shift 付き）は TextEdit 標準の通常移動へ委譲（行頭 ← での折り畳みも行わない）
+	//	Normal / Keisen モードの矢印キー・PageUp/PageDown（修飾なし / Shift 付き）は TextEdit 標準の通常移動へ委譲（行頭 ← での折り畳みも行わない）
 	if( (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && !ctrl && !alt
-		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) ) {
+		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down
+			|| key == Qt::Key_PageUp || key == Qt::Key_PageDown) ) {
 		resetPending();
 		discardCurrentCmd();
 		return false;
+	}
+
+	//	Visual / VisualLine モードの PageUp / PageDown：1ページスクロール＋カーソル1ページ移動で選択範囲を拡張
+	if( (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine) && !ctrl && !alt
+		&& (event->modifiers() & Qt::ShiftModifier) == 0
+		&& (key == Qt::Key_PageUp || key == Qt::Key_PageDown) ) {
+		const int page = qMax(1, edit->visibleLineCount());
+		const int step = (key == Qt::Key_PageDown) ? page : -page;
+		TextDocument *doc = edit->document();
+		const ViewLineMgr &mgr = doc->lineMgr();
+		if( mgr.viewLineCount() > 0 ) {
+			if( QScrollBar *vbar = edit->verticalScrollBar() )
+				vbar->setValue(qBound(vbar->minimum(), vbar->value() + step, vbar->maximum()));
+			const int cv = mgr.viewLineAtPos(m_visualCursor);
+			const int targetVL = qBound(0, cv + step, mgr.viewLineCount() - 1);
+			m_visualCursor = mgr.viewLineStartPos(targetVL);
+			updateVisualSelection(edit);
+		}
+		resetPending();
+		discardCurrentCmd();
+		return true;
 	}
 
 	//	Shift + Home / End / PageUp / PageDown（および Visual モードの Shift + 矢印）は TextEdit 標準の範囲選択へ委譲
