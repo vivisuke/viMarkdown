@@ -3343,6 +3343,82 @@ void insertKeisenBlock(
 	for( int ln = startLn; ln <= endLn && ln < srcLineToBlock.size(); ++ln )
 		srcLineToBlock[ln] = bn;
 }
+
+//	表直上キャプション（kPropTableCaption）を、直後の表の表示幅内に1行で収まる場合は表幅内でセンタリング・収まらない場合は左揃えに調整
+void updateTableCaptionAlignments(QTextDocument *doc)
+{
+	if( !doc )
+		return;
+	QAbstractTextDocumentLayout *layout = doc->documentLayout();
+	if( !layout )
+		return;
+	bool anyCaption = false;
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		if( b.blockFormat().boolProperty(kPropTableCaption) ) {
+			anyCaption = true;
+			break;
+		}
+	}
+	if( !anyCaption )
+		return;
+
+	const qreal docMargin = doc->documentMargin();
+	QTextCursor cur(doc);
+	bool started = false;
+	for( QTextBlock b = doc->begin(); b.isValid(); b = b.next() ) {
+		const QTextBlockFormat bf = b.blockFormat();
+		if( !bf.boolProperty(kPropTableCaption) )
+			continue;
+
+		//	直後のテーブルの表示矩形を取得
+		QTextTable *tbl = nullptr;
+		if( QTextBlock nxt = b.next(); nxt.isValid() ) {
+			QTextCursor tc(nxt);
+			tbl = tc.currentTable();
+		}
+		qreal tblLeft = docMargin;
+		qreal tblWidth = 0.0;
+		if( tbl ) {
+			const QRectF tblRect = layout->frameBoundingRect(tbl);
+			if( tblRect.width() > 1.0 ) {
+				tblLeft = tblRect.left();
+				tblWidth = tblRect.width();
+			}
+		}
+
+		(void)layout->blockBoundingRect(b);
+		const QTextLayout *tl = b.layout();
+		const bool hasHardBreak = b.text().contains(QChar::LineSeparator);
+		const qreal naturalW = (tl && tl->lineCount() >= 1) ? tl->lineAt(0).naturalTextWidth() : 0.0;
+		const bool fitsOneLineInTable = !hasHardBreak
+			&& tblWidth > 1.0
+			&& tl && tl->lineCount() == 1
+			&& (naturalW <= tblWidth + 1.0);
+
+		const qreal baseLeftM = qMax(0.0, tblLeft - docMargin);
+		const qreal wantLeftM = fitsOneLineInTable
+			? qMax(0.0, baseLeftM + (tblWidth - naturalW) * 0.5)
+			: baseLeftM;
+
+		if( bf.alignment() != Qt::AlignLeft
+			|| qAbs(bf.leftMargin() - wantLeftM) > 0.5
+			|| bf.rightMargin() > 0.5 )
+		{
+			if( !started ) {
+				cur.beginEditBlock();
+				started = true;
+			}
+			QTextBlockFormat nbf = bf;
+			nbf.setAlignment(Qt::AlignLeft);
+			nbf.setLeftMargin(wantLeftM);
+			nbf.setRightMargin(0.0);
+			cur.setPosition(b.position());
+			cur.setBlockFormat(nbf);
+		}
+	}
+	if( started )
+		cur.endEditBlock();
+}
 }
 
 struct MarkdownPreview::AsyncBuildState {
@@ -3650,6 +3726,11 @@ void MarkdownPreview::resizeEvent(QResizeEvent *event)
 			scheduleSyncPageScrollBar();
 	}
 	updateImageSizes();
+	if( QTextDocument *doc = document() ) {
+		const QSignalBlocker selfBlocker(this);
+		updateTableCaptionAlignments(doc);
+		doc->setModified(false);
+	}
 }
 
 void MarkdownPreview::changeEvent(QEvent *event)
@@ -4824,6 +4905,7 @@ void MarkdownPreview::syncPageScrollBar()
 	const QSignalBlocker selfBlocker(this);
 	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
+	updateTableCaptionAlignments(doc);
 	const qreal basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
 	layoutPagesWithKeepAndFootnotes(doc, m_pageWidthPx, m_pageHeightPx, basePt, m_pageFootnotes);
 	const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
@@ -5472,6 +5554,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	const qreal botMarginPx = qMax(0.0, fullPageH - (pageOriginY + pageSize.height()));
 
 	printDoc->setPageSize(pageSize);
+	updateTableCaptionAlignments(printDoc.get());
 	QMap<int, PageFootnoteLayout> printFootnotes;
 	layoutPagesWithKeepAndFootnotes(printDoc.get(), pageSize.width(), pageSize.height(), printBasePt, printFootnotes);
 
@@ -6049,12 +6132,15 @@ bool parseTableCaptionLine(const QString &line, QString &outText, int *outTextCo
 	if( !rest.startsWith(u"Table:", Qt::CaseInsensitive) )
 		return false;
 	qsizetype p = i + 6;	//	"Table:"
-	while( p < line.size() && (line[p] == QChar(' ') || line[p] == QChar('\t')) )
+	while( p < line.size() && line[p].isSpace() )
 		++p;
-	outText = line.mid(p);
+	qsizetype end = line.size();
+	while( end > p && line[end - 1].isSpace() )
+		--end;
+	outText = line.mid(p, end - p);
 	if( outTextCol )
 		*outTextCol = static_cast<int>(p);
-	return !outText.trimmed().isEmpty();
+	return !outText.isEmpty();
 }
 
 bool isTableStartAt(const QStringList &lines, int ln)
@@ -7098,6 +7184,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	flushFootnotesIfNeeded(cursor, st);
 
 	cursor.endEditBlock();
+	updateTableCaptionAlignments(doc);
 	m_hasImages = st.hasImages;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
@@ -7357,6 +7444,7 @@ void MarkdownPreview::processAsyncChunk()
 		finishBlockMarginIfNeeded(cursor, kBlockCode);
 	flushFootnotesIfNeeded(cursor, a.st);
 	cursor.endEditBlock();
+	updateTableCaptionAlignments(doc);
 
 	m_prevSrcLineCount = a.nLines;
 	m_prevSrcCharCount = a.totalSrcChars;
@@ -7473,6 +7561,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	flushFootnotesIfNeeded(cursor, st);
 
 	cursor.endEditBlock();
+	updateTableCaptionAlignments(doc);
 	m_prevSrcLineCount = nLines;
 	m_prevSrcCharCount = static_cast<int>(srcDoc->characterCount());
 	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment || st.inStyleBlock || st.sawStyle || st.sawDiv || !st.divStack.isEmpty();

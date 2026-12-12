@@ -1254,6 +1254,34 @@ MainWindow::MainWindow(QWidget *parent)
         statusBar()->showMessage(m_viKeybind ? tr("vi keybind: ON (-- NORMAL --)") : tr("vi keybind: OFF"), 3000);
     });
     connect(ui->menu_RecentFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentFiles);
+    {
+        auto *recentFilesBtn = new QToolButton(ui->fileToolBar);
+        recentFilesBtn->setArrowType(Qt::DownArrow);
+        recentFilesBtn->setAutoRaise(true);
+        recentFilesBtn->setFocusPolicy(Qt::ClickFocus);
+        recentFilesBtn->setToolTip(tr("Recent Files"));
+        auto syncRecentBtnSize = [recentFilesBtn](Qt::Orientation ori) {
+            if (ori == Qt::Vertical) {
+                recentFilesBtn->setMinimumSize(0, 14);
+                recentFilesBtn->setMaximumSize(QWIDGETSIZE_MAX, 14);
+                recentFilesBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            } else {
+                recentFilesBtn->setMinimumSize(16, 0);
+                recentFilesBtn->setMaximumSize(16, QWIDGETSIZE_MAX);
+                recentFilesBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            }
+        };
+        syncRecentBtnSize(ui->fileToolBar->orientation());
+        connect(ui->fileToolBar, &QToolBar::orientationChanged, recentFilesBtn, syncRecentBtnSize);
+        connect(recentFilesBtn, &QToolButton::clicked, this, [this, recentFilesBtn]() {
+            if (!ui || !ui->menu_RecentFiles) return;
+            const QPoint pos = (ui->fileToolBar->orientation() == Qt::Vertical)
+                ? recentFilesBtn->mapToGlobal(QPoint(recentFilesBtn->width(), 0))
+                : recentFilesBtn->mapToGlobal(QPoint(0, recentFilesBtn->height()));
+            ui->menu_RecentFiles->exec(pos);
+        });
+        ui->fileToolBar->insertWidget(ui->action_Save, recentFilesBtn);
+    }
     connect(ui->menu_FavoriteFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_FavoriteFiles);
     connect(ui->action_AddThisFavorite, &QAction::triggered, this, &MainWindow::onAction_AddThisFavorite);
     connect(ui->action_gap_buffer, &QAction::triggered, this, [this]() {
