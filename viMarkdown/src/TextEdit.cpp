@@ -585,6 +585,7 @@ enum class CompleterMode {
 	HtmlEntity,
 	FontFamily,
 	CssStyle,
+	PandocSpan,
 };
 
 class SvgCompleter : public QTextEdit
@@ -659,6 +660,21 @@ public:
 			QStringLiteral("text-decoration: underline;"),
 			QStringLiteral("width: |;"),
 		};
+		static const QStringList kPandocSpanList = {
+			QStringLiteral(R"(style="|"})"),
+			QStringLiteral(R"(style="color: |;"})"),
+			QStringLiteral(R"(style="background-color: |;"})"),
+			QStringLiteral(R"(style="color: |; background-color: ;"})"),
+			QStringLiteral(R"(style="font-weight: bold;"})"),
+			QStringLiteral(R"(style="font-style: italic;"})"),
+			QStringLiteral(R"(style="font-size: |;"})"),
+			QStringLiteral(R"(style="font-family: |;"})"),
+			QStringLiteral(R"(style="text-decoration: underline;"})"),
+			QStringLiteral(R"(style="text-decoration: line-through;"})"),
+			QStringLiteral(R"(.|})"),
+			QStringLiteral(R"(#|})"),
+			QStringLiteral(R"(id="" class="|"})"),
+		};
 		QStringList dispList;
 		if( mode == CompleterMode::SvgTag ) {
 			m_cmplList = kSvgTagList;
@@ -675,6 +691,9 @@ public:
 		} else if( mode == CompleterMode::CssStyle ) {
 			m_cmplList = kCssStyleList;
 			dispList = kCssStyleList;
+		} else if( mode == CompleterMode::PandocSpan ) {
+			m_cmplList = kPandocSpanList;
+			dispList = kPandocSpanList;
 		} else {
 			m_cmplList = kSvgElemList;
 			dispList = kSvgElemList;
@@ -749,7 +768,7 @@ protected:
 			}
 			const QString lead = (m_mode == CompleterMode::HtmlEntity)
 				? QStringLiteral("&")
-				: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle) ? QString() : QStringLiteral("<"));
+				: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan) ? QString() : QStringLiteral("<"));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
@@ -2136,6 +2155,8 @@ void TextEdit::onSvgCompleterConfirm()
 	const TextDocument::pos_t endPos = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
 	if( replaceBefore > 0 && !m_cursor.hasSelection() && pos >= replaceBefore )
 		pos -= replaceBefore;
+	if( txt.endsWith(QChar('}')) && endPos < m_doc.characterCount() && m_doc.characterAt(endPos) == QChar('}') )
+		txt.chop(1);
 	replaceRangeKeepingKeisen(pos, endPos, txt);
 	if( cix >= 0 )
 		m_cursor.setPosition(pos + static_cast<TextDocument::pos_t>(cix));
@@ -2169,6 +2190,7 @@ void TextEdit::checkSvgCompleter(bool force)
 	const QChar prevCh = inNonCodeForce ? m_doc.characterAt(m_cursor.position() - 1) : QChar();
 	bool isAfterFaceQuote = false;
 	bool isAfterStyleAttr = false;
+	bool isAfterPandocSpanBrace = false;
 	if( inNonCodeForce ) {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
@@ -2180,6 +2202,8 @@ void TextEdit::checkSvgCompleter(bool force)
 				static const QRegularExpression reStyleAttr(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*["']$)"), QRegularExpression::CaseInsensitiveOption);
 				isAfterStyleAttr = reStyleAttr.match(before).hasMatch();
 			}
+		} else if( prevCh == QChar('{') && before.endsWith(QStringLiteral("]{")) ) {
+			isAfterPandocSpanBrace = true;
 		} else if( prevCh == QChar(';') || prevCh == QChar(' ') || prevCh == QChar('\t') ) {
 			static const QRegularExpression reStyleSemiD(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*"[^"]*;\s*$)"), QRegularExpression::CaseInsensitiveOption);
 			static const QRegularExpression reStyleSemiS(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*'[^']*;\s*$)"), QRegularExpression::CaseInsensitiveOption);
@@ -2193,6 +2217,10 @@ void TextEdit::checkSvgCompleter(bool force)
 	} else if( isAfterStyleAttr ) {
 		mode = CompleterMode::CssStyle;
 		popupW = 340;
+		popupH = 280;
+	} else if( isAfterPandocSpanBrace ) {
+		mode = CompleterMode::PandocSpan;
+		popupW = 420;
 		popupH = 280;
 	} else if( prevCh == QChar('<') ) {
 		mode = CompleterMode::HtmlTag;
