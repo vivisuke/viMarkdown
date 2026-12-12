@@ -1042,7 +1042,12 @@ void TextEdit::undo()
 	if( !m_doc.canUndo() ) return;
 	m_preedit.clear();
 	m_preeditCursor = 0;
+	const bool reopenBlock = m_doc.undoMgr().isBlockOpened();
+	if( reopenBlock )
+		m_doc.undoMgr().closeBlock();
 	int pos = m_doc.undo();
+	if( reopenBlock )
+		m_doc.undoMgr().openBlock();
 	m_cursor.setPosition(pos);
 	afterChange(true);
 }
@@ -1052,7 +1057,12 @@ void TextEdit::redo()
 	if( !m_doc.canRedo() ) return;
 	m_preedit.clear();
 	m_preeditCursor = 0;
+	const bool reopenBlock = m_doc.undoMgr().isBlockOpened();
+	if( reopenBlock )
+		m_doc.undoMgr().closeBlock();
 	int pos = m_doc.redo();
+	if( reopenBlock )
+		m_doc.undoMgr().openBlock();
 	m_cursor.setPosition(pos);
 	afterChange(true);
 }
@@ -1146,7 +1156,13 @@ bool isCsvFenceLine(const QString &line)
 	const QStringView rest = QStringView(line).mid(i);
 	if( !rest.startsWith(u"```") )
 		return false;
-	return rest.mid(3).trimmed().compare(u"csv", Qt::CaseInsensitive) == 0;
+	const QStringView lang = rest.mid(3).trimmed();
+	if( lang.compare(u"csv", Qt::CaseInsensitive) == 0 )
+		return true;
+	if( !lang.startsWith(u"csv", Qt::CaseInsensitive) )
+		return false;
+	const QStringView after = lang.mid(3).trimmed();
+	return after.size() >= 2 && after.front() == QChar('{') && after.back() == QChar('}');
 }
 
 bool isAnyFenceLine(const QString &line)
@@ -1364,13 +1380,21 @@ bool TextEdit::convertCsvToGfmTable()
 		}
 		return line;
 	};
-	outLines.append(buildRow(rows[0]));
+	int headerRows = 1;
+	if( openFence >= 0 ) {
+		static const QRegularExpression reHdr(QStringLiteral(R"(\bheader\s*=\s*["']?(\d+)["']?)"), QRegularExpression::CaseInsensitiveOption);
+		const QRegularExpressionMatch hm = reHdr.match(lineStr(openFence));
+		if( hm.hasMatch() )
+			headerRows = qBound(1, hm.captured(1).toInt(), static_cast<int>(rows.size()));
+	}
+	for( int r = 0; r < headerRows; ++r )
+		outLines.append(buildRow(rows[r]));
 
 	QString sepLine = QStringLiteral("|");
 	for( int c = 0; c < maxCols; ++c ) {
 		bool anyData = false;
 		bool allNumeric = true;
-		for( int r = 1; r < rows.size(); ++r ) {
+		for( int r = headerRows; r < rows.size(); ++r ) {
 			if( c < rows[r].size() && !rows[r][c].isEmpty() ) {
 				anyData = true;
 				if( !kNumberRe.match(rows[r][c]).hasMatch() ) {
@@ -1383,7 +1407,7 @@ bool TextEdit::convertCsvToGfmTable()
 	}
 	outLines.append(sepLine);
 
-	for( int r = 1; r < rows.size(); ++r )
+	for( int r = headerRows; r < rows.size(); ++r )
 		outLines.append(buildRow(rows[r]));
 
 	const TextDocument::pos_t repStart = mgr.lineStartPos(startLine);
@@ -1392,10 +1416,8 @@ bool TextEdit::convertCsvToGfmTable()
 	if( repEnd > endLineStart && m_doc.characterAt(repEnd - 1) == QChar('\n') )
 		--repEnd;
 
-	m_doc.undoMgr().openBlock();
-	m_doc.erase(repStart, repEnd);
-	m_doc.insert(repStart, outLines.join(QChar('\n')));
-	m_doc.undoMgr().closeBlock();
+	m_doc.replace(repStart, repEnd, outLines.join(QChar('\n')));
+	m_doc.undoMgr().prohibitMergeUndo();
 	m_cursor.setPosition(repStart);
 	afterChange(true);
 	return true;
@@ -1436,13 +1458,21 @@ bool TextEdit::convertGfmTableToCsv()
 
 	if( startLine < 0 || endLine <= startLine )
 		return false;
-	if( !isGfmSepRow(lineStr(startLine + 1)) )
+	int sepLine = -1;
+	for( int ln = startLine + 1; ln <= endLine; ++ln ) {
+		if( isGfmSepRow(lineStr(ln)) ) {
+			sepLine = ln;
+			break;
+		}
+	}
+	if( sepLine < 0 )
 		return false;
 
+	const int headerRows = sepLine - startLine;
 	QStringList outLines;
-	outLines.append(QStringLiteral("```csv"));
+	outLines.append(headerRows > 1 ? QStringLiteral("```csv{header=%1}").arg(headerRows) : QStringLiteral("```csv"));
 	for( int ln = startLine; ln <= endLine; ++ln ) {
-		if( ln == startLine + 1 )
+		if( ln == sepLine )
 			continue;	//	GFM 区切り行をスキップ
 		QStringList cells;
 		if( !splitGfmRow(lineStr(ln), cells) )
@@ -1461,10 +1491,8 @@ bool TextEdit::convertGfmTableToCsv()
 	if( repEnd > endLineStart && m_doc.characterAt(repEnd - 1) == QChar('\n') )
 		--repEnd;
 
-	m_doc.undoMgr().openBlock();
-	m_doc.erase(repStart, repEnd);
-	m_doc.insert(repStart, outLines.join(QChar('\n')));
-	m_doc.undoMgr().closeBlock();
+	m_doc.replace(repStart, repEnd, outLines.join(QChar('\n')));
+	m_doc.undoMgr().prohibitMergeUndo();
 	m_cursor.setPosition(repStart);
 	afterChange(true);
 	return true;

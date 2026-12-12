@@ -1107,19 +1107,23 @@ MainWindow::MainWindow(QWidget *parent)
             edit->selectAll();
     });
     connect(ui->action_CsvToGfmTable, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit()) {
-            if (edit->convertCsvToGfmTable())
+        if (TextEdit *edit = activeTextEdit()) {
+            if (edit->convertCsvToGfmTable()) {
+                edit->setFocus();
                 statusBar()->showMessage(tr("Converted CSV to GFM Table"), 3000);
-            else
+            } else {
                 statusBar()->showMessage(tr("No CSV block or selection to convert"), 3000);
+            }
         }
     });
     connect(ui->action_GfmToCsvTable, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit()) {
-            if (edit->convertGfmTableToCsv())
+        if (TextEdit *edit = activeTextEdit()) {
+            if (edit->convertGfmTableToCsv()) {
+                edit->setFocus();
                 statusBar()->showMessage(tr("Converted GFM Table to CSV"), 3000);
-            else
+            } else {
                 statusBar()->showMessage(tr("No GFM Table at cursor or selection"), 3000);
+            }
         }
     });
     connect(ui->action_Heading, &QAction::triggered, this, [this]() {

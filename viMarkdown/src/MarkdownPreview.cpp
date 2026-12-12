@@ -6143,6 +6143,31 @@ bool parseTableCaptionLine(const QString &line, QString &outText, int *outTextCo
 	return !outText.isEmpty();
 }
 
+//	startLn から始まる連続 GFM 行（複数行ヘッダ対応）の直後にセパレータ行（|---|）があればその行番号を返す
+int findGfmTableSepLine(const QStringList &lines, int startLn, QVector<Qt::Alignment> *outAligns = nullptr)
+{
+	const int nLines = static_cast<int>(lines.size());
+	if( startLn < 0 || startLn + 1 >= nLines )
+		return -1;
+	QStringList dummyCells;
+	if( !parseGfmTableRow(lines[startLn], dummyCells) )
+		return -1;
+	QVector<Qt::Alignment> aligns;
+	if( parseGfmTableSeparator(lines[startLn], aligns) )
+		return -1;
+	const int maxScan = qMin(nLines - 1, startLn + 10);
+	for( int ln = startLn + 1; ln <= maxScan; ++ln ) {
+		if( parseGfmTableSeparator(lines[ln], aligns) ) {
+			if( outAligns )
+				*outAligns = std::move(aligns);
+			return ln;
+		}
+		if( !parseGfmTableRow(lines[ln], dummyCells) )
+			return -1;
+	}
+	return -1;
+}
+
 bool isTableStartAt(const QStringList &lines, int ln)
 {
 	const int nLines = static_cast<int>(lines.size());
@@ -6150,13 +6175,7 @@ bool isTableStartAt(const QStringList &lines, int ln)
 		return false;
 	if( isCsvFence(lines[ln]) )
 		return true;
-	if( ln + 1 < nLines ) {
-		QStringList dummyCells;
-		QVector<Qt::Alignment> dummyAligns;
-		if( parseGfmTableRow(lines[ln], dummyCells) && parseGfmTableSeparator(lines[ln + 1], dummyAligns) )
-			return true;
-	}
-	return false;
+	return findGfmTableSepLine(lines, ln) > ln;
 }
 
 void insertTableCaptionBlock(
@@ -7118,22 +7137,27 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && ln + 1 < nLines ) {
-			QStringList headerCells;
-			QVector<int> headerCols;
-			QVector<int> headerRawEnds;
 			QVector<Qt::Alignment> aligns;
-			if( parseGfmTableRow(line, headerCells, &headerCols, &headerRawEnds) && parseGfmTableSeparator(lines[ln + 1], aligns) ) {
+			const int sepLn = findGfmTableSepLine(lines, ln, &aligns);
+			if( sepLn > ln ) {
 				QList<QStringList> rows;
 				QVector<int> rowSrcLines;
 				QVector<int> rowStartPos;
 				QList<QVector<int>> rowCellCols;
 				QList<QVector<int>> rowCellRawEnds;
-				rows.append(headerCells);
-				rowSrcLines.append(ln);
-				rowStartPos.append(lineStarts[ln]);
-				rowCellCols.append(headerCols);
-				rowCellRawEnds.append(headerRawEnds);
-				ln += 1;	//	区切り行を消費
+				const int gfmHeaderRows = sepLn - ln;
+				for( int hln = ln; hln < sepLn; ++hln ) {
+					QStringList hCells;
+					QVector<int> hCols;
+					QVector<int> hRawEnds;
+					parseGfmTableRow(lines[hln], hCells, &hCols, &hRawEnds);
+					rows.append(hCells);
+					rowSrcLines.append(hln);
+					rowStartPos.append(lineStarts[hln]);
+					rowCellCols.append(hCols);
+					rowCellRawEnds.append(hRawEnds);
+				}
+				ln = sepLn;	//	区切り行を消費
 				bool tblComment = false;
 				while( ln + 1 < nLines ) {
 					bool commentOnly = false;
@@ -7159,7 +7183,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				QString footText;
 				int footCol = 0;
 				const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, 1, QString(), hasTopCap, hasFooter);
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans, gfmHeaderRows, QString(), hasTopCap, hasFooter);
 				if( hasFooter ) {
 					++ln;
 					insertTableCaptionBlock(cursor, footText, false, st, ln, lineStarts[ln] + footCol, m_srcLineToBlock, m_blockToSrcLine, &m_syncSpans);
@@ -7337,24 +7361,29 @@ static int appendMarkdownLinesRange(
 			}
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment && ln + 1 < nLines ) {
-			QStringList headerCells;
-			QVector<int> headerCols;
-			QVector<int> headerRawEnds;
 			QVector<Qt::Alignment> aligns;
-			if( parseGfmTableRow(line, headerCells, &headerCols, &headerRawEnds) && parseGfmTableSeparator(lines[ln + 1], aligns) ) {
+			const int sepLn = findGfmTableSepLine(lines, ln, &aligns);
+			if( sepLn > ln ) {
 				QList<QStringList> rows;
 				QVector<int> rowSrcLines;
 				QVector<int> rowStartPos;
 				QList<QVector<int>> rowCellCols;
 				QList<QVector<int>> rowCellRawEnds;
-				mgr.setLineType(ln, LineMgr::LT_TABLE);
-				mgr.setLineType(ln + 1, LineMgr::LT_TABLE);
-				rows.append(headerCells);
-				rowSrcLines.append(ln);
-				rowStartPos.append(lineStarts[ln]);
-				rowCellCols.append(headerCols);
-				rowCellRawEnds.append(headerRawEnds);
-				ln += 1;	//	区切り行を消費
+				const int gfmHeaderRows = sepLn - ln;
+				for( int hln = ln; hln < sepLn; ++hln ) {
+					mgr.setLineType(hln, LineMgr::LT_TABLE);
+					QStringList hCells;
+					QVector<int> hCols;
+					QVector<int> hRawEnds;
+					parseGfmTableRow(lines[hln], hCells, &hCols, &hRawEnds);
+					rows.append(hCells);
+					rowSrcLines.append(hln);
+					rowStartPos.append(lineStarts[hln]);
+					rowCellCols.append(hCols);
+					rowCellRawEnds.append(hRawEnds);
+				}
+				mgr.setLineType(sepLn, LineMgr::LT_TABLE);
+				ln = sepLn;	//	区切り行を消費
 				bool tblComment = false;
 				while( ln + 1 < nLines ) {
 					bool commentOnly = false;
@@ -7382,7 +7411,7 @@ static int appendMarkdownLinesRange(
 				QString footText;
 				int footCol = 0;
 				const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
-				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans, 1, QString(), hasTopCap, hasFooter);
+				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans, gfmHeaderRows, QString(), hasTopCap, hasFooter);
 				if( hasFooter ) {
 					++ln;
 					mgr.setLineType(ln, LineMgr::LT_BODY);

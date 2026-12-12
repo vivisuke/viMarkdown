@@ -595,19 +595,38 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			continue;
 		}
 
-		//	GFM 表（ヘッダ行 + 区切り行 + データ行...）
+		//	GFM 表（ヘッダ行[複数行可] + 区切り行 + データ行...）
 		if( trimmed.contains(QChar('|')) && ln + 1 < rawLines.size() ) {
-			QString nextLine = rawLines[ln + 1];
-			if( nextLine.endsWith(QChar('\r')) ) nextLine.chop(1);
 			QVector<Qt::Alignment> aligns;
-			if( parseGfmSeparatorRow(nextLine, aligns) ) {
+			int sepLn = -1;
+			if( !parseGfmSeparatorRow(line, aligns) ) {
+				const int maxScan = qMin(static_cast<int>(rawLines.size()) - 1, ln + 10);
+				for( int s = ln + 1; s <= maxScan; ++s ) {
+					QString cand = rawLines[s];
+					if( cand.endsWith(QChar('\r')) ) cand.chop(1);
+					const QString ctrim = cand.trimmed();
+					if( ctrim.isEmpty() || !ctrim.contains(QChar('|')) || isFenceLine(cand) )
+						break;
+					if( parseGfmSeparatorRow(cand, aligns) ) {
+						sepLn = s;
+						break;
+					}
+				}
+			}
+			if( sepLn > ln ) {
 				QVector<QStringList> rows;
-				QStringList header = splitGfmTableRow(line);
-				for( QString &c : header ) c = cleanInlineMarkdown(c);
-				int maxCols = qMax(static_cast<int>(header.size()), static_cast<int>(aligns.size()));
-				rows.append(std::move(header));
+				int maxCols = static_cast<int>(aligns.size());
+				const int headerRows = sepLn - ln;
+				for( int h = ln; h < sepLn; ++h ) {
+					QString hline = rawLines[h];
+					if( hline.endsWith(QChar('\r')) ) hline.chop(1);
+					QStringList hcells = splitGfmTableRow(hline);
+					for( QString &c : hcells ) c = cleanInlineMarkdown(c);
+					maxCols = qMax(maxCols, static_cast<int>(hcells.size()));
+					rows.append(std::move(hcells));
+				}
 				const int tableStartLine = ln;
-				ln += 2;
+				ln = sepLn + 1;
 				while( ln < rawLines.size() ) {
 					QString rline = rawLines[ln];
 					if( rline.endsWith(QChar('\r')) ) rline.chop(1);
@@ -628,6 +647,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 					aligns.append(Qt::AlignLeft | Qt::AlignVCenter);
 				auto n = std::make_shared<Node>();
 				n->isTable = true;
+				n->tableHeaderRows = headerRows;
 				n->srcLine = tableStartLine;
 				n->srcEndLine = ln;
 				n->tableRows = std::move(rows);
