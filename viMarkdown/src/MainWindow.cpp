@@ -1281,6 +1281,23 @@ MainWindow::MainWindow(QWidget *parent)
             ui->menu_RecentFiles->exec(pos);
         });
         ui->fileToolBar->insertWidget(ui->action_Save, recentFilesBtn);
+
+        auto *favFilesBtn = new QToolButton(ui->fileToolBar);
+        favFilesBtn->setText(QStringLiteral("\u2661"));
+        QFont favFont = favFilesBtn->font();
+        favFont.setPointSize(13);
+        favFilesBtn->setFont(favFont);
+        favFilesBtn->setAutoRaise(true);
+        favFilesBtn->setFocusPolicy(Qt::ClickFocus);
+        favFilesBtn->setToolTip(tr("Favorite Files"));
+        connect(favFilesBtn, &QToolButton::clicked, this, [this, favFilesBtn]() {
+            if (!ui || !ui->menu_FavoriteFiles) return;
+            const QPoint pos = (ui->fileToolBar->orientation() == Qt::Vertical)
+                ? favFilesBtn->mapToGlobal(QPoint(favFilesBtn->width(), 0))
+                : favFilesBtn->mapToGlobal(QPoint(0, favFilesBtn->height()));
+            ui->menu_FavoriteFiles->exec(pos);
+        });
+        ui->fileToolBar->insertWidget(ui->action_Save, favFilesBtn);
     }
     connect(ui->menu_FavoriteFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_FavoriteFiles);
     connect(ui->action_AddThisFavorite, &QAction::triggered, this, &MainWindow::onAction_AddThisFavorite);

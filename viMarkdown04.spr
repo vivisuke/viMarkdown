@@ -374,7 +374,7 @@ SPR# 状 P Open Close ver     Type  概要
 0370 ● C 12/13            │ToDo│CSV←→GFM表変換：ヘッダ複数数行対応
 0371 ● C 12/13            │ToDo│Ctrl + Space を QAction 化し、メニューにも追加
 0372 ◎ C 12/13 12/13 04004│ToDo│File > Recent Files をツールバーに追加
-0373 ● C 12/13            │ToDo│
+0373 ◎ C 12/13 12/13 04004│ToDo│File > Favoraite Files をツールバーに追加
 0374 ● C 12/13            │ToDo│
 0375 ● C 12/13            │ToDo│
 0376 ● C 12/13            │ToDo│
