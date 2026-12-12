@@ -24,6 +24,7 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSet>
 #include <QStyle>
 #include <QStyleOptionSlider>
 #include <QTextBlock>
@@ -586,14 +587,18 @@ enum class CompleterMode {
 	FontFamily,
 	CssStyle,
 	PandocSpan,
+	Word,
 };
 
 class SvgCompleter : public QTextEdit
 {
 public:
 	SvgCompleter(QWidget *parent, CompleterMode mode,
-	             std::function<void()> onConfirm, std::function<void()> onCancel)
+	             std::function<void()> onConfirm, std::function<void()> onCancel,
+	             const QStringList &customList = {}, int customReplaceBefore = 0,
+	             const QString &wordPrefix = QString(), int initialCurIx = 0)
 		: QTextEdit(parent), m_mode(mode), m_onConfirm(std::move(onConfirm)), m_onCancel(std::move(onCancel))
+		, m_customReplaceBefore(customReplaceBefore), m_wordPrefix(wordPrefix)
 	{
 		static const QStringList kSvgTagList = {
 			QStringLiteral(R"(<svg width="" height="">\n  |\n</svg>\n```\n)"),
@@ -694,6 +699,9 @@ public:
 		} else if( mode == CompleterMode::PandocSpan ) {
 			m_cmplList = kPandocSpanList;
 			dispList = kPandocSpanList;
+		} else if( mode == CompleterMode::Word ) {
+			m_cmplList = customList;
+			dispList = customList;
 		} else {
 			m_cmplList = kSvgElemList;
 			dispList = kSvgElemList;
@@ -701,11 +709,15 @@ public:
 		QTextCursor cur = textCursor();
 		for( const QString &txt : dispList )
 			cur.insertText(txt + QLatin1Char('\n'));
+		if( !m_cmplList.isEmpty() )
+			m_curIx = qBound(0, initialCurIx, static_cast<int>(m_cmplList.size()) - 1);
 		highlightCurLine();
 	}
 
 	const QString &completerText() const { return m_cmplList[m_curIx]; }
 	int replaceCharsBefore() const {
+		if( m_mode == CompleterMode::Word )
+			return m_customReplaceBefore;
 		return (m_mode == CompleterMode::HtmlTag || m_mode == CompleterMode::HtmlEntity) ? 1 : 0;
 	}
 
@@ -729,14 +741,15 @@ protected:
 			highlightCurLine();
 			return;
 		}
-		if( e->key() == Qt::Key_Up ) {
+		const bool ctrl = (e->modifiers() & Qt::ControlModifier) != 0;
+		if( e->key() == Qt::Key_Up || (ctrl && e->key() == Qt::Key_K) ) {
 			if( m_curIx > 0 ) {
 				--m_curIx;
 				highlightCurLine();
 			}
 			return;
 		}
-		if( e->key() == Qt::Key_Down ) {
+		if( e->key() == Qt::Key_Down || (ctrl && e->key() == Qt::Key_J) ) {
 			if( m_curIx + 1 < m_cmplList.size() ) {
 				++m_curIx;
 				highlightCurLine();
@@ -768,7 +781,9 @@ protected:
 			}
 			const QString lead = (m_mode == CompleterMode::HtmlEntity)
 				? QStringLiteral("&")
-				: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan) ? QString() : QStringLiteral("<"));
+				: (m_mode == CompleterMode::Word
+					? m_wordPrefix
+					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan) ? QString() : QStringLiteral("<")));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
@@ -834,6 +849,8 @@ private:
 	QStringList m_cmplList;
 	std::function<void()> m_onConfirm;
 	std::function<void()> m_onCancel;
+	int m_customReplaceBefore = 0;
+	QString m_wordPrefix;
 };
 
 TextEdit::TextEdit(QWidget *parent)
@@ -2166,11 +2183,11 @@ void TextEdit::onSvgCompleterConfirm()
 
 void TextEdit::checkSvgCompleter(bool force)
 {
-	if( !m_markdownHighlight || m_diffMode || m_cursor.hasSelection() ) {
+	if( m_diffMode || m_cursor.hasSelection() ) {
 		closeSvgCompleter();
 		return;
 	}
-	if( !force && (!m_autoSvgCompleter || !hasFocus() || (m_vi.isEnabled() && m_vi.mode() != ViMode::Insert)) ) {
+	if( !force && (!m_markdownHighlight || !m_autoSvgCompleter || !hasFocus() || (m_vi.isEnabled() && m_vi.mode() != ViMode::Insert)) ) {
 		closeSvgCompleter();
 		return;
 	}
@@ -2186,7 +2203,11 @@ void TextEdit::checkSvgCompleter(bool force)
 	CompleterMode mode = CompleterMode::SvgElem;
 	int popupW = 600;
 	int popupH = 300;
-	const bool inNonCodeForce = force && m_cursor.position() > 0 && mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK;
+	QStringList customWordList;
+	int customReplaceBefore = 0;
+	QString wordPrefix;
+	int initialCurIx = 0;
+	const bool inNonCodeForce = force && m_markdownHighlight && m_cursor.position() > 0 && mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK;
 	const QChar prevCh = inNonCodeForce ? m_doc.characterAt(m_cursor.position() - 1) : QChar();
 	bool isAfterFaceQuote = false;
 	bool isAfterStyleAttr = false;
@@ -2231,32 +2252,137 @@ void TextEdit::checkSvgCompleter(bool force)
 		popupW = 360;
 		popupH = 160;
 	} else {
-		if( !rawLineText(curLine).trimmed().isEmpty() ) {
-			closeSvgCompleter();
-			return;
-		}
-		if( mgr.lineType(curLine) != LineMgr::LT_CODE_BLOCK ) {
-			closeSvgCompleter();
-			return;
-		}
-		int fenceStartLine = -1;
-		bool isSvgFence = false;
-		for( int ln = curLine - 1; ln >= 0; --ln ) {
-			if( mgr.lineType(ln) == LineMgr::LT_CODE_FENCE ) {
-				const QString t = rawLineText(ln).trimmed();
-				fenceStartLine = ln;
-				isSvgFence = t.startsWith(QStringLiteral("```"))
-					&& (t.mid(3).trimmed().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0);
-				break;
+		bool handledSvg = false;
+		if( m_markdownHighlight && rawLineText(curLine).trimmed().isEmpty() && mgr.lineType(curLine) == LineMgr::LT_CODE_BLOCK ) {
+			int fenceStartLine = -1;
+			bool isSvgFence = false;
+			for( int ln = curLine - 1; ln >= 0; --ln ) {
+				if( mgr.lineType(ln) == LineMgr::LT_CODE_FENCE ) {
+					const QString t = rawLineText(ln).trimmed();
+					fenceStartLine = ln;
+					isSvgFence = t.startsWith(QStringLiteral("```"))
+						&& (t.mid(3).trimmed().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0);
+					break;
+				}
+				if( mgr.lineType(ln) != LineMgr::LT_CODE_BLOCK )
+					break;
 			}
-			if( mgr.lineType(ln) != LineMgr::LT_CODE_BLOCK )
-				break;
+			if( fenceStartLine >= 0 && isSvgFence ) {
+				mode = (curLine == fenceStartLine + 1) ? CompleterMode::SvgTag : CompleterMode::SvgElem;
+				handledSvg = true;
+			}
 		}
-		if( fenceStartLine < 0 || !isSvgFence ) {
-			closeSvgCompleter();
-			return;
+		if( !handledSvg ) {
+			if( !force || m_cursor.position() <= 0 ) {
+				closeSvgCompleter();
+				return;
+			}
+			//	単語直後で Ctrl+Space：文書内から直前単語で始まる単語を検索して補完候補を提示
+			auto wordGroupOf = [](QChar ch) -> int {
+				const ushort u = ch.unicode();
+				if( u < 0x80 )
+					return (ch.isLetterOrNumber() || u == '_') ? 1 : 0;
+				if( u == 0x30FC ) return 2;	//	長音符（ひらがな・カタカナと結合）
+				if( u >= 0x3040 && u <= 0x309F ) return 3;	//	ひらがな
+				if( u >= 0x30A0 && u <= 0x30FF ) return 4;	//	カタカナ
+				if( (u >= 0x4E00 && u <= 0x9FFF) || (u >= 0x3400 && u <= 0x4DBF) ) return 5;	//	漢字
+				return ch.isLetterOrNumber() ? 6 : 0;
+			};
+			auto sameWordGroup = [](int g1, int g2) -> bool {
+				if( g1 == 0 || g2 == 0 ) return false;
+				if( g1 == g2 ) return true;
+				return (g1 == 2 && (g2 == 3 || g2 == 4)) || (g2 == 2 && (g1 == 3 || g1 == 4));
+			};
+			const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
+			const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
+			const QString curText = rawLineText(curLine);
+			if( col <= 0 || col > curText.size() ) {
+				closeSvgCompleter();
+				return;
+			}
+			const int gEnd = wordGroupOf(curText[col - 1]);
+			if( gEnd == 0 ) {
+				closeSvgCompleter();
+				return;
+			}
+			qsizetype wStart = col - 1;
+			while( wStart > 0 && sameWordGroup(wordGroupOf(curText[wStart - 1]), gEnd) )
+				--wStart;
+			const QString prefix = curText.mid(wStart, col - wStart);
+			if( prefix.isEmpty() ) {
+				closeSvgCompleter();
+				return;
+			}
+			auto isMatchingCand = [&](const QString &w) -> bool {
+				return (w.size() > prefix.size() || (w.size() == prefix.size() && w != prefix))
+					&& w.startsWith(prefix, Qt::CaseInsensitive);
+			};
+			constexpr int kMaxPerSide = 100;
+			//	上側（文書先頭〜カーソル位置）：カーソルに近い順で重複除去し、表示用に逆順にする
+			QSet<QString> seenAbove;
+			QStringList aboveList;
+			for( int ln = curLine; ln >= 0 && aboveList.size() < kMaxPerSide; --ln ) {
+				const QString s = rawLineText(ln);
+				const qsizetype limit = (ln == curLine) ? wStart : s.size();
+				QStringList lineWords;
+				for( qsizetype i = 0; i < limit; ) {
+					const int g = wordGroupOf(s[i]);
+					if( g == 0 ) { ++i; continue; }
+					qsizetype j = i + 1;
+					while( j < limit && sameWordGroup(wordGroupOf(s[j]), g) )
+						++j;
+					lineWords.append(s.mid(i, j - i));
+					i = j;
+				}
+				for( qsizetype k = lineWords.size(); k-- > 0 && aboveList.size() < kMaxPerSide; ) {
+					const QString &w = lineWords[k];
+					if( isMatchingCand(w) && !seenAbove.contains(w) ) {
+						seenAbove.insert(w);
+						aboveList.append(w);
+					}
+				}
+			}
+			std::reverse(aboveList.begin(), aboveList.end());
+
+			//	下側（カーソル位置〜文書末尾）：カーソルに近い順で重複除去
+			QSet<QString> seenBelow;
+			QStringList belowList;
+			const int nLines = mgr.lineCount();
+			for( int ln = curLine; ln < nLines && belowList.size() < kMaxPerSide; ++ln ) {
+				const QString s = rawLineText(ln);
+				const qsizetype slen = s.size();
+				qsizetype i = (ln == curLine) ? col : 0;
+				while( i < slen && belowList.size() < kMaxPerSide ) {
+					const int g = wordGroupOf(s[i]);
+					if( g == 0 ) { ++i; continue; }
+					qsizetype j = i + 1;
+					while( j < slen && sameWordGroup(wordGroupOf(s[j]), g) )
+						++j;
+					const QString w = s.mid(i, j - i);
+					if( isMatchingCand(w) && !seenBelow.contains(w) ) {
+						seenBelow.insert(w);
+						belowList.append(w);
+					}
+					i = j;
+				}
+			}
+
+			if( aboveList.isEmpty() && belowList.isEmpty() ) {
+				closeSvgCompleter();
+				return;
+			}
+			customWordList.reserve(aboveList.size() + 1 + belowList.size());
+			customWordList.append(aboveList);
+			initialCurIx = static_cast<int>(aboveList.size());
+			customWordList.append(prefix);
+			customWordList.append(belowList);
+
+			mode = CompleterMode::Word;
+			customReplaceBefore = static_cast<int>(prefix.size());
+			wordPrefix = prefix;
+			popupW = 320;
+			popupH = qBound(70, static_cast<int>(customWordList.size()) * (lineHeight() + 2) + 18, 280);
 		}
-		mode = (curLine == fenceStartLine + 1) ? CompleterMode::SvgTag : CompleterMode::SvgElem;
 	}
 
 	closeSvgCompleter();
@@ -2264,7 +2390,11 @@ void TextEdit::checkSvgCompleter(bool force)
 		this,
 		mode,
 		[this]() { onSvgCompleterConfirm(); },
-		[this]() { closeSvgCompleter(); setFocus(); });
+		[this]() { closeSvgCompleter(); setFocus(); },
+		customWordList,
+		customReplaceBefore,
+		wordPrefix,
+		initialCurIx);
 	m_svgCompleter->setWindowFlags(Qt::Popup);
 	m_svgCompleter->setAttribute(Qt::WA_DeleteOnClose, true);
 	m_svgCompleter->setReadOnly(true);
@@ -2286,6 +2416,13 @@ void TextEdit::checkSvgCompleter(bool force)
 	}
 	m_svgCompleter->move(popupPos);
 	m_svgCompleter->show();
+	if( initialCurIx > 0 ) {
+		if( QScrollBar *vsb = m_svgCompleter->verticalScrollBar() ) {
+			const QRect curR = m_svgCompleter->cursorRect();
+			const int target = vsb->value() + curR.center().y() - m_svgCompleter->viewport()->height() / 2;
+			vsb->setValue(qBound(vsb->minimum(), target, vsb->maximum()));
+		}
+	}
 	m_svgCompleter->setFocus();
 }
 
