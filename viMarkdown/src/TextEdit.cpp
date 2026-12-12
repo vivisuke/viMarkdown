@@ -3693,11 +3693,6 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		default: break;
 		}
 	}
-	if( event->key() == Qt::Key_Space && (event->modifiers() & Qt::ControlModifier) != 0 ) {
-		checkSvgCompleter(true);
-		event->accept();
-		return;
-	}
 	if( event->key() == Qt::Key_Escape
 		|| (m_vi.isEnabled() && (event->modifiers() & Qt::ControlModifier) && event->key() == Qt::Key_BracketLeft) ) {
 		closeSvgCompleter();

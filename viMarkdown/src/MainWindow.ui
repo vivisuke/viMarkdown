@@ -114,6 +114,7 @@
     <addaction name="action_Unindent"/>
     <addaction name="menu_Convert"/>
     <addaction name="action_ToggleCheckbox"/>
+    <addaction name="action_Complete"/>
    </widget>
    <widget class="QMenu" name="menuSearch">
     <property name="title">
@@ -987,6 +988,14 @@
   <action name="action_BenchmarkPaste10000">
    <property name="text">
     <string>&amp;paste 10000 lines (breakdown)</string>
+   </property>
+  </action>
+  <action name="action_Complete">
+   <property name="text">
+    <string>Comp&amp;lete</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Space</string>
    </property>
   </action>
  </widget>

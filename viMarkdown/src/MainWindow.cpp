@@ -1221,6 +1221,12 @@ MainWindow::MainWindow(QWidget *parent)
             active->toggleCheckboxAtCursor();
         }
     });
+    connect(ui->action_Complete, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->setFocus();
+            edit->checkSvgCompleter(true);
+        }
+    });
     updateUndoRedoEnabled();
     connect(ui->action_Language, &QAction::triggered, this, &MainWindow::onAction_Language);
     connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(0); });
