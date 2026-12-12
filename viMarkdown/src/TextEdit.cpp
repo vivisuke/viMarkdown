@@ -3018,6 +3018,70 @@ void TextEdit::lineNumberAreaLeaveEvent(QEvent *event)
 	}
 }
 
+static bool findMatchingBracketPos(const TextDocument &doc, TextDocument::pos_t cursorPos,
+	TextDocument::pos_t &outSrcPos, TextDocument::pos_t &outMatchPos)
+{
+	struct BracketPair { QChar open; QChar close; };
+	static const BracketPair kPairs[] = {
+		{ u'(', u')' }, { u'[', u']' }, { u'{', u'}' }, { u'<', u'>' },
+		{ QChar(0xFF08), QChar(0xFF09) },	//	（）
+		{ QChar(0x300C), QChar(0x300D) },	//	「」
+		{ QChar(0x300E), QChar(0x300F) },	//	『』
+		{ QChar(0x3010), QChar(0x3011) },	//	【】
+		{ QChar(0x3014), QChar(0x3015) },	//	〔〕
+		{ QChar(0xFF3B), QChar(0xFF3D) },	//	［］
+		{ QChar(0xFF5B), QChar(0xFF5D) },	//	｛｝
+		{ QChar(0xFF1C), QChar(0xFF1E) },	//	＜＞
+		{ QChar(0x3008), QChar(0x3009) },	//	〈〉
+		{ QChar(0x300A), QChar(0x300B) },	//	《》
+		{ QChar(0x3016), QChar(0x3017) },	//	〖〗
+		{ QChar(0x3018), QChar(0x3019) },	//	〘〙
+		{ QChar(0x301A), QChar(0x301B) },	//	〚〛
+		{ QChar(0x201C), QChar(0x201D) },	//	“”
+		{ QChar(0x2018), QChar(0x2019) },	//	‘’
+	};
+	const TextDocument::pos_t total = doc.characterCount();
+	if( total <= 1 ) return false;
+	constexpr TextDocument::pos_t kMaxScan = 10000;
+
+	auto tryAt = [&](TextDocument::pos_t pos) -> bool {
+		if( pos < 0 || pos >= total ) return false;
+		const QChar ch = doc.characterAt(pos);
+		for( const BracketPair &bp : kPairs ) {
+			if( ch == bp.open ) {
+				int depth = 1;
+				const TextDocument::pos_t limit = qMin(total, pos + 1 + kMaxScan);
+				for( TextDocument::pos_t i = pos + 1; i < limit; ++i ) {
+					const QChar c = doc.characterAt(i);
+					if( c == bp.open ) ++depth;
+					else if( c == bp.close && --depth == 0 ) {
+						outSrcPos = pos;
+						outMatchPos = i;
+						return true;
+					}
+				}
+				return false;
+			}
+			if( ch == bp.close ) {
+				int depth = 1;
+				const TextDocument::pos_t limit = qMax(static_cast<TextDocument::pos_t>(0), pos - kMaxScan);
+				for( TextDocument::pos_t i = pos - 1; i >= limit; --i ) {
+					const QChar c = doc.characterAt(i);
+					if( c == bp.close ) ++depth;
+					else if( c == bp.open && --depth == 0 ) {
+						outSrcPos = pos;
+						outMatchPos = i;
+						return true;
+					}
+				}
+				return false;
+			}
+		}
+		return false;
+	};
+	return tryAt(cursorPos) || tryAt(cursorPos - 1);
+}
+
 void TextEdit::paintEvent(QPaintEvent *event)
 {
 	Q_UNUSED(event);
@@ -3033,6 +3097,12 @@ void TextEdit::paintEvent(QPaintEvent *event)
 	const bool hasSel = m_cursor.hasSelection();
 
 	const QColor defaultTextColor = palette().color(QPalette::Text);
+	const bool isDarkBg = palette().color(QPalette::Base).lightness() < 128;
+	const QColor bracketBg = isDarkBg ? QColor(0x2A, 0x5A, 0x8A, 0xD0) : QColor(0xB8, 0xDC, 0xFF, 0xC0);
+	const QColor bracketBorder = isDarkBg ? QColor(0x66, 0xAA, 0xEE, 0xD0) : QColor(0x4A, 0x90, 0xD9, 0xC0);
+	TextDocument::pos_t bracketSrcPos = -1;
+	TextDocument::pos_t bracketMatchPos = -1;
+	const bool hasBracketMatch = !hasSel && findMatchingBracketPos(m_doc, m_cursor.position(), bracketSrcPos, bracketMatchPos);
 	int cachedLine = -1;
 	QVector<HighlightSpan> cachedSpans;
 	QVector<QPair<qsizetype, qsizetype>> cachedSearchMatches;
@@ -3186,6 +3256,21 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				xe += fm.horizontalAdvance(QChar(' '));
 			if( xe > xs )
 				painter.fillRect(xs, y, xe - xs, lh, m_selectionColor);
+		}
+		if( hasBracketMatch ) {
+			const TextDocument::pos_t visEnd = linePos + mgr.viewLineLength(viewLine);
+			auto drawBracketHL = [&](TextDocument::pos_t bp) {
+				if( bp < linePos || bp >= visEnd ) return;
+				const int xs = xOfPosInViewLine(viewLine, bp);
+				const int xe = xOfPosInViewLine(viewLine, bp + 1);
+				if( xe > xs ) {
+					painter.fillRect(xs, y, xe - xs, lh, bracketBg);
+					painter.setPen(bracketBorder);
+					painter.drawRect(xs, y, xe - xs - 1, lh - 1);
+				}
+			};
+			drawBracketHL(bracketSrcPos);
+			drawBracketHL(bracketMatchPos);
 		}
 
 		const int yBase = y + fm.ascent() + yOff;
