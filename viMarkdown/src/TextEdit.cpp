@@ -1742,6 +1742,18 @@ bool TextEdit::convertSelection(TextConvertMode mode)
 				else
 					out.append(ch);
 				break;
+			case TextConvertMode::KatakanaToHiragana:
+				if( (u >= 0x30A1 && u <= 0x30F6) || u == 0x30FD || u == 0x30FE )
+					out.append(QChar(static_cast<ushort>(u - 0x0060)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::HiraganaToKatakana:
+				if( (u >= 0x3041 && u <= 0x3096) || u == 0x309D || u == 0x309E )
+					out.append(QChar(static_cast<ushort>(u + 0x0060)));
+				else
+					out.append(ch);
+				break;
 			}
 		}
 		return out;

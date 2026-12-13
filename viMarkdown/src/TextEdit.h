@@ -138,6 +138,8 @@ public:
 		KatakanaFullToHalf,
 		SymbolsHalfToFull,
 		SymbolsFullToHalf,
+		KatakanaToHiragana,
+		HiraganaToKatakana,
 	};
 	bool convertCsvToGfmTable();
 	bool convertGfmTableToCsv();

@@ -108,6 +108,9 @@
      <addaction name="action_KatakanaFullToHalf"/>
      <addaction name="action_SymbolsHalfToFull"/>
      <addaction name="action_SymbolsFullToHalf"/>
+     <addaction name="separator"/>
+     <addaction name="action_KatakanaToHiragana"/>
+     <addaction name="action_HiraganaToKatakana"/>
     </widget>
     <addaction name="action_Undo"/>
     <addaction name="action_Redo"/>
@@ -662,6 +665,16 @@
   <action name="action_SymbolsFullToHalf">
    <property name="text">
     <string>Symbols: Full-width to Half-width (&amp;Y)</string>
+   </property>
+  </action>
+  <action name="action_KatakanaToHiragana">
+   <property name="text">
+    <string>Katakana to Hiragana (&amp;R)</string>
+   </property>
+  </action>
+  <action name="action_HiraganaToKatakana">
+   <property name="text">
+    <string>Hiragana to Katakana (&amp;K)</string>
    </property>
   </action>
   <action name="action_AlignLeft">

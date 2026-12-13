@@ -1144,6 +1144,8 @@ MainWindow::MainWindow(QWidget *parent)
     connectConvert(ui->action_KatakanaFullToHalf, TextEdit::TextConvertMode::KatakanaFullToHalf);
     connectConvert(ui->action_SymbolsHalfToFull,  TextEdit::TextConvertMode::SymbolsHalfToFull);
     connectConvert(ui->action_SymbolsFullToHalf,  TextEdit::TextConvertMode::SymbolsFullToHalf);
+    connectConvert(ui->action_KatakanaToHiragana, TextEdit::TextConvertMode::KatakanaToHiragana);
+    connectConvert(ui->action_HiraganaToKatakana, TextEdit::TextConvertMode::HiraganaToKatakana);
     connect(ui->action_Heading, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleHeading();
