@@ -1126,6 +1126,20 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
+    auto connectWidthConvert = [this](QAction *act, bool letters, bool digits, bool toFull) {
+        connect(act, &QAction::triggered, this, [this, letters, digits, toFull]() {
+            if (TextEdit *edit = activeTextEdit()) {
+                edit->convertSelectionWidth(letters, digits, toFull);
+                edit->setFocus();
+            }
+        });
+    };
+    connectWidthConvert(ui->action_LettersHalfToFull, true,  false, true);
+    connectWidthConvert(ui->action_LettersFullToHalf, true,  false, false);
+    connectWidthConvert(ui->action_AlnumHalfToFull,   true,  true,  true);
+    connectWidthConvert(ui->action_AlnumFullToHalf,   true,  true,  false);
+    connectWidthConvert(ui->action_DigitsHalfToFull,  false, true,  true);
+    connectWidthConvert(ui->action_DigitsFullToHalf,  false, true,  false);
     connect(ui->action_Heading, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleHeading();

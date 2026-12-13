@@ -97,6 +97,13 @@
      </property>
      <addaction name="action_CsvToGfmTable"/>
      <addaction name="action_GfmToCsvTable"/>
+     <addaction name="separator"/>
+     <addaction name="action_LettersHalfToFull"/>
+     <addaction name="action_LettersFullToHalf"/>
+     <addaction name="action_AlnumHalfToFull"/>
+     <addaction name="action_AlnumFullToHalf"/>
+     <addaction name="action_DigitsHalfToFull"/>
+     <addaction name="action_DigitsFullToHalf"/>
     </widget>
     <addaction name="action_Undo"/>
     <addaction name="action_Redo"/>
@@ -601,6 +608,36 @@
   <action name="action_GfmToCsvTable">
    <property name="text">
     <string>GFM -&gt; &amp;CSV Table</string>
+   </property>
+  </action>
+  <action name="action_LettersHalfToFull">
+   <property name="text">
+    <string>Letters: Half-width to Full-width (&amp;Z)</string>
+   </property>
+  </action>
+  <action name="action_LettersFullToHalf">
+   <property name="text">
+    <string>Letters: Full-width to Half-width (&amp;H)</string>
+   </property>
+  </action>
+  <action name="action_AlnumHalfToFull">
+   <property name="text">
+    <string>Alphanumerics: Half-width to Full-width (&amp;F)</string>
+   </property>
+  </action>
+  <action name="action_AlnumFullToHalf">
+   <property name="text">
+    <string>Alphanumerics: Full-width to Half-width (&amp;D)</string>
+   </property>
+  </action>
+  <action name="action_DigitsHalfToFull">
+   <property name="text">
+    <string>Digits: Half-width to Full-width (&amp;Q)</string>
+   </property>
+  </action>
+  <action name="action_DigitsFullToHalf">
+   <property name="text">
+    <string>Digits: Full-width to Half-width (&amp;W)</string>
    </property>
   </action>
   <action name="action_AlignLeft">

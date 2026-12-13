@@ -129,6 +129,7 @@ public:
 	int editedLineHint() const { return m_hintEditedLine; }
 	bool convertCsvToGfmTable();
 	bool convertGfmTableToCsv();
+	bool convertSelectionWidth(bool convertLetters, bool convertDigits, bool toFullWidth);
 	void setLineAlignment(Qt::Alignment align);
 	void indent();
 	void unindent();

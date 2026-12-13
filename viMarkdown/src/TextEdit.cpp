@@ -1583,6 +1583,87 @@ bool TextEdit::convertGfmTableToCsv()
 	return true;
 }
 
+bool TextEdit::convertSelectionWidth(bool convertLetters, bool convertDigits, bool toFullWidth)
+{
+	if( !m_cursor.hasSelection() )
+		return false;
+
+	auto convertChar = [&](QChar ch) -> QChar {
+		const ushort u = ch.unicode();
+		if( toFullWidth ) {
+			if( convertLetters && ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z')) )
+				return QChar(static_cast<ushort>(u + 0xFEE0));
+			if( convertDigits && (u >= '0' && u <= '9') )
+				return QChar(static_cast<ushort>(u + 0xFEE0));
+		} else {
+			if( convertLetters && ((u >= 0xFF21 && u <= 0xFF3A) || (u >= 0xFF41 && u <= 0xFF5A)) )
+				return QChar(static_cast<ushort>(u - 0xFEE0));
+			if( convertDigits && (u >= 0xFF10 && u <= 0xFF19) )
+				return QChar(static_cast<ushort>(u - 0xFEE0));
+		}
+		return ch;
+	};
+
+	if( m_cursor.isBoxSelection() ) {
+		int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+		if( !m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) )
+			return false;
+		const TextDocument::pos_t savedAnchor = m_cursor.anchor();
+		const TextDocument::pos_t savedPos = m_cursor.position();
+		bool changed = false;
+		m_doc.undoMgr().openBlock();
+		for( int vl = botVL; vl >= topVL; --vl ) {
+			TextDocument::pos_t s = 0, e = 0;
+			int w = 0;
+			if( m_cursor.boxSelectionLineSpan(vl, leftCol, rightCol, s, e, w) && e > s ) {
+				QString repl;
+				repl.reserve(static_cast<qsizetype>(e - s));
+				bool rowChanged = false;
+				for( TextDocument::pos_t p = s; p < e; ++p ) {
+					const QChar orig = m_doc.characterAt(p);
+					const QChar conv = convertChar(orig);
+					if( conv != orig ) rowChanged = true;
+					repl.append(conv);
+				}
+				if( rowChanged ) {
+					m_doc.replace(s, e, repl);
+					changed = true;
+				}
+			}
+		}
+		m_doc.undoMgr().closeBlock();
+		if( !changed )
+			return false;
+		m_doc.undoMgr().prohibitMergeUndo();
+		m_cursor.setPosition(savedAnchor, TextCursor::MoveAnchor);
+		m_cursor.setPosition(savedPos, TextCursor::KeepAnchor);
+		m_cursor.setBoxSelection(true);
+		afterChange(true);
+		return true;
+	}
+
+	const TextDocument::pos_t s = m_cursor.selectionStart();
+	const TextDocument::pos_t e = m_cursor.selectionEnd();
+	QString repl;
+	repl.reserve(static_cast<qsizetype>(e - s));
+	bool changed = false;
+	for( TextDocument::pos_t p = s; p < e; ++p ) {
+		const QChar orig = m_doc.characterAt(p);
+		const QChar conv = convertChar(orig);
+		if( conv != orig ) changed = true;
+		repl.append(conv);
+	}
+	if( !changed )
+		return false;
+
+	m_doc.replace(s, e, repl);
+	m_doc.undoMgr().prohibitMergeUndo();
+	m_cursor.setPosition(s, TextCursor::MoveAnchor);
+	m_cursor.setPosition(s + static_cast<TextDocument::pos_t>(repl.size()), TextCursor::KeepAnchor);
+	afterChange(true);
+	return true;
+}
+
 void TextEdit::setLineAlignment(Qt::Alignment align)
 {
 	const ViewLineMgr &mgr = m_doc.lineMgr();
