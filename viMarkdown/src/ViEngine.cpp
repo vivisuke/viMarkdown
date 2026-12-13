@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QDir>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <algorithm>
@@ -1275,14 +1276,25 @@ bool ViEngine::computeMotionTarget(
 	}
 }
 
-void ViEngine::storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete)
+void ViEngine::storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete, bool boxwise)
 {
 	if( reg == QChar('_') )
 		return;	//	ブラックホールレジスタ：どのレジスタも汚さない
 
+	auto writeClipboard = [&](const QString &t, bool isBox) {
+		if( isBox ) {
+			auto *mime = new QMimeData();
+			mime->setText(t);
+			mime->setData(QString::fromLatin1(TextCursor::kBoxMimeType), QByteArrayLiteral("1"));
+			QApplication::clipboard()->setMimeData(mime);
+		} else {
+			QApplication::clipboard()->setText(t);
+		}
+	};
+
 	if( reg == QChar('+') || reg == QChar('*') ) {
-		QApplication::clipboard()->setText(text);
-		m_unnamedReg = {text, linewise};
+		writeClipboard(text, boxwise);
+		m_unnamedReg = {text, linewise, boxwise};
 		return;
 	}
 
@@ -1291,50 +1303,58 @@ void ViEngine::storeRegister(QChar reg, const QString &text, bool linewise, bool
 		const int idx = reg.toLower().unicode() - 'a';
 		RegisterEntry &slot = m_namedRegs[idx];
 		if( !append || slot.text.isEmpty() ) {
-			slot = {text, linewise};
+			slot = {text, linewise, boxwise};
 		} else if( linewise && !slot.linewise ) {
 			if( !slot.text.endsWith(QChar('\n')) )
 				slot.text.append(QChar('\n'));
 			slot.text += text;
 			slot.linewise = true;
+			slot.boxwise = false;
 		} else if( !linewise && slot.linewise ) {
 			slot.text += text;
 			if( !slot.text.endsWith(QChar('\n')) )
 				slot.text.append(QChar('\n'));
+			slot.boxwise = false;
 		} else {
 			slot.text += text;
+			slot.boxwise = false;
 		}
 		m_unnamedReg = slot;
 		return;
 	}
 
 	//	無名レジスタ（省略時または ""）
-	m_unnamedReg = {text, linewise};
+	m_unnamedReg = {text, linewise, boxwise};
 	if( isDelete ) {
 		for( int i = 8; i > 0; --i )
 			m_deleteRegs[i] = m_deleteRegs[i - 1];
-		m_deleteRegs[0] = {text, linewise};
+		m_deleteRegs[0] = {text, linewise, boxwise};
 	} else {
-		m_yankReg = {text, linewise};
+		m_yankReg = {text, linewise, boxwise};
 	}
-	QApplication::clipboard()->setText(text);
+	writeClipboard(text, boxwise);
 }
 
-bool ViEngine::resolveRegister(QChar reg, QString &outText, bool &outLinewise) const
+bool ViEngine::resolveRegister(QChar reg, QString &outText, bool &outLinewise, bool *outBoxwise) const
 {
+	if( outBoxwise ) *outBoxwise = false;
 	if( reg == QChar('_') )
 		return false;
 	if( reg == QChar('+') || reg == QChar('*') ) {
-		const QString clip = QApplication::clipboard()->text();
+		const QMimeData *md = QApplication::clipboard()->mimeData();
+		const QString clip = md ? md->text() : QApplication::clipboard()->text();
 		if( clip.isEmpty() ) return false;
 		outText = clip;
-		outLinewise = clip.endsWith(QChar('\n'));
+		const bool isBox = md && md->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType));
+		outLinewise = !isBox && clip.endsWith(QChar('\n'));
+		if( outBoxwise ) *outBoxwise = isBox;
 		return true;
 	}
 	if( reg == QChar('0') ) {
 		if( m_yankReg.text.isEmpty() ) return false;
 		outText = m_yankReg.text;
 		outLinewise = m_yankReg.linewise;
+		if( outBoxwise ) *outBoxwise = m_yankReg.boxwise;
 		return true;
 	}
 	if( reg >= QChar('1') && reg <= QChar('9') ) {
@@ -1342,6 +1362,7 @@ bool ViEngine::resolveRegister(QChar reg, QString &outText, bool &outLinewise) c
 		if( slot.text.isEmpty() ) return false;
 		outText = slot.text;
 		outLinewise = slot.linewise;
+		if( outBoxwise ) *outBoxwise = slot.boxwise;
 		return true;
 	}
 	if( (reg >= QChar('a') && reg <= QChar('z')) || (reg >= QChar('A') && reg <= QChar('Z')) ) {
@@ -1349,18 +1370,23 @@ bool ViEngine::resolveRegister(QChar reg, QString &outText, bool &outLinewise) c
 		if( slot.text.isEmpty() ) return false;
 		outText = slot.text;
 		outLinewise = slot.linewise;
+		if( outBoxwise ) *outBoxwise = slot.boxwise;
 		return true;
 	}
 	//	省略時または ""
 	if( !m_unnamedReg.text.isEmpty() ) {
 		outText = m_unnamedReg.text;
 		outLinewise = m_unnamedReg.linewise;
+		if( outBoxwise ) *outBoxwise = m_unnamedReg.boxwise;
 		return true;
 	}
-	const QString clip = QApplication::clipboard()->text();
+	const QMimeData *md = QApplication::clipboard()->mimeData();
+	const QString clip = md ? md->text() : QApplication::clipboard()->text();
 	if( clip.isEmpty() ) return false;
 	outText = clip;
-	outLinewise = clip.endsWith(QChar('\n'));
+	const bool isBox = md && md->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType));
+	outLinewise = !isBox && clip.endsWith(QChar('\n'));
+	if( outBoxwise ) *outBoxwise = isBox;
 	return true;
 }
 
@@ -1501,12 +1527,24 @@ bool ViEngine::doPut(TextEdit *edit, bool before, int count, QChar reg)
 {
 	QString buf;
 	bool linewise = false;
-	if( !resolveRegister(reg, buf, linewise) || buf.isEmpty() )
+	bool boxwise = false;
+	if( !resolveRegister(reg, buf, linewise, &boxwise) || buf.isEmpty() )
 		return false;
 	TextDocument *doc = edit->document();
 	const ViewLineMgr &mgr = doc->lineMgr();
 	const TextDocument::pos_t pos = edit->textCursor().position();
 	const int ln = mgr.lineAtPos(pos);
+
+	if( boxwise ) {
+		TextCursor c = edit->textCursor();
+		const TextDocument::pos_t lineEnd = mgr.lineEndPos(ln);
+		const TextDocument::pos_t insPos = before ? pos : qMin(stepCharForward(*doc, pos, lineEnd), lineEnd);
+		c.setPosition(insPos, TextCursor::MoveAnchor);
+		c.pasteBoxOverwrite(buf);
+		edit->setTextCursor(c);
+		edit->notifyTextChanged();
+		return true;
+	}
 
 	QString rep;
 	rep.reserve(buf.size() * count);
@@ -2588,6 +2626,36 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	const ViewLineMgr &mgr = doc->lineMgr();
 	const TextDocument::pos_t pos = edit->textCursor().position();
 	const int curLine = mgr.lineAtPos(pos);
+
+	//	BOX（矩形）選択中の Normal / Keisen モード操作（Delete / BackSpace / x / X / d / y）
+	if( (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && m_operator.isNull() && edit->textCursor().isBoxSelection() ) {
+		if( key == Qt::Key_Delete || key == Qt::Key_Backspace
+			|| effCh == QChar('x') || effCh == QChar('X') || effCh == QChar('d') ) {
+			TextCursor cur = edit->textCursor();
+			const QChar reg = m_register;
+			const QString yanked = cur.selectedText();
+			resetPending();
+			storeRegister(reg, yanked, false, true, true);
+			cur.replaceBoxSelectionWithSpaces();
+			edit->setTextCursor(cur);
+			edit->notifyTextChanged();
+			discardCurrentCmd();
+			return true;
+		}
+		if( effCh == QChar('y') ) {
+			TextCursor cur = edit->textCursor();
+			const QChar reg = m_register;
+			const QString yanked = cur.selectedText();
+			resetPending();
+			storeRegister(reg, yanked, false, false, true);
+			cur.clearSelection();
+			edit->setTextCursor(cur);
+			if( m_cb.showStatus )
+				m_cb.showStatus(QStringLiteral("Box yanked"));
+			discardCurrentCmd();
+			return true;
+		}
+	}
 
 	//	Visual / VisualLine モードでの操作
 	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {

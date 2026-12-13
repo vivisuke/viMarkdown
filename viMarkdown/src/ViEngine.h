@@ -98,13 +98,14 @@ private:
 	                        bool linewise, bool inclusive, QChar reg = QChar());
 	void updateVisualSelection(TextEdit *edit);
 	bool doPut(TextEdit *edit, bool before, int count, QChar reg = QChar());
-	void storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete);
-	bool resolveRegister(QChar reg, QString &outText, bool &outLinewise) const;
+	void storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete, bool boxwise = false);
+	bool resolveRegister(QChar reg, QString &outText, bool &outLinewise, bool *outBoxwise = nullptr) const;
 	void notifyMode(TextEdit *edit);
 
 	struct RegisterEntry {
 		QString text;
 		bool linewise = false;
+		bool boxwise = false;
 	};
 
 	bool m_enabled = false;

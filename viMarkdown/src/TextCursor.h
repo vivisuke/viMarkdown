@@ -5,6 +5,7 @@
 
 #include <QChar>
 #include <QString>
+#include <QStringList>
 
 //----------------------------------------------------------------------
 //	TextCursor: QTextCursor に対応するカーソル
@@ -24,6 +25,7 @@ class TextCursor
 {
 public:
 	typedef TextDocument::pos_t pos_t;
+	static constexpr const char *kBoxMimeType = "application/x-vimarkdown-box";
 
 	enum MoveMode { MoveAnchor, KeepAnchor };
 	enum MoveOperation {
@@ -33,24 +35,24 @@ public:
 		StartOfLine, EndOfLine, Start, End,
 	};
 
-	TextCursor() : m_doc(nullptr), m_pos(0), m_anchor(0), m_goalColumn(-1), m_goalLineColumn(-1) {}
-	explicit TextCursor(TextDocument *doc) : m_doc(doc), m_pos(0), m_anchor(0), m_goalColumn(-1), m_goalLineColumn(-1) {
+	TextCursor() : m_doc(nullptr), m_pos(0), m_anchor(0), m_goalColumn(-1), m_goalLineColumn(-1), m_boxSelection(false) {}
+	explicit TextCursor(TextDocument *doc) : m_doc(doc), m_pos(0), m_anchor(0), m_goalColumn(-1), m_goalLineColumn(-1), m_boxSelection(false) {
 		if( m_doc != nullptr ) m_doc->registerCursor(this);
 	}
-	TextCursor(TextDocument *doc, pos_t pos) : m_doc(doc), m_pos(0), m_anchor(0), m_goalColumn(-1), m_goalLineColumn(-1) {
+	TextCursor(TextDocument *doc, pos_t pos) : m_doc(doc), m_pos(0), m_anchor(0), m_goalColumn(-1), m_goalLineColumn(-1), m_boxSelection(false) {
 		if( m_doc != nullptr ) {
 			m_doc->registerCursor(this);
 			m_pos = m_anchor = clampPos(pos);
 		}
 	}
 	TextCursor(const TextCursor &o)
-		: m_doc(o.m_doc), m_pos(o.m_pos), m_anchor(o.m_anchor), m_goalColumn(o.m_goalColumn), m_goalLineColumn(o.m_goalLineColumn) {
+		: m_doc(o.m_doc), m_pos(o.m_pos), m_anchor(o.m_anchor), m_goalColumn(o.m_goalColumn), m_goalLineColumn(o.m_goalLineColumn), m_boxSelection(o.m_boxSelection) {
 		if( m_doc != nullptr ) m_doc->registerCursor(this);
 	}
 	TextCursor& operator=(const TextCursor &o) {
 		if( this != &o ) {
 			if( m_doc != nullptr ) m_doc->unregisterCursor(this);
-			m_doc = o.m_doc; m_pos = o.m_pos; m_anchor = o.m_anchor; m_goalColumn = o.m_goalColumn; m_goalLineColumn = o.m_goalLineColumn;
+			m_doc = o.m_doc; m_pos = o.m_pos; m_anchor = o.m_anchor; m_goalColumn = o.m_goalColumn; m_goalLineColumn = o.m_goalLineColumn; m_boxSelection = o.m_boxSelection;
 			if( m_doc != nullptr ) m_doc->registerCursor(this);
 		}
 		return *this;
@@ -66,10 +68,78 @@ public:
 	pos_t position() const { return m_pos; }
 	pos_t anchor() const { return m_anchor; }
 	bool hasSelection() const { return m_pos != m_anchor; }
+	void setBoxSelection(bool enabled) { m_boxSelection = enabled; }
+	bool boxSelectionMode() const { return m_boxSelection; }
+	bool isBoxSelection() const { return m_boxSelection && hasSelection(); }
+	bool boxSelectionViewBounds(int &outTopVL, int &outBotVL, int &outLeftCol, int &outRightCol) const {
+		if( m_doc == nullptr || !isBoxSelection() ) return false;
+		const ViewLineMgr &mgr = m_doc->lineMgr();
+		if( mgr.viewLineCount() <= 0 ) return false;
+		const int vlA = mgr.viewLineAtPos(m_anchor);
+		const int vlP = mgr.viewLineAtPos(m_pos);
+		const int colA = displayColumn(m_anchor);
+		const int colP = displayColumn(m_pos);
+		outTopVL = vlA < vlP ? vlA : vlP;
+		outBotVL = vlA < vlP ? vlP : vlA;
+		outLeftCol = colA < colP ? colA : colP;
+		outRightCol = colA < colP ? colP : colA;
+		return true;
+	}
+	bool boxSelectionLineSpan(int vl, int leftCol, int rightCol, pos_t &outStart, pos_t &outEnd, int &outWidth) const {
+		outStart = outEnd = 0;
+		outWidth = 0;
+		if( m_doc == nullptr || rightCol <= leftCol ) return false;
+		const ViewLineMgr &mgr = m_doc->lineMgr();
+		if( vl < 0 || vl >= mgr.viewLineCount() ) return false;
+		const pos_t ls = mgr.viewLineStartPos(vl);
+		const pos_t len = mgr.viewLineLength(vl);
+		int col = 0;
+		pos_t firstPos = -1;
+		pos_t lastEnd = -1;
+		int spanWidth = 0;
+		for( pos_t i = 0; i < len; ++i ) {
+			const QChar ch = m_doc->characterAt(ls + i);
+			if( ch == QChar('\n') || ch == QChar('\r') )
+				break;
+			const int cw = mgr.charWidth(ch, col);
+			const int cStart = col;
+			const int cEnd = col + cw;
+			if( cEnd > leftCol && cStart < rightCol ) {
+				if( firstPos < 0 ) firstPos = ls + i;
+				lastEnd = ls + i + 1;
+				spanWidth += cw;
+			}
+			col = cEnd;
+			if( col >= rightCol )
+				break;
+		}
+		if( firstPos < 0 || lastEnd <= firstPos )
+			return false;
+		outStart = firstPos;
+		outEnd = lastEnd;
+		outWidth = spanWidth;
+		return true;
+	}
 	pos_t selectionStart() const { return m_pos < m_anchor ? m_pos : m_anchor; }
 	pos_t selectionEnd() const { return m_pos < m_anchor ? m_anchor : m_pos; }
 	QString selectedText() const {
 		if( m_doc == nullptr || !hasSelection() ) return QString();
+		if( isBoxSelection() ) {
+			int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+			if( !boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) )
+				return QString();
+			QString out;
+			for( int vl = topVL; vl <= botVL; ++vl ) {
+				if( vl > topVL ) out.append(QChar('\n'));
+				pos_t s = 0, e = 0;
+				int w = 0;
+				if( boxSelectionLineSpan(vl, leftCol, rightCol, s, e, w) ) {
+					for( pos_t p = s; p < e; ++p )
+						out.append(m_doc->characterAt(p));
+				}
+			}
+			return out;
+		}
 		pos_t s = selectionStart();
 		int len = (int)(selectionEnd() - s);
 		QString text;
@@ -78,11 +148,14 @@ public:
 			text[i] = m_doc->characterAt(s + i);
 		return text;
 	}
-	void clearSelection() { m_anchor = m_pos; }
+	void clearSelection() { m_anchor = m_pos; m_boxSelection = false; }
 	void setPosition(pos_t pos, MoveMode mode = MoveAnchor) {
 		if( m_doc == nullptr ) return;
 		m_pos = clampPos(pos);
-		if( mode == MoveAnchor ) m_anchor = m_pos;
+		if( mode == MoveAnchor ) {
+			m_anchor = m_pos;
+			m_boxSelection = false;
+		}
 		m_goalColumn = -1;
 		m_goalLineColumn = -1;
 	}
@@ -106,7 +179,10 @@ public:
 		pos_t before = m_pos;
 		for( int i = 0; i < n; ++i )
 			if( !moveOnce(op, mode) ) break;
-		if( mode == MoveAnchor ) m_anchor = m_pos;	//	移動できなくても選択は解除される
+		if( mode == MoveAnchor ) {
+			m_anchor = m_pos;	//	移動できなくても選択は解除される
+			m_boxSelection = false;
+		}
 		return m_pos != before;
 	}
 
@@ -121,9 +197,182 @@ public:
 		if( blocked ) m_doc->undoMgr().closeBlock();
 		setPosition(p + (pos_t)text.size());
 	}
+	bool replaceBoxSelectionWithSpaces() {
+		if( m_doc == nullptr || !isBoxSelection() ) return false;
+		int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+		if( !boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) )
+			return false;
+		bool changed = false;
+		if( rightCol > leftCol ) {
+			m_doc->undoMgr().openBlock();
+			for( int vl = botVL; vl >= topVL; --vl ) {
+				pos_t s = 0, e = 0;
+				int spanWidth = 0;
+				if( boxSelectionLineSpan(vl, leftCol, rightCol, s, e, spanWidth) && e > s && spanWidth > 0 ) {
+					m_doc->replace(s, e, QString(spanWidth, QChar(' ')));
+					changed = true;
+				}
+			}
+			m_doc->undoMgr().closeBlock();
+			if( changed )
+				m_doc->undoMgr().prohibitMergeUndo();
+		}
+		const int clampedVL = topVL < m_doc->lineMgr().viewLineCount() ? topVL : (m_doc->lineMgr().viewLineCount() - 1);
+		if( clampedVL >= 0 )
+			setPosition(posAtDisplayColumn(clampedVL, leftCol), MoveAnchor);
+		else
+			clearSelection();
+		return changed;
+	}
+	void pasteBoxOverwriteAt(int startLn, int startCol, const QString &text, bool selectPasted = false) {
+		if( m_doc == nullptr || text.isEmpty() ) return;
+		if( startLn < 0 ) startLn = 0;
+		if( startCol < 0 ) startCol = 0;
+		QString norm = text;
+		norm.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+		norm.replace(QChar('\r'), QChar('\n'));
+		const QStringList rows = norm.split(QChar('\n'));
+		if( rows.isEmpty() ) return;
+
+		m_doc->undoMgr().openBlock();
+
+		int maxPasteWidth = 0;
+		for( int r = 0; r < rows.size(); ++r ) {
+			const int targetLn = startLn + r;
+			while( m_doc->lineMgr().lineCount() <= targetLn )
+				m_doc->insert(m_doc->characterCount(), QStringLiteral("\n"));
+
+			const QString &rowText = rows[r];
+			int pasteWidth = 0;
+			for( const QChar &ch : rowText )
+				pasteWidth += m_doc->lineMgr().charWidth(ch, startCol + pasteWidth);
+			if( pasteWidth > maxPasteWidth )
+				maxPasteWidth = pasteWidth;
+			if( pasteWidth <= 0 )
+				continue;
+
+			const ViewLineMgr &mgr = m_doc->lineMgr();
+			const pos_t lineStart = mgr.lineStartPos(targetLn);
+			const pos_t lineEnd = mgr.lineEndPos(targetLn);
+			const int endCol = startCol + pasteWidth;
+
+			int col = 0;
+			pos_t firstPos = -1;
+			pos_t lastEnd = -1;
+			int leftPad = 0;
+			int rightPad = 0;
+			for( pos_t p = lineStart; p < lineEnd; ++p ) {
+				const QChar ch = m_doc->characterAt(p);
+				const int cw = mgr.charWidth(ch, col);
+				const int cStart = col;
+				const int cEnd = col + cw;
+				if( cEnd > startCol && cStart < endCol ) {
+					if( firstPos < 0 ) {
+						firstPos = p;
+						if( cStart < startCol )
+							leftPad = startCol - cStart;
+					}
+					lastEnd = p + 1;
+					rightPad = (cEnd > endCol) ? (cEnd - endCol) : 0;
+				}
+				col = cEnd;
+				if( col >= endCol )
+					break;
+			}
+
+			if( firstPos < 0 ) {
+				QString ins;
+				if( col < startCol )
+					ins.append(QString(startCol - col, QChar(' ')));
+				ins.append(rowText);
+				m_doc->insert(lineEnd, ins);
+			} else {
+				QString repl;
+				if( leftPad > 0 )
+					repl.append(QString(leftPad, QChar(' ')));
+				repl.append(rowText);
+				if( rightPad > 0 )
+					repl.append(QString(rightPad, QChar(' ')));
+				m_doc->replace(firstPos, lastEnd, repl);
+			}
+		}
+
+		m_doc->undoMgr().closeBlock();
+		m_doc->undoMgr().prohibitMergeUndo();
+
+		const ViewLineMgr &mgr = m_doc->lineMgr();
+		auto posAtLineCol = [&](int ln, int targetCol) -> pos_t {
+			const pos_t ls = mgr.lineStartPos(ln);
+			const pos_t le = mgr.lineEndPos(ln);
+			int col = 0;
+			pos_t p = ls;
+			while( p < le && col < targetCol ) {
+				col += mgr.charWidth(m_doc->characterAt(p), col);
+				++p;
+			}
+			return p;
+		};
+		if( startLn < mgr.lineCount() ) {
+			const pos_t topLeftPos = posAtLineCol(startLn, startCol);
+			if( selectPasted && maxPasteWidth > 0 ) {
+				const int endLn = (startLn + (int)rows.size() - 1) < mgr.lineCount()
+					? (startLn + (int)rows.size() - 1)
+					: (mgr.lineCount() - 1);
+				const pos_t botRightPos = posAtLineCol(endLn, startCol + maxPasteWidth);
+				setPosition(topLeftPos, MoveAnchor);
+				setPosition(botRightPos, KeepAnchor);
+				setBoxSelection(true);
+			} else {
+				setPosition(topLeftPos, MoveAnchor);
+			}
+		} else {
+			clearSelection();
+		}
+	}
+	void pasteBoxOverwrite(const QString &text, bool selectPasted = false) {
+		if( m_doc == nullptr || text.isEmpty() ) return;
+		m_doc->undoMgr().openBlock();
+		if( isBoxSelection() )
+			replaceBoxSelectionWithSpaces();
+		else if( hasSelection() )
+			clearSelection();
+
+		const int startLn = m_doc->lineMgr().lineAtPos(m_pos);
+		int startCol = 0;
+		{
+			const ViewLineMgr &mgr = m_doc->lineMgr();
+			const pos_t ls = mgr.lineStartPos(startLn);
+			for( pos_t p = ls; p < m_pos; ++p )
+				startCol += mgr.charWidth(m_doc->characterAt(p), startCol);
+		}
+		pasteBoxOverwriteAt(startLn, startCol, text, selectPasted);
+		m_doc->undoMgr().closeBlock();
+		m_doc->undoMgr().prohibitMergeUndo();
+	}
 	void removeSelectedText() {
 		if( m_doc == nullptr || !hasSelection() ) return;
+		if( isBoxSelection() ) {
+			int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+			if( boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) ) {
+				m_doc->undoMgr().openBlock();
+				for( int vl = botVL; vl >= topVL; --vl ) {
+					pos_t s = 0, e = 0;
+					int w = 0;
+					if( boxSelectionLineSpan(vl, leftCol, rightCol, s, e, w) && e > s )
+						m_doc->erase(s, e);
+				}
+				m_doc->undoMgr().closeBlock();
+				m_doc->undoMgr().prohibitMergeUndo();
+				const int clampedVL = topVL < m_doc->lineMgr().viewLineCount() ? topVL : (m_doc->lineMgr().viewLineCount() - 1);
+				if( clampedVL >= 0 )
+					setPosition(posAtDisplayColumn(clampedVL, leftCol), MoveAnchor);
+				else
+					clearSelection();
+				return;
+			}
+		}
 		m_doc->erase(selectionStart(), selectionEnd());	//	調整で位置・アンカーとも開始位置へ
+		m_boxSelection = false;
 		m_goalColumn = -1;
 		m_goalLineColumn = -1;
 	}
@@ -167,6 +416,7 @@ private:
 	}
 	void adjustReset() {
 		m_pos = m_anchor = 0;
+		m_boxSelection = false;
 		m_goalColumn = -1;
 		m_goalLineColumn = -1;
 	}
@@ -183,7 +433,10 @@ private:
 	}
 	void moveTo(pos_t pos, MoveMode mode) {
 		m_pos = clampPos(pos);
-		if( mode == MoveAnchor ) m_anchor = m_pos;
+		if( mode == MoveAnchor ) {
+			m_anchor = m_pos;
+			m_boxSelection = false;
+		}
 	}
 	int displayColumn(pos_t pos) const {	//	表示行内での表示カラム（半角単位）
 		const ViewLineMgr &mgr = m_doc->lineMgr();
@@ -331,4 +584,5 @@ private:
 	pos_t m_anchor;
 	int m_goalColumn;	//	Up/Down 継続時の目標カラム（表示幅単位、-1 = 未設定）
 	int m_goalLineColumn;	//	UpLine/DownLine 継続時の目標カラム（文字単位、-1 = 未設定）
+	bool m_boxSelection;	//	BOX（矩形）選択モード
 };

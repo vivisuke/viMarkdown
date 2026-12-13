@@ -1124,26 +1124,54 @@ void TextEdit::redo()
 	afterChange(true);
 }
 
+namespace {
+void setClipboardWithBoxFlag(const QString &text, bool isBox)
+{
+	if( isBox ) {
+		auto *mime = new QMimeData();
+		mime->setText(text);
+		mime->setData(QString::fromLatin1(TextCursor::kBoxMimeType), QByteArrayLiteral("1"));
+		QApplication::clipboard()->setMimeData(mime);
+	} else {
+		QApplication::clipboard()->setText(text);
+	}
+}
+}
+
 void TextEdit::cut()
 {
 	if( !m_cursor.hasSelection() ) return;
-	QApplication::clipboard()->setText(m_cursor.selectedText());
-	replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
+	const bool isBox = m_cursor.isBoxSelection();
+	setClipboardWithBoxFlag(m_cursor.selectedText(), isBox);
+	if( isBox )
+		m_cursor.replaceBoxSelectionWithSpaces();
+	else
+		replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
 	afterChange(true);
 }
 
 void TextEdit::copy()
 {
 	if( !m_cursor.hasSelection() ) return;
-	QApplication::clipboard()->setText(m_cursor.selectedText());
+	setClipboardWithBoxFlag(m_cursor.selectedText(), m_cursor.isBoxSelection());
 }
 
 void TextEdit::paste()
 {
+	const QMimeData *md = QApplication::clipboard()->mimeData();
+	if( md && md->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType)) ) {
+		const QString t = md->text();
+		if( t.isEmpty() ) return;
+		m_cursor.pasteBoxOverwrite(t);
+		afterChange(true);
+		return;
+	}
 	QString t = QApplication::clipboard()->text();
 	if( t.isEmpty() ) return;
 	t.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 	t.replace(QChar('\r'), QChar('\n'));
+	if( m_cursor.isBoxSelection() )
+		m_cursor.removeSelectedText();
 	const TextDocument::pos_t s = m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position();
 	const TextDocument::pos_t e = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
 	replaceRangeKeepingKeisen(s, e, t);
@@ -2642,6 +2670,111 @@ TextDocument::pos_t TextEdit::posFromPoint(const QPoint &pt) const
 	return s + len;
 }
 
+void TextEdit::virtualLineColFromPoint(const QPoint &pt, int &outLine, int &outCol) const
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const QFontMetrics fm = fontMetrics();
+	const int halfW = qMax(1, fm.horizontalAdvance(QChar(' ')));
+	const int lh = qMax(1, lineHeight());
+	const int dispRow = qMax(0, verticalScrollBar()->value() + (pt.y() >= 0 ? pt.y() / lh : 0));
+	const int total = totalDisplayRows();
+	if( mgr.lineCount() <= 0 || total <= 0 ) {
+		outLine = dispRow;
+		outCol = qMax(0, (pt.x() - LEFT_MARGIN + halfW / 2) / halfW);
+		return;
+	}
+	if( dispRow >= total ) {
+		const int lastLn = qMax(0, mgr.lineCount() - 1);
+		outLine = lastLn + (dispRow - (total - 1));
+		outCol = qMax(0, (pt.x() - LEFT_MARGIN + halfW / 2) / halfW);
+		return;
+	}
+	const int vl = qBound(0, viewLineForDisplayRow(dispRow), qMax(0, mgr.viewLineCount() - 1));
+	outLine = mgr.viewLineToLine(vl);
+	const TextDocument::pos_t ls = mgr.lineStartPos(outLine);
+	const TextDocument::pos_t le = mgr.lineEndPos(outLine);
+	const int tabPx = tabStopPixels(fm);
+	int x = LEFT_MARGIN;
+	int col = 0;
+	for( TextDocument::pos_t p = ls; p < le; ) {
+		const QChar ch = m_doc.characterAt(p);
+		int step = 1;
+		int wPx = 0;
+		int cw = 0;
+		if( ch == QChar('\t') ) {
+			const int rel = x - LEFT_MARGIN;
+			wPx = tabPx - (rel % tabPx);
+			cw = mgr.charWidth(ch, col);
+		} else if( ch.isHighSurrogate() && p + 1 < le && m_doc.characterAt(p + 1).isLowSurrogate() ) {
+			const QChar pair[2] = { ch, m_doc.characterAt(p + 1) };
+			wPx = fm.horizontalAdvance(QString(pair, 2));
+			cw = 2;
+			step = 2;
+		} else {
+			wPx = fm.horizontalAdvance(ch);
+			cw = mgr.charWidth(ch, col);
+		}
+		if( pt.x() < x + wPx ) {
+			if( cw == 2 ) {
+				const int relX = pt.x() - x;
+				if( relX < wPx / 4 ) outCol = col;
+				else if( relX < (wPx * 3) / 4 ) outCol = col + 1;
+				else outCol = col + 2;
+			} else {
+				outCol = (pt.x() < x + wPx / 2) ? col : (col + cw);
+			}
+			return;
+		}
+		x += wPx;
+		col += cw;
+		p += step;
+	}
+	outCol = col + qMax(0, (pt.x() - x + halfW / 2) / halfW);
+}
+
+int TextEdit::xOfVirtualLineCol(int ln, int targetCol) const
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const QFontMetrics fm = fontMetrics();
+	const int halfW = qMax(1, fm.horizontalAdvance(QChar(' ')));
+	if( targetCol <= 0 )
+		return LEFT_MARGIN;
+	if( ln < 0 || ln >= mgr.lineCount() )
+		return LEFT_MARGIN + targetCol * halfW;
+	const TextDocument::pos_t ls = mgr.lineStartPos(ln);
+	const TextDocument::pos_t le = mgr.lineEndPos(ln);
+	const int tabPx = tabStopPixels(fm);
+	int x = LEFT_MARGIN;
+	int col = 0;
+	for( TextDocument::pos_t p = ls; p < le && col < targetCol; ) {
+		const QChar ch = m_doc.characterAt(p);
+		int step = 1;
+		int wPx = 0;
+		int cw = 0;
+		if( ch == QChar('\t') ) {
+			const int rel = x - LEFT_MARGIN;
+			wPx = tabPx - (rel % tabPx);
+			cw = mgr.charWidth(ch, col);
+		} else if( ch.isHighSurrogate() && p + 1 < le && m_doc.characterAt(p + 1).isLowSurrogate() ) {
+			const QChar pair[2] = { ch, m_doc.characterAt(p + 1) };
+			wPx = fm.horizontalAdvance(QString(pair, 2));
+			cw = 2;
+			step = 2;
+		} else {
+			wPx = fm.horizontalAdvance(ch);
+			cw = mgr.charWidth(ch, col);
+		}
+		if( col + cw > targetCol ) {
+			const int part = targetCol - col;
+			return x + (cw > 0 ? (wPx * part) / cw : 0);
+		}
+		x += wPx;
+		col += cw;
+		p += step;
+	}
+	return x + (targetCol - col) * halfW;
+}
+
 void TextEdit::updateScrollBars()
 {
 	int maxTop = totalDisplayRows() - pageLines();
@@ -3095,6 +3228,19 @@ void TextEdit::paintEvent(QPaintEvent *event)
 	const TextDocument::pos_t selS = m_cursor.selectionStart();
 	const TextDocument::pos_t selE = m_cursor.selectionEnd();
 	const bool hasSel = m_cursor.hasSelection();
+	const bool isBoxSel = m_cursor.isBoxSelection();
+	int boxTopVL = 0, boxBotVL = -1;
+	int boxX1 = 0, boxX2 = 0;
+	if( isBoxSel ) {
+		const int vlA = mgr.viewLineAtPos(m_cursor.anchor());
+		const int vlP = mgr.viewLineAtPos(m_cursor.position());
+		boxTopVL = qMin(vlA, vlP);
+		boxBotVL = qMax(vlA, vlP);
+		const int xA = xOfPosInViewLine(vlA, m_cursor.anchor());
+		const int xP = xOfPosInViewLine(vlP, m_cursor.position());
+		boxX1 = qMin(xA, xP);
+		boxX2 = qMax(xA, xP);
+	}
 
 	const QColor defaultTextColor = palette().color(QPalette::Text);
 	const bool isDarkBg = palette().color(QPalette::Base).lightness() < 128;
@@ -3246,7 +3392,21 @@ void TextEdit::paintEvent(QPaintEvent *event)
 		const bool hasNewline = text.endsWith(QChar('\n'));
 		if( hasNewline ) text.chop(1);
 
-		if( hasSel && linePos + vb.length() > selS && linePos < selE ) {
+		if( isBoxSel ) {
+			if( viewLine >= boxTopVL && viewLine <= boxBotVL ) {
+				const QColor boxFill = isDarkBg ? QColor(0x2A, 0x7A, 0x5E, 0xC8) : QColor(0x98, 0xE2, 0xC6, 0xB8);
+				const QColor boxBorder = isDarkBg ? QColor(0x58, 0xC8, 0x9E, 0xE0) : QColor(0x20, 0x90, 0x68, 0xD0);
+				const int w = boxX2 > boxX1 ? (boxX2 - boxX1) : 2;
+				painter.fillRect(boxX1, y, w, lh, boxFill);
+				painter.setPen(boxBorder);
+				painter.drawLine(boxX1, y, boxX1, y + lh - 1);
+				painter.drawLine(boxX1 + w - 1, y, boxX1 + w - 1, y + lh - 1);
+				if( viewLine == boxTopVL )
+					painter.drawLine(boxX1, y, boxX1 + w - 1, y);
+				if( viewLine == boxBotVL )
+					painter.drawLine(boxX1, y + lh - 1, boxX1 + w - 1, y + lh - 1);
+			}
+		} else if( hasSel && linePos + vb.length() > selS && linePos < selE ) {
 			const TextDocument::pos_t visEnd = linePos + mgr.viewLineLength(viewLine);
 			const TextDocument::pos_t s = selS > linePos ? selS : linePos;
 			const TextDocument::pos_t e = selE < visEnd ? selE : visEnd;
@@ -3391,12 +3551,29 @@ void TextEdit::paintEvent(QPaintEvent *event)
 	}
 	//	ドラッグ＆ドロップ中の挿入先インジケータ
 	if( m_dropIndicatorVisible ) {
-		const int cv = displayRowForViewLine(mgr.viewLineAtPos(m_dropIndicatorPos));
-		if( cv >= top && cv < top + rows ) {
-			const int x = xOfPos(m_dropIndicatorPos);
-			const int y0 = (cv - top) * lh + yOff;
-			const int caretH = qMin(fm.ascent() + 2, lh - yOff);
-			painter.fillRect(x, y0, 2, caretH, QColor(0, 120, 215));
+		if( m_dropBoxActive && m_dropBoxRows > 0 ) {
+			const int dispTop = (m_dropBoxLine < mgr.lineCount())
+				? displayRowForViewLine(mgr.lineToViewLine(m_dropBoxLine))
+				: (qMax(0, totalDisplayRows() - 1) + (m_dropBoxLine - qMax(0, mgr.lineCount() - 1)));
+			const int rx = xOfVirtualLineCol(m_dropBoxLine, m_dropBoxCol);
+			const int ry = (dispTop - top) * lh;
+			const int rw = qMax(4, m_dropBoxPixelW);
+			const int rh = m_dropBoxRows * lh;
+			const QColor boxDropFill = isDarkBg ? QColor(0x40, 0xB0, 0xFF, 0x45) : QColor(0x00, 0x78, 0xD7, 0x38);
+			const QColor boxDropBorder = isDarkBg ? QColor(0x60, 0xC8, 0xFF, 0xE0) : QColor(0x00, 0x78, 0xD7, 0xE0);
+			painter.fillRect(rx, ry, rw, rh, boxDropFill);
+			QPen dropPen(boxDropBorder, 2, Qt::DashLine);
+			painter.setPen(dropPen);
+			painter.setBrush(Qt::NoBrush);
+			painter.drawRect(rx, ry, rw - 1, rh - 1);
+		} else {
+			const int cv = displayRowForViewLine(mgr.viewLineAtPos(m_dropIndicatorPos));
+			if( cv >= top && cv < top + rows ) {
+				const int x = xOfPos(m_dropIndicatorPos);
+				const int y0 = (cv - top) * lh + yOff;
+				const int caretH = qMin(fm.ascent() + 2, lh - yOff);
+				painter.fillRect(x, y0, 2, caretH, QColor(0, 120, 215));
+			}
 		}
 	}
 }
@@ -4068,7 +4245,10 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	}
 	case Qt::Key_Backspace:
 		if( m_cursor.hasSelection() ) {
-			replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
+			if( m_cursor.isBoxSelection() )
+				m_cursor.replaceBoxSelectionWithSpaces();
+			else
+				replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
 			textChanged = true;
 		} else if( m_cursor.position() > 0 ) {
 			const TextDocument::pos_t pos = m_cursor.position();
@@ -4106,7 +4286,10 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 			}
 		}
 		if( m_cursor.hasSelection() ) {
-			replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
+			if( m_cursor.isBoxSelection() )
+				m_cursor.replaceBoxSelectionWithSpaces();
+			else
+				replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
 			textChanged = true;
 		} else if( m_cursor.position() < m_doc.characterCount() ) {
 			const TextDocument::pos_t pos = m_cursor.position();
@@ -4145,13 +4328,17 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		break;
 	case Qt::Key_C:
 		if( ctrl && m_cursor.hasSelection() )
-			QApplication::clipboard()->setText(m_cursor.selectedText());
+			setClipboardWithBoxFlag(m_cursor.selectedText(), m_cursor.isBoxSelection());
 		else handled = false;
 		break;
 	case Qt::Key_X:
 		if( ctrl && m_cursor.hasSelection() ) {
-			QApplication::clipboard()->setText(m_cursor.selectedText());
-			replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
+			const bool isBox = m_cursor.isBoxSelection();
+			setClipboardWithBoxFlag(m_cursor.selectedText(), isBox);
+			if( isBox )
+				m_cursor.replaceBoxSelectionWithSpaces();
+			else
+				replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
 			textChanged = true;
 		} else handled = false;
 		break;
@@ -4167,6 +4354,8 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		break;
 	default:
 		if( !ctrl && !alt && !event->text().isEmpty() && event->text()[0] >= QChar(0x20) && event->text()[0] != QChar(0x7f) ) {
+			if( m_cursor.isBoxSelection() )
+				m_cursor.removeSelectedText();
 			const TextDocument::pos_t s = m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position();
 			const TextDocument::pos_t e = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
 			replaceRangeKeepingKeisen(s, e, event->text());
@@ -4179,6 +4368,8 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 		afterChange(textChanged);
 	else if( !ctrl && !alt && !event->text().isEmpty() && event->text()[0] >= QChar(0x20) && event->text()[0] != QChar(0x7f) ) {
 		//	専用 case が Ctrl なしで拾った文字キー（A/C/V/X/Y/Z 等）はテキストとして挿入する
+		if( m_cursor.isBoxSelection() )
+			m_cursor.removeSelectedText();
 		const TextDocument::pos_t s = m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position();
 		const TextDocument::pos_t e = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
 		replaceRangeKeepingKeisen(s, e, event->text());
@@ -4229,6 +4420,23 @@ bool TextEdit::isPointInSelection(const QPoint &pt) const
 {
 	if( !m_cursor.hasSelection() )
 		return false;
+	if( m_cursor.isBoxSelection() ) {
+		const ViewLineMgr &mgr = m_doc.lineMgr();
+		if( mgr.viewLineCount() <= 0 ) return false;
+		const int vlA = mgr.viewLineAtPos(m_cursor.anchor());
+		const int vlP = mgr.viewLineAtPos(m_cursor.position());
+		const int topVL = qMin(vlA, vlP);
+		const int botVL = qMax(vlA, vlP);
+		const int xA = xOfPosInViewLine(vlA, m_cursor.anchor());
+		const int xP = xOfPosInViewLine(vlP, m_cursor.position());
+		const int x1 = qMin(xA, xP);
+		const int x2 = qMax(xA, xP);
+		if( x2 <= x1 ) return false;
+		const int lh = qMax(1, lineHeight());
+		const int dispRow = verticalScrollBar()->value() + pt.y() / lh;
+		const int vl = viewLineForDisplayRow(dispRow);
+		return vl >= topVL && vl <= botVL && pt.x() >= x1 && pt.x() <= x2;
+	}
 	const TextDocument::pos_t pos = posFromPoint(pt);
 	return pos >= m_cursor.selectionStart() && pos < m_cursor.selectionEnd();
 }
@@ -4239,6 +4447,7 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 		m_preedit.clear();
 		m_preeditCursor = 0;
 		const bool keep = (event->modifiers() & Qt::ShiftModifier) != 0;
+		const bool boxSel = (event->modifiers() & Qt::ControlModifier) != 0;
 		if( !keep && isPointInSelection(event->pos()) ) {
 			m_dragPending = true;
 			m_dragStartPos = event->pos();
@@ -4254,7 +4463,7 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 		m_dragging = true;
 		m_wordDragging = false;
 		TextDocument::pos_t clickPos = posFromPoint(event->pos());
-		if( !keep && m_vi.isEnabled() && m_vi.mode() == ViMode::Normal ) {
+		if( !keep && !boxSel && m_vi.isEnabled() && m_vi.mode() == ViMode::Normal ) {
 			const ViewLineMgr &mgr = m_doc.lineMgr();
 			const int ln = mgr.lineAtPos(clickPos);
 			const TextDocument::pos_t ls = mgr.lineStartPos(ln);
@@ -4266,6 +4475,8 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 			}
 		}
 		m_cursor.setPosition(clickPos, keep ? TextCursor::KeepAnchor : TextCursor::MoveAnchor);
+		if( boxSel )
+			m_cursor.setBoxSelection(true);
 		if( m_blinkTimer ) {
 			m_caretVisible = true;
 			m_blinkTimer->start();
@@ -4302,6 +4513,7 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 	if( m_dragPending ) {
 		if( (event->pos() - m_dragStartPos).manhattanLength() >= QApplication::startDragDistance() ) {
 			m_dragPending = false;
+			const bool isBox = m_cursor.isBoxSelection();
 			const TextDocument::pos_t selS = m_cursor.selectionStart();
 			const TextDocument::pos_t selE = m_cursor.selectionEnd();
 			const QString draggedText = m_cursor.selectedText();
@@ -4310,9 +4522,26 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 				auto *drag = new QDrag(this);
 				auto *mime = new QMimeData();
 				mime->setText(draggedText);
+				if( isBox ) {
+					mime->setData(QString::fromLatin1(TextCursor::kBoxMimeType), QByteArrayLiteral("1"));
+					int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+					if( m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) ) {
+						const ViewLineMgr &mgr = m_doc.lineMgr();
+						const int srcTopLn = mgr.viewLineToLine(topVL);
+						int grabLn = srcTopLn, grabCol = leftCol;
+						virtualLineColFromPoint(m_dragStartPos, grabLn, grabCol);
+						m_dragBoxGrabRowOff = qMax(0, grabLn - srcTopLn);
+						m_dragBoxGrabColOff = qMax(0, grabCol - leftCol);
+						m_dropBoxRows = botVL - topVL + 1;
+						const int xA = xOfPosInViewLine(mgr.viewLineAtPos(m_cursor.anchor()), m_cursor.anchor());
+						const int xP = xOfPosInViewLine(mgr.viewLineAtPos(m_cursor.position()), m_cursor.position());
+						m_dropBoxPixelW = qMax(fontMetrics().horizontalAdvance(QChar(' ')), qAbs(xP - xA));
+					}
+				}
 				drag->setMimeData(mime);
 				m_dragOriginSelf = true;
 				m_dragHandledInSelf = false;
+				m_dragSrcBox = isBox;
 				m_dragSrcStart = selS;
 				m_dragSrcEnd = selE;
 				const Qt::DropAction action = drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
@@ -4321,24 +4550,37 @@ void TextEdit::mouseMoveEvent(QMouseEvent *event)
 				const bool handledInSelf = m_dragHandledInSelf;
 				m_dragOriginSelf = false;
 				m_dragHandledInSelf = false;
+				m_dragSrcBox = false;
 				m_dropIndicatorVisible = false;
+				m_dropBoxActive = false;
 				if( action == Qt::MoveAction && !handledInSelf ) {
-					const TextDocument::pos_t maxPos = m_doc.characterCount();
-					const TextDocument::pos_t delS = qBound(static_cast<TextDocument::pos_t>(0), selS, maxPos);
-					const TextDocument::pos_t delE = qBound(delS, selE, maxPos);
-					if( delE > delS ) {
+					if( isBox && m_cursor.isBoxSelection() ) {
 						const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;
 						if( savedBlockLevel > 0 )
 							m_doc.undoMgr().closeAllBlock();
 						m_doc.undoMgr().prohibitMergeUndo();
-						m_doc.undoMgr().openBlock();
-						m_doc.erase(delS, delE);
-						m_doc.undoMgr().closeBlock();
-						m_doc.undoMgr().prohibitMergeUndo();
+						m_cursor.replaceBoxSelectionWithSpaces();
 						for( int bi = 0; bi < savedBlockLevel; ++bi )
 							m_doc.undoMgr().openBlock();
-						m_cursor.setPosition(delS);
 						afterChange(true);
+					} else {
+						const TextDocument::pos_t maxPos = m_doc.characterCount();
+						const TextDocument::pos_t delS = qBound(static_cast<TextDocument::pos_t>(0), selS, maxPos);
+						const TextDocument::pos_t delE = qBound(delS, selE, maxPos);
+						if( delE > delS ) {
+							const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;
+							if( savedBlockLevel > 0 )
+								m_doc.undoMgr().closeAllBlock();
+							m_doc.undoMgr().prohibitMergeUndo();
+							m_doc.undoMgr().openBlock();
+							m_doc.erase(delS, delE);
+							m_doc.undoMgr().closeBlock();
+							m_doc.undoMgr().prohibitMergeUndo();
+							for( int bi = 0; bi < savedBlockLevel; ++bi )
+								m_doc.undoMgr().openBlock();
+							m_cursor.setPosition(delS);
+							afterChange(true);
+						}
 					}
 				}
 				viewport()->setCursor(Qt::IBeamCursor);
@@ -4432,7 +4674,35 @@ void TextEdit::dragEnterEvent(QDragEnterEvent *event)
 		event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
 		event->accept();
 		m_dropIndicatorVisible = true;
-		m_dropIndicatorPos = posFromPoint(event->position().toPoint());
+		const QPoint pt = event->position().toPoint();
+		if( event->mimeData()->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType)) ) {
+			m_dropBoxActive = true;
+			int hoverLn = 0, hoverCol = 0;
+			virtualLineColFromPoint(pt, hoverLn, hoverCol);
+			if( m_dragOriginSelf && m_dragSrcBox ) {
+				m_dropBoxLine = qMax(0, hoverLn - m_dragBoxGrabRowOff);
+				m_dropBoxCol = qMax(0, hoverCol - m_dragBoxGrabColOff);
+			} else {
+				QString t = event->mimeData()->text();
+				t.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+				t.replace(QChar('\r'), QChar('\n'));
+				const QStringList rows = t.split(QChar('\n'));
+				m_dropBoxRows = qMax(1, static_cast<int>(rows.size()));
+				int maxW = 1;
+				for( const QString &r : rows ) {
+					int w = 0;
+					for( const QChar &ch : r )
+						w += m_doc.lineMgr().charWidth(ch, w);
+					if( w > maxW ) maxW = w;
+				}
+				m_dropBoxPixelW = maxW * qMax(1, fontMetrics().horizontalAdvance(QChar(' ')));
+				m_dropBoxLine = hoverLn;
+				m_dropBoxCol = hoverCol;
+			}
+		} else {
+			m_dropBoxActive = false;
+			m_dropIndicatorPos = posFromPoint(pt);
+		}
 		viewport()->update();
 	} else {
 		event->ignore();
@@ -4455,7 +4725,21 @@ void TextEdit::dragMoveEvent(QDragMoveEvent *event)
 				vbar->setValue(vbar->value() + 1);
 		}
 		m_dropIndicatorVisible = true;
-		m_dropIndicatorPos = posFromPoint(pt);
+		if( event->mimeData()->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType)) ) {
+			m_dropBoxActive = true;
+			int hoverLn = 0, hoverCol = 0;
+			virtualLineColFromPoint(pt, hoverLn, hoverCol);
+			if( m_dragOriginSelf && m_dragSrcBox ) {
+				m_dropBoxLine = qMax(0, hoverLn - m_dragBoxGrabRowOff);
+				m_dropBoxCol = qMax(0, hoverCol - m_dragBoxGrabColOff);
+			} else {
+				m_dropBoxLine = hoverLn;
+				m_dropBoxCol = hoverCol;
+			}
+		} else {
+			m_dropBoxActive = false;
+			m_dropIndicatorPos = posFromPoint(pt);
+		}
 		const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
 			|| (event->possibleActions() & Qt::MoveAction) == 0;
 		event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
@@ -4469,6 +4753,7 @@ void TextEdit::dragMoveEvent(QDragMoveEvent *event)
 void TextEdit::dragLeaveEvent(QDragLeaveEvent *event)
 {
 	m_dropIndicatorVisible = false;
+	m_dropBoxActive = false;
 	viewport()->update();
 	event->accept();
 }
@@ -4476,6 +4761,7 @@ void TextEdit::dragLeaveEvent(QDragLeaveEvent *event)
 void TextEdit::dropEvent(QDropEvent *event)
 {
 	m_dropIndicatorVisible = false;
+	m_dropBoxActive = false;
 	if( hasLocalFileUrls(event->mimeData()) || !event->mimeData() || !event->mimeData()->hasText() ) {
 		event->ignore();
 		viewport()->update();
@@ -4490,9 +4776,59 @@ void TextEdit::dropEvent(QDropEvent *event)
 		return;
 	}
 
-	const TextDocument::pos_t dropPos = posFromPoint(event->position().toPoint());
+	const QPoint dropPt = event->position().toPoint();
+	const TextDocument::pos_t dropPos = posFromPoint(dropPt);
 	const bool isCopy = (event->modifiers() & Qt::ControlModifier) != 0
 		|| (event->possibleActions() & Qt::MoveAction) == 0;
+	const bool isBoxDrop = event->mimeData()->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType));
+
+	if( isBoxDrop ) {
+		int hoverLn = 0, hoverCol = 0;
+		virtualLineColFromPoint(dropPt, hoverLn, hoverCol);
+		const int targetLn = (m_dragOriginSelf && m_dragSrcBox) ? qMax(0, hoverLn - m_dragBoxGrabRowOff) : hoverLn;
+		const int targetCol = (m_dragOriginSelf && m_dragSrcBox) ? qMax(0, hoverCol - m_dragBoxGrabColOff) : hoverCol;
+		if( m_dragOriginSelf && m_dragSrcBox && !isCopy && m_cursor.isBoxSelection() ) {
+			int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+			if( m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) ) {
+				const int srcTopLn = m_doc.lineMgr().viewLineToLine(topVL);
+				if( targetLn == srcTopLn && targetCol == leftCol ) {
+					m_dragHandledInSelf = true;
+					event->setDropAction(Qt::IgnoreAction);
+					event->ignore();
+					viewport()->update();
+					return;
+				}
+			}
+		}
+
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+			m_vi.setMode(ViMode::Normal, this);
+
+		const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;
+		if( savedBlockLevel > 0 )
+			m_doc.undoMgr().closeAllBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		m_doc.undoMgr().openBlock();
+
+		if( m_dragOriginSelf ) {
+			m_dragHandledInSelf = true;
+			if( m_dragSrcBox && !isCopy && m_cursor.isBoxSelection() )
+				m_cursor.replaceBoxSelectionWithSpaces();
+		}
+
+		m_cursor.pasteBoxOverwriteAt(targetLn, targetCol, text, true);
+
+		m_doc.undoMgr().closeBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		for( int bi = 0; bi < savedBlockLevel; ++bi )
+			m_doc.undoMgr().openBlock();
+
+		event->setDropAction(isCopy ? Qt::CopyAction : Qt::MoveAction);
+		event->accept();
+		setFocus();
+		afterChange(true);
+		return;
+	}
 
 	if( m_dragOriginSelf && !isCopy && dropPos >= m_dragSrcStart && dropPos <= m_dragSrcEnd ) {
 		m_dragHandledInSelf = true;

@@ -228,6 +228,8 @@ private:
 	int totalDisplayRows() const;
 	int displayRowForViewLine(int viewLine) const;
 	int viewLineForDisplayRow(int displayRow) const;
+	void virtualLineColFromPoint(const QPoint &pt, int &outLine, int &outCol) const;
+	int xOfVirtualLineCol(int ln, int targetCol) const;
 
 	TextDocument m_doc;
 	TextCursor m_cursor;
@@ -249,10 +251,18 @@ private:
 	TextDocument::pos_t m_dragClickDocPos = 0;
 	bool m_dragOriginSelf = false;
 	bool m_dragHandledInSelf = false;
+	bool m_dragSrcBox = false;
 	TextDocument::pos_t m_dragSrcStart = 0;
 	TextDocument::pos_t m_dragSrcEnd = 0;
 	bool m_dropIndicatorVisible = false;
 	TextDocument::pos_t m_dropIndicatorPos = 0;
+	bool m_dropBoxActive = false;
+	int m_dropBoxLine = 0;
+	int m_dropBoxCol = 0;
+	int m_dropBoxRows = 0;
+	int m_dropBoxPixelW = 0;
+	int m_dragBoxGrabRowOff = 0;
+	int m_dragBoxGrabColOff = 0;
 	bool m_wordDragging = false;
 	TextDocument::pos_t m_wordAnchorStart = 0;
 	TextDocument::pos_t m_wordAnchorEnd = 0;
