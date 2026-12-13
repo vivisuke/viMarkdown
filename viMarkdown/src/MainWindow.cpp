@@ -1126,20 +1126,24 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
     });
-    auto connectWidthConvert = [this](QAction *act, bool letters, bool digits, bool toFull) {
-        connect(act, &QAction::triggered, this, [this, letters, digits, toFull]() {
+    auto connectConvert = [this](QAction *act, TextEdit::TextConvertMode mode) {
+        connect(act, &QAction::triggered, this, [this, mode]() {
             if (TextEdit *edit = activeTextEdit()) {
-                edit->convertSelectionWidth(letters, digits, toFull);
+                edit->convertSelection(mode);
                 edit->setFocus();
             }
         });
     };
-    connectWidthConvert(ui->action_LettersHalfToFull, true,  false, true);
-    connectWidthConvert(ui->action_LettersFullToHalf, true,  false, false);
-    connectWidthConvert(ui->action_AlnumHalfToFull,   true,  true,  true);
-    connectWidthConvert(ui->action_AlnumFullToHalf,   true,  true,  false);
-    connectWidthConvert(ui->action_DigitsHalfToFull,  false, true,  true);
-    connectWidthConvert(ui->action_DigitsFullToHalf,  false, true,  false);
+    connectConvert(ui->action_LettersHalfToFull,  TextEdit::TextConvertMode::LettersHalfToFull);
+    connectConvert(ui->action_LettersFullToHalf,  TextEdit::TextConvertMode::LettersFullToHalf);
+    connectConvert(ui->action_AlnumHalfToFull,    TextEdit::TextConvertMode::AlnumHalfToFull);
+    connectConvert(ui->action_AlnumFullToHalf,    TextEdit::TextConvertMode::AlnumFullToHalf);
+    connectConvert(ui->action_DigitsHalfToFull,   TextEdit::TextConvertMode::DigitsHalfToFull);
+    connectConvert(ui->action_DigitsFullToHalf,   TextEdit::TextConvertMode::DigitsFullToHalf);
+    connectConvert(ui->action_KatakanaHalfToFull, TextEdit::TextConvertMode::KatakanaHalfToFull);
+    connectConvert(ui->action_KatakanaFullToHalf, TextEdit::TextConvertMode::KatakanaFullToHalf);
+    connectConvert(ui->action_SymbolsHalfToFull,  TextEdit::TextConvertMode::SymbolsHalfToFull);
+    connectConvert(ui->action_SymbolsFullToHalf,  TextEdit::TextConvertMode::SymbolsFullToHalf);
     connect(ui->action_Heading, &QAction::triggered, this, [this]() {
         if (TextEdit *edit = activeTextEdit()) {
             edit->toggleHeading();

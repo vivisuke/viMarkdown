@@ -1583,49 +1583,186 @@ bool TextEdit::convertGfmTableToCsv()
 	return true;
 }
 
-bool TextEdit::convertSelectionWidth(bool convertLetters, bool convertDigits, bool toFullWidth)
+bool TextEdit::convertSelection(TextConvertMode mode)
 {
 	if( !m_cursor.hasSelection() )
 		return false;
 
-	auto convertChar = [&](QChar ch) -> QChar {
-		const ushort u = ch.unicode();
-		if( toFullWidth ) {
-			if( convertLetters && ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z')) )
-				return QChar(static_cast<ushort>(u + 0xFEE0));
-			if( convertDigits && (u >= '0' && u <= '9') )
-				return QChar(static_cast<ushort>(u + 0xFEE0));
-		} else {
-			if( convertLetters && ((u >= 0xFF21 && u <= 0xFF3A) || (u >= 0xFF41 && u <= 0xFF5A)) )
-				return QChar(static_cast<ushort>(u - 0xFEE0));
-			if( convertDigits && (u >= 0xFF10 && u <= 0xFF19) )
-				return QChar(static_cast<ushort>(u - 0xFEE0));
+	static constexpr ushort kHalfToFullKata[63] = {
+		0x3002, 0x300C, 0x300D, 0x3001, 0x30FB,	//	｡｢｣､･
+		0x30F2,									//	ｦ
+		0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9,	//	ｧｨｩｪｫ
+		0x30E3, 0x30E5, 0x30E7, 0x30C3, 0x30FC,	//	ｬｭｮｯｰ
+		0x30A2, 0x30A4, 0x30A6, 0x30A8, 0x30AA,	//	ｱｲｳｴｵ
+		0x30AB, 0x30AD, 0x30AF, 0x30B1, 0x30B3,	//	ｶｷｸｹｺ
+		0x30B5, 0x30B7, 0x30B9, 0x30BB, 0x30BD,	//	ｻｼｽｾｿ
+		0x30BF, 0x30C1, 0x30C4, 0x30C6, 0x30C8,	//	ﾀﾁﾂﾃﾄ
+		0x30CA, 0x30CB, 0x30CC, 0x30CD, 0x30CE,	//	ﾅﾆﾇﾈﾉ
+		0x30CF, 0x30D2, 0x30D5, 0x30D8, 0x30DB,	//	ﾊﾋﾌﾍﾎ
+		0x30DE, 0x30DF, 0x30E0, 0x30E1, 0x30E2,	//	ﾏﾐﾑﾒﾓ
+		0x30E4, 0x30E6, 0x30E8,					//	ﾔﾕﾖ
+		0x30E9, 0x30EA, 0x30EB, 0x30EC, 0x30ED,	//	ﾗﾘﾙﾚﾛ
+		0x30EF, 0x30F3, 0x309B, 0x309C,			//	ﾜﾝﾞﾟ
+	};
+
+	auto isAsciiSymbol = [](ushort u) -> bool {
+		return (u >= 0x0021 && u <= 0x002F)
+			|| (u >= 0x003A && u <= 0x0040)
+			|| (u >= 0x005B && u <= 0x0060)
+			|| (u >= 0x007B && u <= 0x007E);
+	};
+	auto isFullSymbol = [](ushort u) -> bool {
+		return (u >= 0xFF01 && u <= 0xFF0F)
+			|| (u >= 0xFF1A && u <= 0xFF20)
+			|| (u >= 0xFF3B && u <= 0xFF40)
+			|| (u >= 0xFF5B && u <= 0xFF5E);
+	};
+
+	auto convertString = [&](const QString &src) -> QString {
+		QString out;
+		out.reserve(src.size());
+		const qsizetype n = src.size();
+		for( qsizetype i = 0; i < n; ++i ) {
+			const QChar ch = src[i];
+			const ushort u = ch.unicode();
+			switch( mode ) {
+			case TextConvertMode::LettersHalfToFull:
+				if( (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') )
+					out.append(QChar(static_cast<ushort>(u + 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::LettersFullToHalf:
+				if( (u >= 0xFF21 && u <= 0xFF3A) || (u >= 0xFF41 && u <= 0xFF5A) )
+					out.append(QChar(static_cast<ushort>(u - 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::AlnumHalfToFull:
+				if( (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') )
+					out.append(QChar(static_cast<ushort>(u + 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::AlnumFullToHalf:
+				if( (u >= 0xFF21 && u <= 0xFF3A) || (u >= 0xFF41 && u <= 0xFF5A) || (u >= 0xFF10 && u <= 0xFF19) )
+					out.append(QChar(static_cast<ushort>(u - 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::DigitsHalfToFull:
+				if( u >= '0' && u <= '9' )
+					out.append(QChar(static_cast<ushort>(u + 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::DigitsFullToHalf:
+				if( u >= 0xFF10 && u <= 0xFF19 )
+					out.append(QChar(static_cast<ushort>(u - 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::KatakanaHalfToFull:
+				if( u >= 0xFF61 && u <= 0xFF9F ) {
+					const ushort nxt = (i + 1 < n) ? src[i + 1].unicode() : 0;
+					if( nxt == 0xFF9E ) {	//	濁点 ﾞ
+						if( u == 0xFF73 ) { out.append(QChar(0x30F4)); ++i; break; }	//	ｳﾞ -> ヴ
+						if( u == 0xFF9C ) { out.append(QChar(0x30F7)); ++i; break; }	//	ﾜﾞ -> ヷ
+						if( u == 0xFF66 ) { out.append(QChar(0x30FA)); ++i; break; }	//	ｦﾞ -> ヺ
+						if( (u >= 0xFF76 && u <= 0xFF84) || (u >= 0xFF8A && u <= 0xFF8E) ) {
+							out.append(QChar(static_cast<ushort>(kHalfToFullKata[u - 0xFF61] + 1)));
+							++i;
+							break;
+						}
+					} else if( nxt == 0xFF9F ) {	//	半濁点 ﾟ
+						if( u >= 0xFF8A && u <= 0xFF8E ) {
+							out.append(QChar(static_cast<ushort>(kHalfToFullKata[u - 0xFF61] + 2)));
+							++i;
+							break;
+						}
+					}
+					out.append(QChar(kHalfToFullKata[u - 0xFF61]));
+				} else {
+					out.append(ch);
+				}
+				break;
+			case TextConvertMode::KatakanaFullToHalf: {
+				if( u == 0x30F4 ) { out.append(QChar(0xFF73)); out.append(QChar(0xFF9E)); break; }	//	ヴ -> ｳﾞ
+				if( u == 0x30F7 ) { out.append(QChar(0xFF9C)); out.append(QChar(0xFF9E)); break; }	//	ヷ -> ﾜﾞ
+				if( u == 0x30FA ) { out.append(QChar(0xFF66)); out.append(QChar(0xFF9E)); break; }	//	ヺ -> ｦﾞ
+				bool matched = false;
+				for( int k = 0; k < 63; ++k ) {
+					const ushort base = kHalfToFullKata[k];
+					const ushort half = static_cast<ushort>(0xFF61 + k);
+					if( u == base ) {
+						out.append(QChar(half));
+						matched = true;
+						break;
+					}
+					const bool canDakuten = (half >= 0xFF76 && half <= 0xFF84) || (half >= 0xFF8A && half <= 0xFF8E);
+					if( canDakuten && u == static_cast<ushort>(base + 1) ) {
+						out.append(QChar(half));
+						out.append(QChar(0xFF9E));
+						matched = true;
+						break;
+					}
+					const bool canHandakuten = (half >= 0xFF8A && half <= 0xFF8E);
+					if( canHandakuten && u == static_cast<ushort>(base + 2) ) {
+						out.append(QChar(half));
+						out.append(QChar(0xFF9F));
+						matched = true;
+						break;
+					}
+				}
+				if( !matched )
+					out.append(ch);
+				break;
+			}
+			case TextConvertMode::SymbolsHalfToFull:
+				if( u == 0x0020 )
+					out.append(QChar(0x3000));
+				else if( isAsciiSymbol(u) )
+					out.append(QChar(static_cast<ushort>(u + 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			case TextConvertMode::SymbolsFullToHalf:
+				if( u == 0x3000 )
+					out.append(QChar(0x0020));
+				else if( u == 0xFFE5 )	//	￥
+					out.append(QChar('\\'));
+				else if( u == 0x2019 )	//	’
+					out.append(QChar('\''));
+				else if( u == 0x201D )	//	”
+					out.append(QChar('"'));
+				else if( u == 0x301C )	//	〜
+					out.append(QChar('~'));
+				else if( isFullSymbol(u) )
+					out.append(QChar(static_cast<ushort>(u - 0xFEE0)));
+				else
+					out.append(ch);
+				break;
+			}
 		}
-		return ch;
+		return out;
 	};
 
 	if( m_cursor.isBoxSelection() ) {
 		int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
 		if( !m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) )
 			return false;
-		const TextDocument::pos_t savedAnchor = m_cursor.anchor();
-		const TextDocument::pos_t savedPos = m_cursor.position();
 		bool changed = false;
 		m_doc.undoMgr().openBlock();
 		for( int vl = botVL; vl >= topVL; --vl ) {
 			TextDocument::pos_t s = 0, e = 0;
 			int w = 0;
 			if( m_cursor.boxSelectionLineSpan(vl, leftCol, rightCol, s, e, w) && e > s ) {
-				QString repl;
-				repl.reserve(static_cast<qsizetype>(e - s));
-				bool rowChanged = false;
-				for( TextDocument::pos_t p = s; p < e; ++p ) {
-					const QChar orig = m_doc.characterAt(p);
-					const QChar conv = convertChar(orig);
-					if( conv != orig ) rowChanged = true;
-					repl.append(conv);
-				}
-				if( rowChanged ) {
+				QString orig;
+				orig.reserve(static_cast<qsizetype>(e - s));
+				for( TextDocument::pos_t p = s; p < e; ++p )
+					orig.append(m_doc.characterAt(p));
+				const QString repl = convertString(orig);
+				if( repl != orig ) {
 					m_doc.replace(s, e, repl);
 					changed = true;
 				}
@@ -1635,25 +1772,21 @@ bool TextEdit::convertSelectionWidth(bool convertLetters, bool convertDigits, bo
 		if( !changed )
 			return false;
 		m_doc.undoMgr().prohibitMergeUndo();
-		m_cursor.setPosition(savedAnchor, TextCursor::MoveAnchor);
-		m_cursor.setPosition(savedPos, TextCursor::KeepAnchor);
-		m_cursor.setBoxSelection(true);
+		const ViewLineMgr &mgr = m_doc.lineMgr();
+		const int clampedVL = qBound(0, topVL, qMax(0, mgr.viewLineCount() - 1));
+		m_cursor.setPosition(mgr.viewLineStartPos(clampedVL), TextCursor::MoveAnchor);
 		afterChange(true);
 		return true;
 	}
 
 	const TextDocument::pos_t s = m_cursor.selectionStart();
 	const TextDocument::pos_t e = m_cursor.selectionEnd();
-	QString repl;
-	repl.reserve(static_cast<qsizetype>(e - s));
-	bool changed = false;
-	for( TextDocument::pos_t p = s; p < e; ++p ) {
-		const QChar orig = m_doc.characterAt(p);
-		const QChar conv = convertChar(orig);
-		if( conv != orig ) changed = true;
-		repl.append(conv);
-	}
-	if( !changed )
+	QString orig;
+	orig.reserve(static_cast<qsizetype>(e - s));
+	for( TextDocument::pos_t p = s; p < e; ++p )
+		orig.append(m_doc.characterAt(p));
+	const QString repl = convertString(orig);
+	if( repl == orig )
 		return false;
 
 	m_doc.replace(s, e, repl);

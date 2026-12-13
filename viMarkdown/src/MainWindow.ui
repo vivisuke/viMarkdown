@@ -104,6 +104,10 @@
      <addaction name="action_AlnumFullToHalf"/>
      <addaction name="action_DigitsHalfToFull"/>
      <addaction name="action_DigitsFullToHalf"/>
+     <addaction name="action_KatakanaHalfToFull"/>
+     <addaction name="action_KatakanaFullToHalf"/>
+     <addaction name="action_SymbolsHalfToFull"/>
+     <addaction name="action_SymbolsFullToHalf"/>
     </widget>
     <addaction name="action_Undo"/>
     <addaction name="action_Redo"/>
@@ -638,6 +642,26 @@
   <action name="action_DigitsFullToHalf">
    <property name="text">
     <string>Digits: Full-width to Half-width (&amp;W)</string>
+   </property>
+  </action>
+  <action name="action_KatakanaHalfToFull">
+   <property name="text">
+    <string>Katakana: Half-width to Full-width (&amp;B)</string>
+   </property>
+  </action>
+  <action name="action_KatakanaFullToHalf">
+   <property name="text">
+    <string>Katakana: Full-width to Half-width (&amp;C)</string>
+   </property>
+  </action>
+  <action name="action_SymbolsHalfToFull">
+   <property name="text">
+    <string>Symbols: Half-width to Full-width (&amp;S)</string>
+   </property>
+  </action>
+  <action name="action_SymbolsFullToHalf">
+   <property name="text">
+    <string>Symbols: Full-width to Half-width (&amp;Y)</string>
    </property>
   </action>
   <action name="action_AlignLeft">

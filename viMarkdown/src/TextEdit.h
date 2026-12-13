@@ -127,9 +127,21 @@ public:
 	bool toggleCheckboxAtLine(int line);
 	bool toggleCheckboxAtCursor();
 	int editedLineHint() const { return m_hintEditedLine; }
+	enum class TextConvertMode {
+		LettersHalfToFull,
+		LettersFullToHalf,
+		AlnumHalfToFull,
+		AlnumFullToHalf,
+		DigitsHalfToFull,
+		DigitsFullToHalf,
+		KatakanaHalfToFull,
+		KatakanaFullToHalf,
+		SymbolsHalfToFull,
+		SymbolsFullToHalf,
+	};
 	bool convertCsvToGfmTable();
 	bool convertGfmTableToCsv();
-	bool convertSelectionWidth(bool convertLetters, bool convertDigits, bool toFullWidth);
+	bool convertSelection(TextConvertMode mode);
 	void setLineAlignment(Qt::Alignment align);
 	void indent();
 	void unindent();
