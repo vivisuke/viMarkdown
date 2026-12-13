@@ -36,6 +36,7 @@
 #include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QIcon>
+#include <QInputMethod>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -4532,6 +4533,24 @@ void MainWindow::cancelViIncSearch()
     m_incSearchEdit.clear();
 }
 
+static void forceImeOffForWidget(QWidget *w)
+{
+    if (QInputMethod *im = QGuiApplication::inputMethod())
+        im->reset();
+#ifdef Q_OS_WIN
+    if (w) {
+        if (HWND hwnd = reinterpret_cast<HWND>(w->effectiveWinId())) {
+            if (HIMC himc = ImmGetContext(hwnd)) {
+                ImmSetOpenStatus(himc, FALSE);
+                ImmReleaseContext(hwnd, himc);
+            }
+        }
+    }
+#else
+    Q_UNUSED(w);
+#endif
+}
+
 void MainWindow::onViCmdLineReturn()
 {
     if (!m_cmdLine) return;
@@ -4540,12 +4559,14 @@ void MainWindow::onViCmdLineReturn()
     TextEdit *incEdit = static_cast<TextEdit *>(m_incSearchEdit.data());
     m_incSearchActive = false;
     m_incSearchEdit.clear();
+    forceImeOffForWidget(m_cmdLine);
     m_cmdLine->hide();
     TextEdit *edit = currentTextEdit();
     if (edit)
         edit->setFocus();
     else
         setFocus();
+    forceImeOffForWidget(this);
 
     if (raw.isEmpty()) return;
     const QChar pref = raw[0];
@@ -4652,21 +4673,16 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
     }
     if (obj == m_cmdLine && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
-        if (ke->key() == Qt::Key_Escape) {
-#ifdef Q_OS_WIN
-            if (HWND hwnd = reinterpret_cast<HWND>(effectiveWinId())) {
-                if (HIMC himc = ImmGetContext(hwnd)) {
-                    ImmSetOpenStatus(himc, FALSE);
-                    ImmReleaseContext(hwnd, himc);
-                }
-            }
-#endif
+        if (ke->key() == Qt::Key_Escape
+            || ((ke->modifiers() & Qt::ControlModifier) && ke->key() == Qt::Key_BracketLeft)) {
+            forceImeOffForWidget(m_cmdLine);
             m_cmdLine->hide();
             cancelViIncSearch();
             if (TextEdit *edit = currentTextEdit())
                 edit->setFocus();
             else
                 setFocus();
+            forceImeOffForWidget(this);
             return true;
         }
         const bool willClearAll = m_cmdLine->hasSelectedText()
@@ -4674,20 +4690,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
             && m_cmdLine->selectedText().size() >= m_cmdLine->text().size();
         if ((ke->key() == Qt::Key_Backspace && (m_cmdLine->text().size() <= 1 || willClearAll))
             || (ke->key() == Qt::Key_Delete && willClearAll)) {
-#ifdef Q_OS_WIN
-            if (HWND hwnd = reinterpret_cast<HWND>(effectiveWinId())) {
-                if (HIMC himc = ImmGetContext(hwnd)) {
-                    ImmSetOpenStatus(himc, FALSE);
-                    ImmReleaseContext(hwnd, himc);
-                }
-            }
-#endif
+            forceImeOffForWidget(m_cmdLine);
             m_cmdLine->hide();
             cancelViIncSearch();
             if (TextEdit *edit = currentTextEdit())
                 edit->setFocus();
             else
                 setFocus();
+            forceImeOffForWidget(this);
             return true;
         }
         const QStringList &hist = (m_cmdPrefix == QChar('/') || m_cmdPrefix == QChar('?')) ? m_searchHist : m_exHist;
