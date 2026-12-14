@@ -3716,6 +3716,7 @@ void MarkdownPreview::wheelEvent(QWheelEvent *event)
 void MarkdownPreview::resizeEvent(QResizeEvent *event)
 {
 	QTextEdit::resizeEvent(event);
+	updatePageCenterMargins();
 	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0 ) {
 		//	QTextEdit::resizeEvent 内の relayoutDocument() が setTextWidth() で pageSize.height を -1 に戻すため即座に復元する
 		if( QTextDocument *doc = document() ) {
@@ -4923,7 +4924,28 @@ void MarkdownPreview::syncPageScrollBar()
 	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
 	m_inSyncPageScrollBar = false;
+	updatePageCenterMargins();
 	viewport()->update();
+}
+
+void MarkdownPreview::updatePageCenterMargins()
+{
+	int leftPad = 0;
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 ) {
+		const int fw = frameWidth();
+		const int sbW = (verticalScrollBar() && verticalScrollBar()->isVisible())
+			? verticalScrollBar()->width() : 0;
+		const int availW = width() - fw * 2 - sbW;
+		const int pageW = qRound(m_pageWidthPx);
+		if( availW > pageW )
+			leftPad = (availW - pageW) / 2;
+	}
+	if( leftPad != m_pageSideMarginLeft || m_pageSideMarginRight != 0 ) {
+		m_pageSideMarginLeft = leftPad;
+		m_pageSideMarginRight = 0;
+		setViewportMargins(leftPad, 0, 0, 0);
+		update();
+	}
 }
 
 void MarkdownPreview::applyPageLayout()
@@ -4971,9 +4993,11 @@ void MarkdownPreview::applyPageLayout()
 	}
 	m_lastImageMaxWidth = -1;
 	updateImageSizes();
+	updatePageCenterMargins();
 	if( m_pageLayoutMode )
 		syncPageScrollBar();
 	viewport()->update();
+	update();
 }
 
 void MarkdownPreview::setPageLayoutMode(bool enabled)
@@ -5185,6 +5209,29 @@ void drawCustomBlockDecorations(
 	if( drawRoundedBoxes )
 		drawRoundedBoxFrames(p, doc->rootFrame(), layout, offset, clipRect);
 }
+}
+
+bool MarkdownPreview::event(QEvent *event)
+{
+	if( event && event->type() == QEvent::Paint && m_pageLayoutMode && m_pageWidthPx > 0.0
+		&& m_pageSideMarginLeft > 0 )
+	{
+		const bool ret = QTextEdit::event(event);
+		QPainter p(this);
+		const QRect vp = viewport()->geometry();
+		const int fw = frameWidth();
+		const int innerTop = fw;
+		const int innerH = qMax(0, height() - fw * 2);
+		const QColor outerBg(0xF0, 0xF2, 0xF5);
+		const QColor borderCol(0xC8, 0xD0, 0xDC);
+		if( vp.left() > fw ) {
+			p.fillRect(QRect(fw, innerTop, vp.left() - fw, innerH), outerBg);
+			p.setPen(borderCol);
+			p.drawLine(vp.left() - 1, innerTop, vp.left() - 1, innerTop + innerH - 1);
+		}
+		return ret;
+	}
+	return QTextEdit::event(event);
 }
 
 void MarkdownPreview::paintEvent(QPaintEvent *event)

@@ -111,6 +111,7 @@ public:
 	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
 
 protected:
+	bool event(QEvent *event) override;
 	void paintEvent(QPaintEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void inputMethodEvent(QInputMethodEvent *event) override;
@@ -136,6 +137,7 @@ private:
 	void updateImageSizes();
 	void clearDynamicResources();
 	void applyPageLayout();
+	void updatePageCenterMargins();
 	void syncPageScrollBar();
 	void scheduleSyncPageScrollBar();
 	int effectiveMaxImageWidth() const;
@@ -195,6 +197,8 @@ private:
 	PrintHeaderFooter m_printHF;
 	qreal m_pageWidthPx = 0.0;
 	qreal m_pageHeightPx = 0.0;
+	int m_pageSideMarginLeft = 0;
+	int m_pageSideMarginRight = 0;
 	QMap<int, PageFootnoteLayout> m_pageFootnotes;
 	bool m_inSyncPageScrollBar = false;
 	bool m_inAdjustPageRange = false;

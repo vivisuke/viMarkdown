@@ -272,6 +272,7 @@
    <addaction name="action_Close"/>
    <addaction name="separator"/>
    <addaction name="action_Settings"/>
+   <addaction name="action_AboutViMarkdown"/>
   </widget>
   <widget class="QStatusBar" name="statusBar"/>
   <widget class="QDockWidget" name="outputBar">
@@ -1035,6 +1036,10 @@
    </property>
   </action>
   <action name="action_AboutViMarkdown">
+   <property name="icon">
+    <iconset resource="MainWindow.qrc">
+     <normaloff>:/MainWindow/images/info_48.png</normaloff>:/MainWindow/images/info_48.png</iconset>
+   </property>
    <property name="text">
     <string>&amp;About viMarkdown</string>
    </property>

@@ -2876,16 +2876,6 @@ void MainWindow::onSettings(int initialTab)
     });
     previewForm->addRow(tr("Font Size:"), previewFontSizeSpin);
 
-    auto *printFontSizeSpin = new QSpinBox(previewGroup);
-    printFontSizeSpin->setRange(3, 64);
-    printFontSizeSpin->setSingleStep(1);
-    printFontSizeSpin->setSuffix(QStringLiteral(" pt"));
-    printFontSizeSpin->setValue(m_printFontSize);
-    connect(printFontSizeSpin, &QSpinBox::valueChanged, this, [this](int val) {
-        applyPrintFontSize(val);
-    });
-    previewForm->addRow(tr("Print / PDF Font Size:"), printFontSizeSpin);
-
     addLightDarkHeader(previewForm, previewGroup);
     auto applyTableColorsNow = [this]() {
         const ThemeColors &tc = activeColors();
@@ -2944,18 +2934,8 @@ void MainWindow::onSettings(int initialTab)
     printTabFontSpin->setSingleStep(1);
     printTabFontSpin->setSuffix(QStringLiteral(" pt"));
     printTabFontSpin->setValue(m_printFontSize);
-    connect(printTabFontSpin, &QSpinBox::valueChanged, this, [this, printFontSizeSpin](int val) {
-        if (printFontSizeSpin->value() != val) {
-            QSignalBlocker sb(printFontSizeSpin);
-            printFontSizeSpin->setValue(val);
-        }
+    connect(printTabFontSpin, &QSpinBox::valueChanged, this, [this](int val) {
         applyPrintFontSize(val);
-    });
-    connect(printFontSizeSpin, &QSpinBox::valueChanged, this, [printTabFontSpin](int val) {
-        if (printTabFontSpin->value() != val) {
-            QSignalBlocker sb(printTabFontSpin);
-            printTabFontSpin->setValue(val);
-        }
     });
     auto makeMarginSpin = [&](int val) {
         auto *sb = new QSpinBox(printLayoutGroup);
@@ -3215,7 +3195,7 @@ void MainWindow::onSettings(int initialTab)
         }
         applyEditorFont(fontCombo->currentFont().family(), fontSizeSpin->value());
         applyPreviewFont(previewFontCombo->currentFont().family(), previewFontSizeSpin->value());
-        applyPrintFontSize(printFontSizeSpin->value());
+        applyPrintFontSize(printTabFontSpin->value());
         applyOutputFont(outputFontCombo->currentFont().family(), outputFontSizeSpin->value());
         applyLineSpacing(lineSpacingSpin->value());
         QSettings settings;
@@ -4974,7 +4954,7 @@ void MainWindow::onAction_About() {
 		"<p><big><b>viMarkdown</b></big> " + VER_STR + "</p>"
 		"<p>The efficient visual Markdown editor"
 		"<br>Copyright (C) 2025, 2026 by N.Tsuda"
-		"<br>Powered by C++, <a href=\"https://www.qt.io/\">Qt6</a>, "
+		"<br>Powered by C++, <a href=\"https://www.qt.io/\">Qt " + QString::fromLatin1(qVersion()) + "</a>, "
 		"<a href=\"https://github.com/cubicdaiya/dtl\">dtl</a>, "
 		"and <a href=\"https://github.com/sammycage/lunasvg\">LunaSVG</a></p>"
 	);
