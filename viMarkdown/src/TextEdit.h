@@ -290,6 +290,11 @@ private:
 	QTimer *m_blinkTimer = nullptr;
 	QTimer *m_searchMarkerTimer = nullptr;
 	bool m_caretVisible = true;
+	mutable bool m_bracketCacheValid = false;
+	mutable TextDocument::pos_t m_bracketCacheCursorPos = -1;
+	mutable bool m_bracketCacheMatched = false;
+	mutable TextDocument::pos_t m_bracketCacheSrcPos = -1;
+	mutable TextDocument::pos_t m_bracketCacheMatchPos = -1;
 	bool m_keisenMode = false;
 	bool m_thickKeisen = false;
 	bool m_autoSvgCompleter = true;
