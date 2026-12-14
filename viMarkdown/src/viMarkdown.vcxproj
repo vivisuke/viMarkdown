@@ -128,6 +128,7 @@
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="MainWindow_search.cpp" />
     <ClCompile Include="MarkdownPreview.cpp" />
+    <ClCompile Include="MarkdownPreviewParser.cpp" />
     <ClCompile Include="MindMapView.cpp" />
     <ClCompile Include="SlideShow.cpp" />
     <ClCompile Include="TextDocument.cpp" />
@@ -177,6 +178,7 @@
     <ClInclude Include="LineMgr.h" />
     <ClInclude Include="LineMgrTest.h" />
     <ClInclude Include="MarkdownPreview.h" />
+    <ClInclude Include="MarkdownPreviewInternal.h" />
     <ClInclude Include="PieceTable.h" />
     <ClInclude Include="TextCursor.h" />
     <ClInclude Include="TextDocument.h" />

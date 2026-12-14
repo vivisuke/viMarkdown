@@ -145,6 +145,9 @@
     <ClCompile Include="MarkdownPreview.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MarkdownPreviewParser.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="MindMapView.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -256,6 +259,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="MarkdownPreview.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MarkdownPreviewInternal.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PieceTable.h">
