@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "MathRenderer.h"
 #include <QtWidgets/QApplication>
 #include <QDir>
 #include <QFile>
@@ -80,5 +81,7 @@ int main(int argc, char *argv[])
             app.exit(ok ? 0 : 1);
         });
     }
-    return app.exec();
+    const int ret = app.exec();
+    MathRenderer::release();
+    return ret;
 }

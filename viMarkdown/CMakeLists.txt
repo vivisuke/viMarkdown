@@ -19,6 +19,10 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets LinguistTools Pri
 #	"${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/lunasvg/3rdparty/plutovg/include"
 #)
 add_subdirectory(3rdparty/lunasvg)
+set(QT ON CACHE BOOL "Build MicroTex with Qt backend" FORCE)
+set(MICROTEX_BUILD_SAMPLES OFF CACHE BOOL "Disable MicroTex sample exe" FORCE)
+set(HAVE_LOG OFF CACHE BOOL "Disable MicroTex debug logging" FORCE)
+add_subdirectory(3rdparty/MicroTex)
 add_subdirectory(src)
 
 if(WIN32)

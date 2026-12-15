@@ -109,6 +109,7 @@ struct ParseState {
 	QVector<CssRule> cssRules;
 	QVector<DivStyle> divStack;
 	bool sawDiv = false;
+	bool sawMath = false;
 	bool hasEmittedBlock = false;
 	bool lastLineEmitted = false;
 	bool pendingTableCaption = false;
@@ -116,6 +117,7 @@ struct ParseState {
 	qreal basePt = 10.0;
 	qreal maxImgWidth = 0.0;
 	qreal devicePixelRatio = 1.0;
+	QColor textColor = QColor(Qt::black);
 	QColor tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
 	QColor tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
@@ -146,7 +148,10 @@ void insertInlineFormatted(
 	int depth = 0,
 	QVector<FootnoteEntry> *footnotes = nullptr,
 	int *footnoteCounter = nullptr,
-	const QVector<CssRule> *cssRules = nullptr);
+	const QVector<CssRule> *cssRules = nullptr,
+	qreal devicePixelRatio = 1.0,
+	QSet<QUrl> *dynamicResources = nullptr,
+	const QColor &defaultTextColor = QColor(Qt::black));
 
 int parseHeading(const QString &line, QString &outText);
 bool parseCheckbox(const QString &line, int &outIndent, bool &outChecked, QString &outText);

@@ -72,14 +72,13 @@ Font_qt::Font_qt(const string& file, float size)
     return;
   }
 
-  QFontDatabase db;
-  int id = db.addApplicationFont(filename);
+  int id = QFontDatabase::addApplicationFont(filename);
   if( id == -1 ) {
 #ifdef HAVE_LOG
     __log << file << " failed to load\n";
 #endif
   } else {
-    QStringList families = db.applicationFontFamilies(id);
+    QStringList families = QFontDatabase::applicationFontFamilies(id);
     if( families.size() > 0 ) {
       _loaded_families[filename] = families.first();
       _font.setFamily(families.first());

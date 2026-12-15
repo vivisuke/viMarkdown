@@ -2,11 +2,12 @@ cmake_minimum_required(VERSION 3.16)
 project(LaTeX)
 
 if(MSVC)
-    add_compile_options(/utf-8)
+    add_compile_options(/utf-8 /EHsc)
     add_compile_definitions(NOMINMAX)
 endif()
 
-add_library(LaTeX "")
+option(MICROTEX_BUILD_SAMPLES "Build MicroTex sample executables" OFF)
+add_library(LaTeX STATIC "")
 
 # MSVC Compat
 
@@ -167,17 +168,19 @@ if (QT)
     target_link_libraries(LaTeX PRIVATE
             Qt${QT_VERSION_MAJOR}::Gui
             )
-    add_executable(LaTeXQtSample
-            src/samples/qt_texwidget.cpp
-            src/samples/qt_mainwindow.cpp
-            src/samples/qt_main.cpp
-            )
-    target_link_libraries(LaTeXQtSample PRIVATE
-            Qt${QT_VERSION_MAJOR}::Widgets
-            Qt${QT_VERSION_MAJOR}::PrintSupport
-            LaTeX)
-    set_target_properties(LaTeXQtSample PROPERTIES OUTPUT_NAME LaTeX)
-    set_target_properties(LaTeXQtSample PROPERTIES AUTOMOC ON)
+    if (MICROTEX_BUILD_SAMPLES)
+        add_executable(LaTeXQtSample
+                src/samples/qt_texwidget.cpp
+                src/samples/qt_mainwindow.cpp
+                src/samples/qt_main.cpp
+                )
+        target_link_libraries(LaTeXQtSample PRIVATE
+                Qt${QT_VERSION_MAJOR}::Widgets
+                Qt${QT_VERSION_MAJOR}::PrintSupport
+                LaTeX)
+        set_target_properties(LaTeXQtSample PROPERTIES OUTPUT_NAME LaTeX)
+        set_target_properties(LaTeXQtSample PROPERTIES AUTOMOC ON)
+    endif ()
 elseif (SKIA)
     message(STATUS, "Cross platform build using Qt and Skia for rendering")
     target_compile_definitions(LaTeX PUBLIC -DBUILD_SKIA -DSK_GL)

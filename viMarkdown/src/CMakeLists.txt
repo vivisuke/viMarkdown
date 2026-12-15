@@ -21,6 +21,8 @@ set(PROJECT_SOURCES
     MarkdownPreview.h
     MarkdownPreviewInternal.h
     MarkdownPreviewParser.cpp
+    MathRenderer.cpp
+    MathRenderer.h
     MindMapView.cpp
     MindMapView.h
     SlideShow.cpp
@@ -71,23 +73,34 @@ target_include_directories(viMarkdown PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/3rdparty/lunasvg/include"
     "${CMAKE_SOURCE_DIR}/3rdparty/lunasvg/3rdparty/plutovg/include"
+    "${CMAKE_SOURCE_DIR}/3rdparty/MicroTex/src"
 )
 
 target_compile_definitions(viMarkdown PRIVATE
     LUNASVG_STATIC
     PLUTOVG_STATIC
+    BUILD_QT
+    NOMINMAX
     _CRT_SECURE_NO_WARNINGS
     QT_NO_DEPRECATED_WARNINGS
 )
 
 if(MSVC)
-    target_compile_options(viMarkdown PRIVATE /utf-8)
+    target_compile_options(viMarkdown PRIVATE /utf-8 /EHsc)
 endif()
 
 target_link_libraries(viMarkdown PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::PrintSupport
     lunasvg
+    LaTeX
+)
+
+add_custom_command(TARGET viMarkdown POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/3rdparty/MicroTex/res"
+        "$<TARGET_FILE_DIR:viMarkdown>/res"
+    COMMENT "Copying MicroTex resources to output directory"
 )
 
 if(${QT_VERSION} VERSION_LESS 6.1.0)

@@ -1,4 +1,5 @@
 #include "MarkdownPreviewInternal.h"
+#include "MathRenderer.h"
 #include "TextDocument.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -29,6 +30,7 @@
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include "lunasvg.h"
@@ -394,7 +396,7 @@ bool isEscapablePunct(QChar ch)
 	switch( ch.unicode() ) {
 	case '\\': case '`': case '*': case '_': case '~':
 	case '^': case '[': case ']': case '(': case ')':
-	case '{': case '}': case '#': case '-': case '+': case '<': case '>':
+	case '{': case '}': case '#': case '-': case '+': case '<': case '>': case '$':
 		return true;
 	default:
 		return false;
@@ -418,7 +420,7 @@ qsizetype findClosingDelim(const QString &text, qsizetype from, const QString &d
 	return -1;
 }
 
-//	インライン装飾（**太字** / *斜体* / ***太字斜体*** / ~~打消し~~ / `コード` / ![alt](src) / ^[脚注] / [text](url)）をパースして挿入
+//	インライン装飾（**太字** / *斜体* / ***太字斜体*** / ~~打消し~~ / `コード` / $数式$ / ![alt](src) / ^[脚注] / [text](url)）をパースして挿入
 void insertInlineFormatted(
 	QTextCursor &cursor,
 	const QString &text,
@@ -431,7 +433,10 @@ void insertInlineFormatted(
 	int depth,
 	QVector<FootnoteEntry> *footnotes,
 	int *footnoteCounter,
-	const QVector<CssRule> *cssRules)
+	const QVector<CssRule> *cssRules,
+	qreal devicePixelRatio,
+	QSet<QUrl> *dynamicResources,
+	const QColor &defaultTextColor)
 {
 	if( depth >= kMaxInlineDepth ) {
 		if( !text.isEmpty() ) {
@@ -542,6 +547,72 @@ void insertInlineFormatted(
 			plainBuf.append(text.mid(i, tickCount));
 			i += tickCount;
 			continue;
+		}
+
+		//	インライン数式（$...$）※ $$ 開始・開始直後空白・終了直前空白・終了直後数字（$100 ... $200）は除外
+		if( ch == QChar('$') && i + 2 < len && text[i + 1] != QChar('$') && !text[i + 1].isSpace() ) {
+			qsizetype closePos = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') && pos + 1 < len ) {
+					++pos;
+					continue;
+				}
+				if( text[pos] == QChar('$') ) {
+					if( pos + 1 < len && text[pos + 1] == QChar('$') ) {
+						++pos;
+						continue;
+					}
+					if( pos > i + 1 && !text[pos - 1].isSpace()
+						&& !(pos + 1 < len && text[pos + 1].isDigit()) )
+					{
+						closePos = pos;
+						break;
+					}
+				}
+			}
+			if( closePos > i + 1 ) {
+				flushPlain();
+				const QString expr = text.mid(i + 1, closePos - (i + 1));
+				const qreal curPt = (baseFmt.fontPointSize() > 0.0) ? baseFmt.fontPointSize() : basePt;
+				const QColor fg = (baseFmt.foreground().style() != Qt::NoBrush && baseFmt.foreground().color().isValid())
+					? baseFmt.foreground().color()
+					: (defaultTextColor.isValid() ? defaultTextColor : QColor(Qt::black));
+				const MathRenderResult mr = MathRenderer::render(expr, false, curPt, fg, devicePixelRatio, maxImgWidth);
+				QTextDocument *doc = cursor.document();
+				const int prvPos = cursor.position();
+				if( mr.ok && !mr.image.isNull() && doc ) {
+					static std::atomic<quint64> s_inlineMathSeq{0};
+					const QUrl resUrl(QStringLiteral("math://inline_%1").arg(++s_inlineMathSeq));
+					doc->addResource(QTextDocument::ImageResource, resUrl, mr.image);
+					if( dynamicResources )
+						dynamicResources->insert(resUrl);
+					QTextImageFormat imgFmt;
+					imgFmt.setName(resUrl.toString());
+					imgFmt.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+					qreal w = mr.logicalWidth;
+					qreal h = mr.logicalHeight;
+					if( maxImgWidth > 0.0 && w > maxImgWidth && w > 0.0 ) {
+						h = h * maxImgWidth / w;
+						w = maxImgWidth;
+					}
+					imgFmt.setWidth(w);
+					imgFmt.setHeight(h);
+					cursor.insertImage(imgFmt);
+					if( outHasImages )
+						*outHasImages = true;
+				} else {
+					QTextCharFormat cf = baseFmt;
+					cf.setFont(codeBlockFont(curPt));
+					cf.setForeground(QColor(0xA0, 0x40, 0x40));
+					cursor.insertText(text.mid(i, closePos - i + 1), cf);
+				}
+				if( spans && srcBasePos >= 0 ) {
+					spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+					spans->push_back({srcBasePos + static_cast<int>(closePos + 1), cursor.position(), 0, depth});
+				}
+				i = closePos + 1;
+				continue;
+			}
 		}
 
 		//	画像（![alt](src)）
@@ -754,7 +825,7 @@ void insertInlineFormatted(
 					const int subSrcBase = (srcBasePos >= 0)
 						? (srcBasePos + static_cast<int>(label.isEmpty() ? (closeBracket + 2) : (i + 1)))
 						: -1;
-					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+					insertInlineFormatted(cursor, label.isEmpty() ? url : label, cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 					i = closeParen + 1;
 					continue;
 				}
@@ -848,7 +919,7 @@ void insertInlineFormatted(
 						if( ds.bgColor.isValid() )
 							cf.setBackground(ds.bgColor);
 						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 1)) : -1;
-						insertInlineFormatted(cursor, text.mid(i + 1, closeBracket - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+						insertInlineFormatted(cursor, text.mid(i + 1, closeBracket - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 						i = closeBrace + 1;
 						continue;
 					}
@@ -865,7 +936,7 @@ void insertInlineFormatted(
 				cf.setFontWeight(QFont::Bold);
 				cf.setFontItalic(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 3)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 3, closePos - (i + 3)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+				insertInlineFormatted(cursor, text.mid(i + 3, closePos - (i + 3)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 				i = closePos + 3;
 				continue;
 			}
@@ -879,7 +950,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontWeight(QFont::Bold);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 				i = closePos + 2;
 				continue;
 			}
@@ -893,7 +964,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontStrikeOut(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+				insertInlineFormatted(cursor, text.mid(i + 2, closePos - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 				i = closePos + 2;
 				continue;
 			}
@@ -920,7 +991,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setFontItalic(true);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 1)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+				insertInlineFormatted(cursor, text.mid(i + 1, closePos - (i + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 				i = closePos + 1;
 				continue;
 			}
@@ -943,7 +1014,7 @@ void insertInlineFormatted(
 					QTextCharFormat cf = baseFmt;
 					cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
 					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+					insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -988,7 +1059,7 @@ void insertInlineFormatted(
 				QTextCharFormat cf = baseFmt;
 				cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
 				const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 2)) : -1;
-				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+				insertInlineFormatted(cursor, text.mid(i + 2, closeBrace - (i + 2)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 				i = closeBrace + 1;
 				continue;
 			}
@@ -1160,7 +1231,7 @@ void insertInlineFormatted(
 					QTextCharFormat cf = baseFmt;
 					cf.setVerticalAlignment(isSup ? QTextCharFormat::AlignSuperScript : QTextCharFormat::AlignSubScript);
 					const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(i + 5)) : -1;
-					insertInlineFormatted(cursor, text.mid(i + 5, closeIdx - (i + 5)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+					insertInlineFormatted(cursor, text.mid(i + 5, closeIdx - (i + 5)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 					i = closeIdx + closeTag.size();
 					continue;
 				}
@@ -1311,7 +1382,7 @@ void insertInlineFormatted(
 								cf.setFontPointSize(qBound(3.0, newPt, 144.0));
 						}
 						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(openGt + 1)) : -1;
-						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 						i = closeIdx + 7;	//	"</font>"
 						continue;
 					}
@@ -1363,7 +1434,7 @@ void insertInlineFormatted(
 						if( ds.bgColor.isValid() )
 							cf.setBackground(ds.bgColor);
 						const int subSrcBase = (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(openGt + 1)) : -1;
-						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules);
+						insertInlineFormatted(cursor, text.mid(openGt + 1, closeIdx - (openGt + 1)), cf, basePt, maxImgWidth, outHasImages, subSrcBase, spans, depth + 1, footnotes, footnoteCounter, cssRules, devicePixelRatio, dynamicResources, defaultTextColor);
 						const qsizetype afterClose = closeIdx + 6;	//	"</div>"
 						if( afterClose < len )
 							cursor.insertText(QString(QChar::LineSeparator), baseFmt);
@@ -1462,6 +1533,43 @@ bool isCsvFence(const QString &line, int *outHeaderRows = nullptr, QString *outW
 	if( outWidthSpec )
 		*outWidthSpec = widthSpec;
 	return true;
+}
+
+//	数式ブロック開始行（先頭 0〜3 個の空白 + "$$"）を判定（単一行 $$ ... $$ も検出）
+bool isMathFenceStart(const QString &line, QString *outFirstFormula = nullptr, bool *outSingleLine = nullptr)
+{
+	if( outFirstFormula ) outFirstFormula->clear();
+	if( outSingleLine ) *outSingleLine = false;
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	const QStringView rest = QStringView(line).mid(i);
+	if( !rest.startsWith(u"$$") )
+		return false;
+	const QString after = rest.mid(2).trimmed().toString();
+	if( after.isEmpty() )
+		return true;
+	if( after.size() >= 2 && after.endsWith(u"$$") && !(after.size() >= 3 && after[after.size() - 3] == QChar('\\')) ) {
+		if( outFirstFormula ) *outFirstFormula = after.left(after.size() - 2).trimmed();
+		if( outSingleLine ) *outSingleLine = true;
+		return true;
+	}
+	if( outFirstFormula ) *outFirstFormula = after;
+	return true;
+}
+
+//	数式ブロック終了行（末尾または全体が "$$"）を判定
+bool isMathFenceEnd(const QString &line, QString *outBeforeClose = nullptr)
+{
+	if( outBeforeClose ) outBeforeClose->clear();
+	const QString t = line.trimmed();
+	if( t == QStringLiteral("$$") )
+		return true;
+	if( t.size() > 2 && t.endsWith(QStringLiteral("$$")) && t[t.size() - 3] != QChar('\\') ) {
+		if( outBeforeClose ) *outBeforeClose = t.left(t.size() - 2).trimmed();
+		return true;
+	}
+	return false;
 }
 
 //	SVG フェンス開始行（先頭 0〜3 個の空白 + "```svg"、大文字小文字不問）を判定
@@ -2332,7 +2440,7 @@ void flushFootnotesIfNeeded(QTextCursor &cursor, ParseState &st)
 		cursor.block().setUserState(kBlockNormal);
 		cursor.insertText(QStringLiteral("*%1 ").arg((*fns)[idx].number), numCf);
 		//	脚注内は既存インライン装飾を有効にしつつ footnotes = nullptr でネストを禁止
-		insertInlineFormatted(cursor, (*fns)[idx].text, fnCf, fnPt, st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr, nullptr, &st.cssRules);
+		insertInlineFormatted(cursor, (*fns)[idx].text, fnCf, fnPt, st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr, nullptr, &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
 	}
 	fns->clear();
 }
@@ -2372,7 +2480,7 @@ LineMgr::LineType parseAndAppendLine(
 		const int prvStart = cursor.position();
 		QVector<FootnoteEntry> *fns = st.footnotes();
 		const qsizetype fnBefore = fns ? fns->size() : 0;
-		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns, st.footnoteCounter(), &st.cssRules);
+		insertInlineFormatted(cursor, txt, fmt, st.basePt, st.maxImgWidth, &st.hasImages, srcBase, spans, 0, fns, st.footnoteCounter(), &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
 		if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
 			st.footnoteSrcLines->insert(srcLine);
 		if( spans && srcBase >= 0 && spans->size() == before )
@@ -2934,6 +3042,86 @@ void insertSvgBlock(
 		cf.setFont(codeBlockFont(st.basePt));
 		cf.setForeground(QColor(0x88, 0x88, 0x88));
 		cursor.insertText(trimmed.isEmpty() ? QStringLiteral("[SVG]") : QStringLiteral("[SVG: invalid markup]"), cf);
+	}
+
+	const int bn = cursor.block().blockNumber();
+	if( spans && startSrcPos >= 0 ) {
+		spans->push_back({startSrcPos, prvBefore, 0});
+		if( endSrcPos >= startSrcPos )
+			spans->push_back({endSrcPos, cursor.position(), 0});
+	}
+	if( blockToSrcLine.size() <= bn )
+		blockToSrcLine.resize(bn + 1, startLn);
+	blockToSrcLine[bn] = startLn;
+	for( int ln = startLn; ln <= endLn && ln < srcLineToBlock.size(); ++ln )
+		srcLineToBlock[ln] = bn;
+}
+
+//	$$ ... $$ ディスプレイ数式ブロックを MicroTeX で QImage に描画して画像として挿入する
+void insertMathBlock(
+	QTextCursor &cursor,
+	const QString &formulaSource,
+	ParseState &st,
+	int startLn,
+	int endLn,
+	QVector<int> &srcLineToBlock,
+	QVector<int> &blockToSrcLine,
+	int startSrcPos = -1,
+	int endSrcPos = -1,
+	QVector<MarkdownPreview::SyncSpan> *spans = nullptr)
+{
+	if( st.inQuote ) {
+		st.inQuote = false;
+		finishBlockMarginIfNeeded(cursor, kBlockQuote);
+	}
+	st.activeListIndent = 0;
+	st.listNum = 0;
+
+	if( st.hasEmittedBlock )
+		cursor.insertBlock();
+	st.hasEmittedBlock = true;
+	st.lastLineEmitted = true;
+	if( QTextList *curList = cursor.currentList() )
+		curList->remove(cursor.block());
+
+	QTextBlockFormat bf;
+	bf.setAlignment(Qt::AlignCenter);
+	bf.setTopMargin(8.0);
+	bf.setBottomMargin(8.0);
+	cursor.setBlockFormat(bf);
+	cursor.setBlockCharFormat(QTextCharFormat());
+	cursor.block().setUserState(kBlockNormal);
+	const int prvBefore = cursor.position();
+
+	const QString trimmed = formulaSource.trimmed();
+	QTextDocument *doc = cursor.document();
+	const QColor fg = st.textColor.isValid() ? st.textColor : QColor(Qt::black);
+	const qreal mathPt = (st.basePt > 0.0 ? st.basePt : 10.0);
+	const MathRenderResult mr = !trimmed.isEmpty()
+		? MathRenderer::render(trimmed, true, mathPt, fg, st.devicePixelRatio, st.maxImgWidth)
+		: MathRenderResult{};
+	if( mr.ok && !mr.image.isNull() && doc ) {
+		const QUrl resUrl(QStringLiteral("math://block_%1").arg(startLn));
+		doc->addResource(QTextDocument::ImageResource, resUrl, mr.image);
+		if( st.dynamicResources )
+			st.dynamicResources->insert(resUrl);
+		QTextImageFormat imgFmt;
+		imgFmt.setName(resUrl.toString());
+		qreal w = mr.logicalWidth;
+		qreal h = mr.logicalHeight;
+		if( st.maxImgWidth > 0.0 && w > st.maxImgWidth && w > 0.0 ) {
+			h = h * st.maxImgWidth / w;
+			w = st.maxImgWidth;
+		}
+		imgFmt.setWidth(w);
+		imgFmt.setHeight(h);
+		cursor.insertImage(imgFmt);
+		st.hasImages = true;
+	} else {
+		QTextCharFormat cf;
+		cf.setFont(codeBlockFont(st.basePt));
+		cf.setForeground(QColor(0xA0, 0x40, 0x40));
+		cursor.insertText(trimmed.isEmpty() ? QStringLiteral("$$ $$") : QStringLiteral("$$ %1 $$").arg(trimmed), cf);
 	}
 
 	const int bn = cursor.block().blockNumber();
@@ -3564,7 +3752,7 @@ void insertTableCaptionBlock(
 	const int prvStart = cursor.position();
 	QVector<FootnoteEntry> *fns = st.footnotes();
 	const qsizetype fnBefore = fns ? fns->size() : 0;
-	insertInlineFormatted(cursor, captionText, cf, cf.fontPointSize(), st.maxImgWidth, &st.hasImages, textSrcPos, spans, 0, fns, st.footnoteCounter(), &st.cssRules);
+	insertInlineFormatted(cursor, captionText, cf, cf.fontPointSize(), st.maxImgWidth, &st.hasImages, textSrcPos, spans, 0, fns, st.footnoteCounter(), &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
 	if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
 		st.footnoteSrcLines->insert(srcLine);
 	if( spans && textSrcPos >= 0 && spans->size() == spansBefore )
@@ -3741,7 +3929,7 @@ void insertStyledTable(
 			const int cellPrvStart = cellCur.position();
 			QVector<FootnoteEntry> *fns = st.footnotes();
 			const qsizetype fnBefore = fns ? fns->size() : 0;
-			insertInlineFormatted(cellCur, cellText, cf, st.basePt, st.maxImgWidth, &st.hasImages, cellSrcBase, spans, 0, fns, st.footnoteCounter(), &st.cssRules);
+			insertInlineFormatted(cellCur, cellText, cf, st.basePt, st.maxImgWidth, &st.hasImages, cellSrcBase, spans, 0, fns, st.footnoteCounter(), &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
 			if( fns && fns->size() > fnBefore && st.footnoteSrcLines && srcLine >= 0 )
 				st.footnoteSrcLines->insert(srcLine);
 			if( spans && cellSrcBase >= 0 && spans->size() == spansBefore )
@@ -3861,7 +4049,7 @@ void renderBoxNode(
 			const int cellPrvStart = cellCur.position();
 			QVector<FootnoteEntry> *fns = cellSt.footnotes();
 			const qsizetype fnBefore = fns ? fns->size() : 0;
-			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans, 0, fns, cellSt.footnoteCounter(), &cellSt.cssRules);
+			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans, 0, fns, cellSt.footnoteCounter(), &cellSt.cssRules, cellSt.devicePixelRatio, cellSt.dynamicResources, cellSt.textColor);
 			if( fns && fns->size() > fnBefore && cellSt.footnoteSrcLines && node.srcLine >= 0 )
 				cellSt.footnoteSrcLines->insert(node.srcLine);
 			if( spans && node.srcBasePos >= 0 && spans->size() == spansBefore )
@@ -4431,6 +4619,36 @@ int appendMarkdownLinesRange(
 			const int endSrcPos = lineStarts[endLn] + static_cast<int>(lines[endLn].size());
 			insertKeisenBlock(cursor, fenceLine, keisenLines, st, startFenceLn, endLn, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans, keisenLineStarts, keisenBlocks);
 			continue;
+		}
+		if( !st.inCodeBlock && !st.inHtmlComment ) {
+			QString firstMath;
+			bool singleLineMath = false;
+			if( isMathFenceStart(line, &firstMath, &singleLineMath) ) {
+				st.sawMath = true;
+				const int startFenceLn = ln;
+				if( mgr ) mgr->setLineType(ln, LineMgr::LT_CODE_FENCE);
+				QStringList mathLines;
+				if( !firstMath.isEmpty() )
+					mathLines.append(firstMath);
+				if( !singleLineMath ) {
+					while( ++ln < nLines ) {
+						QString beforeClose;
+						if( isMathFenceEnd(lines[ln], &beforeClose) ) {
+							if( !beforeClose.isEmpty() )
+								mathLines.append(beforeClose);
+							if( mgr ) mgr->setLineType(ln, LineMgr::LT_CODE_FENCE);
+							break;
+						}
+						if( mgr ) mgr->setLineType(ln, LineMgr::LT_CODE_BLOCK);
+						mathLines.append(lines[ln]);
+					}
+				}
+				const int endLn = qMin(ln, nLines - 1);
+				const int startSrcPos = lineStarts[startFenceLn];
+				const int endSrcPos = lineStarts[endLn] + static_cast<int>(lines[endLn].size());
+				insertMathBlock(cursor, mathLines.join(QChar('\n')), st, startFenceLn, endLn, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans);
+				continue;
+			}
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment ) {
 			int boxIndent = 0;

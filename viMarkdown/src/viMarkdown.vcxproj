@@ -60,14 +60,16 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'">
-    <IncludePath>$(ProjectDir);$(IntDir)qt\uic;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir);$(IntDir)qt\uic;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(SolutionDir)3rdparty/MicroTex/src;$(SolutionDir)3rdparty/MicroTex/third_party/tinyxml2;$(IncludePath)</IncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
-    <IncludePath>$(ProjectDir);$(IntDir)qt\uic;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(IncludePath)</IncludePath>
+    <IncludePath>$(ProjectDir);$(IntDir)qt\uic;$(SolutionDir)3rdparty/lunasvg/3rdparty/plutovg/include;$(SolutionDir)3rdparty/lunasvg/include;$(SolutionDir)3rdparty/MicroTex/src;$(SolutionDir)3rdparty/MicroTex/third_party/tinyxml2;$(IncludePath)</IncludePath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
     <ClCompile>
-      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;BUILD_QT;NOMINMAX;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ExceptionHandling>Sync</ExceptionHandling>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -77,10 +79,15 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
+    <PostBuildEvent>
+      <Command>xcopy /E /I /Y /D "$(ProjectDir)..\3rdparty\MicroTex\res" "$(OutDir)res"</Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="Configuration">
     <ClCompile>
-      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>LUNASVG_STATIC;PLUTOVG_STATIC;BUILD_QT;NOMINMAX;_CRT_SECURE_NO_WARNINGS;QT_NO_DEPRECATED_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ExceptionHandling>Sync</ExceptionHandling>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
@@ -94,6 +101,9 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
+    <PostBuildEvent>
+      <Command>xcopy /E /I /Y /D "$(ProjectDir)..\3rdparty\MicroTex\res" "$(OutDir)res"</Command>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-blend.c" />
@@ -119,6 +129,86 @@
     <ClCompile Include="..\3rdparty\lunasvg\source\svgproperty.cpp" />
     <ClCompile Include="..\3rdparty\lunasvg\source\svgrenderstate.cpp" />
     <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_basic.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_char.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_impl.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_matrix.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_row.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_space.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\colors_def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\unit_conversion.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_factory.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_group.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_single.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\core.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula_def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\glue.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\localized_num.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_impl.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\parser.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\alphabet.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_basic.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_info.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\fonts.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\latex.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\platform\qt\graphic_qt.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\render.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\formula_mappings.res.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\symbol_mapping.res.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_param.res.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_symbols.res.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bi10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bx10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbsy10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbx10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbxti10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmex10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10_unchanged.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10_unchanged.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmr10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmss10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssbx10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssi10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmsy10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10_unchanged.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmtt10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\dsrom10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufb10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufm10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\i10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\moustache.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msam10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msbm10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10_unchanged.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\rsfs10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sb10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sbi10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\si10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\special.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\ss10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\stmary10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\tt10.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\font_parser.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\formula_parser.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_font_reg.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_syms_reg.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amsfonts.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amssymb.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\base.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\stmaryrd.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\symspecial.def.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\string_utils.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utf.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utils.cpp" />
+    <ClCompile Include="..\3rdparty\MicroTex\third_party\tinyxml2\tinyxml2.cpp" />
     <ClCompile Include="AutoTest.cpp" />
     <ClCompile Include="diff.cpp" />
     <ClCompile Include="GapBufferTest.cpp" />
@@ -129,6 +219,7 @@
     <ClCompile Include="MainWindow_search.cpp" />
     <ClCompile Include="MarkdownPreview.cpp" />
     <ClCompile Include="MarkdownPreviewParser.cpp" />
+    <ClCompile Include="MathRenderer.cpp" />
     <ClCompile Include="MindMapView.cpp" />
     <ClCompile Include="SlideShow.cpp" />
     <ClCompile Include="TextDocument.cpp" />
@@ -179,6 +270,7 @@
     <ClInclude Include="LineMgrTest.h" />
     <ClInclude Include="MarkdownPreview.h" />
     <ClInclude Include="MarkdownPreviewInternal.h" />
+    <ClInclude Include="MathRenderer.h" />
     <ClInclude Include="PieceTable.h" />
     <ClInclude Include="TextCursor.h" />
     <ClInclude Include="TextDocument.h" />

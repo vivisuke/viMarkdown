@@ -421,5 +421,15 @@ SPR# 状 P Open Close ver     Type  概要
 0417 ◎ C 12/15 12/15 04005│問題│Vi：後方検索（?pat / # / N）でカウント毎に全文 globalMatch が走る性能問題（Gemini）
 0418 ◎ C 12/15 12/15 04005│問題│Vi：見出し行頭 BS 折り畳み誤爆・parseExLineSpec //・u/U 早期終了・expandExReplace \r 未対応（Gemini）
 0419 ◎ C 12/16 12/16 04006│ToDo│viMarkdown/3rdparty/MicroTex を作り、そこにソースを格納
-0420 ● C 12/16            │ToDo│
+0420 ◎ C 12/16 12/16 04006│ToDo│MicroTex を組み込み、LaTeX 数式（インライン $...$・ブロック $$...$$）表示をサポート
+0421 ● C 12/16            │ToDo│
+0422 ● C 12/16            │ToDo│
+0423 ● C 12/16            │ToDo│
+0424 ● C 12/16            │ToDo│
+0425 ● C 12/16            │ToDo│
+0426 ● C 12/16            │ToDo│
+0427 ● C 12/16            │ToDo│
+0428 ● C 12/16            │ToDo│
+0429 ● C 12/16            │ToDo│
+0430 ● C 12/16            │ToDo│
 9999 ● C 12/16            │ToDo│

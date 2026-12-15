@@ -2715,6 +2715,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	const int maxWInt = effectiveMaxImageWidth();
 	st.maxImgWidth = static_cast<qreal>(maxWInt);
 	st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
+	st.textColor = palette().color(QPalette::Text);
 	st.tableHeaderColor = m_tableHeaderColor;
 	st.tableZebraColor1 = m_tableZebraColor1;
 	st.tableZebraColor2 = m_tableZebraColor2;
@@ -2863,6 +2864,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	const int maxWInt = effectiveMaxImageWidth();
 	st.maxImgWidth = static_cast<qreal>(maxWInt);
 	st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
+	st.textColor = palette().color(QPalette::Text);
 	st.tableHeaderColor = m_tableHeaderColor;
 	st.tableZebraColor1 = m_tableZebraColor1;
 	st.tableZebraColor2 = m_tableZebraColor2;
@@ -2946,6 +2948,7 @@ static bool isSimpleLineType(LineMgr::LineType t)
 static bool isSimpleSingleLine(const QString &line)
 {
 	if( line.contains(QStringLiteral("<!--")) || line.contains(QStringLiteral("-->")) || line.contains(QChar('|')) || line.contains(QStringLiteral("^["))
+		|| line.contains(QChar('$'))
 		|| line.contains(QStringLiteral("<div"), Qt::CaseInsensitive) || line.contains(QStringLiteral("</div"), Qt::CaseInsensitive)
 		|| line.contains(QStringLiteral("<style"), Qt::CaseInsensitive) || line.contains(QStringLiteral("</style"), Qt::CaseInsensitive) )
 		return false;
@@ -3508,6 +3511,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 				BoxOptions dummyBoxOpt;
 				QString dummyBoxText;
 				if( editedLine.contains(QChar('|'))
+					|| editedLine.contains(QChar('$'))
 					|| editedLine.contains(QStringLiteral("```"))
 					|| editedLine.contains(QStringLiteral("<div"), Qt::CaseInsensitive)
 					|| editedLine.contains(QStringLiteral("</div"), Qt::CaseInsensitive)
@@ -3571,6 +3575,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							st.maxImgWidth = static_cast<qreal>(maxWInt);
 							st.suppressInlineFootnotes = m_pageLayoutMode;
 							st.devicePixelRatio = qMax(1.0, devicePixelRatioF());
+							st.textColor = palette().color(QPalette::Text);
 							st.tableHeaderColor = m_tableHeaderColor;
 							st.tableZebraColor1 = m_tableZebraColor1;
 							st.tableZebraColor2 = m_tableZebraColor2;
@@ -3594,7 +3599,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							cursor.endEditBlock();
 
 							if( !st.inCodeBlock && !st.inHtmlComment && !st.inQuote && !st.sawHtmlComment
-								&& !st.inStyleBlock && !st.sawStyle && !st.sawDiv && st.divStack.isEmpty()
+								&& !st.inStyleBlock && !st.sawStyle && !st.sawDiv && !st.sawMath && st.divStack.isEmpty()
 								&& st.hasEmittedBlock && newLastBlk.isValid() ) {
 								const int newEndBn = newLastBlk.blockNumber() + 1;
 								const int deltaBlocks = newEndBn - endBn;
