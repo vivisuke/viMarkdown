@@ -155,9 +155,13 @@ public:
 	void makeLink();
 	void setCursorPosition(int pos, int anchor = -1);
 	void applyPreviewEdit(int srcStart, int srcEnd, const QString &text);
+	void applyRawEdit(int srcStart, int srcEnd, const QString &text);
 	void notifyTextChanged();
 	void refreshAfterFold();
 	void replayKeyEvent(QKeyEvent *event) { keyPressEvent(event); }
+	int totalDisplayRows() const;
+	int displayRowForViewLine(int viewLine) const;
+	int viewLineForDisplayRow(int displayRow) const;
 	ViEngine *viEngine() { return &m_vi; }
 	const ViEngine *viEngine() const { return &m_vi; }
 	void setViEnabled(bool enabled);
@@ -240,9 +244,6 @@ private:
 	void updateLineNumberAreaGeometry();
 	void updateImeCursorPos() const;
 	void afterChange(bool textChanged = false);	//	編集・移動後のスクロール追随と再描画
-	int totalDisplayRows() const;
-	int displayRowForViewLine(int viewLine) const;
-	int viewLineForDisplayRow(int displayRow) const;
 	void virtualLineColFromPoint(const QPoint &pt, int &outLine, int &outCol) const;
 	int xOfVirtualLineCol(int ln, int targetCol) const;
 

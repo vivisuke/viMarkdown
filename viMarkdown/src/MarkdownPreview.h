@@ -97,7 +97,7 @@ public:
 	bool jumpToHeadingAnchor(const QString &anchor);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	int srcToPrvPos(int srcPos) const;
-	int prvToSrcPos(int prvPos, bool preferInner = false) const;
+	int prvToSrcPos(int prvPos, bool preferInner = true) const;
 	int currentSrcPos() const;
 	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
 	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }

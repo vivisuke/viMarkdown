@@ -2496,6 +2496,17 @@ void TextEdit::applyPreviewEdit(int srcStart, int srcEnd, const QString &text)
 	afterChange(true);
 }
 
+void TextEdit::applyRawEdit(int srcStart, int srcEnd, const QString &text)
+{
+	const int maxPos = m_doc.characterCount();
+	srcStart = qBound(0, srcStart, maxPos);
+	srcEnd = qBound(srcStart, srcEnd, maxPos);
+	if( srcEnd == srcStart && text.isEmpty() )
+		return;
+	replaceRangeKeepingKeisen(srcStart, srcEnd, text);
+	afterChange(true);
+}
+
 void TextEdit::notifyTextChanged()
 {
 	afterChange(true);
