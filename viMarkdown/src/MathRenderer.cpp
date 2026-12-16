@@ -28,12 +28,12 @@ QString findMicroTexResDir()
 	const QStringList candidates = {
 		QDir::cleanPath(exeDir + QStringLiteral("/res")),
 		QDir::cleanPath(exeDir + QStringLiteral("/../res")),
-		QDir::cleanPath(exeDir + QStringLiteral("/../../3rdparty/MicroTex/res")),
-		QDir::cleanPath(exeDir + QStringLiteral("/../../../viMarkdown/3rdparty/MicroTex/res")),
-		QDir::cleanPath(exeDir + QStringLiteral("/../../viMarkdown/3rdparty/MicroTex/res")),
+		QDir::cleanPath(exeDir + QStringLiteral("/../../3rdparty/MicroTeX/res")),
+		QDir::cleanPath(exeDir + QStringLiteral("/../../../viMarkdown/3rdparty/MicroTeX/res")),
+		QDir::cleanPath(exeDir + QStringLiteral("/../../viMarkdown/3rdparty/MicroTeX/res")),
 		QDir::cleanPath(cwd + QStringLiteral("/res")),
-		QDir::cleanPath(cwd + QStringLiteral("/3rdparty/MicroTex/res")),
-		QDir::cleanPath(cwd + QStringLiteral("/viMarkdown/3rdparty/MicroTex/res")),
+		QDir::cleanPath(cwd + QStringLiteral("/3rdparty/MicroTeX/res")),
+		QDir::cleanPath(cwd + QStringLiteral("/viMarkdown/3rdparty/MicroTeX/res")),
 	};
 	for( const QString &dir : candidates ) {
 		if( QFileInfo::exists(dir + QStringLiteral("/.clatexmath-res_root")) )
@@ -51,7 +51,7 @@ bool ensureInitialized()
 	g_initAttempted = true;
 	const QString resDir = findMicroTexResDir();
 	if( resDir.isEmpty() ) {
-		g_initError = QStringLiteral("MicroTex res directory not found");
+		g_initError = QStringLiteral("MicroTeX res directory not found");
 		return false;
 	}
 	try {
@@ -62,7 +62,7 @@ bool ensureInitialized()
 		g_initError = QString::fromUtf8(e.what());
 		return false;
 	} catch( ... ) {
-		g_initError = QStringLiteral("MicroTex init failed");
+		g_initError = QStringLiteral("MicroTeX init failed");
 		return false;
 	}
 }

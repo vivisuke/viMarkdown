@@ -73,7 +73,7 @@ target_include_directories(viMarkdown PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/3rdparty/lunasvg/include"
     "${CMAKE_SOURCE_DIR}/3rdparty/lunasvg/3rdparty/plutovg/include"
-    "${CMAKE_SOURCE_DIR}/3rdparty/MicroTex/src"
+    "${CMAKE_SOURCE_DIR}/3rdparty/MicroTeX/src"
 )
 
 target_compile_definitions(viMarkdown PRIVATE
@@ -98,9 +98,9 @@ target_link_libraries(viMarkdown PRIVATE
 
 add_custom_command(TARGET viMarkdown POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/3rdparty/MicroTex/res"
+        "${CMAKE_SOURCE_DIR}/3rdparty/MicroTeX/res"
         "$<TARGET_FILE_DIR:viMarkdown>/res"
-    COMMENT "Copying MicroTex resources to output directory"
+    COMMENT "Copying MicroTeX resources to output directory"
 )
 
 if(${QT_VERSION} VERSION_LESS 6.1.0)

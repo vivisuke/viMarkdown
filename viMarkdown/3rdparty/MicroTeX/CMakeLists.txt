@@ -8,7 +8,7 @@ if(MSVC)
     add_compile_options(/utf-8 /EHsc)
 endif()
 
-option(MICROTEX_BUILD_SAMPLES "Build MicroTex sample executables" OFF)
+option(MICROTEX_BUILD_SAMPLES "Build MicroTeX sample executables" OFF)
 add_library(LaTeX STATIC "")
 
 # MSVC Compat
