@@ -430,6 +430,16 @@ SPR# 状 P Open Close ver     Type  概要
 0426 ◎ C 12/16 12/16 04006│問題│Diff：DiffMiniMap の最下部枠 1px 欠け・HiDPI 非対応・jumpToY 上下限クランプ漏れ（Gemini）
 0427 ◎ C 12/16 12/16 04006│問題│Diff：tokenizeDiffWords() で _ 分断・全角英数の記号扱い（Gemini）
 0428 ◎ C 12/16 12/16 04006│ToDo│Diff：ペイン番号定数化・computeDiffLayout ヌルガード・m_actDiffMode フォールバック（Gemini）
-0429 ● C 12/16            │ToDo│
-0430 ● C 12/16            │ToDo│
+0429 ◎ C 12/16 12/16 04006│ToDo│:qa :qa! コマンド
+0430 ● C 12/16            │ToDo│:e ファイル名補完
+0431 ● C 12/16            │ToDo│
+0432 ● C 12/16            │ToDo│
+0433 ● C 12/16            │ToDo│
+0434 ● C 12/16            │ToDo│
+0435 ● C 12/16            │ToDo│
+0436 ● C 12/16            │ToDo│
+0437 ● C 12/16            │ToDo│
+0438 ● C 12/16            │ToDo│
+0439 ● C 12/16            │ToDo│
+0440 ● C 12/16            │ToDo│
 9999 ● C 12/16            │ToDo│

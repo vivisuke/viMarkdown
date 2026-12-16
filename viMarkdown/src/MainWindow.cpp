@@ -4599,6 +4599,17 @@ void MainWindow::onViCmdLineReturn()
         if (force) closeTabForce(ix);
         else onTabCloseRequested(ix);
     };
+    cb.closeAll = [this](bool force) {
+        if (force && m_tabWidget) {
+            for (int i = 0; i < m_tabWidget->count(); ++i) {
+                if (TextEdit *te = textEditAt(i))
+                    te->document()->setModified(false);
+                if (TextEdit *de = diffEditAt(i))
+                    de->document()->setModified(false);
+            }
+        }
+        close();
+    };
     cb.openFile = [this](const QString &path) {
         if (path.isEmpty()) onOpen();
         else openFile(path);
