@@ -304,6 +304,19 @@ public:
 		}
 		if( changed ) rebuildViewStarts();
 	}
+	//	見出しレベル minLevel（1〜6）以上の見出しを折り畳み、それより上位の見出し・他ブロックは展開する
+	void foldToHeadingLevel(int minLevel) {
+		const int n = lineCount();
+		bool changed = false;
+		for( int ln = 0; ln < n; ++ln ) {
+			const bool wantFold = (lineType(ln) == LT_HEADING && isFoldable(ln) && headingLevel(ln) >= minLevel);
+			if( m_vinfo[ln].folded != wantFold ) {
+				m_vinfo[ln].folded = wantFold;
+				changed = true;
+			}
+		}
+		if( changed ) rebuildVisibility();
+	}
 	int foldDepth(int line) const {
 		if( !isFoldable(line) ) return 0;
 		const LineType lt = lineType(line);

@@ -2654,8 +2654,18 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 						edit->setTextCursor(c);
 					}
 					edit->refreshAfterFold();
-				} else if( effCh == QChar('R') ) {
+				} else if( effCh == QChar('R') || effCh == QChar('0') ) {
 					mgr.unfoldAll();
+					edit->refreshAfterFold();
+				} else if( effCh >= QChar('1') && effCh <= QChar('6') ) {
+					mgr.foldToHeadingLevel(effCh.unicode() - '0');
+					int visLn = curLn;
+					while( visLn > 0 && mgr.isLineHidden(visLn) ) --visLn;
+					if( visLn != curLn ) {
+						TextCursor c = edit->textCursor();
+						c.setPosition(mgr.lineStartPos(visLn));
+						edit->setTextCursor(c);
+					}
 					edit->refreshAfterFold();
 				} else if( effCh == QChar('m') ) {
 					bool changed = false;
@@ -3719,6 +3729,7 @@ SCROLL / FOLD
   z- / zb  to bottom                         h (col0)    toggle heading fold
   za       toggle fold                       zc / zo     close / open fold
   zm / zr  fold more / less (by level)       zM / zR     close / open all folds
+  z1-z6    fold #..###### and below          z0          open all folds
   zj / zk  next / prev foldable line
  
 EX
