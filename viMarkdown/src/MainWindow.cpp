@@ -56,6 +56,7 @@
 #include <QPrinter>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
@@ -4448,9 +4449,182 @@ void MainWindow::do_output(const QString& txt)
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
+static bool parseExEditFileArg(const QString &raw, QString &outCmdPrefix, QString &outDirPart, QString &outNamePrefix)
+{
+    if (!raw.startsWith(QChar(':')))
+        return false;
+    qsizetype p = 1;
+    const qsizetype len = raw.size();
+    while (p < len && raw[p].isSpace())
+        ++p;
+    const qsizetype cmdStart = p;
+    while (p < len && raw[p].isLetter())
+        ++p;
+    const QString cmd = raw.mid(cmdStart, p - cmdStart);
+    if (cmd != QStringLiteral("e") && cmd != QStringLiteral("edit"))
+        return false;
+    if (p < len && raw[p] == QChar('!'))
+        ++p;
+    if (p >= len || !raw[p].isSpace())
+        return false;
+    while (p < len && raw[p].isSpace())
+        ++p;
+    outCmdPrefix = raw.left(p);
+    const QString arg = raw.mid(p);
+    const qsizetype sep = qMax(arg.lastIndexOf(QChar('/')), arg.lastIndexOf(QChar('\\')));
+    if (sep >= 0) {
+        outDirPart = arg.left(sep + 1);
+        outNamePrefix = arg.mid(sep + 1);
+    } else {
+        outDirPart.clear();
+        outNamePrefix = arg;
+    }
+    return true;
+}
+
+void MainWindow::hideViCmdFileCompleter()
+{
+    if (m_cmdFilePopup)
+        m_cmdFilePopup->hide();
+}
+
+void MainWindow::showViCmdFileCompleter()
+{
+    if (!m_cmdLine || !m_cmdLine->isVisible())
+        return;
+    QString cmdPrefix, dirPart, namePrefix;
+    if (!parseExEditFileArg(m_cmdLine->text(), cmdPrefix, dirPart, namePrefix)) {
+        hideViCmdFileCompleter();
+        return;
+    }
+    if (!m_cmdFilePopup) {
+        m_cmdFilePopup = new QListWidget(this);
+        m_cmdFilePopup->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+        m_cmdFilePopup->setFocusPolicy(Qt::NoFocus);
+        m_cmdFilePopup->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_cmdFilePopup->setSelectionMode(QAbstractItemView::SingleSelection);
+        connect(m_cmdFilePopup, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+            if (item && m_cmdFilePopup) {
+                m_cmdFilePopup->setCurrentItem(item);
+                applyViCmdFileCompletion();
+            }
+        });
+    }
+    updateViCmdFileCompleter(m_cmdLine->text());
+}
+
+void MainWindow::updateViCmdFileCompleter(const QString &raw)
+{
+    if (!m_cmdLine || !m_cmdFilePopup)
+        return;
+    QString cmdPrefix, dirPart, namePrefix;
+    if (!parseExEditFileArg(raw, cmdPrefix, dirPart, namePrefix)) {
+        m_cmdFilePopup->hide();
+        return;
+    }
+
+    QString dirPath = dirPart;
+    if (dirPath == QStringLiteral("~/") || dirPath == QStringLiteral("~\\"))
+        dirPath = QDir::homePath();
+    else if (dirPath.startsWith(QStringLiteral("~/")) || dirPath.startsWith(QStringLiteral("~\\")))
+        dirPath = QDir::homePath() + dirPath.mid(1);
+    if (dirPath.isEmpty())
+        dirPath = QDir::currentPath();
+    else if (QDir::isRelativePath(dirPath))
+        dirPath = QDir(QDir::currentPath()).filePath(dirPath);
+
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        m_cmdFilePopup->hide();
+        return;
+    }
+    const QFileInfoList entries = dir.entryInfoList(
+        QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+        QDir::DirsFirst | QDir::IgnoreCase | QDir::Name);
+
+    QStringList prefixMatches;
+    QStringList containsMatches;
+    for (const QFileInfo &fi : entries) {
+        const QString name = fi.isDir() ? (fi.fileName() + QChar('/')) : fi.fileName();
+        if (namePrefix.isEmpty()) {
+            prefixMatches.append(name);
+        } else if (name.startsWith(namePrefix, Qt::CaseInsensitive)) {
+            prefixMatches.append(name);
+        } else if (name.contains(namePrefix, Qt::CaseInsensitive)) {
+            containsMatches.append(name);
+        }
+    }
+    QStringList candidates = prefixMatches + containsMatches;
+    if (candidates.isEmpty()) {
+        m_cmdFilePopup->hide();
+        return;
+    }
+
+    m_cmdFilePopup->clear();
+    m_cmdFilePopup->addItems(candidates);
+    m_cmdFilePopup->setCurrentRow(0);
+
+    const int rowH = qMax(18, m_cmdFilePopup->sizeHintForRow(0));
+    const int visRows = qMin(static_cast<int>(candidates.size()), 12);
+    const int popH = visRows * rowH + m_cmdFilePopup->frameWidth() * 2 + 4;
+    const QFontMetrics fm(m_cmdFilePopup->font());
+    int maxTextW = 0;
+    for (const QString &cand : candidates)
+        maxTextW = qMax(maxTextW, fm.horizontalAdvance(cand));
+    const int scrollW = (static_cast<int>(candidates.size()) > visRows)
+        ? m_cmdFilePopup->style()->pixelMetric(QStyle::PM_ScrollBarExtent)
+        : 0;
+    int popW = qMax(120, maxTextW + scrollW + m_cmdFilePopup->frameWidth() * 2 + 24);
+    if (QScreen *scr = m_cmdLine->screen()) {
+        const QRect avail = scr->availableGeometry();
+        popW = qMin(popW, avail.width() - 16);
+        QPoint pos = m_cmdLine->mapToGlobal(QPoint(0, -popH));
+        if (pos.y() < avail.top())
+            pos.setY(m_cmdLine->mapToGlobal(QPoint(0, m_cmdLine->height())).y());
+        if (pos.x() + popW > avail.right())
+            pos.setX(qMax(avail.left(), avail.right() - popW));
+        m_cmdFilePopup->setGeometry(pos.x(), pos.y(), popW, popH);
+    } else {
+        const QPoint pos = m_cmdLine->mapToGlobal(QPoint(0, -popH));
+        m_cmdFilePopup->setGeometry(pos.x(), pos.y(), popW, popH);
+    }
+    if (!m_cmdFilePopup->isVisible())
+        m_cmdFilePopup->show();
+    m_cmdFilePopup->raise();
+}
+
+void MainWindow::applyViCmdFileCompletion()
+{
+    if (!m_cmdLine || !m_cmdFilePopup || !m_cmdFilePopup->isVisible())
+        return;
+    QListWidgetItem *item = m_cmdFilePopup->currentItem();
+    if (!item)
+        return;
+    QString cmdPrefix, dirPart, namePrefix;
+    if (!parseExEditFileArg(m_cmdLine->text(), cmdPrefix, dirPart, namePrefix)) {
+        hideViCmdFileCompleter();
+        return;
+    }
+    const QString chosen = item->text();
+    const QString newText = cmdPrefix + dirPart + chosen;
+    {
+        const QSignalBlocker sb(m_cmdLine);
+        m_cmdLine->setText(newText);
+        m_cmdLine->setCursorPosition(static_cast<int>(newText.size()));
+    }
+    if (chosen.endsWith(QChar('/'))) {
+        //	ディレクトリ選択時は配下の候補を引き続き表示
+        updateViCmdFileCompleter(newText);
+    } else {
+        hideViCmdFileCompleter();
+    }
+    m_cmdLine->setFocus();
+}
+
 void MainWindow::openViCmdLine(QChar prefix)
 {
     if (!m_cmdLine) return;
+    hideViCmdFileCompleter();
     m_cmdPrefix = prefix;
     m_exHistIdx = -1;
     m_incSearchActive = false;
@@ -4473,6 +4647,8 @@ void MainWindow::openViCmdLine(QChar prefix)
 
 void MainWindow::onViCmdLineTextChanged(const QString &raw)
 {
+    if (m_cmdFilePopup && m_cmdFilePopup->isVisible())
+        updateViCmdFileCompleter(raw);
     if (!m_incSearchActive || !m_cmdLine || !m_cmdLine->isVisible())
         return;
     TextEdit *edit = static_cast<TextEdit *>(m_incSearchEdit.data());
@@ -4534,6 +4710,7 @@ static void forceImeOffForWidget(QWidget *w)
 void MainWindow::onViCmdLineReturn()
 {
     if (!m_cmdLine) return;
+    hideViCmdFileCompleter();
     QString raw = m_cmdLine->text();
     const bool wasIncSearch = m_incSearchActive;
     TextEdit *incEdit = static_cast<TextEdit *>(m_incSearchEdit.data());
@@ -4677,10 +4854,59 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
             return true;
         }
     }
+    if (obj == m_cmdLine && event->type() == QEvent::FocusOut) {
+        hideViCmdFileCompleter();
+    }
+    if (obj == m_cmdLine && event->type() == QEvent::ShortcutOverride) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if ((ke->modifiers() & Qt::ControlModifier) && ke->key() == Qt::Key_Space) {
+            ke->accept();
+            return true;
+        }
+    }
     if (obj == m_cmdLine && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
+        if (((ke->modifiers() & Qt::ControlModifier) && ke->key() == Qt::Key_Space)
+            || (ke->key() == Qt::Key_Tab && !(ke->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier)))) {
+            showViCmdFileCompleter();
+            return true;
+        }
+        if (m_cmdFilePopup && m_cmdFilePopup->isVisible()) {
+            const int cnt = m_cmdFilePopup->count();
+            const int cur = m_cmdFilePopup->currentRow();
+            const bool ctrl = (ke->modifiers() & Qt::ControlModifier) != 0;
+            if (ke->key() == Qt::Key_Escape || (ctrl && ke->key() == Qt::Key_BracketLeft)) {
+                hideViCmdFileCompleter();
+                return true;
+            }
+            if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+                applyViCmdFileCompletion();
+                return true;
+            }
+            if (ke->key() == Qt::Key_Down || (ctrl && ke->key() == Qt::Key_J)) {
+                if (cnt > 0)
+                    m_cmdFilePopup->setCurrentRow((cur + 1) % cnt);
+                return true;
+            }
+            if (ke->key() == Qt::Key_Up || (ctrl && ke->key() == Qt::Key_K)) {
+                if (cnt > 0)
+                    m_cmdFilePopup->setCurrentRow((cur - 1 + cnt) % cnt);
+                return true;
+            }
+            if (ke->key() == Qt::Key_PageDown) {
+                if (cnt > 0)
+                    m_cmdFilePopup->setCurrentRow(qMin(cnt - 1, qMax(0, cur) + 8));
+                return true;
+            }
+            if (ke->key() == Qt::Key_PageUp) {
+                if (cnt > 0)
+                    m_cmdFilePopup->setCurrentRow(qMax(0, cur - 8));
+                return true;
+            }
+        }
         if (ke->key() == Qt::Key_Escape
             || ((ke->modifiers() & Qt::ControlModifier) && ke->key() == Qt::Key_BracketLeft)) {
+            hideViCmdFileCompleter();
             forceImeOffForWidget(m_cmdLine);
             m_cmdLine->hide();
             cancelViIncSearch();
@@ -4696,6 +4922,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
             && m_cmdLine->selectedText().size() >= m_cmdLine->text().size();
         if ((ke->key() == Qt::Key_Backspace && (m_cmdLine->text().size() <= 1 || willClearAll))
             || (ke->key() == Qt::Key_Delete && willClearAll)) {
+            hideViCmdFileCompleter();
             forceImeOffForWidget(m_cmdLine);
             m_cmdLine->hide();
             cancelViIncSearch();

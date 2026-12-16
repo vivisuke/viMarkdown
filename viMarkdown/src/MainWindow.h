@@ -28,6 +28,7 @@ class QDockWidget;
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPrinter;
 class QTabWidget;
 class QTreeWidget;
@@ -90,6 +91,10 @@ private:
     void onViCmdLineTextChanged(const QString &text);
     void onViCmdLineReturn();
     void cancelViIncSearch();
+    void showViCmdFileCompleter();
+    void updateViCmdFileCompleter(const QString &raw);
+    void applyViCmdFileCompletion();
+    void hideViCmdFileCompleter();
     void onCurrentTabChanged(int index);
     void setupEncodingCombo();
     void updateEncodingCombo();
@@ -233,6 +238,7 @@ private:
     QTimer *m_diffTimer = nullptr;
     QPointer<QWidget> m_pendingDiffTab;
     QLineEdit *m_cmdLine = nullptr;
+    QListWidget *m_cmdFilePopup = nullptr;
     QComboBox *m_encodingCombo = nullptr;
     QComboBox *m_searchCB = nullptr;
     QAction *m_actIgnoreCase = nullptr;
