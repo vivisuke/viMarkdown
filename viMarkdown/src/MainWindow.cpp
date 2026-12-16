@@ -912,14 +912,6 @@ MainWindow::MainWindow(QWidget *parent)
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actIgnoreCase);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actRegExp);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, m_actDiffMode);
-    auto *diffFileBtn = new QToolButton(ui->mainToolBar);
-    diffFileBtn->setDefaultAction(ui->action_DiffWithFile);
-    diffFileBtn->setMenu(m_recentDiffMenu);
-    diffFileBtn->setPopupMode(QToolButton::MenuButtonPopup);
-    ui->mainToolBar->insertWidget(ui->action_AlignLeft, diffFileBtn);
-    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_DiffWithClipboard);
-    ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
     auto *searchEscShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchCB);
     searchEscShortcut->setContext(Qt::WidgetWithChildrenShortcut);
     connect(searchEscShortcut, &QShortcut::activated, this, [this]() {
@@ -1337,6 +1329,38 @@ MainWindow::MainWindow(QWidget *parent)
             ui->menu_FavoriteFiles->exec(pos);
         });
         ui->fileToolBar->insertWidget(ui->action_Save, favFilesBtn);
+
+        ui->fileToolBar->insertSeparator(ui->action_Save);
+        ui->fileToolBar->insertAction(ui->action_Save, m_actDiffMode);
+        ui->fileToolBar->insertAction(ui->action_Save, ui->action_DiffWithFile);
+        auto *recentDiffBtn = new QToolButton(ui->fileToolBar);
+        recentDiffBtn->setArrowType(Qt::DownArrow);
+        recentDiffBtn->setAutoRaise(true);
+        recentDiffBtn->setFocusPolicy(Qt::ClickFocus);
+        recentDiffBtn->setToolTip(tr("Recent Diff Files"));
+        auto syncRecentDiffBtnSize = [recentDiffBtn](Qt::Orientation ori) {
+            if (ori == Qt::Vertical) {
+                recentDiffBtn->setMinimumSize(0, 14);
+                recentDiffBtn->setMaximumSize(QWIDGETSIZE_MAX, 14);
+                recentDiffBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            } else {
+                recentDiffBtn->setMinimumSize(16, 0);
+                recentDiffBtn->setMaximumSize(16, QWIDGETSIZE_MAX);
+                recentDiffBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            }
+        };
+        syncRecentDiffBtnSize(ui->fileToolBar->orientation());
+        connect(ui->fileToolBar, &QToolBar::orientationChanged, recentDiffBtn, syncRecentDiffBtnSize);
+        connect(recentDiffBtn, &QToolButton::clicked, this, [this, recentDiffBtn]() {
+            if (!m_recentDiffMenu) return;
+            const QPoint pos = (ui->fileToolBar->orientation() == Qt::Vertical)
+                ? recentDiffBtn->mapToGlobal(QPoint(recentDiffBtn->width(), 0))
+                : recentDiffBtn->mapToGlobal(QPoint(0, recentDiffBtn->height()));
+            m_recentDiffMenu->exec(pos);
+        });
+        ui->fileToolBar->insertWidget(ui->action_Save, recentDiffBtn);
+        ui->fileToolBar->insertAction(ui->action_Save, ui->action_DiffWithClipboard);
+        ui->fileToolBar->insertSeparator(ui->action_Save);
     }
     connect(ui->menu_FavoriteFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_FavoriteFiles);
     connect(ui->action_AddThisFavorite, &QAction::triggered, this, &MainWindow::onAction_AddThisFavorite);
