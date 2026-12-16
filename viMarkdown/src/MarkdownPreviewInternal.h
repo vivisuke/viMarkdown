@@ -110,6 +110,7 @@ struct ParseState {
 	QVector<DivStyle> divStack;
 	bool sawDiv = false;
 	bool sawMath = false;
+	bool sawToc = false;
 	bool hasEmittedBlock = false;
 	bool lastLineEmitted = false;
 	bool pendingTableCaption = false;

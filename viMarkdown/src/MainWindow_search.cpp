@@ -644,15 +644,21 @@ bool MainWindow::jumpToOutputLine(int blockNumber)
     }
     if (filePath.isEmpty() || !QFileInfo::exists(filePath))
         return false;
+    QWidget *prevTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
+    TextEdit *prevEdit = currentTextEdit();
+    const int prevPos = prevEdit ? static_cast<int>(prevEdit->textCursor().position()) : 0;
     if (!openFile(filePath))
         return false;
     if (TextEdit *edit = currentTextEdit()) {
         const ViewLineMgr &mgr = edit->document()->lineMgr();
         const int clampedLn = qBound(0, targetLine, qMax(0, mgr.lineCount() - 1));
+        const TextDocument::pos_t dstPos = mgr.lineStartPos(clampedLn);
         TextCursor cur(edit->document());
-        cur.setPosition(mgr.lineStartPos(clampedLn));
+        cur.setPosition(dstPos);
         edit->setTextCursor(cur);
         edit->verticalScrollBar()->setValue(mgr.lineToViewLine(clampedLn));
+        if (prevTab && m_tabWidget)
+            recordJump(prevTab, prevPos, m_tabWidget->currentWidget(), static_cast<int>(dstPos));
         if (m_searchCB && !m_searchCB->currentText().isEmpty()) {
             edit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
             edit->setSearchHighlight(m_searchCB->currentText(), m_searchIgnoreCase, m_searchRegExp);

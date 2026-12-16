@@ -847,6 +847,8 @@ MainWindow::MainWindow(QWidget *parent)
     m_actMindMapMode = ui->action_MindMapMode;
     connect(m_actMindMapMode, &QAction::toggled, this, &MainWindow::onToggleMindMapMode);
 
+    connect(ui->action_JumpBack, &QAction::triggered, this, &MainWindow::onJumpBack);
+    connect(ui->action_JumpForward, &QAction::triggered, this, &MainWindow::onJumpForward);
     connect(ui->action_SwitchPane, &QAction::triggered, this, &MainWindow::onSwitchPane);
     ui->action_AltFile->setShortcuts({
         QKeySequence(Qt::CTRL | Qt::Key_AsciiCircum),
@@ -1553,6 +1555,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             statusBar()->clearMessage();
         else
             statusBar()->showMessage(href);
+    });
+    preview->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
+        recordJump(splitter, fromPos, splitter, toPos);
     });
     auto syncingCursor = std::make_shared<bool>(false);
     edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
@@ -5161,11 +5166,122 @@ void MainWindow::updateOutlineForTab(QWidget *tabWidget)
     top->setExpanded(true);
 }
 
+void MainWindow::recordJump(QWidget *fromTab, int fromPos, QWidget *toTab, int toPos)
+{
+    if (m_navigatingJumpHistory || !fromTab || !toTab)
+        return;
+    if (fromTab == toTab && fromPos == toPos)
+        return;
+    if (m_jumpHistoryIdx >= 0 && m_jumpHistoryIdx + 1 < m_jumpHistory.size())
+        m_jumpHistory.resize(m_jumpHistoryIdx + 1);
+    if (m_jumpHistory.isEmpty()
+        || m_jumpHistory[m_jumpHistoryIdx].tab != fromTab
+        || m_jumpHistory[m_jumpHistoryIdx].srcPos != fromPos)
+    {
+        m_jumpHistory.append({fromTab, qMax(0, fromPos)});
+    }
+    m_jumpHistory.append({toTab, qMax(0, toPos)});
+    constexpr int kMaxJumpHistory = 100;
+    if (m_jumpHistory.size() > kMaxJumpHistory) {
+        const int excess = static_cast<int>(m_jumpHistory.size()) - kMaxJumpHistory;
+        m_jumpHistory.remove(0, excess);
+    }
+    m_jumpHistoryIdx = static_cast<int>(m_jumpHistory.size()) - 1;
+}
+
+void MainWindow::navigateJumpHistory(int delta)
+{
+    if (!m_tabWidget || m_jumpHistory.isEmpty() || delta == 0)
+        return;
+
+    //	現在位置が履歴の現在エントリと異なっていれば更新しておく（戻る後に再度進むときの精度向上）
+    if (m_jumpHistoryIdx >= 0 && m_jumpHistoryIdx < m_jumpHistory.size()) {
+        QWidget *curTab = m_tabWidget->currentWidget();
+        if (TextEdit *curEdit = currentTextEdit(); curTab && curEdit) {
+            const int curPos = static_cast<int>(curEdit->textCursor().position());
+            if (m_jumpHistory[m_jumpHistoryIdx].tab == curTab)
+                m_jumpHistory[m_jumpHistoryIdx].srcPos = curPos;
+        }
+    }
+
+    const int step = (delta < 0) ? -1 : 1;
+    int nextIdx = m_jumpHistoryIdx + step;
+    while (nextIdx >= 0 && nextIdx < m_jumpHistory.size()) {
+        QWidget *targetTab = m_jumpHistory[nextIdx].tab;
+        if (targetTab && m_tabWidget->indexOf(targetTab) >= 0)
+            break;
+        nextIdx += step;
+    }
+    if (nextIdx < 0 || nextIdx >= m_jumpHistory.size())
+        return;
+
+    const JumpEntry entry = m_jumpHistory[nextIdx];
+    const int tabIdx = m_tabWidget->indexOf(entry.tab);
+    if (tabIdx < 0)
+        return;
+
+    //	現在フォーカスがプレビュー側にあれば、復元後もプレビュー側へフォーカスを戻す
+    bool focusWasPreview = false;
+    if (QWidget *fw = QApplication::focusWidget()) {
+        if (MarkdownPreview *curPrev = currentPreviewEdit())
+            focusWasPreview = (fw == curPrev || curPrev->isAncestorOf(fw));
+    }
+
+    m_navigatingJumpHistory = true;
+    m_jumpHistoryIdx = nextIdx;
+    m_tabWidget->setCurrentIndex(tabIdx);
+    if (auto *splitter = qobject_cast<QSplitter *>(entry.tab.data())) {
+        if (auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0))) {
+            const TextDocument::pos_t maxPos = edit->document()->characterCount();
+            const TextDocument::pos_t targetPos = qBound(static_cast<TextDocument::pos_t>(0),
+                                                         static_cast<TextDocument::pos_t>(entry.srcPos), maxPos);
+            TextCursor cur(edit->document());
+            cur.setPosition(targetPos);
+            edit->setTextCursor(cur);
+            const ViewLineMgr &mgr = edit->document()->lineMgr();
+            const int ln = mgr.lineAtPos(targetPos);
+            if (QScrollBar *sb = edit->verticalScrollBar()) {
+                const int vl = edit->displayRowForViewLine(mgr.lineToViewLine(ln));
+                sb->setValue(qBound(sb->minimum(), qMax(0, vl - 2), sb->maximum()));
+            }
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
+                if (edit->markdownHighlight() && preview->isVisible()) {
+                    preview->setCursorFromSrcPos(static_cast<int>(targetPos), -1);
+                    preview->scrollToSourceLine(ln, 0.0);
+                    if (focusWasPreview)
+                        preview->setFocus();
+                    else
+                        edit->setFocus();
+                } else {
+                    edit->setFocus();
+                }
+            } else {
+                edit->setFocus();
+            }
+        }
+    }
+    m_navigatingJumpHistory = false;
+}
+
+void MainWindow::onJumpBack()
+{
+    navigateJumpHistory(-1);
+}
+
+void MainWindow::onJumpForward()
+{
+    navigateJumpHistory(1);
+}
+
 void MainWindow::onOutlineItemClicked(QTreeWidgetItem *item, int column)
 {
     Q_UNUSED(column);
     if (!item || !m_tabWidget)
         return;
+
+    QWidget *prevTab = m_tabWidget->currentWidget();
+    TextEdit *prevEdit = currentTextEdit();
+    const int prevPos = prevEdit ? static_cast<int>(prevEdit->textCursor().position()) : 0;
 
     QWidget *tabWidget = nullptr;
     int targetLine = -1;
@@ -5187,10 +5303,13 @@ void MainWindow::onOutlineItemClicked(QTreeWidgetItem *item, int column)
     if (targetLine >= 0) {
         const ViewLineMgr &mgr = edit->document()->lineMgr();
         if (targetLine < mgr.lineCount()) {
+            const TextDocument::pos_t dstPos = mgr.lineStartPos(targetLine);
             TextCursor cur(edit->document());
-            cur.setPosition(mgr.lineStartPos(targetLine));
+            cur.setPosition(dstPos);
             edit->setTextCursor(cur);
             edit->verticalScrollBar()->setValue(mgr.lineToViewLine(targetLine));
+            if (prevTab)
+                recordJump(prevTab, prevPos, tabWidget, static_cast<int>(dstPos));
         }
     }
     edit->setFocus();

@@ -2316,6 +2316,7 @@ bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
 	if( !dest.isValid() )
 		return false;
 
+	const int fromSrcPos = currentSrcPos();
 	clearKeisenCursor();
 	clearBoxCursor();
 	QTextCursor cur(dest);
@@ -2328,6 +2329,9 @@ bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
 		}
 	}
 	viewport()->update();
+	const int toSrcPos = currentSrcPos();
+	if( m_onAnchorJumped && fromSrcPos != toSrcPos )
+		m_onAnchorJumped(fromSrcPos, toSrcPos);
 	return true;
 }
 
@@ -2761,6 +2765,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_prevSrcCharCount = static_cast<int>(markdown.size());
 	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment || st.inStyleBlock || st.sawStyle || st.sawDiv || !st.divStack.isEmpty();
 	m_hasImages = st.hasImages;
+	m_hasToc = st.sawToc;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
 	if( m_pageLayoutMode )
@@ -2814,6 +2819,7 @@ void MarkdownPreview::processAsyncChunk()
 	m_prevSrcCharCount = a.totalSrcChars;
 	m_prevHasMultiLineState = a.st.inCodeBlock || a.st.inHtmlComment || a.st.inQuote || a.st.sawHtmlComment || a.st.inStyleBlock || a.st.sawStyle || a.st.sawDiv || !a.st.divStack.isEmpty();
 	m_hasImages = a.st.hasImages;
+	m_hasToc = a.st.sawToc;
 	m_lastImageMaxWidth = a.maxWInt;
 	syncPageScrollBar();
 	doc->setModified(false);
@@ -2845,6 +2851,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_pageFootnotes.clear();
 		clearDynamicResources();
 		m_hasImages = false;
+		m_hasToc = false;
 		m_lastImageMaxWidth = -1;
 		clear();
 		return;
@@ -2931,6 +2938,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_prevSrcCharCount = static_cast<int>(srcDoc->characterCount());
 	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment || st.inStyleBlock || st.sawStyle || st.sawDiv || !st.divStack.isEmpty();
 	m_hasImages = st.hasImages;
+	m_hasToc = st.sawToc;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
 	if( m_pageLayoutMode )
@@ -2964,6 +2972,8 @@ static bool isSimpleSingleLine(const QString &line)
 	if( c0 == QChar('>') )
 		return false;
 	if( rest.startsWith(u"Table:", Qt::CaseInsensitive) )
+		return false;
+	if( rest.startsWith(u"::toc", Qt::CaseInsensitive) )
 		return false;
 	if( c0 == QChar('[') ) {
 		int dummyIndent = 0;
@@ -3016,6 +3026,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		m_prevSrcLineCount = 0;
 		m_prevSrcCharCount = 0;
 		m_prevHasMultiLineState = false;
+		m_hasToc = false;
 		return;
 	}
 
@@ -3109,7 +3120,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 				if( line.endsWith(QChar('\n')) ) line.chop(1);
 				if( line.endsWith(QChar('\r')) ) line.chop(1);
 				QString dummyHeading;
-				const bool safeHeadingForFootnotes = m_footnoteSrcLines.isEmpty()
+				const bool safeHeadingForFootnotes = (m_footnoteSrcLines.isEmpty() && !m_hasToc)
 					|| (mgr.lineType(hintSrcLine) != LineMgr::LT_HEADING && parseHeading(line, dummyHeading) == 0);
 				if( safeHeadingForFootnotes && isSimpleSingleLine(line) ) {
 					const QSignalBlocker blocker(verticalScrollBar());
@@ -3218,7 +3229,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 					if( line1.endsWith(QChar('\n')) ) line1.chop(1);
 					if( line1.endsWith(QChar('\r')) ) line1.chop(1);
 					QString dummyHeading;
-					const bool safeHeadingForFootnotes = m_footnoteSrcLines.isEmpty()
+					const bool safeHeadingForFootnotes = (m_footnoteSrcLines.isEmpty() && !m_hasToc)
 						|| (oldType0 != LineMgr::LT_HEADING && parseHeading(line0, dummyHeading) == 0 && parseHeading(line1, dummyHeading) == 0);
 					if( safeHeadingForFootnotes && isSimpleSingleLine(line0) && isSimpleSingleLine(line1) ) {
 						const QSignalBlocker blocker(verticalScrollBar());
@@ -3357,7 +3368,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 						if( line0.endsWith(QChar('\n')) ) line0.chop(1);
 						if( line0.endsWith(QChar('\r')) ) line0.chop(1);
 						QString dummyHeading;
-						const bool safeHeadingForFootnotes = m_footnoteSrcLines.isEmpty()
+						const bool safeHeadingForFootnotes = (m_footnoteSrcLines.isEmpty() && !m_hasToc)
 							|| (oldType0 != LineMgr::LT_HEADING && parseHeading(line0, dummyHeading) == 0);
 						if( safeHeadingForFootnotes && isSimpleSingleLine(line0) ) {
 							const QSignalBlocker blocker(verticalScrollBar());
@@ -3463,7 +3474,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	//	Fast Path S: 脚注等を含む単一行編集を、該当 # / ## セクション単位で部分再構築
 	//	※脚注は文書通し連番のため、脚注が存在する文書または脚注編集時は全文再構築へフォールバック
 	if( !m_async && !m_prevHasMultiLineState
-		&& m_footnoteSrcLines.isEmpty()
+		&& m_footnoteSrcLines.isEmpty() && !m_hasToc
 		&& nLines == m_prevSrcLineCount
 		&& hintSrcLine >= 0 && hintSrcLine < nLines
 		&& !srcDoc->findBlockByNumber(hintSrcLine).text().contains(QStringLiteral("^["))
@@ -3518,6 +3529,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 					|| editedLine.contains(QStringLiteral("<style"), Qt::CaseInsensitive)
 					|| editedLine.contains(QStringLiteral("</style"), Qt::CaseInsensitive)
 					|| editedLine.trimmed().startsWith(QStringLiteral("Table:"), Qt::CaseInsensitive)
+					|| editedLine.trimmed().startsWith(QStringLiteral("::toc"), Qt::CaseInsensitive)
 					|| parseBoxLine(editedLine, dummyBoxIndent, dummyBoxOpt, dummyBoxText) )
 				{
 					hasTableInSec = true;
@@ -3599,7 +3611,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							cursor.endEditBlock();
 
 							if( !st.inCodeBlock && !st.inHtmlComment && !st.inQuote && !st.sawHtmlComment
-								&& !st.inStyleBlock && !st.sawStyle && !st.sawDiv && !st.sawMath && st.divStack.isEmpty()
+								&& !st.inStyleBlock && !st.sawStyle && !st.sawDiv && !st.sawMath && !st.sawToc && st.divStack.isEmpty()
 								&& st.hasEmittedBlock && newLastBlk.isValid() ) {
 								const int newEndBn = newLastBlk.blockNumber() + 1;
 								const int deltaBlocks = newEndBn - endBn;

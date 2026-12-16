@@ -1535,6 +1535,69 @@ bool isCsvFence(const QString &line, int *outHeaderRows = nullptr, QString *outW
 	return true;
 }
 
+//	TOC ディレクティブ行（先頭 0〜3 個の空白 + "::toc" [+ 任意オプション {depth=N}]、大文字小文字不問）を判定
+bool parseTocDirective(const QString &line, int *outDepth = nullptr)
+{
+	if( outDepth )
+		*outDepth = 2;
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	const QStringView rest = QStringView(line).mid(i).trimmed();
+	if( !rest.startsWith(u"::toc", Qt::CaseInsensitive) )
+		return false;
+	const QStringView after = rest.mid(5).trimmed();
+	if( after.isEmpty() )
+		return true;
+	if( after.size() < 2 || after.front() != QChar('{') || after.back() != QChar('}') )
+		return false;
+	const QStringView body = after.mid(1, after.size() - 2);
+	int depth = 2;
+	qsizetype p = 0;
+	const qsizetype blen = body.size();
+	while( p < blen ) {
+		while( p < blen && (body[p].isSpace() || body[p] == QChar(',') || body[p] == QChar(';')) )
+			++p;
+		if( p >= blen )
+			break;
+		const qsizetype kStart = p;
+		while( p < blen && !body[p].isSpace() && body[p] != QChar('=') && body[p] != QChar(',') && body[p] != QChar(';') )
+			++p;
+		const QString key = body.mid(kStart, p - kStart).toString().toLower();
+		while( p < blen && body[p].isSpace() )
+			++p;
+		if( p < blen && body[p] == QChar('=') ) {
+			++p;
+			while( p < blen && body[p].isSpace() )
+				++p;
+			QString val;
+			if( p < blen && (body[p] == QChar('"') || body[p] == QChar('\'')) ) {
+				const QChar q = body[p++];
+				const qsizetype vStart = p;
+				while( p < blen && body[p] != q )
+					++p;
+				val = body.mid(vStart, p - vStart).toString();
+				if( p < blen && body[p] == q )
+					++p;
+			} else {
+				const qsizetype vStart = p;
+				while( p < blen && !body[p].isSpace() && body[p] != QChar(',') && body[p] != QChar(';') )
+					++p;
+				val = body.mid(vStart, p - vStart).toString();
+			}
+			if( key == QStringLiteral("depth") ) {
+				bool ok = false;
+				const int n = val.trimmed().toInt(&ok);
+				if( ok && n >= 1 )
+					depth = qBound(1, n, 6);
+			}
+		}
+	}
+	if( outDepth )
+		*outDepth = depth;
+	return true;
+}
+
 //	数式ブロック開始行（先頭 0〜3 個の空白 + "$$"）を判定（単一行 $$ ... $$ も検出）
 bool isMathFenceStart(const QString &line, QString *outFirstFormula = nullptr, bool *outSingleLine = nullptr)
 {
@@ -3137,6 +3200,185 @@ void insertMathBlock(
 		srcLineToBlock[ln] = bn;
 }
 
+//	見出しテキストから簡易的にインライン記法を剥がしてアンカー照合用プレーン文字列を作る
+static QString plainHeadingTextForAnchor(const QString &raw)
+{
+	QString s = raw;
+	static const QRegularExpression reFootnote(QStringLiteral(R"(\^\[[^\]]*\])"));
+	s.remove(reFootnote);
+	static const QRegularExpression reLink(QStringLiteral(R"(\[([^\]]+)\]\([^\)]*\))"));
+	s.replace(reLink, QStringLiteral("\\1"));
+	static const QRegularExpression reSpan(QStringLiteral(R"(\[([^\]]+)\]\{[^\}]*\})"));
+	s.replace(reSpan, QStringLiteral("\\1"));
+	static const QRegularExpression reTag(QStringLiteral(R"(<[^>]+>)"));
+	s.remove(reTag);
+	s.remove(QStringLiteral("***"));
+	s.remove(QStringLiteral("**"));
+	s.remove(QStringLiteral("~~"));
+	s.remove(QChar('`'));
+	return s.trimmed();
+}
+
+//	::toc / ::toc{depth=N} 行以降の見出しを抽出し、クリック可能なリンク付き目次を挿入する
+void insertTocBlock(
+	QTextCursor &cursor,
+	const QStringList &lines,
+	int tocLn,
+	int maxDepth,
+	ParseState &st,
+	QVector<int> &srcLineToBlock,
+	QVector<int> &blockToSrcLine,
+	int startSrcPos,
+	int endSrcPos,
+	QVector<MarkdownPreview::SyncSpan> *spans)
+{
+	if( st.inQuote ) {
+		st.inQuote = false;
+		finishBlockMarginIfNeeded(cursor, kBlockQuote);
+	}
+	st.activeListIndent = 0;
+	st.listNum = 0;
+
+	struct TocItem {
+		int level = 2;
+		QString rawText;
+		QString anchorText;
+	};
+	QVector<TocItem> items;
+	const int nLines = static_cast<int>(lines.size());
+	const int minLevel = (maxDepth <= 1) ? 1 : 2;
+	bool inCode = false;
+	bool inComment = false;
+	bool inStyle = false;
+	bool inMath = false;
+	for( int k = tocLn + 1; k < nLines; ++k ) {
+		const QString &l = lines[k];
+		if( inStyle ) {
+			if( l.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) )
+				inStyle = false;
+			continue;
+		}
+		if( !inCode && !inMath && !inComment ) {
+			const QString ts = l.trimmed();
+			if( ts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
+				&& ts.size() >= 7 && (ts[6] == QChar('>') || ts[6].isSpace()) )
+			{
+				if( !ts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) )
+					inStyle = true;
+				continue;
+			}
+		}
+		if( !inComment && !inMath && isCodeFence(l) ) {
+			inCode = !inCode;
+			continue;
+		}
+		if( inCode )
+			continue;
+		if( !inComment ) {
+			if( inMath ) {
+				if( isMathFenceEnd(l) )
+					inMath = false;
+				continue;
+			}
+			bool singleMath = false;
+			if( isMathFenceStart(l, nullptr, &singleMath) ) {
+				if( !singleMath )
+					inMath = true;
+				continue;
+			}
+		}
+		bool commentOnly = false;
+		const QString cleaned = stripHtmlComments(l, inComment, commentOnly);
+		if( commentOnly || cleaned.trimmed().isEmpty() )
+			continue;
+		QString hText;
+		const int lv = parseHeading(cleaned, hText);
+		if( lv >= minLevel && lv <= maxDepth ) {
+			const QString anchor = plainHeadingTextForAnchor(hText);
+			items.append({lv, hText.trimmed(), anchor.isEmpty() ? hText.trimmed() : anchor});
+		}
+	}
+
+	static const QTextListFormat::Style kListStyles[3] = {
+		QTextListFormat::ListDisc,
+		QTextListFormat::ListCircle,
+		QTextListFormat::ListSquare,
+	};
+
+	const int firstPrvPos = cursor.position();
+	int firstBn = -1;
+	if( items.isEmpty() ) {
+		if( st.hasEmittedBlock )
+			cursor.insertBlock();
+		st.hasEmittedBlock = true;
+		st.lastLineEmitted = true;
+		if( QTextList *curList = cursor.currentList() )
+			curList->remove(cursor.block());
+		QTextBlockFormat bf;
+		bf.setTopMargin(4.0);
+		bf.setBottomMargin(4.0);
+		QTextCharFormat cf;
+		cf.setForeground(QColor(0x88, 0x88, 0x88));
+		cursor.setBlockFormat(bf);
+		cursor.setBlockCharFormat(cf);
+		cursor.block().setUserState(kBlockNormal);
+		cursor.insertText(QStringLiteral("(TOC)"), cf);
+		firstBn = cursor.block().blockNumber();
+		if( blockToSrcLine.size() <= firstBn )
+			blockToSrcLine.resize(firstBn + 1, tocLn);
+		blockToSrcLine[firstBn] = tocLn;
+	} else {
+		for( qsizetype idx = 0; idx < items.size(); ++idx ) {
+			const TocItem &it = items[idx];
+			if( st.hasEmittedBlock )
+				cursor.insertBlock();
+			st.hasEmittedBlock = true;
+			st.lastLineEmitted = true;
+			const int relIndent = qMax(0, it.level - minLevel);
+			const int targetIndent = relIndent + 1;
+			QTextBlockFormat bf;
+			bf.setTopMargin(idx == 0 ? 4.0 : 1.0);
+			bf.setBottomMargin(idx + 1 == items.size() ? 6.0 : 1.0);
+			cursor.setBlockFormat(bf);
+			cursor.block().setUserState(kBlockNormal);
+
+			QTextList *curList = cursor.currentList();
+			if( !curList || curList->format().indent() != targetIndent ) {
+				QTextListFormat lf;
+				lf.setStyle(kListStyles[relIndent % 3]);
+				lf.setIndent(targetIndent);
+				cursor.createList(lf);
+			}
+
+			QTextCharFormat linkCf;
+			linkCf.setAnchor(true);
+			linkCf.setAnchorHref(QStringLiteral("#") + QString::fromUtf8(QUrl::toPercentEncoding(it.anchorText)));
+			linkCf.setForeground(QColor(0x00, 0x55, 0xCC));
+			linkCf.setFontUnderline(true);
+			cursor.setBlockCharFormat(linkCf);
+			//	目次内は脚注を増やさないよう footnotes = nullptr、同期スパンはブロック単位で管理
+			insertInlineFormatted(cursor, it.rawText, linkCf, st.basePt, st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr, nullptr, &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
+
+			const int bn = cursor.block().blockNumber();
+			if( firstBn < 0 )
+				firstBn = bn;
+			if( blockToSrcLine.size() <= bn )
+				blockToSrcLine.resize(bn + 1, tocLn);
+			blockToSrcLine[bn] = tocLn;
+		}
+		st.activeListIndent = 0;
+		st.listNum = 0;
+	}
+
+	if( firstBn >= 0 && tocLn >= 0 && tocLn < srcLineToBlock.size() )
+		srcLineToBlock[tocLn] = firstBn;
+	if( spans && startSrcPos >= 0 ) {
+		spans->push_back({startSrcPos, firstPrvPos, 0});
+		if( endSrcPos >= startSrcPos )
+			spans->push_back({endSrcPos, cursor.position(), 0});
+	}
+}
+
 //	```keisen ... ``` フェンスブロックを QImage に描画して画像として挿入する（v0.3 do_keisen_block 移植）
 void insertKeisenBlock(
 	QTextCursor &cursor,
@@ -4515,6 +4757,15 @@ int appendMarkdownLinesRange(
 			continue;
 		}
 		if( !st.inCodeBlock && !st.inHtmlComment ) {
+			int tocDepth = 2;
+			if( parseTocDirective(line, &tocDepth) ) {
+				st.sawToc = true;
+				if( mgr ) mgr->setLineType(ln, LineMgr::LT_BODY);
+				const int startSrcPos = lineStarts[ln];
+				const int endSrcPos = startSrcPos + static_cast<int>(line.size());
+				insertTocBlock(cursor, lines, ln, tocDepth, st, srcLineToBlock, blockToSrcLine, startSrcPos, endSrcPos, &syncSpans);
+				continue;
+			}
 			QString capText;
 			int capCol = 0;
 			if( ln + 1 < nLines && parseTableCaptionLine(line, capText, &capCol) && isTableStartAt(lines, ln + 1) ) {

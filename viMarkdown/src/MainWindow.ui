@@ -159,6 +159,9 @@
     <property name="title">
      <string>&amp;Navi</string>
     </property>
+    <addaction name="action_JumpBack"/>
+    <addaction name="action_JumpForward"/>
+    <addaction name="separator"/>
     <addaction name="action_SwitchPane"/>
     <addaction name="action_AltFile"/>
    </widget>
@@ -841,6 +844,22 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+\</string>
+   </property>
+  </action>
+  <action name="action_JumpBack">
+   <property name="text">
+    <string>Jump &amp;Back</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Left</string>
+   </property>
+  </action>
+  <action name="action_JumpForward">
+   <property name="text">
+    <string>Jump &amp;Forward</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Right</string>
    </property>
   </action>
   <action name="action_AltFile">

@@ -102,6 +102,10 @@ private:
     void updateTabTitle(QWidget *tab);
     void onSwitchToAltFile();
     void onSwitchPane();
+    void recordJump(QWidget *fromTab, int fromPos, QWidget *toTab, int toPos);
+    void navigateJumpHistory(int delta);
+    void onJumpBack();
+    void onJumpForward();
     void onTabCloseRequested(int index);
     void onNewWindow();
     void onNewTab();
@@ -263,6 +267,13 @@ private:
     int m_exHistIdx = -1;
     QString m_lastDir;
     QList<QPointer<QWidget>> m_tabHistory;
+    struct JumpEntry {
+        QPointer<QWidget> tab;
+        int srcPos = 0;
+    };
+    QVector<JumpEntry> m_jumpHistory;
+    int m_jumpHistoryIdx = -1;
+    bool m_navigatingJumpHistory = false;
     bool m_loadingFile = false;
     bool m_automationMode = false;
     QFileSystemWatcher *m_fileWatcher = nullptr;
