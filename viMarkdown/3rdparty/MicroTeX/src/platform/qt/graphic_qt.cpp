@@ -45,6 +45,8 @@ Font_qt::Font_qt(const string& family, int style, float size) {
 
   _font.setFamily(QString::fromStdString(family));
   _font.setPointSizeF(size);
+  _font.setHintingPreference(QFont::PreferNoHinting);
+  _font.setStyleStrategy(QFont::PreferAntialias);
 
   _font.setBold(style & BOLD);
   _font.setItalic(style & ITALIC);
@@ -56,6 +58,8 @@ Font_qt::Font_qt(const string& file, float size)
 
   // set size for newly loaded and previously loaded font
   _font.setPointSizeF(size);
+  _font.setHintingPreference(QFont::PreferNoHinting);
+  _font.setStyleStrategy(QFont::PreferAntialias);
 
   QString filename(QString::fromStdString(file));
   if(!QFile::exists(filename)) {

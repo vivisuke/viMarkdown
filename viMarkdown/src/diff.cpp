@@ -32,12 +32,21 @@ struct DiffWordToken {
     bool operator==(const DiffWordToken &other) const { return text == other.text; }
 };
 
+enum TabPaneIndex {
+    kPaneEditor = 0,
+    kPanePreview = 1,
+    kPaneMiniMap = 2,
+    kPaneDiffEdit = 3,
+    kPaneMindMap = 4,
+};
+
 enum DiffCharClass {
     DCC_Other,
     DCC_Kanji,
     DCC_Hiragana,
     DCC_Katakana,
     DCC_HalfAlphaNum,
+    DCC_FullAlphaNum,
     DCC_FullSymbol,
 };
 
@@ -47,13 +56,16 @@ DiffCharClass diffCharClass(QChar ch)
     if ((u >= 0x4E00 && u <= 0x9FFF) || (u >= 0x3400 && u <= 0x4DBF)) return DCC_Kanji;
     if (u >= 0x3040 && u <= 0x309F) return DCC_Hiragana;
     if ((u >= 0x30A0 && u <= 0x30FF) || u == 0x30FC || (u >= 0xFF65 && u <= 0xFF9F)) return DCC_Katakana;
-    if (u < 0x80 && ch.isLetterOrNumber()) return DCC_HalfAlphaNum;
+    if ((u < 0x80 && ch.isLetterOrNumber()) || u == '_') return DCC_HalfAlphaNum;
+    if ((u >= 0xFF10 && u <= 0xFF19) || (u >= 0xFF21 && u <= 0xFF3A) || (u >= 0xFF41 && u <= 0xFF5A))
+        return DCC_FullAlphaNum;
     if (u >= 0x3000) return DCC_FullSymbol;
     return DCC_Other;
 }
 
 std::vector<DiffWordToken> tokenizeDiffWords(const QString &text)
 {
+    auto isWordChar = [](QChar c) { return c.isLetterOrNumber() || c == u'_'; };
     std::vector<DiffWordToken> tokens;
     int i = 0;
     const int len = static_cast<int>(text.size());
@@ -66,10 +78,10 @@ std::vector<DiffWordToken> tokenizeDiffWords(const QString &text)
             while (i < len && text[i].isSpace() && text[i] != u'\n')
                 ++i;
             tokens.push_back({text.mid(start, i - start), start});
-        } else if (text[i].isLetterOrNumber()) {
+        } else if (isWordChar(text[i])) {
             const DiffCharClass t = diffCharClass(text[i]);
             const int start = i;
-            while (i < len && text[i].isLetterOrNumber()
+            while (i < len && isWordChar(text[i])
                    && (diffCharClass(text[i]) == t
                        || (text[i] == QChar(0x30FC) && (t == DCC_Hiragana || t == DCC_Katakana)))) {
                 ++i;
@@ -77,7 +89,7 @@ std::vector<DiffWordToken> tokenizeDiffWords(const QString &text)
             tokens.push_back({text.mid(start, i - start), start});
         } else {
             const int start = i;
-            while (i < len && !text[i].isSpace() && !text[i].isLetterOrNumber())
+            while (i < len && !text[i].isSpace() && !isWordChar(text[i]))
                 ++i;
             tokens.push_back({text.mid(start, i - start), start});
         }
@@ -267,6 +279,11 @@ void computeDiffLayout(
 {
     rows1.clear();
     rows2.clear();
+    if (!leftEdit || !rightEdit || !leftEdit->document() || !rightEdit->document()) {
+        info1.clear();
+        info2.clear();
+        return;
+    }
     const TextDocument *doc1 = leftEdit->document();
     const TextDocument *doc2 = rightEdit->document();
     const ViewLineMgr &mgr1 = doc1->lineMgr();
@@ -425,11 +442,11 @@ void DiffMiniMap::paintEvent(QPaintEvent *event)
         int h = qMax(4, static_cast<int>(static_cast<qint64>(m_visibleLines) * mapH / m_totalLines));
         if (y + h > mapH)
             y = qMax(0, mapH - h);
-        p.drawRect(0, y, w, h);
+        p.drawRect(0, y, w, qMax(1, h - 1));
     } else {
         const int y = qBound(0, m_firstVisibleLine, qMax(0, mapH - 1));
         const int h = qBound(1, m_visibleLines, mapH - y);
-        p.drawRect(0, y, w, h);
+        p.drawRect(0, y, w, qMax(1, h - 1));
     }
 }
 
@@ -464,9 +481,10 @@ void DiffMiniMap::resizeEvent(QResizeEvent *event)
 void DiffMiniMap::jumpToY(qreal y)
 {
     const int h = height();
+    const qreal cy = qBound(0.0, y, static_cast<qreal>(qMax(0, h)));
     const int targetLine = (m_totalLines > h && h > 0)
-        ? static_cast<int>(static_cast<qint64>(y) * m_totalLines / h)
-        : static_cast<int>(y);
+        ? static_cast<int>(static_cast<qint64>(cy) * m_totalLines / h)
+        : static_cast<int>(cy);
     const int first = qMax(0, targetLine - m_visibleLines / 2);
     if (m_onScrollRequested)
         m_onScrollRequested(first);
@@ -482,7 +500,9 @@ void DiffMiniMap::rebuildPixmap()
         m_mapPixmap = QPixmap();
         return;
     }
-    m_mapPixmap = QPixmap(kDiffMiniMapWidth, ht);
+    const qreal dpr = qBound(1.0, devicePixelRatioF(), 4.0);
+    m_mapPixmap = QPixmap(qMax(1, qRound(kDiffMiniMapWidth * dpr)), qMax(1, qRound(ht * dpr)));
+    m_mapPixmap.setDevicePixelRatio(dpr);
     m_mapPixmap.fill(kDeleted);
     QPainter p(&m_mapPixmap);
     const int halfW = kDiffMiniMapWidth / 2;
@@ -561,9 +581,9 @@ void MainWindow::recomputeDiffForTab(QWidget *tab)
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
-    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *miniMap = dynamic_cast<DiffMiniMap *>(splitter->widget(2));
-    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(kPaneEditor));
+    auto *miniMap = dynamic_cast<DiffMiniMap *>(splitter->widget(kPaneMiniMap));
+    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!edit || !diffEdit || !edit->isDiffMode() || !diffEdit->isDiffMode())
         return;
     QVector<DiffDisplayRow> rows1, rows2;
@@ -600,10 +620,11 @@ void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
         return;
     if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
         recomputeDiffForTab(splitter);
+        statusBar()->showMessage(tr("Diff refreshed. Please retry."), 3000);
         return;
     }
-    auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneEditor));
+    auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!leftEdit || !rightEdit || !leftEdit->isDiffMode() || !rightEdit->isDiffMode())
         return;
 
@@ -729,10 +750,11 @@ void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int 
         return;
     if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
         recomputeDiffForTab(splitter);
+        statusBar()->showMessage(tr("Diff refreshed. Please retry."), 3000);
         return;
     }
-    auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *leftEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneEditor));
+    auto *rightEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!leftEdit || !rightEdit || !leftEdit->isDiffMode() || !rightEdit->isDiffMode())
         return;
 
@@ -851,10 +873,10 @@ void MainWindow::onToggleDiffMode(bool checked)
     auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
     if (!splitter || splitter->count() < 4)
         return;
-    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
-    auto *miniMap = dynamic_cast<DiffMiniMap *>(splitter->widget(2));
-    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(kPaneEditor));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(kPanePreview));
+    auto *miniMap = dynamic_cast<DiffMiniMap *>(splitter->widget(kPaneMiniMap));
+    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!edit || !preview || !miniMap || !diffEdit)
         return;
 
@@ -872,7 +894,7 @@ void MainWindow::onToggleDiffMode(bool checked)
         splitter->setProperty(PROP_DIFF_MODE, true);
         preview->hide();
         if (splitter->count() >= 5) {
-            if (QWidget *mm = splitter->widget(4))
+            if (QWidget *mm = splitter->widget(kPaneMindMap))
                 mm->hide();
         }
         miniMap->show();
@@ -883,12 +905,15 @@ void MainWindow::onToggleDiffMode(bool checked)
             splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000});
         edit->setDiffMode(true, false);
         diffEdit->setDiffMode(true, true);
-        recomputeDiffForTab(splitter);
-        QPointer<QWidget> guard(splitter);
-        QTimer::singleShot(0, this, [this, guard]() {
-            if (guard)
-                recomputeDiffForTab(guard);
-        });
+        if (m_automationMode) {
+            recomputeDiffForTab(splitter);
+        } else {
+            QPointer<QWidget> guard(splitter);
+            QTimer::singleShot(0, this, [this, guard]() {
+                if (guard)
+                    recomputeDiffForTab(guard);
+            });
+        }
         statusBar()->showMessage(tr("Diff mode: ON"), 3000);
     } else {
         if (!maybeSaveDiffPeer(m_tabWidget->currentIndex())) {
@@ -898,9 +923,14 @@ void MainWindow::onToggleDiffMode(bool checked)
             }
             return;
         }
+        if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
+            m_diffTimer->stop();
+            m_pendingDiffTab = nullptr;
+        }
         splitter->setProperty(PROP_DIFF_MODE, false);
         edit->setDiffMode(false);
         diffEdit->setDiffMode(false);
+        diffEdit->setPlainText(QString());
         diffEdit->document()->setModified(false);
         miniMap->hide();
         diffEdit->hide();
@@ -930,7 +960,7 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
     auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
     if (!splitter || splitter->count() < 4)
         return false;
-    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!diffEdit)
         return false;
     if (!maybeSaveDiffPeer(m_tabWidget->currentIndex()))
@@ -959,6 +989,8 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
     diffEdit->document()->setModified(false);
     if (m_actDiffMode && !m_actDiffMode->isChecked()) {
         m_actDiffMode->setChecked(true);
+    } else if (!m_actDiffMode && !splitter->property(PROP_DIFF_MODE).toBool()) {
+        onToggleDiffMode(true);
     } else {
         recomputeDiffForTab(splitter);
     }
@@ -999,7 +1031,7 @@ void MainWindow::onDiffWithClipboard()
     auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
     if (!splitter || splitter->count() < 4)
         return;
-    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!diffEdit)
         return;
     if (!maybeSaveDiffPeer(m_tabWidget->currentIndex()))
@@ -1018,6 +1050,8 @@ void MainWindow::onDiffWithClipboard()
     diffEdit->document()->setModified(false);
     if (m_actDiffMode && !m_actDiffMode->isChecked()) {
         m_actDiffMode->setChecked(true);
+    } else if (!m_actDiffMode && !splitter->property(PROP_DIFF_MODE).toBool()) {
+        onToggleDiffMode(true);
     } else {
         recomputeDiffForTab(splitter);
     }
