@@ -102,6 +102,7 @@ private:
 	void updateRangeSelection(Node *anchor, Node *target);
 	void setNodeCollapsedState(Node *node, bool collapsed);
 	void toggleNode(Node *node);
+	void foldByHeadingLevel(int minLevel);
 	void ensureNodeVisible(const Node &node);
 	void startInlineEdit(Node *node);
 	void updateInlineEditGeometry(const Node &node);
@@ -126,6 +127,7 @@ private:
 	QSet<QString> m_selectedKeys;
 	bool m_viKeybind = false;
 	bool m_pendingG = false;
+	bool m_pendingZ = false;
 	QPlainTextEdit *m_inlineEdit = nullptr;
 	int m_editingSrcLine = -1;
 	bool m_editingVirtualRoot = false;

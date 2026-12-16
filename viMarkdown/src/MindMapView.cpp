@@ -1432,6 +1432,35 @@ void MindMapView::toggleNode(Node *node)
 	update();
 }
 
+void MindMapView::foldByHeadingLevel(int minLevel)
+{
+	if( !m_root )
+		return;
+	Node *prevCur = m_currentKey.isEmpty() ? nullptr : findNodeByKey(*m_root, m_currentKey, false);
+	std::function<void(Node &)> walk = [&](Node &node) {
+		if( !node.isImage && !node.children.isEmpty() ) {
+			const bool wantFold = (minLevel > 0 && node.headingLevel >= minLevel);
+			setNodeCollapsedState(&node, wantFold);
+		}
+		for( auto &child : node.children )
+			walk(*child);
+	};
+	walk(*m_root);
+	rebuildLayout();
+	Node *visCur = m_currentKey.isEmpty() ? nullptr : findNodeByKey(*m_root, m_currentKey, true);
+	if( !visCur ) {
+		Node *p = prevCur ? prevCur->parent : nullptr;
+		while( p && !findNodeByKey(*m_root, p->collapseKey, true) )
+			p = p->parent;
+		visCur = p ? p : m_root.get();
+		m_currentKey = visCur->collapseKey;
+		m_selectedKeys.clear();
+		m_selectionAnchorKey.clear();
+	}
+	ensureNodeVisible(*visCur);
+	update();
+}
+
 void MindMapView::updateInlineEditGeometry(const Node &node)
 {
 	if( !m_inlineEdit )
@@ -1767,6 +1796,19 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 
 	if( m_viKeybind && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) == 0 ) {
 		const QString txt = event->text();
+		if( m_pendingZ ) {
+			m_pendingZ = false;
+			if( txt.size() == 1 && txt[0] >= QChar('0') && txt[0] <= QChar('6') ) {
+				foldByHeadingLevel(txt[0].unicode() - '0');
+				event->accept();
+				return;
+			}
+			if( txt == QStringLiteral("R") ) {
+				foldByHeadingLevel(0);
+				event->accept();
+				return;
+			}
+		}
 		if( m_pendingG ) {
 			m_pendingG = false;
 			if( txt == QStringLiteral("g") ) {
@@ -1774,6 +1816,11 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 				event->accept();
 				return;
 			}
+		}
+		if( txt == QStringLiteral("z") ) {
+			m_pendingZ = true;
+			event->accept();
+			return;
 		}
 		if( txt == QStringLiteral("g") ) {
 			m_pendingG = true;
@@ -1860,6 +1907,7 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 		}
 	} else {
 		m_pendingG = false;
+		m_pendingZ = false;
 	}
 
 	if( (event->modifiers() & Qt::ControlModifier) != 0 && (event->modifiers() & Qt::AltModifier) == 0 ) {
@@ -2139,6 +2187,7 @@ void MindMapView::focusInEvent(QFocusEvent *event)
 void MindMapView::focusOutEvent(QFocusEvent *event)
 {
 	m_pendingG = false;
+	m_pendingZ = false;
 	QWidget::focusOutEvent(event);
 	update();
 }
@@ -2228,6 +2277,7 @@ vi コマンド風（vi keybind ON 時）
   0 / ^ / $           兄弟の先頭 / 先頭 / 末尾ノードへ移動
   gg / G              ルートノード / 最深末尾ノードへ移動
   o / O               選択ノードの直後 / 直前に兄弟ノードを挿入して編集
+  z1〜z6 / z0         指定 # レベル以下の見出しを折り畳み / 全折り畳み解除
   u / U               Undo / Redo
   ※ Space / F2 / Enter / Delete / 矢印キー / Shift+↑↓ も併用可能
 
@@ -2273,6 +2323,7 @@ VI-STYLE COMMANDS (when vi keybind is ON)
   0 / ^ / $           Move to first / first / last sibling
   gg / G              Move to root / deepest last node
   o / O               Insert sibling node after / before current and edit
+  z1-z6 / z0          Fold #..###### headings and below / unfold all
   u / U               Undo / Redo
   (Space, F2, Enter, Delete, Arrow keys, Shift+Up/Down also work)
 
