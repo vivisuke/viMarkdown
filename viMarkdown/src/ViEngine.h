@@ -69,6 +69,7 @@ public:
 		std::function<void(const QString &)> showStatus;
 		std::function<void(const QString &)> showOutput;
 		std::function<bool(const QString &)> saveFile;		//	引数空なら上書き保存
+		std::function<bool()> saveAll;						//	全変更タブを保存 (:wqa / :xa)
 		std::function<void(bool)> closeTab;					//	force
 		std::function<void(bool)> closeAll;					//	force (:qa / :qa!)
 		std::function<void(const QString &)> openFile;		//	引数空ならダイアログ

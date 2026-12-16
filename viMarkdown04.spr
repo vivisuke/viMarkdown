@@ -432,8 +432,8 @@ SPR# 状 P Open Close ver     Type  概要
 0428 ◎ C 12/16 12/16 04006│ToDo│Diff：ペイン番号定数化・computeDiffLayout ヌルガード・m_actDiffMode フォールバック（Gemini）
 0429 ◎ C 12/16 12/16 04006│ToDo│:qa :qa! コマンド
 0430 ● C 12/16            │ToDo│:e ファイル名補完
-0431 ● C 12/16            │ToDo│
-0432 ● C 12/16            │ToDo│
+0431 ◎ C 12/16 12/16 04006│ToDo│vi チートシートに :qa :qa! を追加
+0432 ◎ C 12/16 12/16 04006│ToDo│:wqa / :xa（全タブ保存＆終了）を追加
 0433 ● C 12/16            │ToDo│
 0434 ● C 12/16            │ToDo│
 0435 ● C 12/16            │ToDo│

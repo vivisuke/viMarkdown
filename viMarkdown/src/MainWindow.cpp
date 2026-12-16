@@ -4590,6 +4590,21 @@ void MainWindow::onViCmdLineReturn()
     cb.saveFile = [this](const QString &path) {
         return m_tabWidget ? saveTab(m_tabWidget->currentIndex(), path) : false;
     };
+    cb.saveAll = [this]() {
+        if (!m_tabWidget)
+            return true;
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            if (TextEdit *te = textEditAt(i); te && te->document()->isModified()) {
+                if (!saveTab(i))
+                    return false;
+            }
+            if (TextEdit *de = diffEditAt(i); de && de->document()->isModified()) {
+                if (!saveDiffPeer(i))
+                    return false;
+            }
+        }
+        return true;
+    };
     cb.closeTab = [this](bool force) {
         if (!m_tabWidget || m_tabWidget->count() == 0) {
             close();

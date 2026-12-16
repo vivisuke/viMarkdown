@@ -3332,6 +3332,11 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 		if( edit ) edit->clearSearchHighlight();
 		return;
 	}
+	if( exCmdMatch(cmd, "wqa", "wqall") || exCmdMatch(cmd, "xa", "xall") ) {
+		if( cb.saveAll && cb.saveAll() && cb.closeAll )
+			cb.closeAll(bang);
+		return;
+	}
 	if( exCmdMatch(cmd, "qa", "qall") ) {
 		if( cb.closeAll ) cb.closeAll(bang);
 		return;
@@ -3602,6 +3607,7 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			while( si < subCmd.size() && subCmd[si].isLetter() ) ++si;
 			const QString subName = subCmd.left(si);
 			if( exCmdMatch(subName, "q", "quit") || exCmdMatch(subName, "qa", "qall")
+				|| exCmdMatch(subName, "wqa", "wqall") || exCmdMatch(subName, "xa", "xall")
 				|| subName == QStringLiteral("wq")
 				|| exCmdMatch(subName, "x", "xit") || exCmdMatch(subName, "e", "edit")
 				|| subName == QStringLiteral("new") || subName == QStringLiteral("enew") ) {
@@ -3620,6 +3626,7 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 			QPointer<TextEdit> editGuard(edit);
 			ExCallbacks subCb = cb;
 			subCb.showStatus = nullptr;
+			subCb.saveAll = nullptr;
 			subCb.closeTab = nullptr;
 			subCb.closeAll = nullptr;
 			subCb.openFile = nullptr;
@@ -3717,11 +3724,11 @@ SCROLL / FOLD
 EX
   :w[rite] [file]     save / save as         :q[uit][!]      quit / force quit
   :qa[ll][!]          quit all / force all   :wq / :x[it]    save and quit
-  :e[dit] [file]      open file              :new / :enew    new tab
-  :pwd / :cd dir      print / change dir     :noh[lsearch]   clear search highlight
+  :wqa[ll] / :xa[ll]  save all and quit      :e[dit] [file]  open file
+  :new / :enew        new tab                :pwd / :cd dir  print / change dir
   :{n}                jump to line n         :{r}d[elete]    delete range
   :{r}y[ank]          yank range             :{r}p           print lines
-  :{r}P / :{r}nu[mber] print with line nums
+  :{r}P / :{r}nu[mber] print with line nums  :noh[lsearch]   clear search highlight
   :{r}s/pat/rep/[g][i] substitute            :{r}g[!]/pat/cmd / :v/pat/cmd  global
   Up/Down             command history
  
