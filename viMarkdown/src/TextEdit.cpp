@@ -2458,6 +2458,35 @@ void TextEdit::makeLink()
 	afterChange(true);
 }
 
+void TextEdit::makeNote()
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	TextDocument::pos_t repStart = m_cursor.position();
+	TextDocument::pos_t repEnd = repStart;
+	QString innerText = QStringLiteral("text");
+
+	if( m_cursor.hasSelection() ) {
+		repStart = m_cursor.selectionStart();
+		repEnd = m_cursor.selectionEnd();
+		if( mgr.lineAtPos(repStart) != mgr.lineAtPos(repEnd) )
+			return;
+		innerText = m_cursor.selectedText();
+	}
+
+	const QString replacement = QStringLiteral("^[") + innerText + QChar(']');
+	m_doc.undoMgr().openBlock();
+	if( repEnd > repStart )
+		m_doc.erase(repStart, repEnd);
+	m_doc.insert(repStart, replacement);
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	const TextDocument::pos_t textStart = repStart + 2;
+	m_cursor.setPosition(textStart);
+	m_cursor.setPosition(textStart + static_cast<TextDocument::pos_t>(innerText.size()), TextCursor::KeepAnchor);
+	afterChange(true);
+}
+
 void TextEdit::setCursorPosition(int pos, int anchor)
 {
 	const int maxPos = m_doc.characterCount();

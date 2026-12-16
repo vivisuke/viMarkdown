@@ -1196,6 +1196,12 @@ MainWindow::MainWindow(QWidget *parent)
             edit->setFocus();
         }
     });
+    connect(ui->action_Note, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->makeNote();
+            edit->setFocus();
+        }
+    });
     ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Heading);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_List);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_SeqNum);
@@ -1205,6 +1211,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Italic);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Strike);
     ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Link);
+    ui->mainToolBar->insertAction(ui->action_AlignLeft, ui->action_Note);
     ui->mainToolBar->insertSeparator(ui->action_AlignLeft);
 
     connect(ui->action_AlignLeft, &QAction::triggered, this, [this]() {

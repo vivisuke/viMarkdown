@@ -82,6 +82,7 @@
      <addaction name="action_Italic"/>
      <addaction name="action_Strike"/>
      <addaction name="action_Link"/>
+     <addaction name="action_Note"/>
     </widget>
     <widget class="QMenu" name="menu_Format">
      <property name="title">
@@ -598,6 +599,18 @@
    </property>
    <property name="toolTip">
     <string>Link</string>
+   </property>
+  </action>
+  <action name="action_Note">
+   <property name="icon">
+    <iconset resource="MainWindow.qrc">
+     <normaloff>:/MainWindow/images/note.png</normaloff>:/MainWindow/images/note.png</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Note</string>
+   </property>
+   <property name="toolTip">
+    <string>Footnote (^[text])</string>
    </property>
   </action>
   <action name="action_ToggleCheckbox">

@@ -153,6 +153,7 @@ public:
 	void toggleSeqNum();
 	void toggleInline(const QString &delimiter);
 	void makeLink();
+	void makeNote();
 	void setCursorPosition(int pos, int anchor = -1);
 	void applyPreviewEdit(int srcStart, int srcEnd, const QString &text);
 	void applyRawEdit(int srcStart, int srcEnd, const QString &text);
