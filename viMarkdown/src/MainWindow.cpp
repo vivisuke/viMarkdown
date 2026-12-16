@@ -255,8 +255,11 @@ const char PROP_FILE_SIZE[] = "fileSize";
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
                           QStringConverter::Encoding &encoding, bool &withBOM,
-                          bool &useCRLF, QString &errorMsg)
+                          bool &useCRLF, QString &errorMsg,
+                          bool *outDecodeError)
 {
+    if (outDecodeError)
+        *outDecodeError = false;
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
         errorMsg = file.errorString();
@@ -302,11 +305,15 @@ bool readTextFileWithMeta(const QString &filePath, QString &content,
 
     QStringDecoder decoder(encoding);
     QString decoded = decoder.decode(QByteArrayView(raw).sliced(dataStart));
-    if (!withBOM && encoding == QStringConverter::Utf8 && decoder.hasError()) {
+    bool decodeErr = decoder.hasError();
+    if (!withBOM && encoding == QStringConverter::Utf8 && decodeErr) {
         encoding = QStringConverter::System;
         QStringDecoder sysDec(encoding);
         decoded = sysDec.decode(QByteArrayView(raw).sliced(dataStart));
+        decodeErr = sysDec.hasError();
     }
+    if (outDecodeError)
+        *outDecodeError = decodeErr;
     content = decoded;
     useCRLF = content.contains(QStringLiteral("\r\n"));
     content.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
@@ -2244,8 +2251,12 @@ bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
         if (filePath.isEmpty())
             return false;
     }
-    if (isNewPath)
-        filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
+    filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
+    if (findTabByFilePath(filePath) >= 0) {
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Cannot overwrite a file that is currently open in a tab:\n%1").arg(filePath));
+        return false;
+    }
 
     const auto encoding = tab->property(PROP_DIFF_PEER_ENCODING).isValid()
         ? static_cast<QStringConverter::Encoding>(tab->property(PROP_DIFF_PEER_ENCODING).toInt())
@@ -3299,7 +3310,8 @@ void MainWindow::onClipboardDataChanged()
     if (!cb)
         return;
     const QString text = cb->text();
-    if (text.isEmpty())
+    constexpr qsizetype kMaxClipboardEntryChars = 65536;
+    if (text.isEmpty() || text.size() > kMaxClipboardEntryChars)
         return;
     if (!m_clipboardHist.isEmpty() && m_clipboardHist.first() == text)
         return;
@@ -3807,11 +3819,16 @@ bool MainWindow::openFile(const QString &filePath)
     QStringConverter::Encoding encoding = QStringConverter::Utf8;
     bool withBOM = false;
     bool useCRLF = false;
+    bool decodeError = false;
     QString errMsg;
-    if (!readTextFileWithMeta(filePath, text, encoding, withBOM, useCRLF, errMsg)) {
+    if (!readTextFileWithMeta(filePath, text, encoding, withBOM, useCRLF, errMsg, &decodeError)) {
         QMessageBox::warning(this, tr("Open Error"),
             tr("Could not open file:\n%1\n\n%2").arg(filePath, errMsg));
         return false;
+    }
+    if (decodeError) {
+        QMessageBox::warning(this, tr("Encoding Warning"),
+            tr("Some characters in '%1' could not be decoded cleanly.\nSaving may overwrite the original data.").arg(fi.fileName()));
     }
 
     const bool isMarkdown = (fi.suffix().compare(QStringLiteral("md"), Qt::CaseInsensitive) == 0
@@ -5260,6 +5277,7 @@ void MainWindow::onCalendarPageChanged(int year, int month)
 {
     auto *cal = dynamic_cast<DiaryCalendarWidget *>(m_calendarWidget);
     if (!cal) return;
+    cal->clearDayInfo();
     const QString dirPath = QStringLiteral("%1/diary/%2/%3")
         .arg(defaultDiaryBaseDir())
         .arg(year, 4, 10, QChar('0'))
@@ -5314,7 +5332,10 @@ void MainWindow::openDiaryDate(const QDate &date)
             QString errMsg;
             QStringConverter::Encoding enc = QStringConverter::Utf8;
             bool bom = false, crlf = false;
-            readTextFileWithMeta(templatePath, content, enc, bom, crlf, errMsg);
+            if (!readTextFileWithMeta(templatePath, content, enc, bom, crlf, errMsg)) {
+                statusBar()->showMessage(
+                    tr("Failed to read diary template (%1); using default template.").arg(errMsg), 5000);
+            }
         }
         if (content.isEmpty())
             content = QStringLiteral("# {{yyyy-MM-dd}}\n\n## Todo\n- [ ] \n\n## Notes\n- \n\n");
@@ -5329,16 +5350,23 @@ void MainWindow::openDiaryDate(const QDate &date)
         }
         QSaveFile f(filePath);
         f.setDirectWriteFallback(true);
-        if (f.open(QIODevice::WriteOnly)) {
-            QTextStream out(&f);
-            out.setEncoding(QStringConverter::Utf8);
-            out.setGenerateByteOrderMark(false);
+        if (!f.open(QIODevice::WriteOnly)) {
+            QMessageBox::warning(this, tr("Save Error"),
+                tr("Could not create diary file:\n%1\n\n%2").arg(filePath, f.errorString()));
+            return;
+        }
+        QTextStream out(&f);
+        out.setEncoding(QStringConverter::Utf8);
+        out.setGenerateByteOrderMark(false);
 #ifdef Q_OS_WIN
-            content.replace(QChar('\n'), QStringLiteral("\r\n"));
+        content.replace(QChar('\n'), QStringLiteral("\r\n"));
 #endif
-            out << content;
-            out.flush();
-            f.commit();
+        out << content;
+        out.flush();
+        if (out.status() != QTextStream::Ok || !f.commit()) {
+            QMessageBox::warning(this, tr("Save Error"),
+                tr("Could not create diary file:\n%1\n\n%2").arg(filePath, f.errorString()));
+            return;
         }
         onCalendarPageChanged(date.year(), date.month());
     }

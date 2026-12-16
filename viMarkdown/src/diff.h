@@ -19,7 +19,8 @@ inline constexpr char PROP_DIFF_PEER_USE_CRLF[] = "diffPeerUseCRLF";
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
                           QStringConverter::Encoding &encoding, bool &withBOM,
-                          bool &useCRLF, QString &errorMsg);
+                          bool &useCRLF, QString &errorMsg,
+                          bool *outDecodeError = nullptr);
 
 void computeDiffLayout(
     const TextEdit *leftEdit,

@@ -438,8 +438,18 @@ SPR# 状 P Open Close ver     Type  概要
 0434 ◎ C 12/16 12/16 04006│ToDo│diff 関連ツールバーアイコンを左側に移動
 0435 ◎ C 12/16 12/16 04006│問題│Windows QtCreator でビルドエラー
 0436 ◎ C 12/16 12/16 04006│問題│Linux QtCreator でビルドエラー（MicroTeX が MicroTex になっている）
-0437 ● C 12/16            │ToDo│
-0438 ● C 12/16            │ToDo│
-0439 ● C 12/16            │ToDo│
-0440 ● C 12/16            │ToDo│
-9999 ● C 12/16            │ToDo│
+0437 ◎ C 12/17 12/17 04006│問題│Diff：saveDiffPeer() に比較元・他タブとの重複保存チェックがない（ChatGPT）
+0438 ◎ C 12/17 12/17 04006│問題│日記：新規作成時のテンプレート保存失敗を検出せず openFile() を呼ぶ（ChatGPT）
+0439 ◎ C 12/17 12/17 04006│問題│日記：onCalendarPageChanged() で clearDayInfo() が呼ばれていない（ChatGPT）
+0440 ◎ C 12/17 12/17 04006│問題│ファイル読込：BOM付き/フォールバック後の文字コード変換エラーを未検出（ChatGPT）
+0441 ◎ C 12/17 12/17 04006│問題│クリップボード履歴：メモリ上の m_clipboardHist にサイズ制限がない（ChatGPT）
+0442 ◎ C 12/17 12/17 04006│問題│日記：template.md 読込失敗時に無言フォールバックされる（ChatGPT）
+0443 ● C 12/17            │ToDo│
+0444 ● C 12/17            │ToDo│
+0445 ● C 12/17            │ToDo│
+0446 ● C 12/17            │ToDo│
+0447 ● C 12/17            │ToDo│
+0448 ● C 12/17            │ToDo│
+0449 ● C 12/17            │ToDo│
+0450 ● C 12/17            │ToDo│
+9999 ● C 12/17            │ToDo│
