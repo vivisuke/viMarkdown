@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(LaTeX)
 
+if(WIN32)
+    add_compile_definitions(NOMINMAX)
+endif()
 if(MSVC)
     add_compile_options(/utf-8 /EHsc)
-    add_compile_definitions(NOMINMAX)
 endif()
 
 option(MICROTEX_BUILD_SAMPLES "Build MicroTex sample executables" OFF)
@@ -53,17 +55,12 @@ endif ()
 # copy res dir
 
 file(COPY res DESTINATION .)
-if (MSVC)
-    #find_package(tinyxml2 CONFIG REQUIRED)
+if (NOT TARGET tinyxml2)
     add_library(tinyxml2 STATIC third_party/tinyxml2/tinyxml2.cpp)
     target_include_directories(tinyxml2 PUBLIC third_party/tinyxml2)
     add_library(tinyxml2::tinyxml2 ALIAS tinyxml2)
-    target_link_libraries(LaTeX PRIVATE tinyxml2::tinyxml2)
-else ()
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(tinyxml2 REQUIRED IMPORTED_TARGET tinyxml2)
-    target_link_libraries(LaTeX PRIVATE tinyxml2)
 endif ()
+target_link_libraries(LaTeX PRIVATE tinyxml2::tinyxml2)
 
 # source files
 target_sources(LaTeX PRIVATE

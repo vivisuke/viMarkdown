@@ -436,7 +436,7 @@ SPR# 状 P Open Close ver     Type  概要
 0432 ◎ C 12/16 12/16 04006│ToDo│:wqa / :xa（全タブ保存＆終了）を追加
 0433 ◎ C 12/16 12/16 04006│ToDo│Edit > inline > &Note を追加
 0434 ◎ C 12/16 12/16 04006│ToDo│diff 関連ツールバーアイコンを左側に移動
-0435 ● C 12/16            │ToDo│
+0435 ◎ C 12/16 12/16 04006│問題│Windows QtCreator でビルドエラー
 0436 ● C 12/16            │ToDo│
 0437 ● C 12/16            │ToDo│
 0438 ● C 12/16            │ToDo│
