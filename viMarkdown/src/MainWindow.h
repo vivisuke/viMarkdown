@@ -68,6 +68,8 @@ private:
     MarkdownPreview *currentPreviewEdit() const;
     MindMapView *currentMindMapView() const;
     void onToggleMindMapMode(bool checked);
+    void onFullScreenMindMapMode();
+    void bindMindMapEditCallbacks(MindMapView *mm, TextEdit *edit);
     void updateMindMapForTab(QWidget *tab);
     void onToggleDiffMode(bool checked);
     void onDiffWithFile();
@@ -238,6 +240,9 @@ private:
     QAction *m_actThickKeisen = nullptr;
     QAction *m_actDiffMode = nullptr;
     QAction *m_actMindMapMode = nullptr;
+    QPointer<QWidget> m_fullScreenMindMapWin;
+    QPointer<MindMapView> m_fullScreenMindMapView;
+    QPointer<QWidget> m_fullScreenMindMapTab;
     QMenu *m_recentDiffMenu = nullptr;
     QTimer *m_diffTimer = nullptr;
     QPointer<QWidget> m_pendingDiffTab;

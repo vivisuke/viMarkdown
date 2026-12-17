@@ -154,6 +154,7 @@
     <addaction name="action_SlideShowCur"/>
     <addaction name="action_PageLayoutMode"/>
     <addaction name="action_MindMapMode"/>
+    <addaction name="action_FullScreenMindMapMode"/>
    </widget>
    <widget class="QMenu" name="menuNavi">
     <property name="title">
@@ -836,6 +837,14 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+F12</string>
+   </property>
+  </action>
+  <action name="action_FullScreenMindMapMode">
+   <property name="text">
+    <string>&amp;Full Screen MindMap Mode</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+F12</string>
    </property>
   </action>
   <action name="action_SwitchPane">

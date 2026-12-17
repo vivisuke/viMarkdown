@@ -511,6 +511,77 @@ public:
         setTabBar(new HoverCloseTabBar(this));
     }
 };
+
+class FullScreenMindMapWindow : public QWidget
+{
+public:
+    explicit FullScreenMindMapWindow(bool dark, QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+        setAttribute(Qt::WA_DeleteOnClose, true);
+        setFocusPolicy(Qt::StrongFocus);
+
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+
+        m_view = new MindMapView(this);
+        layout->addWidget(m_view, 1);
+
+        auto *footer = new QWidget(this);
+        footer->setStyleSheet(dark
+            ? QStringLiteral("QWidget { background-color: #1F1F23; border-top: 1px solid #3A3A40; } QLabel { color: #B0B0B8; font-size: 12px; border: none; }")
+            : QStringLiteral("QWidget { background-color: #F4F5F7; border-top: 1px solid #D8DCE3; } QLabel { color: #555A64; font-size: 12px; border: none; }"));
+        auto *footerLayout = new QHBoxLayout(footer);
+        footerLayout->setContentsMargins(12, 4, 12, 4);
+        footerLayout->setSpacing(12);
+
+        m_statusLabel = new QLabel(footer);
+        m_hintLabel = new QLabel(
+            QStringLiteral("F2: Edit   Space: Fold   Ctrl+Wheel: Zoom   Ctrl+S: Save   Esc / Alt+F12: Exit"),
+            footer);
+        footerLayout->addWidget(m_statusLabel, 1);
+        footerLayout->addWidget(m_hintLabel, 0, Qt::AlignRight);
+        layout->addWidget(footer);
+
+        auto *exitShortcut = new QShortcut(QKeySequence(Qt::ALT | Qt::Key_F12), this);
+        exitShortcut->setContext(Qt::WindowShortcut);
+        QObject::connect(exitShortcut, &QShortcut::activated, this, &QWidget::close);
+
+        auto *saveShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_S), this);
+        saveShortcut->setContext(Qt::WindowShortcut);
+        QObject::connect(saveShortcut, &QShortcut::activated, this, [this]() {
+            if (m_onSave)
+                m_onSave();
+        });
+    }
+
+    MindMapView *mindMapView() const { return m_view; }
+    void setSaveCallback(std::function<void()> cb) { m_onSave = std::move(cb); }
+    void setStatusMessage(const QString &msg)
+    {
+        if (m_statusLabel)
+            m_statusLabel->setText(msg);
+    }
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            event->accept();
+            close();
+            return;
+        }
+        QWidget::keyPressEvent(event);
+    }
+
+private:
+    MindMapView *m_view = nullptr;
+    QLabel *m_statusLabel = nullptr;
+    QLabel *m_hintLabel = nullptr;
+    std::function<void()> m_onSave;
+};
 }
 
 MainWindow::ThemeColors MainWindow::ThemeColors::defaultLight()
@@ -846,6 +917,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     m_actMindMapMode = ui->action_MindMapMode;
     connect(m_actMindMapMode, &QAction::toggled, this, &MainWindow::onToggleMindMapMode);
+    connect(ui->action_FullScreenMindMapMode, &QAction::triggered, this, &MainWindow::onFullScreenMindMapMode);
 
     connect(ui->action_JumpBack, &QAction::triggered, this, &MainWindow::onJumpBack);
     connect(ui->action_JumpForward, &QAction::triggered, this, &MainWindow::onJumpForward);
@@ -1585,7 +1657,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             if (headingsChanged)
                 updateOutlineForTab(splitter);
         }
-        if (splitter->property(PROP_MINDMAP_MODE).toBool())
+        if (splitter->property(PROP_MINDMAP_MODE).toBool()
+            || (m_fullScreenMindMapView && m_fullScreenMindMapTab == splitter))
             updateMindMapForTab(splitter);
         updateUndoRedoEnabled();
         updateTabTitle(splitter);
@@ -1779,14 +1852,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         *syncingScroll = false;
     });
     auto *mindMap = new MindMapView(splitter);
-    mindMap->setViKeybind(m_viKeybind);
-    mindMap->setUndoRedoCallback([edit](bool isRedo) {
-        if (!edit) return;
-        if (isRedo)
-            edit->redo();
-        else
-            edit->undo();
-    });
+    bindMindMapEditCallbacks(mindMap, edit);
     mindMap->setStatusMessageCallback([this](const QString &msg) {
         if (msg.isEmpty())
             statusBar()->clearMessage();
@@ -1802,71 +1868,6 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
         if (focusEditor)
             edit->setFocus();
-    });
-    mindMap->setNodeEditedCallback([edit](int srcLine, const QString &newLineText) {
-        if (!edit) return;
-        TextDocument *doc = edit->document();
-        const ViewLineMgr &mgr = doc->lineMgr();
-        if (srcLine < 0) {
-            const QString insertText = (doc->characterCount() == 0)
-                ? newLineText
-                : (newLineText + QLatin1Char('\n'));
-            edit->applyPreviewEdit(0, 0, insertText);
-            return;
-        }
-        if (srcLine >= mgr.lineCount())
-            return;
-        const int startPos = static_cast<int>(mgr.lineStartPos(srcLine));
-        const QString oldLine = doc->findBlockByNumber(srcLine).text();
-        int len = static_cast<int>(oldLine.size());
-        if (len > 0 && oldLine[len - 1] == QChar('\n')) --len;
-        if (len > 0 && oldLine[len - 1] == QChar('\r')) --len;
-        edit->applyPreviewEdit(startPos, startPos + len, newLineText);
-    });
-    mindMap->setLineInsertedCallback([edit](int insertLine, const QString &lineText) {
-        if (!edit) return;
-        TextDocument *doc = edit->document();
-        const ViewLineMgr &mgr = doc->lineMgr();
-        const int lineCount = mgr.lineCount();
-        if (doc->characterCount() == 0) {
-            edit->applyPreviewEdit(0, 0, lineText);
-            return;
-        }
-        if (insertLine <= 0) {
-            edit->applyPreviewEdit(0, 0, lineText + QLatin1Char('\n'));
-        } else if (insertLine < lineCount) {
-            const int pos = static_cast<int>(mgr.lineStartPos(insertLine));
-            edit->applyPreviewEdit(pos, pos, lineText + QLatin1Char('\n'));
-        } else {
-            const int endPos = static_cast<int>(doc->characterCount());
-            const QString lastLine = doc->findBlockByNumber(lineCount - 1).text();
-            const bool endsWithNl = lastLine.endsWith(QChar('\n'));
-            const QString ins = endsWithNl
-                ? (lineText + QLatin1Char('\n'))
-                : (QLatin1Char('\n') + lineText);
-            edit->applyPreviewEdit(endPos, endPos, ins);
-        }
-    });
-    mindMap->setLinesDeletedCallback([edit](int startLine, int endLine) {
-        if (!edit) return;
-        TextDocument *doc = edit->document();
-        const ViewLineMgr &mgr = doc->lineMgr();
-        const int lineCount = mgr.lineCount();
-        if (lineCount <= 0 || startLine < 0 || endLine < startLine)
-            return;
-        const int sLine = qBound(0, startLine, lineCount - 1);
-        const int eLine = qBound(sLine, endLine, lineCount - 1);
-        int startPos = static_cast<int>(mgr.lineStartPos(sLine));
-        int endPos = 0;
-        if (eLine + 1 < lineCount) {
-            endPos = static_cast<int>(mgr.lineStartPos(eLine + 1));
-        } else {
-            endPos = static_cast<int>(doc->characterCount());
-            if (sLine > 0 && startPos > 0)
-                --startPos;	//	最終行削除時は直前の改行も削除
-        }
-        if (endPos > startPos)
-            edit->applyPreviewEdit(startPos, endPos, QString());
     });
     splitter->addWidget(edit);
     splitter->addWidget(preview);
@@ -1947,6 +1948,85 @@ MindMapView *MainWindow::currentMindMapView() const
     return (splitter && splitter->count() >= 5) ? dynamic_cast<MindMapView *>(splitter->widget(4)) : nullptr;
 }
 
+void MainWindow::bindMindMapEditCallbacks(MindMapView *mindMap, TextEdit *edit)
+{
+    if (!mindMap || !edit)
+        return;
+    mindMap->setViKeybind(m_viKeybind);
+    mindMap->setUndoRedoCallback([edit](bool isRedo) {
+        if (!edit) return;
+        if (isRedo)
+            edit->redo();
+        else
+            edit->undo();
+    });
+    mindMap->setNodeEditedCallback([edit](int srcLine, const QString &newLineText) {
+        if (!edit) return;
+        TextDocument *doc = edit->document();
+        const ViewLineMgr &mgr = doc->lineMgr();
+        if (srcLine < 0) {
+            const QString insertText = (doc->characterCount() == 0)
+                ? newLineText
+                : (newLineText + QLatin1Char('\n'));
+            edit->applyPreviewEdit(0, 0, insertText);
+            return;
+        }
+        if (srcLine >= mgr.lineCount())
+            return;
+        const int startPos = static_cast<int>(mgr.lineStartPos(srcLine));
+        const QString oldLine = doc->findBlockByNumber(srcLine).text();
+        int len = static_cast<int>(oldLine.size());
+        if (len > 0 && oldLine[len - 1] == QChar('\n')) --len;
+        if (len > 0 && oldLine[len - 1] == QChar('\r')) --len;
+        edit->applyPreviewEdit(startPos, startPos + len, newLineText);
+    });
+    mindMap->setLineInsertedCallback([edit](int insertLine, const QString &lineText) {
+        if (!edit) return;
+        TextDocument *doc = edit->document();
+        const ViewLineMgr &mgr = doc->lineMgr();
+        const int lineCount = mgr.lineCount();
+        if (doc->characterCount() == 0) {
+            edit->applyPreviewEdit(0, 0, lineText);
+            return;
+        }
+        if (insertLine <= 0) {
+            edit->applyPreviewEdit(0, 0, lineText + QLatin1Char('\n'));
+        } else if (insertLine < lineCount) {
+            const int pos = static_cast<int>(mgr.lineStartPos(insertLine));
+            edit->applyPreviewEdit(pos, pos, lineText + QLatin1Char('\n'));
+        } else {
+            const int endPos = static_cast<int>(doc->characterCount());
+            const QString lastLine = doc->findBlockByNumber(lineCount - 1).text();
+            const bool endsWithNl = lastLine.endsWith(QChar('\n'));
+            const QString ins = endsWithNl
+                ? (lineText + QLatin1Char('\n'))
+                : (QLatin1Char('\n') + lineText);
+            edit->applyPreviewEdit(endPos, endPos, ins);
+        }
+    });
+    mindMap->setLinesDeletedCallback([edit](int startLine, int endLine) {
+        if (!edit) return;
+        TextDocument *doc = edit->document();
+        const ViewLineMgr &mgr = doc->lineMgr();
+        const int lineCount = mgr.lineCount();
+        if (lineCount <= 0 || startLine < 0 || endLine < startLine)
+            return;
+        const int sLine = qBound(0, startLine, lineCount - 1);
+        const int eLine = qBound(sLine, endLine, lineCount - 1);
+        int startPos = static_cast<int>(mgr.lineStartPos(sLine));
+        int endPos = 0;
+        if (eLine + 1 < lineCount) {
+            endPos = static_cast<int>(mgr.lineStartPos(eLine + 1));
+        } else {
+            endPos = static_cast<int>(doc->characterCount());
+            if (sLine > 0 && startPos > 0)
+                --startPos;	//	最終行削除時は直前の改行も削除
+        }
+        if (endPos > startPos)
+            edit->applyPreviewEdit(startPos, endPos, QString());
+    });
+}
+
 void MainWindow::updateMindMapForTab(QWidget *tab)
 {
     auto *splitter = qobject_cast<QSplitter *>(tab);
@@ -1963,9 +2043,93 @@ void MainWindow::updateMindMapForTab(QWidget *tab)
     }
     const QString fp = splitter->property(PROP_FILE_PATH).toString();
     const QString baseDir = fp.isEmpty() ? QDir::currentPath() : QFileInfo(fp).absolutePath();
-    mm->setMarkdown(edit->toPlainText(), docTitle, baseDir);
+    const QString mdText = edit->toPlainText();
     const int ln = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
-    mm->setActiveLine(ln);
+    if (splitter->property(PROP_MINDMAP_MODE).toBool()) {
+        mm->setMarkdown(mdText, docTitle, baseDir);
+        mm->setActiveLine(ln);
+    }
+    if (m_fullScreenMindMapView && m_fullScreenMindMapTab == tab) {
+        m_fullScreenMindMapView->setMarkdown(mdText, docTitle, baseDir);
+        m_fullScreenMindMapView->setActiveLine(ln);
+    }
+}
+
+void MainWindow::onFullScreenMindMapMode()
+{
+    if (m_fullScreenMindMapWin) {
+        m_fullScreenMindMapWin->close();
+        return;
+    }
+    if (!m_tabWidget)
+        return;
+    QWidget *tab = m_tabWidget->currentWidget();
+    auto *splitter = qobject_cast<QSplitter *>(tab);
+    if (!splitter || splitter->count() < 5)
+        return;
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    if (!edit)
+        return;
+
+    auto *win = new FullScreenMindMapWindow(isSystemDarkMode(), this);
+    MindMapView *mm = win->mindMapView();
+    bindMindMapEditCallbacks(mm, edit);
+    mm->setStatusMessageCallback([win](const QString &msg) {
+        if (win)
+            win->setStatusMessage(msg);
+    });
+    mm->setNodeClickedCallback([edit](int srcLine, bool /*focusEditor*/) {
+        if (!edit) return;
+        const ViewLineMgr &mgr = edit->document()->lineMgr();
+        if (srcLine >= 0 && srcLine < mgr.lineCount()) {
+            const int pos = static_cast<int>(mgr.lineStartPos(srcLine));
+            edit->setCursorPosition(pos);
+        }
+    });
+    QPointer<FullScreenMindMapWindow> pWin(win);
+    win->setSaveCallback([this, pWin]() {
+        onSave();
+        if (pWin) {
+            pWin->setStatusMessage(tr("Saved"));
+            QTimer::singleShot(2000, pWin, [pWin]() {
+                if (pWin)
+                    pWin->setStatusMessage(QString());
+            });
+        }
+    });
+
+    m_fullScreenMindMapWin = win;
+    m_fullScreenMindMapView = mm;
+    m_fullScreenMindMapTab = splitter;
+
+    connect(win, &QObject::destroyed, this, [this]() {
+        QWidget *tabPtr = m_fullScreenMindMapTab;
+        m_fullScreenMindMapWin = nullptr;
+        m_fullScreenMindMapView = nullptr;
+        m_fullScreenMindMapTab = nullptr;
+        if (tabPtr && m_tabWidget && m_tabWidget->currentWidget() == tabPtr) {
+            if (tabPtr->property(PROP_MINDMAP_MODE).toBool()) {
+                if (MindMapView *curMm = currentMindMapView())
+                    curMm->setFocus();
+            } else if (TextEdit *curEdit = currentTextEdit()) {
+                curEdit->setFocus();
+            }
+        }
+    });
+
+    updateMindMapForTab(splitter);
+    if (QScreen *scr = screen())
+        win->setGeometry(scr->geometry());
+    win->showFullScreen();
+    win->activateWindow();
+    win->raise();
+    const int curLine = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
+    mm->resetView();
+    mm->focusWithLine(curLine);
+    QTimer::singleShot(0, mm, [mm, curLine]() {
+        mm->resetView();
+        mm->focusWithLine(curLine);
+    });
 }
 
 void MainWindow::onToggleMindMapMode(bool checked)
@@ -5065,6 +5229,8 @@ void MainWindow::dropEvent(QDropEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_fullScreenMindMapWin)
+        m_fullScreenMindMapWin->close();
     if (m_automationMode) {
         event->accept();
         return;
