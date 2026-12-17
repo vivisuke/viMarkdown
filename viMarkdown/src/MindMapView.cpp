@@ -331,6 +331,37 @@ bool isHorizontalRule(const QString &line)
 //	Markdown インライン記号を簡易除去してノード表示テキストへ整形
 QString cleanInlineMarkdown(QString s)
 {
+	//	インラインコード（`...` / ``...``）の中身は装飾除去や <br/> 改行変換の対象外として退避
+	QStringList codeSpans;
+	QString masked;
+	masked.reserve(s.size());
+	qsizetype i = 0;
+	while( i < s.size() ) {
+		if( s[i] == QChar('`') ) {
+			qsizetype tickEnd = i;
+			while( tickEnd < s.size() && s[tickEnd] == QChar('`') )
+				++tickEnd;
+			const qsizetype tickLen = tickEnd - i;
+			const QString delim(tickLen, QChar('`'));
+			const qsizetype closePos = s.indexOf(delim, tickEnd);
+			if( closePos > tickEnd ) {
+				QString inner = s.mid(tickEnd, closePos - tickEnd);
+				if( tickLen > 1 && inner.size() >= 2 && inner.front() == QChar(' ') && inner.back() == QChar(' ') )
+					inner = inner.mid(1, inner.size() - 2);
+				const int idx = static_cast<int>(codeSpans.size());
+				codeSpans.append(inner);
+				masked.append(QChar(0xE000));
+				masked.append(QString::number(idx));
+				masked.append(QChar(0xE001));
+				i = closePos + tickLen;
+				continue;
+			}
+		}
+		masked.append(s[i]);
+		++i;
+	}
+	s = std::move(masked);
+
 	static const QRegularExpression reComment(QStringLiteral(R"(<!--.*?-->)"));
 	static const QRegularExpression reImg(QStringLiteral(R"(!\[([^\]]*)\]\([^)]*\))"));
 	static const QRegularExpression reLink(QStringLiteral(R"(\[([^\]]+)\]\([^)]*\))"));
@@ -339,8 +370,7 @@ QString cleanInlineMarkdown(QString s)
 	static const QRegularExpression reBold(QStringLiteral(R"(\*\*([^*]+)\*\*)"));
 	static const QRegularExpression reStrike(QStringLiteral(R"(~~([^~]+)~~)"));
 	static const QRegularExpression reItalic(QStringLiteral(R"(\*([^*]+)\*)"));
-	static const QRegularExpression reCode(QStringLiteral(R"(`([^`]+)`)"));
-	static const QRegularExpression reBr(QStringLiteral(R"(<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression reBr(QStringLiteral(R"((?<!\\)<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
 	s.remove(reComment);
 	s.remove(reFootnote);
 	s.replace(reImg, QStringLiteral("[\\1]"));
@@ -349,8 +379,12 @@ QString cleanInlineMarkdown(QString s)
 	s.replace(reBold, QStringLiteral("\\1"));
 	s.replace(reStrike, QStringLiteral("\\1"));
 	s.replace(reItalic, QStringLiteral("\\1"));
-	s.replace(reCode, QStringLiteral("\\1"));
 	s.replace(reBr, QStringLiteral("\n"));
+
+	for( int idx = 0; idx < codeSpans.size(); ++idx ) {
+		const QString token = QString(QChar(0xE000)) + QString::number(idx) + QChar(0xE001);
+		s.replace(token, codeSpans[idx]);
+	}
 	return s.trimmed();
 }
 QString extractPrefix(const QString &line, const QString &parsed)
