@@ -219,6 +219,8 @@ const QStringView KEY_PRINT_MARGIN_RIGHT(u"print/marginRightMm");
 const QStringView KEY_PAGE_LAYOUT_MODE(u"preview/pageLayoutMode");
 const QStringView KEY_PRINT_MARGIN_TOP(u"print/marginTopMm");
 const QStringView KEY_PRINT_MARGIN_BOTTOM(u"print/marginBottomMm");
+const QStringView KEY_PRINT_PAGE_SIZE(u"print/pageSize");
+const QStringView KEY_PRINT_LANDSCAPE(u"print/landscape");
 const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
 const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
 const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
@@ -683,6 +685,8 @@ MainWindow::MainWindow(QWidget *parent)
         m_printMarginRightMm = qBound(0, settings.value(KEY_PRINT_MARGIN_RIGHT, 10).toInt(), 100);
         m_printMarginTopMm = qBound(0, settings.value(KEY_PRINT_MARGIN_TOP, 10).toInt(), 100);
         m_printMarginBottomMm = qBound(0, settings.value(KEY_PRINT_MARGIN_BOTTOM, 10).toInt(), 100);
+        m_printPageSizeId = settings.value(KEY_PRINT_PAGE_SIZE, -1).toInt();
+        m_printLandscape = settings.value(KEY_PRINT_LANDSCAPE, false).toBool();
         m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
         m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
         m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
@@ -1587,6 +1591,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
         preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
         preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+        preview->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
         preview->setPrintFontSize(m_printFontSize);
         preview->setPrintHeaderFooter(m_printHF);
         preview->setPageLayoutMode(m_pageLayoutMode);
@@ -3140,7 +3145,28 @@ void MainWindow::onSettings(int initialTab)
     auto *printLayout = new QVBoxLayout(printPage);
 
     auto *printLayoutGroup = new QGroupBox(tr("Layout"), printPage);
-    auto *printLayoutRow = new QHBoxLayout(printLayoutGroup);
+    auto *printLayoutVBox = new QVBoxLayout(printLayoutGroup);
+
+    auto *printPageRow = new QHBoxLayout();
+    auto *pageSizeCombo = new QComboBox(printLayoutGroup);
+    pageSizeCombo->addItem(tr("Auto (Locale Default)"), -1);
+    pageSizeCombo->addItem(QStringLiteral("A4 (210 x 297 mm)"), static_cast<int>(QPageSize::A4));
+    pageSizeCombo->addItem(QStringLiteral("A5 (148 x 210 mm)"), static_cast<int>(QPageSize::A5));
+    pageSizeCombo->addItem(QStringLiteral("A3 (297 x 420 mm)"), static_cast<int>(QPageSize::A3));
+    pageSizeCombo->addItem(QStringLiteral("B5 (JIS, 182 x 257 mm)"), static_cast<int>(QPageSize::JisB5));
+    pageSizeCombo->addItem(QStringLiteral("B4 (JIS, 257 x 364 mm)"), static_cast<int>(QPageSize::JisB4));
+    pageSizeCombo->addItem(QStringLiteral("Letter (8.5 x 11 in)"), static_cast<int>(QPageSize::Letter));
+    pageSizeCombo->addItem(QStringLiteral("Legal (8.5 x 14 in)"), static_cast<int>(QPageSize::Legal));
+    {
+        const int psIdx = pageSizeCombo->findData(m_printPageSizeId);
+        pageSizeCombo->setCurrentIndex(psIdx >= 0 ? psIdx : 0);
+    }
+
+    auto *orientationCombo = new QComboBox(printLayoutGroup);
+    orientationCombo->addItem(tr("Portrait"), false);
+    orientationCombo->addItem(tr("Landscape"), true);
+    orientationCombo->setCurrentIndex(m_printLandscape ? 1 : 0);
+
     auto *printTabFontSpin = new QSpinBox(printLayoutGroup);
     printTabFontSpin->setRange(3, 64);
     printTabFontSpin->setSingleStep(1);
@@ -3149,6 +3175,18 @@ void MainWindow::onSettings(int initialTab)
     connect(printTabFontSpin, &QSpinBox::valueChanged, this, [this](int val) {
         applyPrintFontSize(val);
     });
+    printPageRow->addWidget(new QLabel(tr("Page Size:"), printLayoutGroup));
+    printPageRow->addWidget(pageSizeCombo);
+    printPageRow->addSpacing(12);
+    printPageRow->addWidget(new QLabel(tr("Orientation:"), printLayoutGroup));
+    printPageRow->addWidget(orientationCombo);
+    printPageRow->addSpacing(12);
+    printPageRow->addWidget(new QLabel(tr("Base Font Size:"), printLayoutGroup));
+    printPageRow->addWidget(printTabFontSpin);
+    printPageRow->addStretch();
+    printLayoutVBox->addLayout(printPageRow);
+
+    auto *printMarginRow = new QHBoxLayout();
     auto makeMarginSpin = [&](int val) {
         auto *sb = new QSpinBox(printLayoutGroup);
         sb->setRange(0, 100);
@@ -3161,19 +3199,17 @@ void MainWindow::onSettings(int initialTab)
     auto *marginBottomSpin = makeMarginSpin(m_printMarginBottomMm);
     auto *marginLeftSpin = makeMarginSpin(m_printMarginLeftMm);
     auto *marginRightSpin = makeMarginSpin(m_printMarginRightMm);
-    printLayoutRow->addWidget(new QLabel(tr("Base Font Size:"), printLayoutGroup));
-    printLayoutRow->addWidget(printTabFontSpin);
-    printLayoutRow->addSpacing(12);
-    printLayoutRow->addWidget(new QLabel(tr("Margins:"), printLayoutGroup));
-    printLayoutRow->addWidget(new QLabel(tr("Top"), printLayoutGroup));
-    printLayoutRow->addWidget(marginTopSpin);
-    printLayoutRow->addWidget(new QLabel(tr("Bottom"), printLayoutGroup));
-    printLayoutRow->addWidget(marginBottomSpin);
-    printLayoutRow->addWidget(new QLabel(tr("Left"), printLayoutGroup));
-    printLayoutRow->addWidget(marginLeftSpin);
-    printLayoutRow->addWidget(new QLabel(tr("Right"), printLayoutGroup));
-    printLayoutRow->addWidget(marginRightSpin);
-    printLayoutRow->addStretch();
+    printMarginRow->addWidget(new QLabel(tr("Margins:"), printLayoutGroup));
+    printMarginRow->addWidget(new QLabel(tr("Top"), printLayoutGroup));
+    printMarginRow->addWidget(marginTopSpin);
+    printMarginRow->addWidget(new QLabel(tr("Bottom"), printLayoutGroup));
+    printMarginRow->addWidget(marginBottomSpin);
+    printMarginRow->addWidget(new QLabel(tr("Left"), printLayoutGroup));
+    printMarginRow->addWidget(marginLeftSpin);
+    printMarginRow->addWidget(new QLabel(tr("Right"), printLayoutGroup));
+    printMarginRow->addWidget(marginRightSpin);
+    printMarginRow->addStretch();
+    printLayoutVBox->addLayout(printMarginRow);
     printLayout->addWidget(printLayoutGroup);
 
     auto *hfGroup = new QGroupBox(tr("Header / Footer"), printPage);
@@ -3383,6 +3419,8 @@ void MainWindow::onSettings(int initialTab)
         m_printMarginRightMm = marginRightSpin->value();
         m_printMarginTopMm = marginTopSpin->value();
         m_printMarginBottomMm = marginBottomSpin->value();
+        m_printPageSizeId = pageSizeCombo->currentData().toInt();
+        m_printLandscape = orientationCombo->currentData().toBool();
         m_printHF.showHeader = showHeaderChk->isChecked();
         m_printHF.headerLine = headerLineChk->isChecked();
         m_printHF.headerLeft = headerLeftCB->currentText();
@@ -3400,8 +3438,10 @@ void MainWindow::onSettings(int initialTab)
                 if (TextEdit *ed = textEditAt(i))
                     ed->setAutoSvgCompleter(m_autoSvgCompleter);
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1)))
+                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1))) {
                         pv->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+                        pv->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+                    }
                 }
             }
         }
@@ -3417,6 +3457,8 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_MARGIN_RIGHT, m_printMarginRightMm);
         settings.setValue(KEY_PRINT_MARGIN_TOP, m_printMarginTopMm);
         settings.setValue(KEY_PRINT_MARGIN_BOTTOM, m_printMarginBottomMm);
+        settings.setValue(KEY_PRINT_PAGE_SIZE, m_printPageSizeId);
+        settings.setValue(KEY_PRINT_LANDSCAPE, m_printLandscape);
         settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
         settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
         settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);
@@ -4394,11 +4436,17 @@ void MainWindow::onAction_AddThisFavorite()
 
 void MainWindow::configureDefaultPrinter(QPrinter &printer) const
 {
-    const int lang = QSettings().value(KEY_LANGUAGE, SystemDefault).toInt();
-    const bool isJapanese = (lang == Japanese)
-        || (lang == SystemDefault && QLocale::system().language() == QLocale::Japanese);
-    if (isJapanese)
-        printer.setPageSize(QPageSize(QPageSize::A4));
+    QPageSize::PageSizeId psId;
+    if (m_printPageSizeId >= 0) {
+        psId = static_cast<QPageSize::PageSizeId>(m_printPageSizeId);
+    } else {
+        const int lang = QSettings().value(KEY_LANGUAGE, SystemDefault).toInt();
+        const bool isJapanese = (lang == Japanese)
+            || (lang == SystemDefault && QLocale::system().language() == QLocale::Japanese);
+        psId = isJapanese ? QPageSize::A4 : QPageSize::Letter;
+    }
+    printer.setPageSize(QPageSize(psId));
+    printer.setPageOrientation(m_printLandscape ? QPageLayout::Landscape : QPageLayout::Portrait);
     printer.setPageMargins(
         QMarginsF(m_printMarginLeftMm, m_printMarginTopMm, m_printMarginRightMm, m_printMarginBottomMm),
         QPageLayout::Millimeter);

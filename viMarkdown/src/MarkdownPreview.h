@@ -89,6 +89,7 @@ public:
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
 	bool hasFootnotes() const { return !m_footnoteSrcLines.isEmpty(); }
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
+	void setPrintPageFormat(int pageSizeId, bool landscape);
 	void setPrintFontSize(int pointSize);
 	int printFontSize() const { return m_printFontSize; }
 	void setPrintHeaderFooter(const PrintHeaderFooter &hf);
@@ -195,6 +196,8 @@ private:
 	int m_printMarginRightMm = 10;
 	int m_printMarginTopMm = 10;
 	int m_printMarginBottomMm = 10;
+	int m_printPageSizeId = -1;
+	bool m_printLandscape = false;
 	int m_printFontSize = 10;
 	PrintHeaderFooter m_printHF;
 	qreal m_pageWidthPx = 0.0;

@@ -231,6 +231,8 @@ private:
     int m_printMarginRightMm = 10;
     int m_printMarginTopMm = 10;
     int m_printMarginBottomMm = 10;
+    int m_printPageSizeId = -1;
+    bool m_printLandscape = false;
     bool m_pageLayoutMode = false;
     QAction *m_actPageLayoutMode = nullptr;
     bool m_keisenMode = false;

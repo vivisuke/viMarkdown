@@ -1601,18 +1601,28 @@ void MarkdownPreview::applyPageLayout()
 	if( m_pageLayoutMode ) {
 		const qreal screenDpiX = (logicalDpiX() > 0) ? static_cast<qreal>(logicalDpiX()) : 96.0;
 		const qreal screenDpiY = (logicalDpiY() > 0) ? static_cast<qreal>(logicalDpiY()) : 96.0;
-		const qreal fallbackW = qMax(40.0, 210.0 - m_printMarginLeftMm - m_printMarginRightMm) * screenDpiX / 25.4;
-		const qreal fallbackH = qMax(40.0, 297.0 - m_printMarginTopMm - m_printMarginBottomMm) * screenDpiY / 25.4;
+
+		QPageSize::PageSizeId psId;
+		if( m_printPageSizeId >= 0 ) {
+			psId = static_cast<QPageSize::PageSizeId>(m_printPageSizeId);
+		} else {
+			const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+			const bool isJapanese = (lang == 2)
+				|| (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+			psId = isJapanese ? QPageSize::A4 : QPageSize::Letter;
+		}
+		const QSizeF mmSz = QPageSize(psId).size(QPageSize::Millimeter);
+		const qreal paperWMm = m_printLandscape ? mmSz.height() : mmSz.width();
+		const qreal paperHMm = m_printLandscape ? mmSz.width() : mmSz.height();
+		const qreal fallbackW = qMax(40.0, paperWMm - m_printMarginLeftMm - m_printMarginRightMm) * screenDpiX / 25.4;
+		const qreal fallbackH = qMax(40.0, paperHMm - m_printMarginTopMm - m_printMarginBottomMm) * screenDpiY / 25.4;
 		m_pageWidthPx = fallbackW;
 		m_pageHeightPx = fallbackH;
 
 		//	print() と同一の QPrinter / QPageLayout から印字可能領域を算出
 		QPrinter printer(QPrinter::HighResolution);
-		const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
-		const bool isJapanese = (lang == 2)
-			|| (lang == 0 && QLocale::system().language() == QLocale::Japanese);
-		if( isJapanese )
-			printer.setPageSize(QPageSize(QPageSize::A4));
+		printer.setPageSize(QPageSize(psId));
+		printer.setPageOrientation(m_printLandscape ? QPageLayout::Landscape : QPageLayout::Portrait);
 		printer.setPageMargins(
 			QMarginsF(m_printMarginLeftMm, m_printMarginTopMm, m_printMarginRightMm, m_printMarginBottomMm),
 			QPageLayout::Millimeter);
@@ -1659,6 +1669,16 @@ void MarkdownPreview::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int 
 	m_printMarginRightMm = qBound(0, rightMm, 100);
 	m_printMarginTopMm = qBound(0, topMm, 100);
 	m_printMarginBottomMm = qBound(0, bottomMm, 100);
+	if( m_pageLayoutMode )
+		applyPageLayout();
+}
+
+void MarkdownPreview::setPrintPageFormat(int pageSizeId, bool landscape)
+{
+	if( m_printPageSizeId == pageSizeId && m_printLandscape == landscape )
+		return;
+	m_printPageSizeId = pageSizeId;
+	m_printLandscape = landscape;
 	if( m_pageLayoutMode )
 		applyPageLayout();
 }
