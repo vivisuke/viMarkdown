@@ -1439,7 +1439,13 @@ void MindMapView::foldByHeadingLevel(int minLevel)
 	Node *prevCur = m_currentKey.isEmpty() ? nullptr : findNodeByKey(*m_root, m_currentKey, false);
 	std::function<void(Node &)> walk = [&](Node &node) {
 		if( !node.isImage && !node.children.isEmpty() ) {
-			const bool wantFold = (minLevel > 0 && node.headingLevel >= minLevel);
+			bool wantFold = false;
+			if( minLevel < 0 ) {
+				//	zM: 全折り畳み（仮想ドキュメントルートのみ展開を維持）
+				wantFold = !(node.parent == nullptr && node.srcLine < 0);
+			} else if( minLevel > 0 ) {
+				wantFold = (node.headingLevel >= minLevel);
+			}
 			setNodeCollapsedState(&node, wantFold);
 		}
 		for( auto &child : node.children )
@@ -1794,12 +1800,22 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 	if( !cur )
 		cur = m_root.get();
 
+	if( event->key() == Qt::Key_Shift || event->key() == Qt::Key_Control
+		|| event->key() == Qt::Key_Alt || event->key() == Qt::Key_Meta ) {
+		QWidget::keyPressEvent(event);
+		return;
+	}
 	if( m_viKeybind && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) == 0 ) {
 		const QString txt = event->text();
 		if( m_pendingZ ) {
 			m_pendingZ = false;
 			if( txt.size() == 1 && txt[0] >= QChar('0') && txt[0] <= QChar('6') ) {
 				foldByHeadingLevel(txt[0].unicode() - '0');
+				event->accept();
+				return;
+			}
+			if( txt == QStringLiteral("M") ) {
+				foldByHeadingLevel(-1);
 				event->accept();
 				return;
 			}
@@ -2278,6 +2294,7 @@ vi コマンド風（vi keybind ON 時）
   gg / G              ルートノード / 最深末尾ノードへ移動
   o / O               選択ノードの直後 / 直前に兄弟ノードを挿入して編集
   z1〜z6 / z0         指定 # レベル以下の見出しを折り畳み / 全折り畳み解除
+  zM / zR             全折り畳み / 全折り畳み解除
   u / U               Undo / Redo
   ※ Space / F2 / Enter / Delete / 矢印キー / Shift+↑↓ も併用可能
 
@@ -2324,6 +2341,7 @@ VI-STYLE COMMANDS (when vi keybind is ON)
   gg / G              Move to root / deepest last node
   o / O               Insert sibling node after / before current and edit
   z1-z6 / z0          Fold #..###### headings and below / unfold all
+  zM / zR             Fold all / unfold all
   u / U               Undo / Redo
   (Space, F2, Enter, Delete, Arrow keys, Shift+Up/Down also work)
 
