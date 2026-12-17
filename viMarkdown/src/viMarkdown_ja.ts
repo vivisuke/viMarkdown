@@ -2152,6 +2152,36 @@ Do you want to save your changes?</source>
         <translation>Shift+F5</translation>
     </message>
     <message>
+        <location filename="MainWindow.ui" line="979"/>
+        <source>Open &amp;Next Line &amp;&amp; Complete Keisen</source>
+        <translation>次行オープン＆罫線補完(&amp;N)</translation>
+    </message>
+    <message>
+        <location filename="MainWindow.ui" line="982"/>
+        <source>Open Next Line &amp; Complete Keisen / GFM Table (F7)</source>
+        <translation>次行オープン＆罫線・GFM表補完 (F7)</translation>
+    </message>
+    <message>
+        <location filename="MainWindow.ui" line="985"/>
+        <source>F7</source>
+        <translation>F7</translation>
+    </message>
+    <message>
+        <location filename="MainWindow.ui" line="990"/>
+        <source>Open &amp;Prev Line &amp;&amp; Complete Keisen</source>
+        <translation>前行オープン＆罫線補完(&amp;P)</translation>
+    </message>
+    <message>
+        <location filename="MainWindow.ui" line="993"/>
+        <source>Open Previous Line &amp; Complete Keisen / GFM Table (Shift+F7)</source>
+        <translation>前行オープン＆罫線・GFM表補完 (Shift+F7)</translation>
+    </message>
+    <message>
+        <location filename="MainWindow.ui" line="996"/>
+        <source>Shift+F7</source>
+        <translation>Shift+F7</translation>
+    </message>
+    <message>
         <location filename="MainWindow.ui" line="935"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="871"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="805"/>

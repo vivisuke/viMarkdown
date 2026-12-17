@@ -959,6 +959,18 @@ MainWindow::MainWindow(QWidget *parent)
         const bool nextEnabled = !(m_keisenMode && m_thickKeisen);
         applyKeisenState(nextEnabled, true, true);
     });
+    connect(ui->action_OpenNextLineKeisen, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->openLineWithKeisen(true);
+            edit->setFocus();
+        }
+    });
+    connect(ui->action_OpenPrevLineKeisen, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = activeTextEdit()) {
+            edit->openLineWithKeisen(false);
+            edit->setFocus();
+        }
+    });
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     //	メニューバーをメインツールバーに統合（viMarkdown と同じ方式）
     ui->mainToolBar->insertWidget(ui->action_Undo, ui->menuBar);

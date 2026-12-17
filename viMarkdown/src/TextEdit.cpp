@@ -14,6 +14,7 @@
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMap>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -4258,6 +4259,211 @@ void TextEdit::doKeisenDown(bool erase, bool thick)
 	m_doc.undoMgr().closeBlock();
 	m_doc.undoMgr().prohibitMergeUndo();
 	m_cursor.setPosition(dnStart + dix + static_cast<TextDocument::pos_t>(pdLeft.size()));
+	afterChange(true);
+}
+
+void TextEdit::openLineWithKeisen(bool nextLine)
+{
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const int nLines = mgr.lineCount();
+	if( nLines <= 0 )
+		return;
+
+	if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+		m_vi.setMode(ViMode::Normal, this);
+
+	const int curLn = mgr.lineAtPos(m_cursor.position());
+	const int aboveLn = nextLine ? curLn : (curLn > 0 ? curLn - 1 : -1);
+	const int belowLn = nextLine ? (curLn + 1 < nLines ? curLn + 1 : -1) : curLn;
+
+	auto lineStr = [&](int row) -> QString {
+		if( row < 0 || row >= nLines ) return QString();
+		QString s = m_doc.findBlockByNumber(row).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+
+	const QString aboveText = lineStr(aboveLn);
+	const QString belowText = lineStr(belowLn);
+
+	const QFontMetrics fm = fontMetrics();
+	const int hw = qMax(1, fm.horizontalAdvance(QChar('A')));
+	const int tw = qMax(1, mgr.tabWidth());
+	auto charVisualWidth = [&](QChar ch, int vc) -> int {
+		if( ch == QChar('\t') )
+			return tw - (vc % tw);
+		return qMax(1, (fm.horizontalAdvance(ch) + hw / 2) / hw);
+	};
+
+	enum VLineKind { VL_None = 0, VL_Thin, VL_Thick, VL_Double };
+	QMap<int, VLineKind> aboveDown;
+	QMap<int, VLineKind> belowUp;
+
+	{
+		int vc = 0;
+		for( int i = 0; i < aboveText.size(); ++i ) {
+			const QChar ch = aboveText[i];
+			const ushort bits = getKeisenBits(ch);
+			VLineKind kind = VL_None;
+			if( bits & KDir_DblDown )
+				kind = VL_Double;
+			else if( bits & KDir_ThickDown )
+				kind = VL_Thick;
+			else if( bits & KDir_Down )
+				kind = VL_Thin;
+			if( kind != VL_None )
+				aboveDown.insert(vc, kind);
+			vc += charVisualWidth(ch, vc);
+		}
+	}
+	{
+		int vc = 0;
+		for( int i = 0; i < belowText.size(); ++i ) {
+			const QChar ch = belowText[i];
+			const ushort bits = getKeisenBits(ch);
+			VLineKind kind = VL_None;
+			if( bits & KDir_DblUp )
+				kind = VL_Double;
+			else if( bits & KDir_ThickUp )
+				kind = VL_Thick;
+			else if( bits & KDir_Up )
+				kind = VL_Thin;
+			if( kind != VL_None )
+				belowUp.insert(vc, kind);
+			vc += charVisualWidth(ch, vc);
+		}
+	}
+
+	QMap<int, QChar> placements;
+	auto addKeisenCol = [&](int vc) {
+		if( placements.contains(vc) )
+			return;
+		const VLineKind up = aboveDown.value(vc, VL_None);
+		const VLineKind dn = belowUp.value(vc, VL_None);
+		if( up == VL_None && dn == VL_None )
+			return;
+		QChar ch(u'│');
+		if( up != VL_None && dn != VL_None ) {
+			if( up == VL_Double || dn == VL_Double )
+				ch = QChar(u'║');
+			else if( up == VL_Thick && dn == VL_Thick )
+				ch = QChar(u'┃');
+			else if( up == VL_Thin && dn == VL_Thin )
+				ch = QChar(u'│');
+			else if( up == VL_Thick && dn == VL_Thin )
+				ch = QChar(u'╿');
+			else
+				ch = QChar(u'╽');
+		} else {
+			const VLineKind k = (up != VL_None) ? up : dn;
+			if( k == VL_Double )
+				ch = QChar(u'║');
+			else if( k == VL_Thick )
+				ch = QChar(u'┃');
+			else
+				ch = QChar(u'│');
+		}
+		placements.insert(vc, ch);
+	};
+	for( auto it = aboveDown.constBegin(); it != aboveDown.constEnd(); ++it )
+		addKeisenCol(it.key());
+	for( auto it = belowUp.constBegin(); it != belowUp.constEnd(); ++it )
+		addKeisenCol(it.key());
+
+	//	縦罫線が無い場合、前後の行が GFM 表なら '|' を視覚カラム位置に揃えて補完
+	bool isGfmCompletion = false;
+	if( placements.isEmpty() ) {
+		auto isUnescapedPipeIn = [](const QString &s, int idx) -> bool {
+			if( idx < 0 || idx >= s.size() || s[idx] != QChar('|') )
+				return false;
+			int bs = 0;
+			for( int k = idx - 1; k >= 0 && s[k] == QChar('\\'); --k )
+				++bs;
+			return (bs % 2) == 0;
+		};
+		auto isGfmTableRow = [&](int ln, const QString &text) -> bool {
+			if( ln < 0 || text.isEmpty() )
+				return false;
+			int pipeCount = 0;
+			for( int i = 0; i < text.size(); ++i ) {
+				if( isUnescapedPipeIn(text, i) )
+					++pipeCount;
+			}
+			if( pipeCount == 0 )
+				return false;
+			const LineMgr::LineType lt = mgr.lineType(ln);
+			if( lt == LineMgr::LT_TABLE )
+				return true;
+			if( lt == LineMgr::LT_CODE_BLOCK || lt == LineMgr::LT_CODE_FENCE )
+				return false;
+			//	区切り行入力前の 1 行目 GFM 表（"| ... |" 形式）にも対応
+			const QString trimmed = text.trimmed();
+			return pipeCount >= 2 && trimmed.startsWith(QChar('|')) && isUnescapedPipeIn(trimmed, static_cast<int>(trimmed.size()) - 1);
+		};
+
+		const bool aboveIsGfm = isGfmTableRow(aboveLn, aboveText);
+		const bool belowIsGfm = isGfmTableRow(belowLn, belowText);
+		QString refGfmText;
+		if( nextLine ) {
+			if( aboveIsGfm ) refGfmText = aboveText;
+			else if( belowIsGfm ) refGfmText = belowText;
+		} else {
+			if( belowIsGfm ) refGfmText = belowText;
+			else if( aboveIsGfm ) refGfmText = aboveText;
+		}
+		if( !refGfmText.isEmpty() ) {
+			isGfmCompletion = true;
+			int vc = 0;
+			for( int i = 0; i < refGfmText.size(); ++i ) {
+				const QChar ch = refGfmText[i];
+				if( isUnescapedPipeIn(refGfmText, i) )
+					placements.insert(vc, QChar('|'));
+				vc += charVisualWidth(ch, vc);
+			}
+		}
+	}
+
+	QString newLineText;
+	int curVc = 0;
+	int firstMarkerIdx = -1;
+	int secondMarkerIdx = -1;
+	for( auto it = placements.constBegin(); it != placements.constEnd(); ++it ) {
+		const int targetVc = it.key();
+		const QChar ch = it.value();
+		if( targetVc < curVc )
+			continue;
+		if( targetVc > curVc ) {
+			newLineText.append(QString(targetVc - curVc, QChar(' ')));
+			curVc = targetVc;
+		}
+		if( firstMarkerIdx < 0 )
+			firstMarkerIdx = static_cast<int>(newLineText.size());
+		else if( secondMarkerIdx < 0 )
+			secondMarkerIdx = static_cast<int>(newLineText.size());
+		newLineText.append(ch);
+		curVc += charVisualWidth(ch, curVc);
+	}
+
+	const TextDocument::pos_t insPos = nextLine ? mgr.lineEndPos(curLn) : mgr.lineStartPos(curLn);
+	const TextDocument::pos_t newLineStart = nextLine ? (insPos + 1) : insPos;
+	const QString insertStr = nextLine
+		? (QStringLiteral("\n") + newLineText)
+		: (newLineText + QStringLiteral("\n"));
+
+	m_doc.undoMgr().openBlock();
+	m_doc.insert(insPos, insertStr);
+	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
+
+	TextDocument::pos_t newCursorPos = newLineStart;
+	if( firstMarkerIdx >= 0 ) {
+		int offset = firstMarkerIdx + 1;
+		if( isGfmCompletion && secondMarkerIdx > firstMarkerIdx + 2 )
+			offset = firstMarkerIdx + 2;
+		newCursorPos = newLineStart + offset;
+	}
+	m_cursor.setPosition(newCursorPos);
 	afterChange(true);
 }
 

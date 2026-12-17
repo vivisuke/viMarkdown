@@ -178,6 +178,7 @@ public:
 	void keisenRight(bool erase, bool thick) { doKeisenRight(erase, thick); }
 	void keisenUp(bool erase, bool thick) { doKeisenUp(erase, thick); }
 	void keisenDown(bool erase, bool thick) { doKeisenDown(erase, thick); }
+	void openLineWithKeisen(bool nextLine);
 	void setDiffMode(bool enabled, bool isRightPane = false);
 	bool isDiffMode() const { return m_diffMode; }
 	bool isDiffRightPane() const { return m_diffRightPane; }
