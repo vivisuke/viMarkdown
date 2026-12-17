@@ -2106,43 +2106,36 @@ Do you want to save your changes?</source>
         <location filename="MainWindow.ui" line="891"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="855"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="789"/>
-        <source>Keisen Mode (F5: Thin, Shift+F5: Thick)</source>
-        <translation>罫線モード (F5: 細線, Shift+F5: 太線)</translation>
+        <source>Keisen Mode (Shift+F5)</source>
+        <translation>罫線モード (Shift+F5)</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="906"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="857"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="791"/>
-        <source>T&amp;hin Keisen</source>
-        <translation>細罫線(&amp;H)</translation>
+        <source>&amp;Thin Keisen</source>
+        <translation>細罫線(&amp;T)</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="909"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="859"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="793"/>
-        <source>Thin Keisen Mode (F5)</source>
-        <translation>細罫線モード (F5)</translation>
-    </message>
-    <message>
-        <location filename="MainWindow.ui" line="912"/>
-        <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="862"/>
-        <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="796"/>
-        <source>F5</source>
-        <translation>F5</translation>
+        <source>Thin Keisen</source>
+        <translation>細罫線</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="924"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="864"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="798"/>
-        <source>Th&amp;ick Keisen</source>
-        <translation>太罫線(&amp;I)</translation>
+        <source>Thick Keisen (&amp;F)</source>
+        <translation>太罫線(&amp;F)</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="927"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="866"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="800"/>
-        <source>Thick Keisen Mode (Shift+F5)</source>
-        <translation>太罫線モード (Shift+F5)</translation>
+        <source>Thick Keisen</source>
+        <translation>太罫線</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="930"/>

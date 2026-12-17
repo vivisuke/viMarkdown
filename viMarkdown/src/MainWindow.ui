@@ -933,7 +933,10 @@
     <string>&amp;Keisen mode</string>
    </property>
    <property name="toolTip">
-    <string>Keisen Mode (F5: Thin, Shift+F5: Thick)</string>
+    <string>Keisen Mode (Shift+F5)</string>
+   </property>
+   <property name="shortcut">
+    <string>Shift+F5</string>
    </property>
   </action>
   <action name="action_ThinKeisen">
@@ -948,13 +951,10 @@
      <normaloff>:/MainWindow/images/thin_48.png</normaloff>:/MainWindow/images/thin_48.png</iconset>
    </property>
    <property name="text">
-    <string>T&amp;hin Keisen</string>
+    <string>&amp;Thin Keisen</string>
    </property>
    <property name="toolTip">
-    <string>Thin Keisen Mode (F5)</string>
-   </property>
-   <property name="shortcut">
-    <string>F5</string>
+    <string>Thin Keisen</string>
    </property>
   </action>
   <action name="action_ThickKeisen">
@@ -966,13 +966,10 @@
      <normaloff>:/MainWindow/images/thick_48.png</normaloff>:/MainWindow/images/thick_48.png</iconset>
    </property>
    <property name="text">
-    <string>Th&amp;ick Keisen</string>
+    <string>Thick Keisen (&amp;F)</string>
    </property>
    <property name="toolTip">
-    <string>Thick Keisen Mode (Shift+F5)</string>
-   </property>
-   <property name="shortcut">
-    <string>Shift+F5</string>
+    <string>Thick Keisen</string>
    </property>
   </action>
   <action name="action_OpenNextLineKeisen">
