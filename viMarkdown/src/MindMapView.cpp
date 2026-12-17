@@ -1458,8 +1458,14 @@ void MindMapView::toggleNode(Node *node)
 {
 	if( !node || node->children.isEmpty() )
 		return;
+	const bool hadAnchor = !node->toggleRect.isEmpty();
+	const QPointF oldAnchor(node->toggleRect.left(), node->toggleRect.center().y());
 	setNodeCollapsedState(node, !node->collapsed);
 	rebuildLayout();
+	if( hadAnchor && !node->toggleRect.isEmpty() ) {
+		const QPointF newAnchor(node->toggleRect.left(), node->toggleRect.center().y());
+		m_pan -= (newAnchor - oldAnchor) * m_zoom;
+	}
 	//	折り畳みでカレントノードが隠れた場合はトグルしたノードをカレントにする
 	if( m_root && !m_currentKey.isEmpty() && !findNodeByKey(*m_root, m_currentKey, true) )
 		m_currentKey = node->collapseKey;
@@ -2191,10 +2197,16 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 				}
 			}
 			if( !targets.isEmpty() ) {
+				const bool hadAnchor = !cur->rect.isEmpty();
+				const QPointF oldAnchor(cur->rect.left(), cur->rect.center().y());
 				const bool nextCollapsed = anyExpanded;
 				for( Node *t : targets )
 					setNodeCollapsedState(t, nextCollapsed);
 				rebuildLayout();
+				if( hadAnchor && !cur->rect.isEmpty() ) {
+					const QPointF newAnchor(cur->rect.left(), cur->rect.center().y());
+					m_pan -= (newAnchor - oldAnchor) * m_zoom;
+				}
 				ensureNodeVisible(*cur);
 				update();
 			}
