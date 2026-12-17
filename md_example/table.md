@@ -2,7 +2,7 @@ Table:表１ なんとか
 | xxxxx | < | zzzzzz |
 | xxxxx | XXX | zzzzzz |
 | --- | --- | --- |
-| r | c | 1 |
+| r   | c   | 1   |
 | ^ | 漢字カナ | < |
 | r | c | xx1592653 |
 Table:※

@@ -4269,6 +4269,98 @@ void TextEdit::openLineWithKeisen(bool nextLine)
 	if( nLines <= 0 )
 		return;
 
+	//	BOX 選択状態：F7 は選択領域の左、Shift+F7 は選択領域の右に半角空白 2 つ（横罫線が連続する場合は横罫線）を挿入
+	if( m_cursor.isBoxSelection() ) {
+		int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
+		if( !m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) )
+			return;
+		const int topLn = qBound(0, mgr.viewLineToLine(topVL), nLines - 1);
+		const int botLn = qBound(topLn, mgr.viewLineToLine(botVL), nLines - 1);
+		const int targetCol = nextLine ? leftCol : rightCol;
+
+		enum HLineKind { HL_None = 0, HL_Thin, HL_Thick, HL_Double };
+		auto rightConnKind = [](QChar ch) -> HLineKind {
+			const ushort bits = getKeisenBits(ch);
+			if( bits & KDir_DblRight )   return HL_Double;
+			if( bits & KDir_ThickRight ) return HL_Thick;
+			if( bits & KDir_Right )      return HL_Thin;
+			return HL_None;
+		};
+		auto leftConnKind = [](QChar ch) -> HLineKind {
+			const ushort bits = getKeisenBits(ch);
+			if( bits & KDir_DblLeft )   return HL_Double;
+			if( bits & KDir_ThickLeft ) return HL_Thick;
+			if( bits & KDir_Left )      return HL_Thin;
+			return HL_None;
+		};
+
+		bool changed = false;
+		m_doc.undoMgr().openBlock();
+		for( int ln = botLn; ln >= topLn; --ln ) {
+			const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+			const TextDocument::pos_t lineEnd = mgr.lineEndPos(ln);
+			int col = 0;
+			TextDocument::pos_t insPos = lineStart;
+			while( insPos < lineEnd && col < targetCol ) {
+				col += mgr.charWidth(m_doc.characterAt(insPos), col);
+				++insPos;
+			}
+			if( col < targetCol )
+				continue;
+
+			const QChar leftCh = (insPos > lineStart) ? m_doc.characterAt(insPos - 1) : QChar();
+			const QChar rightCh = (insPos < lineEnd) ? m_doc.characterAt(insPos) : QChar();
+			const HLineKind lKind = rightConnKind(leftCh);
+			const HLineKind rKind = leftConnKind(rightCh);
+
+			QString insText = QStringLiteral("  ");
+			if( lKind != HL_None && rKind != HL_None ) {
+				if( lKind == HL_Double || rKind == HL_Double )
+					insText = QStringLiteral("═");
+				else if( lKind == HL_Thick && rKind == HL_Thick )
+					insText = QStringLiteral("━");
+				else if( lKind == HL_Thin && rKind == HL_Thin )
+					insText = QStringLiteral("─");
+				else if( lKind == HL_Thick && rKind == HL_Thin )
+					insText = QStringLiteral("╾");
+				else
+					insText = QStringLiteral("╼");
+			} else if( lKind != HL_None && rightCh == QChar(u'→') ) {
+				insText = (lKind == HL_Double) ? QStringLiteral("═")
+					: (lKind == HL_Thick ? QStringLiteral("━") : QStringLiteral("─"));
+			} else if( rKind != HL_None && leftCh == QChar(u'←') ) {
+				insText = (rKind == HL_Double) ? QStringLiteral("═")
+					: (rKind == HL_Thick ? QStringLiteral("━") : QStringLiteral("─"));
+			}
+
+			m_doc.insert(insPos, insText);
+			changed = true;
+		}
+		m_doc.undoMgr().closeBlock();
+		if( changed )
+			m_doc.undoMgr().prohibitMergeUndo();
+
+		const int shift = (changed && nextLine) ? 2 : 0;
+		const int newLeftCol = leftCol + shift;
+		const int newRightCol = rightCol + shift;
+		auto posAtLineCol = [&](int ln, int goalCol) -> TextDocument::pos_t {
+			const TextDocument::pos_t ls = mgr.lineStartPos(ln);
+			const TextDocument::pos_t le = mgr.lineEndPos(ln);
+			int c = 0;
+			TextDocument::pos_t p = ls;
+			while( p < le && c < goalCol ) {
+				c += mgr.charWidth(m_doc.characterAt(p), c);
+				++p;
+			}
+			return p;
+		};
+		m_cursor.setPosition(posAtLineCol(topLn, newLeftCol), TextCursor::MoveAnchor);
+		m_cursor.setPosition(posAtLineCol(botLn, newRightCol), TextCursor::KeepAnchor);
+		m_cursor.setBoxSelection(true);
+		afterChange(changed);
+		return;
+	}
+
 	if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
 		m_vi.setMode(ViMode::Normal, this);
 

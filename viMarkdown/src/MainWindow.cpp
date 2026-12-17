@@ -392,6 +392,15 @@ public:
         : QTabBar(parent)
     {
         setMouseTracking(true);
+        connect(this, &QTabBar::tabMoved, this, [this](int from, int to) {
+            if (m_dragTabIndex == from)
+                m_dragTabIndex = to;
+        });
+    }
+
+    void setTabDraggedOutCallback(std::function<void(int, const QPoint &)> cb)
+    {
+        m_onTabDraggedOut = std::move(cb);
     }
 
 protected:
@@ -436,6 +445,17 @@ protected:
             update();
         }
         QTabBar::mouseMoveEvent(event);
+        if ((event->buttons() & Qt::LeftButton) && m_dragTabIndex >= 0 && m_pressedCloseTab < 0) {
+            const QRect tabBarZone = rect().adjusted(-20, -28, 20, 28);
+            const bool outside = !tabBarZone.contains(pos);
+            if (outside != m_draggingOut) {
+                m_draggingOut = outside;
+                if (m_draggingOut)
+                    setCursor(Qt::DragMoveCursor);
+                else
+                    unsetCursor();
+            }
+        }
     }
 
     bool event(QEvent *e) override
@@ -476,9 +496,13 @@ protected:
             const int tab = tabAt(event->pos());
             if (tab >= 0 && closeButtonRect(tab).contains(event->pos())) {
                 m_pressedCloseTab = tab;
+                m_dragTabIndex = -1;
+                m_draggingOut = false;
                 event->accept();
                 return;
             }
+            m_dragTabIndex = tab;
+            m_draggingOut = false;
         }
         m_pressedCloseTab = -1;
         QTabBar::mousePressEvent(event);
@@ -495,13 +519,29 @@ protected:
             event->accept();
             return;
         }
+        const bool wasDraggingOut = (event->button() == Qt::LeftButton) && m_draggingOut && (m_dragTabIndex >= 0);
+        const int draggedIdx = m_dragTabIndex;
+        const QPoint dropGlobalPos = event->globalPosition().toPoint();
+        m_dragTabIndex = -1;
+        m_draggingOut = false;
+        if (wasDraggingOut)
+            unsetCursor();
         QTabBar::mouseReleaseEvent(event);
+        if (wasDraggingOut && m_onTabDraggedOut) {
+            auto cb = m_onTabDraggedOut;
+            QTimer::singleShot(0, this, [cb, draggedIdx, dropGlobalPos]() {
+                cb(draggedIdx, dropGlobalPos);
+            });
+        }
     }
 
 private:
     int m_hoveredTab = -1;
     bool m_hoveredClose = false;
     int m_pressedCloseTab = -1;
+    int m_dragTabIndex = -1;
+    bool m_draggingOut = false;
+    std::function<void(int, const QPoint &)> m_onTabDraggedOut;
 };
 
 class HoverCloseTabWidget : public QTabWidget
@@ -740,6 +780,11 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(m_tabWidget);
     connect(m_tabWidget, &QTabWidget::currentChanged, this, &MainWindow::onCurrentTabChanged);
     connect(m_tabWidget->tabBar(), &QTabBar::tabCloseRequested, this, &MainWindow::onTabCloseRequested);
+    if (auto *htb = dynamic_cast<HoverCloseTabBar *>(m_tabWidget->tabBar())) {
+        htb->setTabDraggedOutCallback([this](int idx, const QPoint &globalPos) {
+            onTabDraggedOut(idx, globalPos);
+        });
+    }
     m_tabWidget->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_tabWidget->tabBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTabBar *tb = m_tabWidget->tabBar();
@@ -1539,56 +1584,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setLineNumBgColor(tc.lineNumBg);
     edit->setSavedLineColor(tc.savedLine);
     edit->setModifiedLineColor(tc.modifiedLine);
-    edit->setViEnabled(m_viKeybind);
-    edit->setAutoSvgCompleter(m_autoSvgCompleter);
-    edit->setKeisenMode(m_keisenMode);
-    edit->setThickKeisen(m_thickKeisen);
-    edit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
-    edit->viEngine()->setCallbacks({
-        [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
-        [this](QChar prefix) { openViCmdLine(prefix); },
-        [this](bool force) {
-            if (!m_tabWidget) return;
-            const int ix = m_tabWidget->currentIndex();
-            if (force) closeTabForce(ix);
-            else onTabCloseRequested(ix);
-        },
-        [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; },
-        [this](ViMode mode, bool thick) { syncKeisenActionsFromVi(mode == ViMode::Keisen, thick); },
-        [this](int delta, int absIdx) {
-            if (!m_tabWidget || m_tabWidget->count() == 0) return;
-            const int n = m_tabWidget->count();
-            if (absIdx >= 0) {
-                if (absIdx < n)
-                    m_tabWidget->setCurrentIndex(absIdx);
-            } else if (delta != 0) {
-                const int cur = m_tabWidget->currentIndex();
-                const int next = ((cur + delta) % n + n) % n;
-                m_tabWidget->setCurrentIndex(next);
-            }
-        },
-        [this, splitter](const QString &rawPath) {
-            const QString trimmed = rawPath.trimmed();
-            if (trimmed.isEmpty()) return;
-            const QString curFp = splitter ? splitter->property(PROP_FILE_PATH).toString() : QString();
-            const QString baseDir = !curFp.isEmpty()
-                ? QFileInfo(curFp).absolutePath()
-                : (!m_lastDir.isEmpty() ? m_lastDir : QDir::currentPath());
-            QString cand = QFileInfo(trimmed).isAbsolute()
-                ? QDir::cleanPath(trimmed)
-                : QDir::cleanPath(QDir(baseDir).filePath(trimmed));
-            if (!QFileInfo::exists(cand) && QFileInfo(cand).suffix().isEmpty()) {
-                const QString withMd = cand + QStringLiteral(".md");
-                if (QFileInfo::exists(withMd))
-                    cand = withMd;
-            }
-            if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
-                openFile(cand);
-            } else {
-                statusBar()->showMessage(tr("File not found: %1").arg(trimmed), 4000);
-            }
-        }
-    });
+
     auto *preview = new MarkdownPreview(splitter);
     preview->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
     {
@@ -1608,25 +1604,6 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->setPrintHeaderFooter(m_printHF);
         preview->setPageLayoutMode(m_pageLayoutMode);
     }
-    preview->setFontSizeChangeCallback([this](int delta) {
-        if (m_pageLayoutMode) {
-            const int newSize = qBound(3, m_printFontSize + delta, 64);
-            if (newSize != m_printFontSize) {
-                applyPrintFontSize(newSize);
-                QSettings settings;
-                settings.setValue(KEY_PRINT_FONT_SIZE, m_printFontSize);
-            }
-            statusBar()->showMessage(tr("Print / PDF Font Size: %1 pt").arg(m_printFontSize), 5000);
-        } else {
-            const int newSize = qBound(3, m_previewFontSize + delta, 64);
-            if (newSize != m_previewFontSize) {
-                applyPreviewFont(m_previewFontFamily, newSize);
-                QSettings settings;
-                settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
-            }
-            statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
-        }
-    });
     preview->setCheckboxToggledCallback([edit](int line, bool checked) {
         edit->toggleCheckboxAtLine(line, checked);
     });
@@ -1638,104 +1615,6 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             edit->redo();
         else
             edit->undo();
-    });
-    preview->setLinkHoveredCallback([this](const QString &href) {
-        if (href.isEmpty())
-            statusBar()->clearMessage();
-        else
-            statusBar()->showMessage(href);
-    });
-    preview->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
-        recordJump(splitter, fromPos, splitter, toPos);
-    });
-    auto syncingCursor = std::make_shared<bool>(false);
-    edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
-        if (m_loadingFile)
-            return;
-        if (edit->isDiffMode()) {
-            scheduleDiffUpdate(splitter);
-        } else {
-            bool headingsChanged = false;
-            if (edit->markdownHighlight()) {
-                const TextCursor tc = edit->textCursor();
-                const int hintLine = (edit->editedLineHint() >= 0)
-                    ? edit->editedLineHint()
-                    : edit->document()->lineMgr().lineAtPos(tc.position());
-                headingsChanged = true;
-                preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
-                if (!*syncingCursor) {
-                    *syncingCursor = true;
-                    preview->setCursorFromSrcPos(
-                        static_cast<int>(tc.position()),
-                        tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
-                    *syncingCursor = false;
-                }
-            }
-            if (headingsChanged)
-                updateOutlineForTab(splitter);
-        }
-        if (splitter->property(PROP_MINDMAP_MODE).toBool()
-            || (m_fullScreenMindMapView && m_fullScreenMindMapTab == splitter))
-            updateMindMapForTab(splitter);
-        updateUndoRedoEnabled();
-        updateTabTitle(splitter);
-    });
-    edit->setLayoutChangedCallback([this, splitter, edit]() {
-        if (edit->isDiffMode())
-            scheduleDiffUpdate(splitter);
-    });
-    edit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
-        applyDiffHunk(splitter, false, dispRow);
-    });
-    edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
-        reflectDiffWord(splitter, false, srcLine, rangeIdx);
-    });
-    edit->setCursorChangedCallback([this, splitter, edit, preview, syncingCursor]() {
-        if (*syncingCursor)
-            return;
-        if (edit->isDiffMode()) {
-            if (m_diffTimer && m_diffTimer->isActive())
-                return;
-            if (auto *de = (splitter && splitter->count() >= 4) ? dynamic_cast<TextEdit *>(splitter->widget(3)) : nullptr) {
-                *syncingCursor = true;
-                syncDiffPeerCursor(edit, de);
-                *syncingCursor = false;
-            }
-            return;
-        }
-        if (!edit->markdownHighlight())
-            return;
-        if (splitter->property(PROP_MINDMAP_MODE).toBool() && splitter->count() >= 5) {
-            if (auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4))) {
-                const int ln = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
-                mm->setActiveLine(ln);
-            }
-        }
-        *syncingCursor = true;
-        const TextCursor tc = edit->textCursor();
-        preview->setCursorFromSrcPos(
-            static_cast<int>(tc.position()),
-            tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
-        *syncingCursor = false;
-    });
-    connect(preview, &QTextEdit::cursorPositionChanged, edit, [edit, preview, syncingCursor]() {
-        if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode())
-            return;
-        *syncingCursor = true;
-        const QTextCursor pc = preview->textCursor();
-        const int srcPos = preview->currentSrcPos();
-        const int srcAnchor = pc.hasSelection() ? preview->prvToSrcPos(pc.anchor()) : -1;
-        edit->setCursorPosition(srcPos, srcAnchor);
-        *syncingCursor = false;
-    });
-    edit->setFontSizeChangeCallback([this](int delta) {
-        const int newSize = qBound(3, m_editorFontSize + delta, 64);
-        if (newSize != m_editorFontSize) {
-            applyEditorFont(m_editorFontFamily, newSize);
-            QSettings settings;
-            settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
-        }
-        statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
     });
 
     auto *miniMap = new DiffMiniMap(splitter);
@@ -1749,42 +1628,6 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     diffEdit->setLineNumBgColor(tc.lineNumBg);
     diffEdit->setSavedLineColor(tc.savedLine);
     diffEdit->setModifiedLineColor(tc.modifiedLine);
-    diffEdit->setViEnabled(m_viKeybind);
-    diffEdit->setKeisenMode(m_keisenMode);
-    diffEdit->setThickKeisen(m_thickKeisen);
-    diffEdit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
-    diffEdit->setTextChangedCallback([this, splitter, diffEdit]() {
-        if (diffEdit->isDiffMode())
-            scheduleDiffUpdate(splitter);
-        updateUndoRedoEnabled();
-        updateTabTitle(splitter);
-    });
-    diffEdit->setLayoutChangedCallback([this, splitter, diffEdit]() {
-        if (diffEdit->isDiffMode())
-            scheduleDiffUpdate(splitter);
-    });
-    diffEdit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
-        applyDiffHunk(splitter, true, dispRow);
-    });
-    diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
-        reflectDiffWord(splitter, true, srcLine, rangeIdx);
-    });
-    diffEdit->setCursorChangedCallback([this, edit, diffEdit, syncingCursor]() {
-        if (*syncingCursor || !diffEdit->isDiffMode() || (m_diffTimer && m_diffTimer->isActive()))
-            return;
-        *syncingCursor = true;
-        syncDiffPeerCursor(diffEdit, edit);
-        *syncingCursor = false;
-    });
-    diffEdit->setFontSizeChangeCallback([this](int delta) {
-        const int newSize = qBound(3, m_editorFontSize + delta, 64);
-        if (newSize != m_editorFontSize) {
-            applyEditorFont(m_editorFontFamily, newSize);
-            QSettings settings;
-            settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
-        }
-        statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
-    });
 
     auto syncingScroll = std::make_shared<bool>(false);
     auto syncingDiffScroll = std::make_shared<bool>(false);
@@ -1870,12 +1713,6 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     auto *mindMap = new MindMapView(splitter);
     bindMindMapEditCallbacks(mindMap, edit);
-    mindMap->setStatusMessageCallback([this](const QString &msg) {
-        if (msg.isEmpty())
-            statusBar()->clearMessage();
-        else
-            statusBar()->showMessage(msg);
-    });
     mindMap->setNodeClickedCallback([edit](int srcLine, bool focusEditor) {
         if (!edit) return;
         const ViewLineMgr &mgr = edit->document()->lineMgr();
@@ -1906,12 +1743,372 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     splitter->setProperty(PROP_DIFF_MODE, false);
     splitter->setProperty(PROP_MINDMAP_MODE, false);
 
+    bindTabToWindow(splitter);
+
     int index = m_tabWidget->addTab(splitter, title);
     if (!filePath.isEmpty())
         m_tabWidget->setTabToolTip(index, filePath);
     m_tabWidget->setCurrentIndex(index);
     updateOutlineForTab(splitter);
     return edit;
+}
+
+void MainWindow::bindTabToWindow(QSplitter *splitter)
+{
+    if (!splitter || splitter->count() < 5)
+        return;
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
+    auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
+    auto *mindMap = dynamic_cast<MindMapView *>(splitter->widget(4));
+    if (!edit || !preview || !diffEdit || !mindMap)
+        return;
+
+    edit->setViEnabled(m_viKeybind);
+    edit->setAutoSvgCompleter(m_autoSvgCompleter);
+    edit->setKeisenMode(m_keisenMode);
+    edit->setThickKeisen(m_thickKeisen);
+    edit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
+    edit->viEngine()->setCallbacks({
+        [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
+        [this](QChar prefix) { openViCmdLine(prefix); },
+        [this](bool force) {
+            if (!m_tabWidget) return;
+            const int ix = m_tabWidget->currentIndex();
+            if (force) closeTabForce(ix);
+            else onTabCloseRequested(ix);
+        },
+        [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; },
+        [this](ViMode mode, bool thick) { syncKeisenActionsFromVi(mode == ViMode::Keisen, thick); },
+        [this](int delta, int absIdx) {
+            if (!m_tabWidget || m_tabWidget->count() == 0) return;
+            const int n = m_tabWidget->count();
+            if (absIdx >= 0) {
+                if (absIdx < n)
+                    m_tabWidget->setCurrentIndex(absIdx);
+            } else if (delta != 0) {
+                const int cur = m_tabWidget->currentIndex();
+                const int next = ((cur + delta) % n + n) % n;
+                m_tabWidget->setCurrentIndex(next);
+            }
+        },
+        [this, splitter](const QString &rawPath) {
+            const QString trimmed = rawPath.trimmed();
+            if (trimmed.isEmpty()) return;
+            const QString curFp = splitter ? splitter->property(PROP_FILE_PATH).toString() : QString();
+            const QString baseDir = !curFp.isEmpty()
+                ? QFileInfo(curFp).absolutePath()
+                : (!m_lastDir.isEmpty() ? m_lastDir : QDir::currentPath());
+            QString cand = QFileInfo(trimmed).isAbsolute()
+                ? QDir::cleanPath(trimmed)
+                : QDir::cleanPath(QDir(baseDir).filePath(trimmed));
+            if (!QFileInfo::exists(cand) && QFileInfo(cand).suffix().isEmpty()) {
+                const QString withMd = cand + QStringLiteral(".md");
+                if (QFileInfo::exists(withMd))
+                    cand = withMd;
+            }
+            if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
+                openFile(cand);
+            } else {
+                statusBar()->showMessage(tr("File not found: %1").arg(trimmed), 4000);
+            }
+        }
+    });
+
+    preview->setFontSizeChangeCallback([this](int delta) {
+        if (m_pageLayoutMode) {
+            const int newSize = qBound(3, m_printFontSize + delta, 64);
+            if (newSize != m_printFontSize) {
+                applyPrintFontSize(newSize);
+                QSettings settings;
+                settings.setValue(KEY_PRINT_FONT_SIZE, m_printFontSize);
+            }
+            statusBar()->showMessage(tr("Print / PDF Font Size: %1 pt").arg(m_printFontSize), 5000);
+        } else {
+            const int newSize = qBound(3, m_previewFontSize + delta, 64);
+            if (newSize != m_previewFontSize) {
+                applyPreviewFont(m_previewFontFamily, newSize);
+                QSettings settings;
+                settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
+            }
+            statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
+        }
+    });
+    preview->setLinkHoveredCallback([this](const QString &href) {
+        if (href.isEmpty())
+            statusBar()->clearMessage();
+        else
+            statusBar()->showMessage(href);
+    });
+    preview->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
+        recordJump(splitter, fromPos, splitter, toPos);
+    });
+
+    auto syncingCursor = std::make_shared<bool>(false);
+    edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
+        if (m_loadingFile)
+            return;
+        if (edit->isDiffMode()) {
+            scheduleDiffUpdate(splitter);
+        } else {
+            bool headingsChanged = false;
+            if (edit->markdownHighlight()) {
+                const TextCursor tc = edit->textCursor();
+                const int hintLine = (edit->editedLineHint() >= 0)
+                    ? edit->editedLineHint()
+                    : edit->document()->lineMgr().lineAtPos(tc.position());
+                headingsChanged = true;
+                preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
+                if (!*syncingCursor) {
+                    *syncingCursor = true;
+                    preview->setCursorFromSrcPos(
+                        static_cast<int>(tc.position()),
+                        tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
+                    *syncingCursor = false;
+                }
+            }
+            if (headingsChanged)
+                updateOutlineForTab(splitter);
+        }
+        if (splitter->property(PROP_MINDMAP_MODE).toBool()
+            || (m_fullScreenMindMapView && m_fullScreenMindMapTab == splitter))
+            updateMindMapForTab(splitter);
+        updateUndoRedoEnabled();
+        updateTabTitle(splitter);
+    });
+    edit->setLayoutChangedCallback([this, splitter, edit]() {
+        if (edit->isDiffMode())
+            scheduleDiffUpdate(splitter);
+    });
+    edit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
+        applyDiffHunk(splitter, false, dispRow);
+    });
+    edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
+        reflectDiffWord(splitter, false, srcLine, rangeIdx);
+    });
+    edit->setCursorChangedCallback([this, splitter, edit, preview, syncingCursor]() {
+        if (*syncingCursor)
+            return;
+        if (edit->isDiffMode()) {
+            if (m_diffTimer && m_diffTimer->isActive())
+                return;
+            if (auto *de = (splitter && splitter->count() >= 4) ? dynamic_cast<TextEdit *>(splitter->widget(3)) : nullptr) {
+                *syncingCursor = true;
+                syncDiffPeerCursor(edit, de);
+                *syncingCursor = false;
+            }
+            return;
+        }
+        if (!edit->markdownHighlight())
+            return;
+        if (splitter->property(PROP_MINDMAP_MODE).toBool() && splitter->count() >= 5) {
+            if (auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4))) {
+                const int ln = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
+                mm->setActiveLine(ln);
+            }
+        }
+        *syncingCursor = true;
+        const TextCursor tc = edit->textCursor();
+        preview->setCursorFromSrcPos(
+            static_cast<int>(tc.position()),
+            tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
+        *syncingCursor = false;
+    });
+    QObject::disconnect(preview, &QTextEdit::cursorPositionChanged, edit, nullptr);
+    connect(preview, &QTextEdit::cursorPositionChanged, edit, [edit, preview, syncingCursor]() {
+        if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode())
+            return;
+        *syncingCursor = true;
+        const QTextCursor pc = preview->textCursor();
+        const int srcPos = preview->currentSrcPos();
+        const int srcAnchor = pc.hasSelection() ? preview->prvToSrcPos(pc.anchor()) : -1;
+        edit->setCursorPosition(srcPos, srcAnchor);
+        *syncingCursor = false;
+    });
+    edit->setFontSizeChangeCallback([this](int delta) {
+        const int newSize = qBound(3, m_editorFontSize + delta, 64);
+        if (newSize != m_editorFontSize) {
+            applyEditorFont(m_editorFontFamily, newSize);
+            QSettings settings;
+            settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
+        }
+        statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
+    });
+
+    diffEdit->setViEnabled(m_viKeybind);
+    diffEdit->setKeisenMode(m_keisenMode);
+    diffEdit->setThickKeisen(m_thickKeisen);
+    diffEdit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
+    diffEdit->setTextChangedCallback([this, splitter, diffEdit]() {
+        if (diffEdit->isDiffMode())
+            scheduleDiffUpdate(splitter);
+        updateUndoRedoEnabled();
+        updateTabTitle(splitter);
+    });
+    diffEdit->setLayoutChangedCallback([this, splitter, diffEdit]() {
+        if (diffEdit->isDiffMode())
+            scheduleDiffUpdate(splitter);
+    });
+    diffEdit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
+        applyDiffHunk(splitter, true, dispRow);
+    });
+    diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
+        reflectDiffWord(splitter, true, srcLine, rangeIdx);
+    });
+    diffEdit->setCursorChangedCallback([this, edit, diffEdit, syncingCursor]() {
+        if (*syncingCursor || !diffEdit->isDiffMode() || (m_diffTimer && m_diffTimer->isActive()))
+            return;
+        *syncingCursor = true;
+        syncDiffPeerCursor(diffEdit, edit);
+        *syncingCursor = false;
+    });
+    diffEdit->setFontSizeChangeCallback([this](int delta) {
+        const int newSize = qBound(3, m_editorFontSize + delta, 64);
+        if (newSize != m_editorFontSize) {
+            applyEditorFont(m_editorFontFamily, newSize);
+            QSettings settings;
+            settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
+        }
+        statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
+    });
+
+    mindMap->setViKeybind(m_viKeybind);
+    mindMap->setStatusMessageCallback([this](const QString &msg) {
+        if (msg.isEmpty())
+            statusBar()->clearMessage();
+        else
+            statusBar()->showMessage(msg);
+    });
+}
+
+QWidget *MainWindow::detachTabAt(int index, QString &outTitle, QString &outToolTip)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return nullptr;
+    QWidget *w = m_tabWidget->widget(index);
+    if (!w)
+        return nullptr;
+
+    if (m_fullScreenMindMapTab == w && m_fullScreenMindMapWin)
+        m_fullScreenMindMapWin->close();
+    if (m_pendingDiffTab == w) {
+        if (m_diffTimer)
+            m_diffTimer->stop();
+        m_pendingDiffTab = nullptr;
+    }
+    for (int i = m_tabHistory.size() - 1; i >= 0; --i) {
+        if (!m_tabHistory[i] || m_tabHistory[i] == w)
+            m_tabHistory.removeAt(i);
+    }
+    for (int i = m_jumpHistory.size() - 1; i >= 0; --i) {
+        if (!m_jumpHistory[i].tab || m_jumpHistory[i].tab == w) {
+            m_jumpHistory.removeAt(i);
+            if (m_jumpHistoryIdx >= i)
+                --m_jumpHistoryIdx;
+        }
+    }
+    if (m_jumpHistory.isEmpty())
+        m_jumpHistoryIdx = -1;
+    else
+        m_jumpHistoryIdx = qBound(0, m_jumpHistoryIdx, static_cast<int>(m_jumpHistory.size()) - 1);
+
+    const QString oldPath = w->property(PROP_FILE_PATH).toString();
+    outTitle = m_tabWidget->tabText(index);
+    outToolTip = m_tabWidget->tabToolTip(index);
+    removeOutlineForTab(w);
+    m_tabWidget->removeTab(index);
+    if (!oldPath.isEmpty())
+        unwatchFilePath(oldPath);
+    w->setParent(nullptr);
+    return w;
+}
+
+void MainWindow::attachDetachedTab(QWidget *tab, const QString &title, const QString &toolTip, int insertIndex)
+{
+    auto *splitter = qobject_cast<QSplitter *>(tab);
+    if (!splitter || !m_tabWidget)
+        return;
+
+    bindTabToWindow(splitter);
+    const int idx = (insertIndex >= 0 && insertIndex <= m_tabWidget->count())
+        ? m_tabWidget->insertTab(insertIndex, splitter, title)
+        : m_tabWidget->addTab(splitter, title);
+    if (!toolTip.isEmpty())
+        m_tabWidget->setTabToolTip(idx, toolTip);
+    const QString fp = splitter->property(PROP_FILE_PATH).toString();
+    if (!fp.isEmpty())
+        watchFilePath(fp);
+    updateOutlineForTab(splitter);
+    updateTabTitle(splitter);
+    activateTab(idx);
+}
+
+void MainWindow::onTabDraggedOut(int index, const QPoint &globalPos)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return;
+
+    QWidget *targetWidget = QApplication::widgetAt(globalPos);
+    MainWindow *targetWin = targetWidget ? qobject_cast<MainWindow *>(targetWidget->window()) : nullptr;
+    if (targetWin == this)
+        return;
+
+    if (targetWin) {
+        int insertIdx = -1;
+        if (targetWin->m_tabWidget) {
+            QTabBar *dstBar = targetWin->m_tabWidget->tabBar();
+            const QPoint barPos = dstBar->mapFromGlobal(globalPos);
+            if (dstBar->rect().adjusted(-10, -20, 10, 20).contains(barPos)) {
+                const int hit = dstBar->tabAt(barPos);
+                if (hit >= 0)
+                    insertIdx = (barPos.x() > dstBar->tabRect(hit).center().x()) ? (hit + 1) : hit;
+            }
+        }
+        QString title, tip;
+        QWidget *tab = detachTabAt(index, title, tip);
+        if (tab) {
+            targetWin->attachDetachedTab(tab, title, tip, insertIdx);
+            if (m_tabWidget && m_tabWidget->count() == 0) {
+                close();
+                targetWin->raise();
+                targetWin->activateWindow();
+            }
+        }
+        return;
+    }
+
+    //	ウィンドウ外（何もない場所）にドロップ → 新規 MainWindow を開いてタブを移動
+    QString title, tip;
+    QWidget *tab = detachTabAt(index, title, tip);
+    if (!tab)
+        return;
+
+    auto *newWin = new MainWindow();
+    newWin->setAttribute(Qt::WA_DeleteOnClose, true);
+    if (newWin->m_tabWidget && newWin->m_tabWidget->count() == 1) {
+        QWidget *initTab = newWin->m_tabWidget->widget(0);
+        TextEdit *initEdit = newWin->textEditAt(0);
+        if (initTab && initEdit
+            && initTab->property(PROP_FILE_PATH).toString().isEmpty()
+            && !initEdit->document()->isModified()
+            && initEdit->document()->characterCount() == 0) {
+            newWin->closeTabForce(0);
+        }
+    }
+    QPoint winPos = globalPos - QPoint(80, 20);
+    if (QScreen *scr = QGuiApplication::screenAt(globalPos)) {
+        const QRect avail = scr->availableGeometry();
+        winPos.setX(qBound(avail.left(), winPos.x(), qMax(avail.left(), avail.right() - 200)));
+        winPos.setY(qBound(avail.top(), winPos.y(), qMax(avail.top(), avail.bottom() - 100)));
+    }
+    newWin->move(winPos);
+    newWin->show();
+    newWin->attachDetachedTab(tab, title, tip, 0);
+    if (m_tabWidget && m_tabWidget->count() == 0) {
+        close();
+        newWin->raise();
+        newWin->activateWindow();
+    }
 }
 
 TextEdit *MainWindow::textEditAt(int index) const

@@ -30,6 +30,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPrinter;
+class QSplitter;
 class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -60,6 +61,10 @@ protected:
 
 private:
     TextEdit *addEditorTab(const QString &title, const QString &filePath = QString());
+    void bindTabToWindow(QSplitter *splitter);
+    QWidget *detachTabAt(int index, QString &outTitle, QString &outToolTip);
+    void attachDetachedTab(QWidget *tab, const QString &title, const QString &toolTip, int insertIndex = -1);
+    void onTabDraggedOut(int index, const QPoint &globalPos);
     TextEdit *textEditAt(int index) const;
     TextEdit *diffEditAt(int index) const;
     TextEdit *currentTextEdit() const;
