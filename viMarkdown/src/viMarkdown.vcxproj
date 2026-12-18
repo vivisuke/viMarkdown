@@ -106,109 +106,310 @@
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-blend.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-canvas.c" />
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-blend.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-canvas.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-font.c">
       <Optimization Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Disabled</Optimization>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
     </ClCompile>
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-math.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-raster.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-stroker.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-matrix.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-paint.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-path.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-rasterize.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-surface.c" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\graphics.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\lunasvg.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svgelement.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svggeometryelement.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svglayoutstate.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svgpaintelement.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svgparser.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svgproperty.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svgrenderstate.cpp" />
-    <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_basic.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_char.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_impl.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_matrix.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_row.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_space.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\colors_def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\atom\unit_conversion.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\box\box.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_factory.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_group.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_single.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\core.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula_def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\glue.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\localized_num.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_impl.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\core\parser.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\alphabet.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_basic.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_info.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\fonts.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\latex.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\platform\qt\graphic_qt.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\render.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\formula_mappings.res.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\symbol_mapping.res.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_param.res.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_symbols.res.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bi10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bx10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbsy10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbx10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbxti10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmex10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10_unchanged.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10_unchanged.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmr10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmss10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssbx10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssi10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmsy10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10_unchanged.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmtt10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\dsrom10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufb10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufm10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\i10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\moustache.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msam10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msbm10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10_unchanged.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\rsfs10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sb10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sbi10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\si10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\special.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\ss10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\stmary10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\tt10.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\font_parser.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\formula_parser.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_font_reg.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_syms_reg.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amsfonts.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amssymb.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\base.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\stmaryrd.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\symspecial.def.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\utils\string_utils.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utf.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utils.cpp" />
-    <ClCompile Include="..\3rdparty\MicroTex\third_party\tinyxml2\tinyxml2.cpp" />
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-math.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-raster.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-stroker.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-matrix.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-paint.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-path.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-rasterize.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-surface.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\graphics.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\lunasvg.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svgelement.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svggeometryelement.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svglayoutstate.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svgpaintelement.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svgparser.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svgproperty.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svgrenderstate.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_basic.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_char.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_impl.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_matrix.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_row.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_space.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\colors_def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\unit_conversion.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_factory.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_group.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_single.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\core.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula_def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\glue.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\localized_num.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_impl.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\parser.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\alphabet.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_basic.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_info.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\fonts.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\latex.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\platform\qt\graphic_qt.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\render.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\formula_mappings.res.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\symbol_mapping.res.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_param.res.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_symbols.res.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bi10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bx10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbsy10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbx10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbxti10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmex10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10_unchanged.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10_unchanged.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmr10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmss10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssbx10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssi10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmsy10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10_unchanged.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmtt10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\dsrom10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufb10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufm10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\i10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\moustache.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msam10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msbm10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10_unchanged.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\rsfs10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sb10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sbi10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\si10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\special.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\ss10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\stmary10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\tt10.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\font_parser.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\formula_parser.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_font_reg.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_syms_reg.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amsfonts.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amssymb.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\base.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\stmaryrd.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\symspecial.def.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\string_utils.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utf.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utils.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\third_party\tinyxml2\tinyxml2.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
     <ClCompile Include="AutoTest.cpp" />
     <ClCompile Include="diff.cpp" />
     <ClCompile Include="GapBufferTest.cpp" />

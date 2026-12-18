@@ -47,7 +47,7 @@ public:
   const T* operator()(const Ks&... keys) const {
     if (_raw == nullptr) return nullptr;
     const T k[] = {keys...};
-    int     l = 0, h = _rows;
+    int     l = 0, h = static_cast<int>(_rows);
     while (l <= h) {
       const int  m   = l + ((h - l) >> 1);
       const T*   r   = _raw + (m * N);

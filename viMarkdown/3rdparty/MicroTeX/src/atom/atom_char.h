@@ -11,7 +11,7 @@ namespace tex {
 
 struct CharFont;
 
-struct Char;
+class Char;
 
 class TeXFont;
 

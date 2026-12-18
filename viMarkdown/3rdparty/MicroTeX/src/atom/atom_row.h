@@ -17,7 +17,7 @@ class FixedCharAtom;
 
 class Environment;
 
-class CharFont;
+struct CharFont;
 
 class TeXFont;
 

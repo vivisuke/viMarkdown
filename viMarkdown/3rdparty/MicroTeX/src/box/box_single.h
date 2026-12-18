@@ -7,7 +7,7 @@ namespace tex {
 
 class Char;
 
-class CharFont;
+struct CharFont;
 
 /** A box representing whitespace */
 class StrutBox : public Box {

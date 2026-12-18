@@ -234,7 +234,7 @@ public:
   }
 
   /** Finish the parse process */
-  inline void finish() { _pos = _latex.size(); }
+  inline void finish() { _pos = static_cast<int>(_latex.size()); }
 
   /**
    * Forward from current position to get a balanced group.

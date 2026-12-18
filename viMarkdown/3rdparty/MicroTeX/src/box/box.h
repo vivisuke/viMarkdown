@@ -141,7 +141,7 @@ public:
 
   /** Child count of this box */
   inline int size() const {
-    return _children.size();
+    return static_cast<int>(_children.size());
   }
 
   std::vector<sptr<Box>> descendants() const override {
