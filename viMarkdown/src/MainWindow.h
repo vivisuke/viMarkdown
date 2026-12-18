@@ -168,6 +168,7 @@ private:
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
     void applyPrintFontSize(int pointSize);
+    void applyPreviewZoom(int percent);
     void applyPrintHeaderFooter();
     QString currentPrintDocFileName() const;
     int effectivePreviewFontSize() const { return m_pageLayoutMode ? m_printFontSize : m_previewFontSize; }
@@ -227,6 +228,7 @@ private:
     QString m_previewFontFamily;
     int m_previewFontSize = 10;
     int m_printFontSize = 10;
+    int m_previewZoomPercent = 100;
     MarkdownPreview::PrintHeaderFooter m_printHF;
     QString m_outputFontFamily = QStringLiteral("Courier New");
     int m_outputFontSize = 10;

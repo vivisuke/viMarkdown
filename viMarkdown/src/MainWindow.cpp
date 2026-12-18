@@ -1602,6 +1602,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
         preview->setPrintFontSize(m_printFontSize);
         preview->setPrintHeaderFooter(m_printHF);
+        preview->setZoomPercent(m_previewZoomPercent);
         preview->setPageLayoutMode(m_pageLayoutMode);
     }
     preview->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -1833,6 +1834,12 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
             }
             statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
         }
+    });
+    preview->setZoomChangeCallback([this](int deltaPercent) {
+        const int newZoom = (deltaPercent == 0) ? 100 : qBound(10, m_previewZoomPercent + deltaPercent, 300);
+        if (newZoom != m_previewZoomPercent)
+            applyPreviewZoom(newZoom);
+        statusBar()->showMessage(tr("Preview Zoom: %1%").arg(m_previewZoomPercent), 5000);
     });
     preview->setLinkHoveredCallback([this](const QString &href) {
         if (href.isEmpty())
@@ -3001,6 +3008,19 @@ void MainWindow::applyPrintFontSize(int pointSize)
                 if (edit && edit->markdownHighlight())
                     preview->setMarkdown(edit->document());
             }
+        }
+    }
+}
+
+void MainWindow::applyPreviewZoom(int percent)
+{
+    m_previewZoomPercent = qBound(10, percent, 300);
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                preview->setZoomPercent(m_previewZoomPercent);
         }
     }
 }

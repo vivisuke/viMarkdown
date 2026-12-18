@@ -1823,6 +1823,8 @@ void MindMapView::mouseDoubleClickEvent(QMouseEvent *event)
 		}
 		if( !m_root || !hitTestToggle(*m_root, scenePt) ) {
 			resetView();
+			if( m_onStatusMessage )
+				m_onStatusMessage(QStringLiteral("MindMap Zoom: %1%").arg(qRound(m_zoom * 100.0)));
 			event->accept();
 			return;
 		}
@@ -2263,12 +2265,14 @@ void MindMapView::wheelEvent(QWheelEvent *event)
 		const int dy = numDeg.y();
 		if( dy != 0 ) {
 			const qreal factor = (dy > 0) ? 1.12 : (1.0 / 1.12);
-			const qreal newZoom = qBound(0.25, m_zoom * factor, 2.5);
+			const qreal newZoom = qBound(0.10, m_zoom * factor, 3.0);
 			const QPointF cursorPos = event->position();
 			const QPointF sceneBefore = (cursorPos - m_pan) / m_zoom;
 			m_zoom = newZoom;
 			m_pan = cursorPos - sceneBefore * m_zoom;
 			update();
+			if( m_onStatusMessage )
+				m_onStatusMessage(QStringLiteral("MindMap Zoom: %1%").arg(qRound(m_zoom * 100.0)));
 		}
 		event->accept();
 		return;

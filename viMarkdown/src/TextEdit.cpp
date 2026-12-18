@@ -5697,8 +5697,9 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 
 void TextEdit::wheelEvent(QWheelEvent *event)
 {
-	if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
-		const int delta = event->angleDelta().y();
+	const Qt::KeyboardModifiers mods = event->modifiers();
+	if( (mods & Qt::ControlModifier) != 0 && (mods & Qt::ShiftModifier) != 0 ) {
+		const int delta = (event->angleDelta().y() != 0) ? event->angleDelta().y() : event->angleDelta().x();
 		if( delta != 0 && m_onFontSizeChange )
 			m_onFontSizeChange(delta > 0 ? 1 : -1);
 		event->accept();

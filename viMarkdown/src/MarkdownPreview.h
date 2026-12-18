@@ -87,6 +87,9 @@ public:
 	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
 	void setPageLayoutMode(bool enabled);
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
+	void setZoomPercent(int percent);
+	int zoomPercent() const { return m_zoomPercent; }
+	qreal zoomScale() const { return m_zoomPercent / 100.0; }
 	bool hasFootnotes() const { return !m_footnoteSrcLines.isEmpty(); }
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void setPrintPageFormat(int pageSizeId, bool landscape);
@@ -102,6 +105,7 @@ public:
 	int currentSrcPos() const;
 	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
 	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
+	void setZoomChangeCallback(std::function<void(int)> cb) { m_onZoomChange = std::move(cb); }
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
@@ -123,6 +127,7 @@ protected:
 	void dragEnterEvent(QDragEnterEvent *event) override;
 	void dropEvent(QDropEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
+	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void leaveEvent(QEvent *event) override;
@@ -141,7 +146,14 @@ private:
 	void applyPageLayout();
 	void updatePageCenterMargins();
 	void syncPageScrollBar();
+	void syncZoomScrollBars(bool force = false);
 	void scheduleSyncPageScrollBar();
+	QPointF viewportToDocPos(const QPointF &vpPos) const;
+	QPointF docToViewportPos(const QPointF &docPt) const;
+	QMouseEvent makeDocMappedMouseEvent(const QMouseEvent *event) const;
+	QString zoomedAnchorAt(const QPoint &vpPos) const;
+	QTextCursor zoomedCursorForPosition(const QPoint &vpPos) const;
+	QRect zoomedCursorRect(const QTextCursor &cur) const;
 	int effectiveMaxImageWidth() const;
 	int srcToPrvPosInternal(int srcPos, bool *outInTrailing = nullptr) const;
 	int cursorSrcPos(const QTextCursor &pc) const;
@@ -192,6 +204,7 @@ private:
 	QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
 	QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
 	bool m_pageLayoutMode = false;
+	int m_zoomPercent = 100;
 	int m_printMarginLeftMm = 10;
 	int m_printMarginRightMm = 10;
 	int m_printMarginTopMm = 10;
@@ -215,6 +228,7 @@ private:
 	QPoint m_pressPos;
 	bool m_pressedCheckbox = false;
 	std::function<void(int)> m_onFontSizeChange;
+	std::function<void(int)> m_onZoomChange;
 	std::function<void(int, bool)> m_onCheckboxToggled;
 	std::function<void(int, int, const QString &)> m_onEdit;
 	std::function<void(bool)> m_onUndoRedo;

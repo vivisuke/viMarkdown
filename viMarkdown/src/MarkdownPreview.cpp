@@ -77,7 +77,7 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 	connect(m_blinkTimer, &QTimer::timeout, this, [this]() {
 		m_caretVisible = !m_caretVisible;
 		if( !hasKeisenCursor() && !hasBoxCursor() && !textCursor().hasSelection() ) {
-			const QRect r = cursorRect();
+			const QRect r = zoomedCursorRect(textCursor());
 			if( r.height() > 0 ) {
 				viewport()->update(r.adjusted(-4, -2, 4, 2));
 				return;
@@ -96,21 +96,19 @@ MarkdownPreview::MarkdownPreview(QWidget *parent)
 		viewport()->update();
 	});
 	if( QScrollBar *sb = verticalScrollBar() ) {
-		connect(sb, &QScrollBar::rangeChanged, this, [this](int /*min*/, int max) {
-			if( !m_pageLayoutMode || m_pageHeightPx <= 0.0 || m_inAdjustPageRange )
+		connect(sb, &QScrollBar::rangeChanged, this, [this](int /*min*/, int /*max*/) {
+			if( m_inAdjustPageRange )
 				return;
-			QTextDocument *doc = document();
-			if( !doc )
+			if( m_zoomPercent != 100 || (m_pageLayoutMode && m_pageHeightPx > 0.0) )
+				syncZoomScrollBars();
+		});
+	}
+	if( QScrollBar *hb = horizontalScrollBar() ) {
+		connect(hb, &QScrollBar::rangeChanged, this, [this](int /*min*/, int /*max*/) {
+			if( m_inAdjustPageRange )
 				return;
-			const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
-			const int byHeight = (docH > 0.0) ? static_cast<int>(std::ceil(docH / m_pageHeightPx)) : 1;
-			const int pages = qMax(1, qMax(doc->pageCount(), byHeight));
-			const int needMax = qMax(0, static_cast<int>(std::ceil(pages * m_pageHeightPx + 4.0)) - viewport()->height());
-			if( max < needMax ) {
-				m_inAdjustPageRange = true;
-				verticalScrollBar()->setRange(0, needMax);
-				m_inAdjustPageRange = false;
-			}
+			if( m_zoomPercent != 100 )
+				syncZoomScrollBars();
 		});
 	}
 }
@@ -138,14 +136,98 @@ void MarkdownPreview::clearDynamicResources()
 	m_dynamicResources.clear();
 }
 
+QPointF MarkdownPreview::viewportToDocPos(const QPointF &vpPos) const
+{
+	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	const qreal z = zoomScale();
+	return QPointF((vpPos.x() + scrollX) / z, (vpPos.y() + scrollY) / z);
+}
+
+QPointF MarkdownPreview::docToViewportPos(const QPointF &docPt) const
+{
+	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	const qreal z = zoomScale();
+	return QPointF(docPt.x() * z - scrollX, docPt.y() * z - scrollY);
+}
+
+QMouseEvent MarkdownPreview::makeDocMappedMouseEvent(const QMouseEvent *event) const
+{
+	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	const QPointF docPt = viewportToDocPos(event->position());
+	const QPointF mappedLocal(docPt.x() - scrollX, docPt.y() - scrollY);
+	return QMouseEvent(
+		event->type(),
+		mappedLocal,
+		event->scenePosition(),
+		event->globalPosition(),
+		event->button(),
+		event->buttons(),
+		event->modifiers(),
+		event->pointingDevice());
+}
+
+QString MarkdownPreview::zoomedAnchorAt(const QPoint &vpPos) const
+{
+	if( m_zoomPercent == 100 )
+		return anchorAt(vpPos);
+	QAbstractTextDocumentLayout *layout = document() ? document()->documentLayout() : nullptr;
+	return layout ? layout->anchorAt(viewportToDocPos(vpPos)) : QString();
+}
+
+QTextCursor MarkdownPreview::zoomedCursorForPosition(const QPoint &vpPos) const
+{
+	if( m_zoomPercent == 100 )
+		return cursorForPosition(vpPos);
+	QTextDocument *doc = document();
+	QAbstractTextDocumentLayout *layout = doc ? doc->documentLayout() : nullptr;
+	int pos = layout ? layout->hitTest(viewportToDocPos(vpPos), Qt::FuzzyHit) : 0;
+	if( pos < 0 )
+		pos = 0;
+	QTextCursor c(doc);
+	if( doc )
+		c.setPosition(qBound(0, pos, qMax(0, doc->characterCount() - 1)));
+	return c;
+}
+
+QRect MarkdownPreview::zoomedCursorRect(const QTextCursor &cur) const
+{
+	if( m_zoomPercent == 100 )
+		return cursorRect(cur);
+	QTextDocument *doc = document();
+	QAbstractTextDocumentLayout *layout = doc ? doc->documentLayout() : nullptr;
+	if( !doc || !layout )
+		return QRect();
+	const QTextBlock blk = cur.block();
+	if( !blk.isValid() )
+		return QRect();
+	const QRectF br = layout->blockBoundingRect(blk);
+	const int rel = cur.position() - blk.position();
+	QTextLayout *tl = blk.layout();
+	const QTextLine line = tl ? tl->lineForTextPosition(rel) : QTextLine();
+	const qreal dx = br.left() + (line.isValid() ? line.cursorToX(rel) : 0.0);
+	const qreal dy = br.top() + (line.isValid() ? line.y() : 0.0);
+	const qreal dh = (line.isValid() && line.height() > 0.0) ? line.height() : qMax(12.0, br.height());
+	const qreal z = zoomScale();
+	const QPointF vp = docToViewportPos(QPointF(dx, dy));
+	return QRect(qRound(vp.x()), qRound(vp.y()), 1, qMax(4, qRound(dh * z)));
+}
+
 void MarkdownPreview::mouseMoveEvent(QMouseEvent *event)
 {
-	const QString href = anchorAt(event->pos());
+	const QString href = zoomedAnchorAt(event->pos());
 	viewport()->setCursor(href.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
 	if( href != m_hoveredAnchor ) {
 		m_hoveredAnchor = href;
 		if( m_onLinkHovered )
 			m_onLinkHovered(href);
+	}
+	if( m_zoomPercent != 100 ) {
+		QMouseEvent mapped = makeDocMappedMouseEvent(event);
+		QTextEdit::mouseMoveEvent(&mapped);
+		return;
 	}
 	QTextEdit::mouseMoveEvent(event);
 }
@@ -269,15 +351,16 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 			return;
 		}
 		clearBoxCursor();
-		QTextCursor cur = cursorForPosition(event->pos());
+		QTextCursor cur = zoomedCursorForPosition(event->pos());
 		QTextBlock block = cur.block();
 		if( block.isValid() && block.userState() == kBlockCheckbox ) {
 			QTextCursor startCur(block);
-			const QRect startRect = cursorRect(startCur);
+			const QRect startRect = zoomedCursorRect(startCur);
 			const int x = event->pos().x();
 			const int y = event->pos().y();
+			const int hitLeft = qRound(32.0 * zoomScale());
 			if( y >= startRect.top() && y <= startRect.bottom()
-				&& x >= startRect.left() - 32 && x <= startRect.left() + 2 ) {
+				&& x >= startRect.left() - hitLeft && x <= startRect.left() + 2 ) {
 				const int bn = block.blockNumber();
 				const int srcLine = (bn >= 0 && bn < m_blockToSrcLine.size()) ? m_blockToSrcLine[bn] : -1;
 				const bool newChecked = (block.blockFormat().marker() != QTextBlockFormat::MarkerType::Checked);
@@ -288,10 +371,25 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 				return;
 			}
 		}
-		m_pressedAnchor = anchorAt(event->pos());
+		m_pressedAnchor = zoomedAnchorAt(event->pos());
 		m_pressPos = event->pos();
 	}
+	if( m_zoomPercent != 100 ) {
+		QMouseEvent mapped = makeDocMappedMouseEvent(event);
+		QTextEdit::mousePressEvent(&mapped);
+		return;
+	}
 	QTextEdit::mousePressEvent(event);
+}
+
+void MarkdownPreview::mouseDoubleClickEvent(QMouseEvent *event)
+{
+	if( m_zoomPercent != 100 ) {
+		QMouseEvent mapped = makeDocMappedMouseEvent(event);
+		QTextEdit::mouseDoubleClickEvent(&mapped);
+		return;
+	}
+	QTextEdit::mouseDoubleClickEvent(event);
 }
 
 void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
@@ -311,13 +409,18 @@ void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
 		event->accept();
 		return;
 	}
-	QTextEdit::mouseReleaseEvent(event);
+	if( m_zoomPercent != 100 ) {
+		QMouseEvent mapped = makeDocMappedMouseEvent(event);
+		QTextEdit::mouseReleaseEvent(&mapped);
+	} else {
+		QTextEdit::mouseReleaseEvent(event);
+	}
 	if( event->button() == Qt::LeftButton && !m_pressedAnchor.isEmpty() ) {
 		const QString href = m_pressedAnchor;
 		m_pressedAnchor.clear();
 		if( !textCursor().hasSelection()
 			&& (event->pos() - m_pressPos).manhattanLength() <= QApplication::startDragDistance()
-			&& anchorAt(event->pos()) == href ) {
+			&& zoomedAnchorAt(event->pos()) == href ) {
 			if( href.startsWith(QChar('#')) ) {
 				jumpToHeadingAnchor(href.mid(1));
 			} else {
@@ -332,10 +435,16 @@ void MarkdownPreview::mouseReleaseEvent(QMouseEvent *event)
 
 void MarkdownPreview::wheelEvent(QWheelEvent *event)
 {
-	if( (event->modifiers() & Qt::ControlModifier) != 0 ) {
-		const int delta = event->angleDelta().y();
-		if( delta != 0 && m_onFontSizeChange )
-			m_onFontSizeChange(delta > 0 ? 1 : -1);
+	const Qt::KeyboardModifiers mods = event->modifiers();
+	if( (mods & Qt::ControlModifier) != 0 ) {
+		const int delta = (event->angleDelta().y() != 0) ? event->angleDelta().y() : event->angleDelta().x();
+		if( (mods & Qt::ShiftModifier) != 0 ) {
+			if( delta != 0 && m_onFontSizeChange )
+				m_onFontSizeChange(delta > 0 ? 1 : -1);
+		} else {
+			if( delta != 0 && m_onZoomChange )
+				m_onZoomChange(delta > 0 ? 10 : -10);
+		}
 		event->accept();
 		return;
 	}
@@ -356,6 +465,8 @@ void MarkdownPreview::resizeEvent(QResizeEvent *event)
 			scheduleSyncPageScrollBar();
 	}
 	updateImageSizes();
+	if( m_zoomPercent != 100 )
+		syncZoomScrollBars();
 	if( QTextDocument *doc = document() ) {
 		const QSignalBlocker selfBlocker(this);
 		updateTableCaptionAlignments(doc);
@@ -442,6 +553,11 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 	const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
 
 	if( ctrl && !alt ) {
+		if( !shift && event->key() == Qt::Key_0 && m_onZoomChange ) {
+			m_onZoomChange(0);
+			event->accept();
+			return;
+		}
 		if( event->key() == Qt::Key_Z ) {
 			if( m_onUndoRedo ) m_onUndoRedo(shift);
 			event->accept();
@@ -1540,6 +1656,43 @@ void layoutPagesWithKeepAndFootnotes(
 }
 } // namespace
 
+void MarkdownPreview::syncZoomScrollBars(bool force)
+{
+	if( m_inAdjustPageRange )
+		return;
+	QTextDocument *doc = document();
+	if( !doc )
+		return;
+	const qreal z = zoomScale();
+	const QSizeF docSize = doc->documentLayout() ? doc->documentLayout()->documentSize() : doc->size();
+	qreal totalH = docSize.height() * z;
+	qreal totalW = docSize.width() * z;
+	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0 ) {
+		const int byHeight = (docSize.height() > 0.0) ? static_cast<int>(std::ceil(docSize.height() / m_pageHeightPx)) : 1;
+		const int pages = qMax(1, qMax(doc->pageCount(), byHeight));
+		totalH = qMax(docSize.height(), pages * m_pageHeightPx + 4.0) * z;
+		totalW = qMax(docSize.width(), m_pageWidthPx) * z;
+	}
+	m_inAdjustPageRange = true;
+	if( QScrollBar *sb = verticalScrollBar() ) {
+		const int needMax = qMax(0, static_cast<int>(std::ceil(totalH)) - viewport()->height());
+		if( force || m_zoomPercent != 100 ) {
+			if( sb->maximum() != needMax )
+				sb->setRange(0, needMax);
+		} else if( sb->maximum() < needMax ) {
+			sb->setRange(0, needMax);
+		}
+	}
+	if( QScrollBar *hb = horizontalScrollBar() ) {
+		if( force || m_zoomPercent != 100 ) {
+			const int needMax = qMax(0, static_cast<int>(std::ceil(totalW)) - viewport()->width());
+			if( hb->maximum() != needMax )
+				hb->setRange(0, needMax);
+		}
+	}
+	m_inAdjustPageRange = false;
+}
+
 void MarkdownPreview::syncPageScrollBar()
 {
 	if( m_inSyncPageScrollBar || !m_pageLayoutMode || m_pageWidthPx <= 0.0 || m_pageHeightPx <= 0.0 )
@@ -1554,18 +1707,7 @@ void MarkdownPreview::syncPageScrollBar()
 	updateTableCaptionAlignments(doc);
 	const qreal basePt = doc->defaultFont().pointSizeF() > 0.0 ? doc->defaultFont().pointSizeF() : 10.0;
 	layoutPagesWithKeepAndFootnotes(doc, m_pageWidthPx, m_pageHeightPx, basePt, m_pageFootnotes);
-	const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
-	const int byHeight = (docH > 0.0) ? static_cast<int>(std::ceil(docH / m_pageHeightPx)) : 1;
-	const int pages = qMax(1, qMax(doc->pageCount(), byHeight));
-	const qreal totalH = qMax(docH, pages * m_pageHeightPx + 4.0);
-	if( QScrollBar *sb = verticalScrollBar() ) {
-		const int needMax = qMax(0, static_cast<int>(std::ceil(totalH)) - viewport()->height());
-		if( sb->maximum() < needMax ) {
-			m_inAdjustPageRange = true;
-			sb->setRange(0, needMax);
-			m_inAdjustPageRange = false;
-		}
-	}
+	syncZoomScrollBars();
 	if( doc->pageSize() != QSizeF(m_pageWidthPx, m_pageHeightPx) )
 		doc->setPageSize(QSizeF(m_pageWidthPx, m_pageHeightPx));
 	m_inSyncPageScrollBar = false;
@@ -1581,7 +1723,7 @@ void MarkdownPreview::updatePageCenterMargins()
 		const int sbW = (verticalScrollBar() && verticalScrollBar()->isVisible())
 			? verticalScrollBar()->width() : 0;
 		const int availW = width() - fw * 2 - sbW;
-		const int pageW = qRound(m_pageWidthPx);
+		const int pageW = qRound(m_pageWidthPx * zoomScale());
 		if( availW > pageW )
 			leftPad = (availW - pageW) / 2;
 	}
@@ -1661,6 +1803,26 @@ void MarkdownPreview::setPageLayoutMode(bool enabled)
 		return;
 	m_pageLayoutMode = enabled;
 	applyPageLayout();
+}
+
+void MarkdownPreview::setZoomPercent(int percent)
+{
+	const int clamped = qBound(10, percent, 300);
+	if( m_zoomPercent == clamped )
+		return;
+	const qreal oldZ = zoomScale();
+	const qreal docX = horizontalScrollBar() ? (horizontalScrollBar()->value() / oldZ) : 0.0;
+	const qreal docY = verticalScrollBar() ? (verticalScrollBar()->value() / oldZ) : 0.0;
+	m_zoomPercent = clamped;
+	const qreal newZ = zoomScale();
+	updatePageCenterMargins();
+	syncZoomScrollBars(true);
+	if( QScrollBar *hb = horizontalScrollBar() )
+		hb->setValue(qBound(hb->minimum(), qRound(docX * newZ), hb->maximum()));
+	if( QScrollBar *sb = verticalScrollBar() )
+		sb->setValue(qBound(sb->minimum(), qRound(docY * newZ), sb->maximum()));
+	viewport()->update();
+	update();
 }
 
 void MarkdownPreview::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm)
@@ -1745,6 +1907,10 @@ void MarkdownPreview::updateImageSizes()
 
 bool MarkdownPreview::event(QEvent *event)
 {
+	if( event && event->type() == QEvent::Wheel ) {
+		wheelEvent(static_cast<QWheelEvent *>(event));
+		return event->isAccepted();
+	}
 	if( event && event->type() == QEvent::Paint && m_pageLayoutMode && m_pageWidthPx > 0.0
 		&& m_pageSideMarginLeft > 0 )
 	{
@@ -1770,11 +1936,12 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 {
 	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
 	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	const qreal z = zoomScale();
 	//	ページレイアウトモード：印字可能幅の外側を淡いグレーで塗り分け
 	if( m_pageLayoutMode && m_pageWidthPx > 0.0 ) {
 		QPainter p(viewport());
 		const QRect vr = viewport()->rect();
-		const int pageRight = qRound(m_pageWidthPx - scrollX);
+		const int pageRight = qRound(m_pageWidthPx * z - scrollX);
 		if( pageRight < vr.right() ) {
 			p.fillRect(QRect(qMax(0, pageRight), vr.top(), vr.right() - qMax(0, pageRight) + 1, vr.height()), QColor(0xF0, 0xF2, 0xF5));
 		}
@@ -1783,15 +1950,42 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 			p.drawLine(pageRight, vr.top(), pageRight, vr.bottom());
 		}
 	}
-	//	引用・コードブロック背景と [round] 角丸BOX枠を先描きする
-	if( QTextDocument *doc = document() ) {
+	if( m_zoomPercent == 100 ) {
+		//	引用・コードブロック背景と [round] 角丸BOX枠を先描きする
+		if( QTextDocument *doc = document() ) {
+			QPainter p(viewport());
+			const QPointF offset(-scrollX, -scrollY);
+			const QRectF viewRect(viewport()->rect());
+			const QTextBlock firstBlock = cursorForPosition(QPoint(0, 0)).block();
+			drawCustomBlockDecorations(p, doc, offset, viewRect, m_quoteBgColor, m_codeBlockBgColor, firstBlock);
+		}
+		QTextEdit::paintEvent(event);
+	} else if( QTextDocument *doc = document() ) {
 		QPainter p(viewport());
-		const QPointF offset(-scrollX, -scrollY);
-		const QRectF viewRect(viewport()->rect());
-		const QTextBlock firstBlock = cursorForPosition(QPoint(0, 0)).block();
-		drawCustomBlockDecorations(p, doc, offset, viewRect, m_quoteBgColor, m_codeBlockBgColor, firstBlock);
+		p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform, true);
+		const QRect vr = viewport()->rect();
+		const QRectF docClip(scrollX / z, scrollY / z, vr.width() / z + 2.0, vr.height() / z + 2.0);
+		p.save();
+		p.translate(-scrollX, -scrollY);
+		p.scale(z, z);
+		const QTextBlock firstBlock = zoomedCursorForPosition(QPoint(0, 0)).block();
+		drawCustomBlockDecorations(p, doc, QPointF(0.0, 0.0), docClip, m_quoteBgColor, m_codeBlockBgColor, firstBlock);
+		QAbstractTextDocumentLayout::PaintContext ctx;
+		ctx.clip = docClip;
+		ctx.palette = palette();
+		const QTextCursor tc = textCursor();
+		if( tc.hasSelection() ) {
+			QAbstractTextDocumentLayout::Selection sel;
+			sel.cursor = tc;
+			const QPalette::ColorGroup cg = hasFocus() ? QPalette::Active : QPalette::Inactive;
+			sel.format.setBackground(palette().brush(cg, QPalette::Highlight));
+			sel.format.setForeground(palette().brush(cg, QPalette::HighlightedText));
+			ctx.selections.append(sel);
+		}
+		if( QAbstractTextDocumentLayout *layout = doc->documentLayout() )
+			layout->draw(&p, ctx);
+		p.restore();
 	}
-	QTextEdit::paintEvent(event);
 	//	ページレイアウトモード：各ページ下部の脚注・ページ境界線・ページ番号を重ね描き
 	if( m_pageLayoutMode && m_pageWidthPx > 0.0 && m_pageHeightPx > 0.0 ) {
 		if( QTextDocument *doc = document() ) {
@@ -1799,44 +1993,34 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 				scheduleSyncPageScrollBar();
 			QPainter p(viewport());
 			const QRect vr = viewport()->rect();
-			const int pageRight = qRound(m_pageWidthPx - scrollX);
+			const int pageRight = qRound(m_pageWidthPx * z - scrollX);
 			const int lineLeft = qMax(0, qRound(-scrollX));
 			const int lineRight = qMin(vr.right(), pageRight);
 			const qreal docH = doc->documentLayout() ? doc->documentLayout()->documentSize().height() : 0.0;
 			const int byHeight = (docH > 0.0) ? static_cast<int>(std::ceil(docH / m_pageHeightPx)) : 1;
 			const int pageCount = qMax(1, qMax(doc->pageCount(), byHeight));
 			if( !m_pageFootnotes.isEmpty() ) {
-				const QPointF fnOffset(-scrollX, -scrollY);
+				p.save();
+				p.translate(-scrollX, -scrollY);
+				if( m_zoomPercent != 100 )
+					p.scale(z, z);
 				for( int pg = 0; pg < pageCount; ++pg ) {
 					if( !m_pageFootnotes.contains(pg) )
 						continue;
-					const int pgTop = qRound(pg * m_pageHeightPx - scrollY);
-					const int pgBot = qRound((pg + 1) * m_pageHeightPx - scrollY);
+					const int pgTop = qRound(pg * m_pageHeightPx * z - scrollY);
+					const int pgBot = qRound((pg + 1) * m_pageHeightPx * z - scrollY);
 					if( pgBot < -10 || pgTop > vr.bottom() + 10 )
 						continue;
-					drawPageFootnotes(p, m_pageFootnotes, pg, m_pageWidthPx, m_pageHeightPx, fnOffset);
+					drawPageFootnotes(p, m_pageFootnotes, pg, m_pageWidthPx, m_pageHeightPx, QPointF(0.0, 0.0));
 				}
+				p.restore();
 			}
 			QPen dashPen(QColor(0x5B, 0x82, 0xB8), 1.0, Qt::DashLine);
 			QFont badgeFont = font();
 			badgeFont.setPointSizeF(qMax(7.5, badgeFont.pointSizeF() * 0.8));
-			p.setFont(badgeFont);
-			const QFontMetrics fm(badgeFont);
-			auto drawPageBadge = [&](int pg, int badgeBottomY) {
-				const QString label = QStringLiteral("Page %1 / %2").arg(pg).arg(pageCount);
-				const int tw = fm.horizontalAdvance(label) + 10;
-				const int th = fm.height() + 2;
-				const int bx = qBound(lineLeft + 4, lineRight - tw - 4, qMax(lineLeft + 4, vr.right() - tw - 4));
-				const int by = badgeBottomY - th;
-				const QRect badgeRect(bx, by, tw, th);
-				p.fillRect(badgeRect, QColor(0xEE, 0xF4, 0xFC, 230));
-				p.setPen(QColor(0x5B, 0x82, 0xB8));
-				p.drawRect(badgeRect.adjusted(0, 0, -1, -1));
-				p.setPen(QColor(0x33, 0x55, 0x88));
-				p.drawText(badgeRect, Qt::AlignCenter, label);
-			};
+			const QFontMetricsF fm(badgeFont);
 			for( int pg = 1; pg <= pageCount; ++pg ) {
-				int y = qRound(pg * m_pageHeightPx - scrollY);
+				int y = qRound(pg * m_pageHeightPx * z - scrollY);
 				if( y < -24 )
 					continue;
 				if( y > vr.bottom() + 24 )
@@ -1847,7 +2031,26 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 					p.setPen(dashPen);
 					p.drawLine(lineLeft, y, lineRight, y);
 				}
-				drawPageBadge(pg, y - 2);
+				p.save();
+				p.setRenderHint(QPainter::TextAntialiasing, true);
+				p.translate(-scrollX, -scrollY);
+				if( m_zoomPercent != 100 )
+					p.scale(z, z);
+				p.setFont(badgeFont);
+				const QString label = QStringLiteral("Page %1 / %2").arg(pg).arg(pageCount);
+				const qreal tw = fm.horizontalAdvance(label) + 10.0;
+				const qreal th = fm.height() + 2.0;
+				const qreal visRightDoc = (scrollX + vr.right()) / z;
+				const qreal rightEdge = qMin(m_pageWidthPx, visRightDoc);
+				const qreal bx = qMax(4.0, rightEdge - tw - 4.0);
+				const qreal docY = (y + scrollY) / z;
+				const QRectF badgeRect(bx, docY - 2.0 - th, tw, th);
+				p.fillRect(badgeRect, QColor(0xEE, 0xF4, 0xFC, 230));
+				p.setPen(QPen(QColor(0x5B, 0x82, 0xB8), 1.0));
+				p.drawRect(badgeRect.adjusted(0.0, 0.0, -1.0, -1.0));
+				p.setPen(QColor(0x33, 0x55, 0x88));
+				p.drawText(badgeRect, Qt::AlignCenter, label);
+				p.restore();
 			}
 		}
 	}
@@ -1870,7 +2073,7 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
 			}
 		}
 	} else if( !textCursor().hasSelection() ) {
-		const QRect r = cursorRect();
+		const QRect r = zoomedCursorRect(textCursor());
 		const int h = qMax(4, r.height());
 		const QRect caretBounds(r.left() - 2, r.top(), 6, h);
 		if( r.height() > 0 && viewport()->rect().intersects(caretBounds) ) {
@@ -2284,7 +2487,7 @@ void MarkdownPreview::scrollToSourceLine(int srcLine, qreal subLineFrac)
 	if( !b.isValid() )
 		return;
 	const QRectF rect = layout->blockBoundingRect(b);
-	const int targetY = qRound(rect.top() + rect.height() * qBound(0.0, subLineFrac, 1.0));
+	const int targetY = qRound((rect.top() + rect.height() * qBound(0.0, subLineFrac, 1.0)) * zoomScale());
 	sb->setValue(qBound(sb->minimum(), targetY, sb->maximum()));
 }
 
@@ -2344,7 +2547,7 @@ bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
 	if( QScrollBar *sb = verticalScrollBar() ) {
 		if( QAbstractTextDocumentLayout *layout = doc->documentLayout() ) {
 			const QRectF rect = layout->blockBoundingRect(dest);
-			const int targetY = qRound(rect.top());
+			const int targetY = qRound(rect.top() * zoomScale());
 			sb->setValue(qBound(sb->minimum(), targetY, sb->maximum()));
 		}
 	}
@@ -2365,8 +2568,8 @@ bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const
 	if( !layout )
 		return false;
 
-	const qreal scrollY = sb->value();
-	const QTextBlock b = cursorForPosition(QPoint(0, 0)).block();
+	const qreal scrollY = sb->value() / zoomScale();
+	const QTextBlock b = zoomedCursorForPosition(QPoint(0, 0)).block();
 	if( !b.isValid() )
 		return false;
 	const int bn = b.blockNumber();
@@ -2485,8 +2688,9 @@ QRectF MarkdownPreview::keisenImageViewportRect(const KeisenBlockInfo &kb) const
 	}
 	QTextCursor c(doc);
 	c.setPosition(qBound(0, kb.prvPos, qMax(0, doc->characterCount() - 1)));
-	const QRect cr = cursorRect(c);
-	return QRectF(cr.left(), cr.top(), dispW, dispH);
+	const QRect cr = zoomedCursorRect(c);
+	const qreal z = zoomScale();
+	return QRectF(cr.left(), cr.top(), dispW * z, dispH * z);
 }
 
 QRect MarkdownPreview::keisenCaretViewportRect() const
@@ -2557,8 +2761,9 @@ QRectF MarkdownPreview::boxImageViewportRect(const BoxBlockInfo &bb) const
 	}
 	QTextCursor c(doc);
 	c.setPosition(qBound(0, bb.prvPos, qMax(0, doc->characterCount() - 1)));
-	const QRect cr = cursorRect(c);
-	return QRectF(cr.left(), cr.top(), dispW, dispH);
+	const QRect cr = zoomedCursorRect(c);
+	const qreal z = zoomScale();
+	return QRectF(cr.left(), cr.top(), dispW * z, dispH * z);
 }
 
 QRect MarkdownPreview::boxCaretViewportRect() const
@@ -2788,6 +2993,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_hasToc = st.sawToc;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
+	if( m_zoomPercent != 100 )
+		syncZoomScrollBars(true);
 	if( m_pageLayoutMode )
 		scheduleSyncPageScrollBar();
 	doc->setModified(false);
@@ -2842,6 +3049,8 @@ void MarkdownPreview::processAsyncChunk()
 	m_hasToc = a.st.sawToc;
 	m_lastImageMaxWidth = a.maxWInt;
 	syncPageScrollBar();
+	if( m_zoomPercent != 100 )
+		syncZoomScrollBars(true);
 	doc->setModified(false);
 	if( QScrollBar *sb = verticalScrollBar() )
 		sb->setValue(qMin(a.prevScroll, sb->maximum()));
@@ -2961,6 +3170,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_hasToc = st.sawToc;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
+	if( m_zoomPercent != 100 )
+		syncZoomScrollBars(true);
 	if( m_pageLayoutMode )
 		scheduleSyncPageScrollBar();
 	doc->setModified(false);
