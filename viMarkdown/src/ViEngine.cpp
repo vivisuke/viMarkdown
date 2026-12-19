@@ -4045,6 +4045,8 @@ MODE
   s/S/cc   delete char/line and insert       Esc/Ctrl-[  normal mode
   v/V/gb   visual / line / BOX mode          gv          reselect last visual
   gi       resume insert at last pos         R           replace mode
+  gb ops   hjkl/arrows free cursor, I/A insert/append all rows, y/p box yank/put
+           d/x/Del fill spaces, Ctrl-Del/BS delete & shift left
   gl/gL    keisen mode thin/thick (hjkl draw, HJKL erase, Esc normal)
  
 MOTION

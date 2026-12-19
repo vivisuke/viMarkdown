@@ -2890,30 +2890,30 @@ void MainWindow::applyThemeIcons()
         m_actIgnoreCase->setIcon(makeIgnoreCaseIcon(dark));
     if (m_actRegExp)
         m_actRegExp->setIcon(makeRegExpIcon(dark));
-    if (ui && ui->mainToolBar) {
-        if (dark) {
-            ui->mainToolBar->setStyleSheet(
-                "QToolButton:checked {"
-                "   background-color: rgba(0, 120, 215, 90);"
-                "   border: 1px solid #4aa3ff;"
-                "   border-radius: 2px;"
-                "   color: white;"
-                "}"
-                "QToolButton:hover {"
-                "   background-color: rgba(255, 255, 255, 30);"
-                "}");
-        } else {
-            ui->mainToolBar->setStyleSheet(
-                "QToolButton:checked {"
-                "   background-color: rgba(0, 120, 215, 60);"
-                "   border: 1px solid #0078d7;"
-                "   border-radius: 2px;"
-                "   color: black;"
-                "}"
-                "QToolButton:hover {"
-                "   background-color: rgba(0, 120, 215, 30);"
-                "}");
-        }
+    const QString tbStyle = dark
+        ? QStringLiteral(
+            "QToolButton:checked {"
+            "   background-color: rgba(0, 120, 215, 90);"
+            "   border: 1px solid #4aa3ff;"
+            "   border-radius: 2px;"
+            "   color: white;"
+            "}"
+            "QToolButton:hover {"
+            "   background-color: rgba(255, 255, 255, 30);"
+            "}")
+        : QStringLiteral(
+            "QToolButton:checked {"
+            "   background-color: rgba(0, 120, 215, 60);"
+            "   border: 1px solid #0078d7;"
+            "   border-radius: 2px;"
+            "   color: black;"
+            "}"
+            "QToolButton:hover {"
+            "   background-color: rgba(0, 120, 215, 30);"
+            "}");
+    for (QToolBar *tb : findChildren<QToolBar *>()) {
+        if (tb)
+            tb->setStyleSheet(tbStyle);
     }
 }
 
