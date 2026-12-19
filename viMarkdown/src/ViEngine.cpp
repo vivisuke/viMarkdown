@@ -1781,6 +1781,71 @@ bool ViEngine::doPut(TextEdit *edit, bool before, int count, QChar reg)
 	return true;
 }
 
+bool ViEngine::executeRegisterMacro(TextEdit *edit, QChar reg, int count)
+{
+	if( !edit || m_macroDepth >= 32 )
+		return false;
+	QString macro;
+	bool lw = false;
+	if( !resolveRegister(reg, macro, lw) || macro.isEmpty() )
+		return false;
+
+	const bool isTop = (m_macroDepth == 0);
+	if( isTop )
+		m_macroSteps = 0;
+	++m_macroDepth;
+	const bool prevReplaying = m_replayingDot;
+	m_replayingDot = true;
+
+	TextDocument *doc = edit->document();
+	const bool openedUndo = (isTop && !prevReplaying);
+	if( openedUndo )
+		doc->undoMgr().openBlock();
+
+	constexpr int kMaxMacroSteps = 100000;
+	const int reps = qMax(1, count);
+	for( int r = 0; r < reps && m_macroSteps < kMaxMacroSteps; ++r ) {
+		for( qsizetype i = 0; i < macro.size() && m_macroSteps < kMaxMacroSteps; ++i ) {
+			++m_macroSteps;
+			const QChar ch = macro[i];
+			const ushort u = ch.unicode();
+			if( u == 0x1b ) {
+				QKeyEvent ev(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+				edit->replayKeyEvent(&ev);
+			} else if( u == '\r' || u == '\n' ) {
+				if( u == '\r' && i + 1 < macro.size() && macro[i + 1] == QChar('\n') )
+					++i;
+				QKeyEvent ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\n"));
+				edit->replayKeyEvent(&ev);
+			} else if( u == '\t' ) {
+				QKeyEvent ev(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"));
+				edit->replayKeyEvent(&ev);
+			} else if( u == '\b' ) {
+				QKeyEvent ev(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
+				edit->replayKeyEvent(&ev);
+			} else if( u == 0x7f ) {
+				QKeyEvent ev(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+				edit->replayKeyEvent(&ev);
+			} else if( u >= 0x01 && u <= 0x1a ) {
+				QKeyEvent ev(QEvent::KeyPress, Qt::Key_A + (u - 1), Qt::ControlModifier);
+				edit->replayKeyEvent(&ev);
+			} else {
+				const int k = (u < 0x80) ? ch.toUpper().unicode() : 0;
+				QKeyEvent ev(QEvent::KeyPress, k, Qt::NoModifier, QString(ch));
+				edit->replayKeyEvent(&ev);
+			}
+		}
+	}
+
+	if( openedUndo )
+		doc->undoMgr().closeBlock();
+	m_replayingDot = prevReplaying;
+	--m_macroDepth;
+	if( isTop )
+		edit->notifyTextChanged();
+	return true;
+}
+
 bool ViEngine::search(TextEdit *edit, const QString &pattern, bool forward, int count)
 {
 	const QString pat = pattern.isEmpty() ? m_lastSearchPat : pattern;
@@ -2312,6 +2377,26 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		const QChar op = m_operator;
 		const QChar reg = m_register;
 		resetPending();
+
+		if( pref == QChar('@') ) {
+			QChar targetReg = ch;
+			if( targetReg == QChar('@') )
+				targetReg = m_lastMacroReg;
+			const bool validReg = (targetReg == QChar('"') || targetReg == QChar('+') || targetReg == QChar('*')
+				|| (targetReg >= QChar('a') && targetReg <= QChar('z'))
+				|| (targetReg >= QChar('A') && targetReg <= QChar('Z'))
+				|| (targetReg >= QChar('0') && targetReg <= QChar('9')));
+			if( validReg && !targetReg.isNull() ) {
+				m_lastMacroReg = targetReg;
+				if( executeRegisterMacro(edit, targetReg, cnt) )
+					commitLastEdit();
+				else
+					discardCurrentCmd();
+			} else {
+				discardCurrentCmd();
+			}
+			return true;
+		}
 
 		if( pref == QChar('i') || pref == QChar('a') ) {
 			const bool inner = (pref == QChar('i'));
@@ -3133,6 +3218,49 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			discardCurrentCmd();
 			return true;
 		}
+		if( effCh == QChar('p') || effCh == QChar('P') ) {
+			TextCursor cur = edit->textCursor();
+			const QChar reg = m_register;
+			QString putText;
+			bool putLinewise = false, putBoxwise = false;
+			const bool hasPut = resolveRegister(reg, putText, putLinewise, &putBoxwise) && !putText.isEmpty();
+			const QString deleted = cur.selectedText();
+			const int topVL = qMin(m_blockAnchorVL, m_blockCursorVL);
+			const int leftCol = qMin(m_blockAnchorCol, m_blockCursorCol);
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
+			m_lastBlockAnchorVL = m_blockAnchorVL;
+			m_lastBlockAnchorCol = m_blockAnchorCol;
+			m_lastBlockCursorVL = m_blockCursorVL;
+			m_lastBlockCursorCol = m_blockCursorCol;
+			m_mode = ViMode::Normal;
+			resetPending();
+			if( hasPut ) {
+				if( reg != QChar('_') )
+					storeRegister(QChar(), deleted, false, true, true);
+				doc->undoMgr().openBlock();
+				if( putBoxwise ) {
+					cur.replaceBoxSelectionWithSpaces();
+					cur.setPosition(posAtVirtualVLCol(*doc, mgr, topVL, leftCol), TextCursor::MoveAnchor);
+					cur.pasteBoxOverwrite(putText);
+				} else {
+					cur.removeSelectedText();
+					cur.insertText(putText);
+				}
+				doc->undoMgr().closeBlock();
+				edit->setTextCursor(cur);
+				clampCursorInNormal(edit);
+				edit->notifyTextChanged();
+			} else {
+				cur.clearSelection();
+				edit->setTextCursor(cur);
+				clampCursorInNormal(edit);
+			}
+			notifyMode(edit);
+			discardCurrentCmd();
+			return true;
+		}
 	}
 
 	//	Visual / VisualLine モードでの操作
@@ -3157,6 +3285,83 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			applyOperatorRange(edit, op, s, lw ? qMax(s, e - 1) : e, lw, false, reg);
 			if( m_mode == ViMode::Normal )
 				notifyMode(edit);
+			return true;
+		}
+		if( effCh == QChar('p') || effCh == QChar('P') ) {
+			const QChar reg = m_register;
+			QString putText;
+			bool putLinewise = false, putBoxwise = false;
+			const bool hasPut = resolveRegister(reg, putText, putLinewise, &putBoxwise) && !putText.isEmpty();
+			const TextCursor c = edit->textCursor();
+			const bool selLinewise = (m_mode == ViMode::VisualLine);
+			const TextDocument::pos_t s = c.selectionStart();
+			const TextDocument::pos_t e = c.selectionEnd();
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
+			m_mode = ViMode::Normal;
+			resetPending();
+			if( hasPut ) {
+				QString deleted;
+				deleted.reserve(static_cast<qsizetype>(e - s + 1));
+				for( TextDocument::pos_t i = s; i < e; ++i )
+					deleted.append(doc->characterAt(i));
+				if( selLinewise && !deleted.endsWith(QChar('\n')) )
+					deleted.append(QChar('\n'));
+				if( reg != QChar('_') )
+					storeRegister(QChar(), deleted, selLinewise, true);
+
+				QString rep;
+				rep.reserve(putText.size() * cnt);
+				for( int i = 0; i < cnt; ++i )
+					rep += putText;
+
+				if( selLinewise ) {
+					const int l1 = mgr.lineAtPos(s);
+					const bool hadTrailingNl = (e > s && doc->characterAt(e - 1) == QChar('\n'));
+					if( hadTrailingNl && !rep.endsWith(QChar('\n')) )
+						rep.append(QChar('\n'));
+					else if( !hadTrailingNl && rep.endsWith(QChar('\n')) )
+						rep.chop(1);
+					edit->applyRawEdit(static_cast<int>(s), static_cast<int>(e), rep);
+					doc->undoMgr().setFlag(kUndoFlagLinewise);
+					TextCursor nc = edit->textCursor();
+					nc.setPosition(firstNonBlankPos(*doc, qMin(l1, doc->lineMgr().lineCount() - 1)));
+					edit->setTextCursor(nc);
+				} else if( putLinewise ) {
+					const int l1 = mgr.lineAtPos(s);
+					QString toIns = rep;
+					const bool prependNl = (s > mgr.lineStartPos(l1));
+					if( prependNl )
+						toIns.prepend(QChar('\n'));
+					if( !toIns.endsWith(QChar('\n')) )
+						toIns.append(QChar('\n'));
+					edit->applyRawEdit(static_cast<int>(s), static_cast<int>(e), toIns);
+					const int targetLn = qMin(l1 + (prependNl ? 1 : 0), doc->lineMgr().lineCount() - 1);
+					TextCursor nc = edit->textCursor();
+					nc.setPosition(firstNonBlankPos(*doc, targetLn));
+					edit->setTextCursor(nc);
+				} else {
+					edit->applyRawEdit(static_cast<int>(s), static_cast<int>(e), rep);
+					if( !rep.isEmpty() ) {
+						TextCursor nc = edit->textCursor();
+						const TextDocument::pos_t afterEnd = nc.position();
+						const int afterLn = doc->lineMgr().lineAtPos(afterEnd);
+						nc.setPosition(stepCharBackward(*doc, afterEnd, doc->lineMgr().lineStartPos(afterLn)));
+						edit->setTextCursor(nc);
+					}
+				}
+				clampCursorInNormal(edit);
+				notifyMode(edit);
+			} else {
+				TextCursor nc = edit->textCursor();
+				nc.clearSelection();
+				nc.setPosition(m_visualCursor);
+				edit->setTextCursor(nc);
+				clampCursorInNormal(edit);
+				notifyMode(edit);
+			}
+			discardCurrentCmd();
 			return true;
 		}
 		if( effCh == QChar('~') ) {
@@ -3425,8 +3630,10 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	case '>':
 	case '<':
 		m_operator = effCh;
-		m_opCount = (m_repeatCount > 0) ? m_repeatCount : 1;
-		m_repeatCount = 0;
+		if( m_repeatCount > 0 ) {
+			m_opCount = static_cast<int>(qMin<qint64>(100000, static_cast<qint64>(m_opCount) * m_repeatCount));
+			m_repeatCount = 0;
+		}
 		return true;
 	case '"':
 		if( m_repeatCount > 0 ) {
@@ -3435,6 +3642,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		}
 		m_prefix = effCh;
 		return true;
+	case '@':
 	case 'm':
 	case 'r':
 	case 'Z':
@@ -3770,6 +3978,54 @@ void ViEngine::executeExCommand(TextEdit *edit, const QString &cmdLine, const Ex
 		return;
 	}
 
+	if( exCmdMatch(cmd, "reg", "registers") || exCmdMatch(cmd, "di", "display") ) {
+		const QString filter = arg.trimmed();
+		auto wantReg = [&](QChar r) -> bool {
+			return filter.isEmpty() || filter.contains(r) || filter.contains(r.toUpper());
+		};
+		auto formatRegText = [](const QString &t) -> QString {
+			QString s;
+			const qsizetype limit = qMin<qsizetype>(t.size(), 200);
+			s.reserve(limit + 16);
+			for( qsizetype i = 0; i < limit; ++i ) {
+				const QChar c = t[i];
+				if( c == QChar('\n') ) s += QStringLiteral("^J");
+				else if( c == QChar('\r') ) s += QStringLiteral("^M");
+				else if( c == QChar('\t') ) s += QStringLiteral("^I");
+				else if( c.unicode() < 0x20 ) s += QStringLiteral("^%1").arg(QChar('@' + c.unicode()));
+				else s += c;
+			}
+			if( t.size() > limit ) s += QStringLiteral("...");
+			return s;
+		};
+		auto appendRow = [&](QString &out, QChar name, const RegisterEntry &entry) {
+			if( entry.text.isEmpty() || !wantReg(name) )
+				return;
+			const QChar typeCh = entry.boxwise ? QChar('b') : (entry.linewise ? QChar('l') : QChar('c'));
+			out += QStringLiteral("  %1  \"%2   %3\n").arg(typeCh).arg(name).arg(formatRegText(entry.text));
+		};
+		QString out = QStringLiteral("\nType Name Content\n");
+		appendRow(out, QChar('"'), m_unnamedReg);
+		appendRow(out, QChar('0'), m_yankReg);
+		for( int i = 0; i < 9; ++i )
+			appendRow(out, QChar('1' + i), m_deleteRegs[i]);
+		for( int i = 0; i < 26; ++i )
+			appendRow(out, QChar('a' + i), m_namedRegs[i]);
+		if( wantReg(QChar('+')) || wantReg(QChar('*')) ) {
+			const QMimeData *md = QApplication::clipboard()->mimeData();
+			const QString clip = md ? md->text() : QApplication::clipboard()->text();
+			if( !clip.isEmpty() ) {
+				const bool isBox = md && md->hasFormat(QString::fromLatin1(TextCursor::kBoxMimeType));
+				const bool isLine = !isBox && clip.endsWith(QChar('\n'));
+				RegisterEntry clipEntry{clip, isLine, isBox};
+				appendRow(out, QChar('+'), clipEntry);
+			}
+		}
+		if( cb.showOutput )
+			cb.showOutput(out);
+		return;
+	}
+
 	if( !edit || !doc ) {
 		if( cb.showStatus ) cb.showStatus(QStringLiteral("No open document"));
 		return;
@@ -4075,6 +4331,8 @@ REGISTERS  (prefix "{r} before y/d/c/x/p/P, works in Normal & Visual)
   "{a-z}   named register (overwrite)        "{A-Z}      append to named register a-z
   "" / "0  unnamed / last yank only          "1-"9       delete history (newest first)
   "_       black hole (discard)              "+ / "*     system clipboard
+  @{a-z}   execute register as vi commands   @@          repeat last @ register
+  :reg     display register contents         :reg {r}    display specified register(s)
  
 MARKS  (auto-tracked on edit/undo)
   m{a-z}   set mark a-z at cursor            `{a-z}      jump to mark (exact pos)

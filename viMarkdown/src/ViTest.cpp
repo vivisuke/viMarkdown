@@ -3396,12 +3396,12 @@ const QVector<ViTestCase> kViTestCases = {
 		}
 	},
 	// =========================================================================
-	//  Keisen mode (gb / gB)
+	//  Keisen mode (gl / gL)
 	// =========================================================================
-	{ "Keisen mode (gb): draw thin rectangle with hjkl and exit with Esc",
+	{ "Keisen mode (gl): draw thin rectangle with hjkl and exit with Esc",
 		"‖\n",
 		{
-			"gbl", "─‖→\n",
+			"gll", "─‖→\n",
 			"l",   "──‖→\n",
 			"j",   "──┐\n    ‖↓",
 			"j",   "──┐\n    │\n    ‖↓",
@@ -3412,10 +3412,10 @@ const QVector<ViTestCase> kViTestCases = {
 			"\x1bl", "┌‖─┐\n│  │\n└─┘",
 		}
 	},
-	{ "Keisen mode (gb): erase with HJKL",
+	{ "Keisen mode (gl): erase with HJKL",
 		"‖┌─┐\n│  │\n└─┘\n",
 		{
-			"gbL", "│‖  ┐\n│  │\n└─┘\n",
+			"glL", "│‖  ┐\n│  │\n└─┘\n",
 			"L",   "│  ‖│\n│  │\n└─┘\n",
 			"J",   "│    \n│  ‖  \n└─┘\n",
 			"J",   "│    \n│    \n└─‖─\n",
@@ -3425,198 +3425,198 @@ const QVector<ViTestCase> kViTestCases = {
 			"K",   "‖      \n      \n      \n",
 		}
 	},
-	{ "Keisen mode (gb): count prefix and undo",
+	{ "Keisen mode (gl): count prefix and undo",
 		"‖\n",
 		{
-			"gb3l", "───‖→\n",
+			"gl3l", "───‖→\n",
 			"u",    "‖\n",
 		}
 	},
-	{ "Keisen mode (gB): thick rectangle and gb/gB switch",
+	{ "Keisen mode (gL): thick rectangle and gl/gL switch",
 		"‖\n\n",
 		{
-			"gBl", "━‖→\n\n",
+			"gLl", "━‖→\n\n",
 			"j",   "━┓\n  ‖↓\n",
 			"h",   "━┓\n‖←┛\n",
 			"k",   "‖┏┓\n┗┛\n",
-			"<Down><Down>gbl", "┏┓\n┗┛\n─‖→",
+			"<Down><Down>gll", "┏┓\n┗┛\n─‖→",
 		}
 	},
-	{ "Keisen mode (gB): thick rectangle with vertical ┃ and erase",
+	{ "Keisen mode (gL): thick rectangle with vertical ┃ and erase",
 		"‖\n",
 		{
-			"gB2l", "━━‖→\n",
+			"gL2l", "━━‖→\n",
 			"2j",   "━━┓\n    ┃\n    ‖↓",
 			"2h",   "━━┓\n    ┃\n‖←━┛",
 			"2k",   "‖┏━┓\n┃  ┃\n┗━┛",
 			"J",    "━━┓\n‖    ┃\n┗━┛",
 		}
 	},
-	{ "Keisen mode (gb): overwrite thick lines with thin lines & thin inner divider",
+	{ "Keisen mode (gl): overwrite thick lines with thin lines & thin inner divider",
 		"‖┏━┓\n┃  ┃\n┗━┛\n",
 		{
-			"gb2l", "┌─‖┐\n┃  ┃\n┗━┛\n",
+			"gl2l", "┌─‖┐\n┃  ┃\n┗━┛\n",
 			"2j",   "┌─┐\n┃  │\n┗━‖┘\n",
 			"2h",   "┌─┐\n┃  │\n‖└─┘\n",
 			"2k",   "‖┌─┐\n│  │\n└─┘\n",
 		}
 	},
-	{ "Keisen mode (gb): thin inner divider inside thick outer frame",
+	{ "Keisen mode (gl): thin inner divider inside thick outer frame",
 		"┏━┓\n‖┃  ┃\n┗━┛\n",
 		{
-			"gb2l", "┏━┓\n┠─‖┨\n┗━┛\n",
+			"gl2l", "┏━┓\n┠─‖┨\n┗━┛\n",
 		}
 	},
-	{ "Keisen mode (gb): Ctrl+Arrow draw, Shift+Arrow erase, plain Arrow move",
+	{ "Keisen mode (gl): Ctrl+Arrow draw, Shift+Arrow erase, plain Arrow move",
 		"‖\n\n",
 		{
-			"gb<C-Right>", "─‖→\n\n",
+			"gl<C-Right>", "─‖→\n\n",
 			"<C-Down>",    "─┐\n  ‖↓\n",
 			"<S-Up>",      "─‖─\n    \n",
 			"<Left>",      "‖──\n    \n",
 			"<S-Right>",   "  ‖  \n    \n",
 		}
 	},
-	{ "Keisen mode (gb): normal commands work and remain in Keisen mode",
+	{ "Keisen mode (gl): normal commands work and remain in Keisen mode",
 		"abc‖def\n",
 		{
-			"gb0",   "‖abcdef\n",
+			"gl0",   "‖abcdef\n",
 			"x",     "‖bcdef\n",
 			"u",     "‖abcdef\n",
 			"l",     "─‖→ef\n",
 			"\x1bl", "─→‖ef\n",
 		}
 	},
-	{ "Keisen mode (gb): boundary no-op at top row / col 0",
+	{ "Keisen mode (gl): boundary no-op at top row / col 0",
 		"‖\n",
 		{
-			"gbk", "‖\n",
+			"glk", "‖\n",
 			"h",   "‖\n",
 			"K",   "‖\n",
 			"H",   "‖\n",
 		}
 	},
-	{ "Keisen mode (gb): draw down at EOF without trailing newline",
+	{ "Keisen mode (gl): draw down at EOF without trailing newline",
 		"‖",
 		{
-			"gbj", "│\n‖↓",
+			"glj", "│\n‖↓",
 		}
 	},
 	{ "Keisen mode: cross intersections (thin/thick/mixed)",
 		"  ‖  \n───\n    \n",
 		{
-			"gb2j", "  │\n─┼─\n  ‖↓\n",
+			"gl2j", "  │\n─┼─\n  ‖↓\n",
 		}
 	},
-	{ "Keisen mode (gB): cross intersection thick x thick",
+	{ "Keisen mode (gL): cross intersection thick x thick",
 		"  ‖  \n━━━\n    \n",
 		{
-			"gB2j", "  ┃\n━╋━\n  ‖↓\n",
+			"gL2j", "  ┃\n━╋━\n  ‖↓\n",
 		}
 	},
 	{ "Keisen mode: mixed cross (thick horiz x thin vert = ┿, thin horiz x thick vert = ╂)",
 		"  ‖  \n━━━\n    \n",
 		{
-			"gb2j", "  │\n━┿━\n  ‖↓\n",
+			"gl2j", "  │\n━┿━\n  ‖↓\n",
 		}
 	},
 	{ "Keisen mode: mixed cross (thin horiz x thick vert = ╂)",
 		"  ‖  \n───\n    \n",
 		{
-			"gB2j", "  ┃\n─╂─\n  ‖↓\n",
+			"gL2j", "  ┃\n─╂─\n  ‖↓\n",
 		}
 	},
-	{ "Keisen mode (gb): thin vertical divider inside thick outer frame (┯/┷)",
+	{ "Keisen mode (gl): thin vertical divider inside thick outer frame (┯/┷)",
 		"┏‖━┓\n┃  ┃\n┗━┛\n",
 		{
-			"gb2j", "┏┯┓\n┃│┃\n┗‖┷┛\n",
+			"gl2j", "┏┯┓\n┃│┃\n┗‖┷┛\n",
 		}
 	},
-	{ "Keisen mode (gb): partial erase from ┼ (right -> ┤, down -> ┴)",
+	{ "Keisen mode (gl): partial erase from ┼ (right -> ┤, down -> ┴)",
 		"  │\n─‖┼─\n  │\n",
 		{
-			"gbL", "  │\n─┤‖  \n  │\n",
+			"glL", "  │\n─┤‖  \n  │\n",
 			"u",   "  │\n─‖┼─\n  │\n",
 			"J",   "  │\n─┴─\n  ‖  \n",
 		}
 	},
-	{ "Keisen mode (gb): partial erase from mixed ┠/┨ and ┿ preserves thick axis",
+	{ "Keisen mode (gl): partial erase from mixed ┠/┨ and ┿ preserves thick axis",
 		"┏━┓\n‖┠─┨\n┗━┛\n",
 		{
-			"gb2L", "┏━┓\n┃  ‖┃\n┗━┛\n",
+			"gl2L", "┏━┓\n┃  ‖┃\n┗━┛\n",
 		}
 	},
-	{ "Keisen mode (gb): partial erase vertical from ┿ preserves thick horizontal",
+	{ "Keisen mode (gl): partial erase vertical from ┿ preserves thick horizontal",
 		"  │\n━‖┿━\n  │\n",
 		{
-			"gbK",            "  ‖  \n━┯━\n  │\n",
+			"glK",            "  ‖  \n━┯━\n  │\n",
 			"<Down>0<Right>J", "    \n━━━\n  ‖  \n",
 		}
 	},
-	{ "Keisen mode (gb): odd column, full-width Japanese, and uneven line lengths",
+	{ "Keisen mode (gl): odd column, full-width Japanese, and uneven line lengths",
 		"a‖\n",
 		{
-			"gbj", "a│\n ‖↓",
+			"glj", "a│\n ‖↓",
 		}
 	},
-	{ "Keisen mode (gb): full-width Japanese column alignment",
+	{ "Keisen mode (gl): full-width Japanese column alignment",
 		"あ‖\n\n",
 		{
-			"gbj", "あ│\n  ‖↓\n",
+			"glj", "あ│\n  ‖↓\n",
 		}
 	},
-	{ "Keisen mode (gb): short upper line into longer lower line",
+	{ "Keisen mode (gl): short upper line into longer lower line",
 		"  ‖\nabcdef\n",
 		{
-			"gbj", "  │\nab‖↓ef\n",
+			"glj", "  │\nab‖↓ef\n",
 		}
 	},
-	{ "Keisen mode (gB): overwrite thin rectangle with thick lines",
+	{ "Keisen mode (gL): overwrite thin rectangle with thick lines",
 		"‖┌─┐\n│  │\n└─┘\n",
 		{
-			"gB2l", "┏━‖┓\n│  │\n└─┘\n",
+			"gL2l", "┏━‖┓\n│  │\n└─┘\n",
 			"2j",   "┏━┓\n│  ┃\n└─‖┛\n",
 			"2h",   "┏━┓\n│  ┃\n‖┗━┛\n",
 			"2k",   "‖┏━┓\n┃  ┃\n┗━┛\n",
 		}
 	},
-	{ "Keisen mode: mid-draw gb -> gB corner",
+	{ "Keisen mode: mid-draw gl -> gL corner",
 		"‖\n",
 		{
-			"gbl", "─‖→\n",
-			"gBj", "─┓\n  ‖↓",
+			"gll", "─‖→\n",
+			"gLj", "─┓\n  ‖↓",
 		}
 	},
-	{ "Keisen mode (gb): count erase undo, single-step undo, and Ctrl+R redo in mode",
+	{ "Keisen mode (gl): count erase undo, single-step undo, and Ctrl+R redo in mode",
 		"‖┌─┐\n",
 		{
-			"gb2L", "│  ‖│\n",
+			"gl2L", "│  ‖│\n",
 			"u",    "‖┌─┐\n",
 		}
 	},
-	{ "Keisen mode (gb): single-step undo granularity and Ctrl+R redo keeps Keisen mode",
+	{ "Keisen mode (gl): single-step undo granularity and Ctrl+R redo keeps Keisen mode",
 		"‖\n",
 		{
-			"gbl",   "─‖→\n",
+			"gll",   "─‖→\n",
 			"l",     "──‖→\n",
 			"u",     "─‖→\n",
 			"<C-r>", "──→‖\n",
 			"0j",    "┌─→\n‖↓",
 		}
 	},
-	{ "Keisen mode (gb): i -> Esc exits to Normal, count+Esc cancels, l->h round-trip",
+	{ "Keisen mode (gl): i -> Esc exits to Normal, count+Esc cancels, l->h round-trip",
 		"‖\n",
 		{
-			"gbl", "─‖→\n",
+			"gll", "─‖→\n",
 			"h",   "‖──\n",
 			"iX",  "‖X──\n",
 			"l",   "X‖──\n",
 		}
 	},
-	{ "Keisen mode (gb): count prefix cancelled by Esc returns to Normal",
+	{ "Keisen mode (gl): count prefix cancelled by Esc returns to Normal",
 		"‖abcdef\n",
 		{
-			"gb3\x1bl", "a‖bcdef\n",
+			"gl3\x1bl", "a‖bcdef\n",
 		}
 	},
 	// ------------------------------------------------------------------
@@ -4104,23 +4104,23 @@ const QVector<ViTestCase> kViTestCases = {
 		"‖abcd\n1234\nwxyz\n",
 		{
 			"lgbjly",   "a‖bcd\n1234\nwxyz\n",
-			"jj0p",     "abcd\n1234\nw‖bcz\n 23\n",
+			"jj0p",     "abcd\n1234\nw‖bcz\n 23",
 			"u",        "abcd\n1234\nw‖xyz\n",
 			"gglgbjld", "a‖  d\n1  4\nwxyz\n",
-			"u",        "a‖bcd\n1234\nwxyz\n",
-			"gbjl<C-Delete>", "a‖d\n14\nwxyz\n",
-			"u",              "a‖bcd\n1234\nwxyz\n",
-			"gbjl<C-BS>",     "a‖d\n14\nwxyz\n",
-			"u",              "a‖bcd\n1234\nwxyz\n",
+			"u",        "abcd\n1‖234\nwxyz\n",
+			"gglgbjl<C-Delete>", "a‖d\n14\nwxyz\n",
+			"u",                 "abcd\n1‖234\nwxyz\n",
+			"gglgbjl<C-BS>",     "a‖d\n14\nwxyz\n",
+			"u",                 "abcd\n1‖234\nwxyz\n",
 		}
 	},
 	{ "VisualBlock (gb) - free cursor past EOL and EOF",
 		"‖ab\n12345\n",
 		{
 			"gb4ljd",            "‖  \n     \n",
-			"u",                 "‖ab\n12345\n",
-			"gb2l3j<C-Delete>",  "‖\n45\n",
-			"u",                 "‖ab\n12345\n",
+			"u",                 "ab\n‖12345\n",
+			"gggb2l3j<C-Delete>", "‖\n45\n",
+			"u",                 "ab\n‖12345\n",
 		}
 	},
 	{ "VisualBlock (gb) - block insert (I text Esc)",
@@ -4150,6 +4150,48 @@ const QVector<ViTestCase> kViTestCases = {
 			"gll\x1b", "─‖→\n    \n",
 			"u",       "‖    \n    \n",
 			"gLl\x1b", "━‖→\n    \n",
+		}
+	},
+	{ "Count before register + operator (2\"ayy)",
+		"‖line1\nline2\nline3\n",
+		{
+			"2\"ayy", "‖line1\nline2\nline3\n",
+			"G\"ap",  "line1\nline2\nline3\n‖line1\nline2\n",
+		}
+	},
+	{ "Visual & VisualLine put (p / \"ap)",
+		"‖foo bar baz\n",
+		{
+			"\"aye",   "‖foo bar baz\n",
+			"wve\"ap", "foo fo‖o baz\n",
+			"wve\"ap", "foo foo fo‖o\n",
+			"u",       "foo foo ‖baz\n",
+		}
+	},
+	{ "VisualLine put replaces selected lines",
+		"‖aaa\nbbb\nccc\n",
+		{
+			"\"ayy",   "‖aaa\nbbb\nccc\n",
+			"jVj\"ap", "aaa\n‖aaa\n",
+			"u",       "aaa\n‖bbb\nccc\n",
+		}
+	},
+	{ "Execute register as Vi commands (@a / @A / 2@a / @@)",
+		"‖dw\nhello world\nfoo bar\nbaz qux\n",
+		{
+			"\"ay$",  "‖dw\nhello world\nfoo bar\nbaz qux\n",
+			"j@a",    "dw\n‖world\nfoo bar\nbaz qux\n",
+			"j@@",    "dw\nworld\n‖bar\nbaz qux\n",
+			"j@A",    "dw\nworld\nbar\n‖qux\n",
+			"u",      "dw\nworld\nbar\n‖baz qux\n",
+		}
+	},
+	{ "Execute register macro with count (2@a) and single undo",
+		"‖x\nabcdef\n",
+		{
+			"\"ay$", "‖x\nabcdef\n",
+			"j2@a",  "x\n‖cdef\n",
+			"u",     "x\n‖abcdef\n",
 		}
 	},
 };

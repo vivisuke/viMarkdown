@@ -104,6 +104,7 @@ private:
 	void updateVisualSelection(TextEdit *edit);
 	void syncBlockCursorFromPos(const TextDocument *doc, TextDocument::pos_t pos);
 	bool doPut(TextEdit *edit, bool before, int count, QChar reg = QChar());
+	bool executeRegisterMacro(TextEdit *edit, QChar reg, int count);
 	void storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete, bool boxwise = false);
 	bool resolveRegister(QChar reg, QString &outText, bool &outLinewise, bool *outBoxwise = nullptr) const;
 	void notifyMode(TextEdit *edit);
@@ -120,8 +121,9 @@ private:
 	int m_repeatCount = 0;
 	int m_opCount = 1;
 	QChar m_operator;			//	'd', 'c', 'y', '>', '<'
-	QChar m_prefix;				//	'g', 'r', 'f', 'F', 't', 'T', 'Z', '"'
+	QChar m_prefix;				//	'g', 'r', 'f', 'F', 't', 'T', 'Z', '"', '@'
 	QChar m_register;			//	'"a'〜'"z', '"A'〜'"Z', '"0'〜'"9', '"_', '"+', '"*', '""'
+	QChar m_lastMacroReg;		//	直前の '@x' 実行レジスタ（'@@' 用）
 	QChar m_lastFindChar;
 	QChar m_lastFindCmd;		//	'f', 'F', 't', 'T'
 	TextDocument::pos_t m_visualAnchor = 0;
@@ -158,6 +160,8 @@ private:
 	int m_preferredCol = -1;
 	bool m_recordingInsert = false;
 	bool m_replayingDot = false;
+	int m_macroDepth = 0;
+	int m_macroSteps = 0;
 	bool m_inGlobalCmd = false;
 	Callbacks m_cb;
 };
