@@ -70,6 +70,25 @@ public:
 		bool skipFirstPage = false;
 	};
 
+	struct HeadingLevelStyle {
+		int scalePct = 100;
+		int barWidthPx = 0;
+		QColor lightBarColor = QColor(0x3B, 0x82, 0xF6);
+		QColor darkBarColor = QColor(0x60, 0xA5, 0xFA);
+		int topMarginPx = 8;
+		int bottomMarginPx = 4;
+		bool separator = false;
+	};
+
+	struct HeadingStyle {
+		bool h1Center = true;
+		int h1ScalePct = 200;
+		int h1TopMarginPx = 24;
+		int h1BottomMarginPx = 16;
+		HeadingLevelStyle levels[5];	//	[0]=H2 .. [4]=H6
+		static HeadingStyle defaults();
+	};
+
 	explicit MarkdownPreview(QWidget *parent = nullptr);
 	~MarkdownPreview() override;
 
@@ -85,6 +104,8 @@ public:
 	int diffMergeCount() const { return m_diffMergeCount; }
 	void setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
 	void setBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
+	void setHeadingStyle(const HeadingStyle &style, bool darkMode);
+	const HeadingStyle &headingStyle() const { return m_headingStyle; }
 	void setPageLayoutMode(bool enabled);
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
 	void setZoomPercent(int percent);
@@ -203,6 +224,8 @@ private:
 	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
 	QColor m_codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
 	QColor m_quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
+	HeadingStyle m_headingStyle = HeadingStyle::defaults();
+	bool m_headingDarkMode = false;
 	bool m_pageLayoutMode = false;
 	int m_zoomPercent = 100;
 	int m_printMarginLeftMm = 10;

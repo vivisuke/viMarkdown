@@ -165,6 +165,7 @@ private:
     void applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified);
     void applyTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
     void applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg);
+    void applyHeadingStyle(const MarkdownPreview::HeadingStyle &style);
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
     void applyPrintFontSize(int pointSize);
@@ -230,6 +231,7 @@ private:
     int m_printFontSize = 10;
     int m_previewZoomPercent = 100;
     MarkdownPreview::PrintHeaderFooter m_printHF;
+    MarkdownPreview::HeadingStyle m_headingStyle = MarkdownPreview::HeadingStyle::defaults();
     QString m_outputFontFamily = QStringLiteral("Courier New");
     int m_outputFontSize = 10;
     bool m_viKeybind = false;

@@ -42,6 +42,10 @@ constexpr int kPropLastPageOrigBottomMargin = QTextFormat::UserProperty + 111;
 constexpr int kPropImgWidthSpec = QTextFormat::UserProperty + 112;
 constexpr int kPropImgHeightSpec = QTextFormat::UserProperty + 113;
 constexpr int kPropTableCaption = QTextFormat::UserProperty + 114;
+constexpr int kPropHeadingBarWidth = QTextFormat::UserProperty + 115;
+constexpr int kPropHeadingBarColor = QTextFormat::UserProperty + 116;
+constexpr int kPropHeadingSeparator = QTextFormat::UserProperty + 117;
+constexpr qreal kHeadingBarGap = 8.0;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
 
@@ -124,6 +128,8 @@ struct ParseState {
 	QColor tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);
 	QColor codeBlockBgColor = QColor(0xF8, 0xF8, 0xF8);
 	QColor quoteBgColor = QColor(0xF0, 0xF8, 0xFF);
+	MarkdownPreview::HeadingStyle headingStyle = MarkdownPreview::HeadingStyle::defaults();
+	bool isDarkTheme = false;
 	QVector<FootnoteEntry> ownedFootnotes;
 	QVector<FootnoteEntry> *externalFootnotes = nullptr;
 	int ownedFootnoteCounter = 0;

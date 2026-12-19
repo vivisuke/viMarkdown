@@ -2516,7 +2516,6 @@ LineMgr::LineType parseAndAppendLine(
 	int lineStartPos,
 	QVector<MarkdownPreview::SyncSpan> *spans)
 {
-	static const qreal kHeadingScale[7] = { 1.0, 2.2, 1.8, 1.5, 1.3, 1.1, 1.0 };
 	static const QTextListFormat::Style kListStyles[3] = {
 		QTextListFormat::ListDisc,
 		QTextListFormat::ListCircle,
@@ -2801,13 +2800,30 @@ LineMgr::LineType parseAndAppendLine(
 		QTextBlockFormat bf;
 		bf.setMarker(QTextBlockFormat::MarkerType::NoMarker);
 		bf.setHeadingLevel(level);
-		if( level == 1 )
-			bf.setAlignment(Qt::AlignCenter);
-		bf.setTopMargin(level == 1 ? 12.0 : 10.0);
-		bf.setBottomMargin(level == 1 ? 10.0 : 6.0);
 		QTextCharFormat cf;
 		cf.setFontWeight(QFont::Bold);
-		cf.setFontPointSize(st.basePt * kHeadingScale[level]);
+		if( level == 1 ) {
+			if( st.headingStyle.h1Center )
+				bf.setAlignment(Qt::AlignCenter);
+			bf.setTopMargin(static_cast<qreal>(st.headingStyle.h1TopMarginPx));
+			bf.setBottomMargin(static_cast<qreal>(st.headingStyle.h1BottomMarginPx));
+			cf.setFontPointSize(st.basePt * (st.headingStyle.h1ScalePct / 100.0));
+		} else {
+			const int idx = qBound(0, level - 2, 4);
+			const MarkdownPreview::HeadingLevelStyle &ls = st.headingStyle.levels[idx];
+			bf.setTopMargin(static_cast<qreal>(ls.topMarginPx));
+			bf.setBottomMargin(static_cast<qreal>(ls.bottomMarginPx));
+			if( ls.barWidthPx > 0 ) {
+				bf.setLeftMargin(static_cast<qreal>(ls.barWidthPx) + kHeadingBarGap);
+				bf.setProperty(kPropHeadingBarWidth, ls.barWidthPx);
+				const QColor &barCol = st.isDarkTheme ? ls.darkBarColor : ls.lightBarColor;
+				if( barCol.isValid() )
+					bf.setProperty(kPropHeadingBarColor, barCol);
+			}
+			if( ls.separator )
+				bf.setProperty(kPropHeadingSeparator, true);
+			cf.setFontPointSize(st.basePt * (ls.scalePct / 100.0));
+		}
 		if( hasActiveDiv )
 			applyDivStyleToCharFormat(activeDivStyle, cf);
 		cursor.setBlockFormat(bf);
@@ -3842,6 +3858,8 @@ void drawCustomBlockDecorations(
 	if( startState == kBlockQuote || startState == kBlockCode ) {
 		while( b.previous().isValid() && b.previous().userState() == startState )
 			b = b.previous();
+	} else if( b.previous().isValid() && b.previous().blockFormat().headingLevel() >= 2 ) {
+		b = b.previous();
 	}
 	while( b.isValid() ) {
 		const QRectF bRect = layout->blockBoundingRect(b).translated(offset);
@@ -3849,6 +3867,37 @@ void drawCustomBlockDecorations(
 			break;
 		const int state = b.userState();
 		if( state != kBlockQuote && state != kBlockCode ) {
+			const QTextBlockFormat hbf = b.blockFormat();
+			if( hbf.headingLevel() >= 2 ) {
+				const int barW = hbf.intProperty(kPropHeadingBarWidth);
+				const bool hasSep = hbf.boolProperty(kPropHeadingSeparator);
+				qreal textTop = bRect.top();
+				qreal textBottom = bRect.bottom();
+				if( QTextLayout *bl = b.layout(); bl && bl->lineCount() > 0 ) {
+					const QTextLine firstLine = bl->lineAt(0);
+					const QTextLine lastLine = bl->lineAt(bl->lineCount() - 1);
+					textTop = bRect.top() + firstLine.y();
+					textBottom = bRect.top() + lastLine.y() + lastLine.height();
+				}
+				if( barW > 0 ) {
+					const QColor barCol = hbf.property(kPropHeadingBarColor).value<QColor>();
+					const qreal hLeftMargin = hbf.leftMargin();
+					const qreal barX = bRect.left() + hLeftMargin - static_cast<qreal>(barW) - kHeadingBarGap;
+					const QRectF barRect(barX, textTop + 1.0, static_cast<qreal>(barW), qMax(2.0, textBottom - textTop - 2.0));
+					if( barRect.intersects(clipRect) && barCol.isValid() )
+						p.fillRect(barRect, barCol);
+				}
+				if( hasSep ) {
+					const qreal sepY = textBottom + 2.0;
+					const QRectF sepBounds(bRect.left(), sepY - 1.0, bRect.width(), 3.0);
+					if( sepBounds.intersects(clipRect) ) {
+						p.save();
+						p.setPen(QPen(QColor(0x88, 0x90, 0x9E, 150), 1.0));
+						p.drawLine(QPointF(bRect.left(), sepY), QPointF(bRect.right(), sepY));
+						p.restore();
+					}
+				}
+			}
 			b = b.next();
 			continue;
 		}

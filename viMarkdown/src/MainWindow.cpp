@@ -232,6 +232,52 @@ const QStringView KEY_PRINT_HF_FOOTER_LEFT(u"print/hf/footerLeft");
 const QStringView KEY_PRINT_HF_FOOTER_CENTER(u"print/hf/footerCenter");
 const QStringView KEY_PRINT_HF_FOOTER_RIGHT(u"print/hf/footerRight");
 const QStringView KEY_PRINT_HF_SKIP_FIRST(u"print/hf/skipFirstPage");
+const QStringView KEY_HEADING_H1_CENTER(u"preview/heading/h1Center");
+const QStringView KEY_HEADING_H1_SCALE(u"preview/heading/h1ScalePct");
+const QStringView KEY_HEADING_H1_TOP(u"preview/heading/h1TopMarginPx");
+const QStringView KEY_HEADING_H1_BOTTOM(u"preview/heading/h1BottomMarginPx");
+
+MarkdownPreview::HeadingStyle loadHeadingStyle(const QSettings &settings)
+{
+    MarkdownPreview::HeadingStyle hs = MarkdownPreview::HeadingStyle::defaults();
+    hs.h1Center = settings.value(KEY_HEADING_H1_CENTER, hs.h1Center).toBool();
+    hs.h1ScalePct = qBound(50, settings.value(KEY_HEADING_H1_SCALE, hs.h1ScalePct).toInt(), 400);
+    hs.h1TopMarginPx = qBound(0, settings.value(KEY_HEADING_H1_TOP, hs.h1TopMarginPx).toInt(), 100);
+    hs.h1BottomMarginPx = qBound(0, settings.value(KEY_HEADING_H1_BOTTOM, hs.h1BottomMarginPx).toInt(), 100);
+    for (int r = 0; r < 5; ++r) {
+        const QString prefix = QStringLiteral("preview/heading/h%1/").arg(r + 2);
+        auto &lv = hs.levels[r];
+        lv.scalePct = qBound(50, settings.value(prefix + QStringLiteral("scalePct"), lv.scalePct).toInt(), 400);
+        lv.barWidthPx = qBound(0, settings.value(prefix + QStringLiteral("barWidthPx"), lv.barWidthPx).toInt(), 40);
+        const QColor lc = settings.value(prefix + QStringLiteral("lightBarColor")).value<QColor>();
+        if (lc.isValid()) lv.lightBarColor = lc;
+        const QColor dc = settings.value(prefix + QStringLiteral("darkBarColor")).value<QColor>();
+        if (dc.isValid()) lv.darkBarColor = dc;
+        lv.topMarginPx = qBound(0, settings.value(prefix + QStringLiteral("topMarginPx"), lv.topMarginPx).toInt(), 100);
+        lv.bottomMarginPx = qBound(0, settings.value(prefix + QStringLiteral("bottomMarginPx"), lv.bottomMarginPx).toInt(), 100);
+        lv.separator = settings.value(prefix + QStringLiteral("separator"), lv.separator).toBool();
+    }
+    return hs;
+}
+
+void saveHeadingStyle(QSettings &settings, const MarkdownPreview::HeadingStyle &hs)
+{
+    settings.setValue(KEY_HEADING_H1_CENTER, hs.h1Center);
+    settings.setValue(KEY_HEADING_H1_SCALE, hs.h1ScalePct);
+    settings.setValue(KEY_HEADING_H1_TOP, hs.h1TopMarginPx);
+    settings.setValue(KEY_HEADING_H1_BOTTOM, hs.h1BottomMarginPx);
+    for (int r = 0; r < 5; ++r) {
+        const QString prefix = QStringLiteral("preview/heading/h%1/").arg(r + 2);
+        const auto &lv = hs.levels[r];
+        settings.setValue(prefix + QStringLiteral("scalePct"), lv.scalePct);
+        settings.setValue(prefix + QStringLiteral("barWidthPx"), lv.barWidthPx);
+        settings.setValue(prefix + QStringLiteral("lightBarColor"), lv.lightBarColor);
+        settings.setValue(prefix + QStringLiteral("darkBarColor"), lv.darkBarColor);
+        settings.setValue(prefix + QStringLiteral("topMarginPx"), lv.topMarginPx);
+        settings.setValue(prefix + QStringLiteral("bottomMarginPx"), lv.bottomMarginPx);
+        settings.setValue(prefix + QStringLiteral("separator"), lv.separator);
+    }
+}
 const QStringView KEY_SEARCH_HISTORY(u"search/history");
 const QStringView KEY_REPLACE_HISTORY(u"search/replace");
 const QStringView KEY_SEARCH_IGNORE_CASE(u"search/ignoreCase");
@@ -738,6 +784,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_printHF.footerCenter = settings.value(KEY_PRINT_HF_FOOTER_CENTER, m_printHF.footerCenter).toString();
         m_printHF.footerRight = settings.value(KEY_PRINT_HF_FOOTER_RIGHT, m_printHF.footerRight).toString();
         m_printHF.skipFirstPage = settings.value(KEY_PRINT_HF_SKIP_FIRST, m_printHF.skipFirstPage).toBool();
+        m_headingStyle = loadHeadingStyle(settings);
         m_pageLayoutMode = settings.value(KEY_PAGE_LAYOUT_MODE, false).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
@@ -1598,6 +1645,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->document()->setDefaultFont(pf);
         preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
         preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+        preview->setHeadingStyle(m_headingStyle, isSystemDarkMode());
         preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
         preview->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
         preview->setPrintFontSize(m_printFontSize);
@@ -2818,6 +2866,15 @@ void MainWindow::applyActiveThemeColors()
     const ThemeColors &tc = activeColors();
     applyColors(tc.heading, tc.emphasis, tc.searchMatch);
     applyLineNumColors(tc.lineNumBg, tc.savedLine, tc.modifiedLine);
+    if (m_tabWidget) {
+        const bool dark = isSystemDarkMode();
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+                if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                    preview->setHeadingStyle(m_headingStyle, dark);
+            }
+        }
+    }
     applyTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
     applyPreviewBlockBgColors(tc.codeBlockBg, tc.quoteBg);
 }
@@ -2935,6 +2992,24 @@ void MainWindow::applyPreviewBlockBgColors(const QColor &codeBg, const QColor &q
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         if (auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr)
             preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+    }
+}
+
+void MainWindow::applyHeadingStyle(const MarkdownPreview::HeadingStyle &style)
+{
+    m_headingStyle = style;
+    if (!m_tabWidget)
+        return;
+    const bool dark = isSystemDarkMode();
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
+        auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
+        auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
+        if (preview) {
+            preview->setHeadingStyle(m_headingStyle, dark);
+            if (edit && edit->markdownHighlight())
+                preview->setMarkdown(edit->document());
+        }
     }
 }
 
@@ -3148,6 +3223,7 @@ void MainWindow::onSettings(int initialTab)
     const int origPreviewFontSize = m_previewFontSize;
     const int origPrintFontSize = m_printFontSize;
     const MarkdownPreview::PrintHeaderFooter origPrintHF = m_printHF;
+    const MarkdownPreview::HeadingStyle origHeadingStyle = m_headingStyle;
     const QString origOutputFontFamily = m_outputFontFamily;
     const int origOutputFontSize = m_outputFontSize;
     const QString origDefaultDir = defaultDiaryBaseDir();
@@ -3369,7 +3445,201 @@ void MainWindow::onSettings(int initialTab)
     fontColorLayout->addStretch();
     tabs->addTab(fontColorPage, tr("Font / Color"));
 
-    //	Page 2: Print / PDF
+    //	Page 2: Heading
+    auto *headingPage = new QWidget(tabs);
+    auto *headingLayout = new QVBoxLayout(headingPage);
+
+    auto *titleGroup = new QGroupBox(tr("Title (#)"), headingPage);
+    auto *titleRow = new QHBoxLayout(titleGroup);
+    auto *h1CenterChk = new QCheckBox(tr("Center"), titleGroup);
+    h1CenterChk->setChecked(m_headingStyle.h1Center);
+    connect(h1CenterChk, &QCheckBox::toggled, this, [this](bool checked) {
+        m_headingStyle.h1Center = checked;
+        applyHeadingStyle(m_headingStyle);
+    });
+    auto *h1ScaleSpin = new QSpinBox(titleGroup);
+    h1ScaleSpin->setRange(50, 400);
+    h1ScaleSpin->setSingleStep(5);
+    h1ScaleSpin->setSuffix(QStringLiteral(" %"));
+    h1ScaleSpin->setValue(m_headingStyle.h1ScalePct);
+    connect(h1ScaleSpin, &QSpinBox::valueChanged, this, [this](int val) {
+        m_headingStyle.h1ScalePct = val;
+        applyHeadingStyle(m_headingStyle);
+    });
+    auto *h1TopSpin = new QSpinBox(titleGroup);
+    h1TopSpin->setRange(0, 100);
+    h1TopSpin->setSuffix(QStringLiteral(" px"));
+    h1TopSpin->setValue(m_headingStyle.h1TopMarginPx);
+    connect(h1TopSpin, &QSpinBox::valueChanged, this, [this](int val) {
+        m_headingStyle.h1TopMarginPx = val;
+        applyHeadingStyle(m_headingStyle);
+    });
+    auto *h1BottomSpin = new QSpinBox(titleGroup);
+    h1BottomSpin->setRange(0, 100);
+    h1BottomSpin->setSuffix(QStringLiteral(" px"));
+    h1BottomSpin->setValue(m_headingStyle.h1BottomMarginPx);
+    connect(h1BottomSpin, &QSpinBox::valueChanged, this, [this](int val) {
+        m_headingStyle.h1BottomMarginPx = val;
+        applyHeadingStyle(m_headingStyle);
+    });
+    titleRow->addWidget(h1CenterChk);
+    titleRow->addSpacing(16);
+    titleRow->addWidget(new QLabel(tr("Size Scale:"), titleGroup));
+    titleRow->addWidget(h1ScaleSpin);
+    titleRow->addSpacing(16);
+    titleRow->addWidget(new QLabel(tr("Top Margin:"), titleGroup));
+    titleRow->addWidget(h1TopSpin);
+    titleRow->addSpacing(8);
+    titleRow->addWidget(new QLabel(tr("Bottom:"), titleGroup));
+    titleRow->addWidget(h1BottomSpin);
+    titleRow->addStretch();
+    headingLayout->addWidget(titleGroup);
+
+    auto *headingStyleGroup = new QGroupBox(tr("Heading Style (## - ######)"), headingPage);
+    auto *headingStyleVBox = new QVBoxLayout(headingStyleGroup);
+    auto *headingGrid = new QGridLayout();
+    headingGrid->setHorizontalSpacing(8);
+    headingGrid->setVerticalSpacing(6);
+
+    auto addCenterHeader = [&](const QString &text, int col, int colSpan = 1) {
+        auto *lbl = new QLabel(text, headingStyleGroup);
+        lbl->setAlignment(Qt::AlignCenter);
+        headingGrid->addWidget(lbl, 0, col, 1, colSpan);
+    };
+    addCenterHeader(tr("Size Scale"), 1);
+    addCenterHeader(tr("Bar Width"), 2);
+    addCenterHeader(tr("Bar Color (Light / Dark)"), 3, 2);
+    addCenterHeader(tr("Top Margin"), 5);
+    addCenterHeader(tr("Bottom Margin"), 6);
+    addCenterHeader(tr("Separator"), 7);
+
+    const char *kHeadingRowLabels[5] = {
+        "## H2", "### H3", "#### H4", "##### H5", "###### H6"
+    };
+
+    auto updateBarColorBtn = [](QPushButton *btn, const QColor &col, bool enabled) {
+        btn->setEnabled(enabled);
+        if (enabled) {
+            btn->setText(QString());
+            setColorButtonStyle(btn, col);
+        } else {
+            btn->setText(QStringLiteral("----"));
+            btn->setStyleSheet(QStringLiteral("min-width: 60px; height: 22px; color: gray;"));
+        }
+    };
+
+    struct HeadingRowWidgets {
+        QSpinBox *scaleSpin = nullptr;
+        QSpinBox *barWidthSpin = nullptr;
+        QPushButton *lightBtn = nullptr;
+        QPushButton *darkBtn = nullptr;
+        QSpinBox *topSpin = nullptr;
+        QSpinBox *botSpin = nullptr;
+        QCheckBox *sepChk = nullptr;
+    };
+    HeadingRowWidgets headingRows[5];
+
+    for (int r = 0; r < 5; ++r) {
+        const auto &lv = m_headingStyle.levels[r];
+        const int row = r + 1;
+
+        auto *lbl = new QLabel(QString::fromLatin1(kHeadingRowLabels[r]), headingStyleGroup);
+        headingGrid->addWidget(lbl, row, 0);
+
+        auto *scaleSpin = new QSpinBox(headingStyleGroup);
+        scaleSpin->setRange(50, 400);
+        scaleSpin->setSingleStep(5);
+        scaleSpin->setSuffix(QStringLiteral(" %"));
+        scaleSpin->setValue(lv.scalePct);
+        connect(scaleSpin, &QSpinBox::valueChanged, this, [this, r](int val) {
+            m_headingStyle.levels[r].scalePct = val;
+            applyHeadingStyle(m_headingStyle);
+        });
+        headingGrid->addWidget(scaleSpin, row, 1);
+
+        auto *barWidthSpin = new QSpinBox(headingStyleGroup);
+        barWidthSpin->setRange(0, 40);
+        barWidthSpin->setSuffix(QStringLiteral(" px"));
+        barWidthSpin->setValue(lv.barWidthPx);
+        headingGrid->addWidget(barWidthSpin, row, 2);
+
+        auto *lightBtn = new QPushButton(headingStyleGroup);
+        auto *darkBtn = new QPushButton(headingStyleGroup);
+        updateBarColorBtn(lightBtn, lv.lightBarColor, lv.barWidthPx > 0);
+        updateBarColorBtn(darkBtn, lv.darkBarColor, lv.barWidthPx > 0);
+        headingGrid->addWidget(lightBtn, row, 3);
+        headingGrid->addWidget(darkBtn, row, 4);
+
+        connect(barWidthSpin, &QSpinBox::valueChanged, this, [this, r, lightBtn, darkBtn, updateBarColorBtn](int val) {
+            m_headingStyle.levels[r].barWidthPx = val;
+            updateBarColorBtn(lightBtn, m_headingStyle.levels[r].lightBarColor, val > 0);
+            updateBarColorBtn(darkBtn, m_headingStyle.levels[r].darkBarColor, val > 0);
+            applyHeadingStyle(m_headingStyle);
+        });
+        connect(lightBtn, &QPushButton::clicked, &dlg, [this, &dlg, r, lightBtn, updateBarColorBtn]() {
+            const QColor chosen = QColorDialog::getColor(m_headingStyle.levels[r].lightBarColor, &dlg, tr("Bar Color (Light)"));
+            if (chosen.isValid()) {
+                m_headingStyle.levels[r].lightBarColor = chosen;
+                updateBarColorBtn(lightBtn, chosen, m_headingStyle.levels[r].barWidthPx > 0);
+                applyHeadingStyle(m_headingStyle);
+            }
+        });
+        connect(darkBtn, &QPushButton::clicked, &dlg, [this, &dlg, r, darkBtn, updateBarColorBtn]() {
+            const QColor chosen = QColorDialog::getColor(m_headingStyle.levels[r].darkBarColor, &dlg, tr("Bar Color (Dark)"));
+            if (chosen.isValid()) {
+                m_headingStyle.levels[r].darkBarColor = chosen;
+                updateBarColorBtn(darkBtn, chosen, m_headingStyle.levels[r].barWidthPx > 0);
+                applyHeadingStyle(m_headingStyle);
+            }
+        });
+
+        auto *topSpin = new QSpinBox(headingStyleGroup);
+        topSpin->setRange(0, 100);
+        topSpin->setSuffix(QStringLiteral(" px"));
+        topSpin->setValue(lv.topMarginPx);
+        connect(topSpin, &QSpinBox::valueChanged, this, [this, r](int val) {
+            m_headingStyle.levels[r].topMarginPx = val;
+            applyHeadingStyle(m_headingStyle);
+        });
+        headingGrid->addWidget(topSpin, row, 5);
+
+        auto *botSpin = new QSpinBox(headingStyleGroup);
+        botSpin->setRange(0, 100);
+        botSpin->setSuffix(QStringLiteral(" px"));
+        botSpin->setValue(lv.bottomMarginPx);
+        connect(botSpin, &QSpinBox::valueChanged, this, [this, r](int val) {
+            m_headingStyle.levels[r].bottomMarginPx = val;
+            applyHeadingStyle(m_headingStyle);
+        });
+        headingGrid->addWidget(botSpin, row, 6);
+
+        auto *sepWrap = new QWidget(headingStyleGroup);
+        auto *sepLay = new QHBoxLayout(sepWrap);
+        sepLay->setContentsMargins(0, 0, 0, 0);
+        sepLay->setAlignment(Qt::AlignCenter);
+        auto *sepChk = new QCheckBox(sepWrap);
+        sepChk->setChecked(lv.separator);
+        connect(sepChk, &QCheckBox::toggled, this, [this, r](bool checked) {
+            m_headingStyle.levels[r].separator = checked;
+            applyHeadingStyle(m_headingStyle);
+        });
+        sepLay->addWidget(sepChk);
+        headingGrid->addWidget(sepWrap, row, 7);
+
+        headingRows[r] = { scaleSpin, barWidthSpin, lightBtn, darkBtn, topSpin, botSpin, sepChk };
+    }
+    headingStyleVBox->addLayout(headingGrid);
+
+    auto *barHintLbl = new QLabel(tr("* Bar Width 0 px hides the bar"), headingStyleGroup);
+    barHintLbl->setAlignment(Qt::AlignRight);
+    barHintLbl->setStyleSheet(QStringLiteral("color: gray;"));
+    headingStyleVBox->addWidget(barHintLbl);
+
+    headingLayout->addWidget(headingStyleGroup);
+    headingLayout->addStretch();
+    tabs->addTab(headingPage, tr("Heading"));
+
+    //	Page 3: Print / PDF
     auto *printPage = new QWidget(tabs);
     auto *printLayout = new QVBoxLayout(printPage);
 
@@ -3622,10 +3892,42 @@ void MainWindow::onSettings(int initialTab)
         }
         applyActiveThemeColors();
     });
+    auto *resetHeadingBtn = new QPushButton(tr("Reset Heading Settings"), &dlg);
+    connect(resetHeadingBtn, &QPushButton::clicked, &dlg, [this, h1CenterChk, h1ScaleSpin, h1TopSpin, h1BottomSpin, headingRows, updateBarColorBtn]() {
+        m_headingStyle = MarkdownPreview::HeadingStyle::defaults();
+        {
+            const QSignalBlocker b1(h1CenterChk), b2(h1ScaleSpin), b3(h1TopSpin), b4(h1BottomSpin);
+            h1CenterChk->setChecked(m_headingStyle.h1Center);
+            h1ScaleSpin->setValue(m_headingStyle.h1ScalePct);
+            h1TopSpin->setValue(m_headingStyle.h1TopMarginPx);
+            h1BottomSpin->setValue(m_headingStyle.h1BottomMarginPx);
+        }
+        for (int r = 0; r < 5; ++r) {
+            const auto &lv = m_headingStyle.levels[r];
+            const auto &w = headingRows[r];
+            const QSignalBlocker bs(w.scaleSpin), bw(w.barWidthSpin), bt(w.topSpin), bb(w.botSpin), bp(w.sepChk);
+            w.scaleSpin->setValue(lv.scalePct);
+            w.barWidthSpin->setValue(lv.barWidthPx);
+            updateBarColorBtn(w.lightBtn, lv.lightBarColor, lv.barWidthPx > 0);
+            updateBarColorBtn(w.darkBtn, lv.darkBarColor, lv.barWidthPx > 0);
+            w.topSpin->setValue(lv.topMarginPx);
+            w.botSpin->setValue(lv.bottomMarginPx);
+            w.sepChk->setChecked(lv.separator);
+        }
+        applyHeadingStyle(m_headingStyle);
+    });
+    auto syncResetButtons = [tabs, resetColorsBtn, resetHeadingBtn]() {
+        const int idx = tabs->currentIndex();
+        resetColorsBtn->setVisible(idx == 1);
+        resetHeadingBtn->setVisible(idx == 2);
+    };
+    syncResetButtons();
+    connect(tabs, &QTabWidget::currentChanged, &dlg, [syncResetButtons](int) { syncResetButtons(); });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     bottomRow->addWidget(resetColorsBtn);
+    bottomRow->addWidget(resetHeadingBtn);
     bottomRow->addStretch();
     bottomRow->addWidget(buttons);
     layout->addLayout(bottomRow);
@@ -3730,6 +4032,7 @@ void MainWindow::onSettings(int initialTab)
 
         settings.setValue(KEY_OUTPUT_FONT_FAMILY, m_outputFontFamily);
         settings.setValue(KEY_OUTPUT_FONT_SIZE, m_outputFontSize);
+        saveHeadingStyle(settings, m_headingStyle);
     } else {
         applyEditorFont(origFontFamily, origFontSize);
         applyPreviewFont(origPreviewFontFamily, origPreviewFontSize);
@@ -3740,6 +4043,7 @@ void MainWindow::onSettings(int initialTab)
         applyLineSpacing(origPercent);
         m_lightColors = origLightColors;
         m_darkColors = origDarkColors;
+        m_headingStyle = origHeadingStyle;
         applyActiveThemeColors();
     }
 }

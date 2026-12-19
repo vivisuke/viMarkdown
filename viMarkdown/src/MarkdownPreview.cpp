@@ -2910,6 +2910,21 @@ void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 	viewport()->update();
 }
 
+MarkdownPreview::HeadingStyle MarkdownPreview::HeadingStyle::defaults()
+{
+	HeadingStyle s;
+	s.h1Center = true;
+	s.h1ScalePct = 200;
+	s.h1TopMarginPx = 24;
+	s.h1BottomMarginPx = 16;
+	s.levels[0] = { 150, 32, QColor(0x3B, 0x82, 0xF6), QColor(0x60, 0xA5, 0xFA), 20, 8, true  };
+	s.levels[1] = { 130,  8, QColor(0x3B, 0x82, 0xF6), QColor(0x60, 0xA5, 0xFA), 16, 6, false };
+	s.levels[2] = { 115,  0, QColor(0x3B, 0x82, 0xF6), QColor(0x60, 0xA5, 0xFA), 12, 4, false };
+	s.levels[3] = { 105,  0, QColor(0x3B, 0x82, 0xF6), QColor(0x60, 0xA5, 0xFA),  8, 4, false };
+	s.levels[4] = { 100,  0, QColor(0x3B, 0x82, 0xF6), QColor(0x60, 0xA5, 0xFA),  6, 2, false };
+	return s;
+}
+
 void MarkdownPreview::setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2)
 {
 	if( header.isValid() ) m_tableHeaderColor = header;
@@ -2922,6 +2937,12 @@ void MarkdownPreview::setBlockBgColors(const QColor &codeBg, const QColor &quote
 	if( codeBg.isValid() ) m_codeBlockBgColor = codeBg;
 	if( quoteBg.isValid() ) m_quoteBgColor = quoteBg;
 	viewport()->update();
+}
+
+void MarkdownPreview::setHeadingStyle(const HeadingStyle &style, bool darkMode)
+{
+	m_headingStyle = style;
+	m_headingDarkMode = darkMode;
 }
 
 void MarkdownPreview::setMarkdown(const QString &markdown)
@@ -2950,6 +2971,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	st.tableZebraColor2 = m_tableZebraColor2;
 	st.codeBlockBgColor = m_codeBlockBgColor;
 	st.quoteBgColor = m_quoteBgColor;
+	st.headingStyle = m_headingStyle;
+	st.isDarkTheme = m_headingDarkMode;
 	st.suppressInlineFootnotes = m_pageLayoutMode;
 	st.dynamicResources = &m_dynamicResources;
 	const QStringList rawLines = markdown.split(QChar('\n'));
@@ -3106,6 +3129,8 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	st.tableZebraColor2 = m_tableZebraColor2;
 	st.codeBlockBgColor = m_codeBlockBgColor;
 	st.quoteBgColor = m_quoteBgColor;
+	st.headingStyle = m_headingStyle;
+	st.isDarkTheme = m_headingDarkMode;
 	st.suppressInlineFootnotes = m_pageLayoutMode;
 	st.dynamicResources = &m_dynamicResources;
 	ViewLineMgr &mgr = srcDoc->lineMgr();
@@ -3376,6 +3401,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 					st.tableHeaderColor = m_tableHeaderColor;
 					st.tableZebraColor1 = m_tableZebraColor1;
 					st.tableZebraColor2 = m_tableZebraColor2;
+					st.headingStyle = m_headingStyle;
+					st.isDarkTheme = m_headingDarkMode;
 					st.hasEmittedBlock = false;
 
 					QVector<SyncSpan> newSpans;
@@ -3484,6 +3511,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 						st.tableHeaderColor = m_tableHeaderColor;
 						st.tableZebraColor1 = m_tableZebraColor1;
 						st.tableZebraColor2 = m_tableZebraColor2;
+						st.headingStyle = m_headingStyle;
+						st.isDarkTheme = m_headingDarkMode;
 						st.hasEmittedBlock = false;
 
 						QVector<SyncSpan> newSpans;
@@ -3625,6 +3654,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							st.tableHeaderColor = m_tableHeaderColor;
 							st.tableZebraColor1 = m_tableZebraColor1;
 							st.tableZebraColor2 = m_tableZebraColor2;
+							st.headingStyle = m_headingStyle;
+							st.isDarkTheme = m_headingDarkMode;
 							st.hasEmittedBlock = false;
 
 							QVector<SyncSpan> newSpans;
@@ -3824,6 +3855,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 							st.tableZebraColor2 = m_tableZebraColor2;
 							st.codeBlockBgColor = m_codeBlockBgColor;
 							st.quoteBgColor = m_quoteBgColor;
+							st.headingStyle = m_headingStyle;
+							st.isDarkTheme = m_headingDarkMode;
 							st.hasEmittedBlock = false;
 							QSet<int> secFnLines;
 							st.footnoteSrcLines = &secFnLines;

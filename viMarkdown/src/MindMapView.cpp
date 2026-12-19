@@ -1524,7 +1524,7 @@ void MindMapView::updateInlineEditGeometry(const Node &node)
 	m_inlineEdit->setGeometry(editX, editY, editW, editH);
 }
 
-void MindMapView::startInlineEdit(Node *node)
+void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 {
 	if( !m_inlineEdit || !node )
 		return;
@@ -1552,7 +1552,13 @@ void MindMapView::startInlineEdit(Node *node)
 	m_inlineEdit->setFont(f);
 	updateInlineEditGeometry(*node);
 	m_inlineEdit->setPlainText(m_editingOrigContent);
-	m_inlineEdit->selectAll();
+	if( mode == EditStartMode::SelectAll ) {
+		m_inlineEdit->selectAll();
+	} else {
+		QTextCursor tc = m_inlineEdit->textCursor();
+		tc.movePosition(mode == EditStartMode::Start ? QTextCursor::Start : QTextCursor::End);
+		m_inlineEdit->setTextCursor(tc);
+	}
 	m_inlineEdit->show();
 	m_inlineEdit->raise();
 	m_inlineEdit->setFocus();
@@ -1913,6 +1919,16 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 					}
 				}
 			}
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("i") || txt == QStringLiteral("I") ) {
+			startInlineEdit(cur, EditStartMode::Start);
+			event->accept();
+			return;
+		}
+		if( txt == QStringLiteral("a") || txt == QStringLiteral("A") ) {
+			startInlineEdit(cur, EditStartMode::End);
 			event->accept();
 			return;
 		}
@@ -2342,6 +2358,8 @@ vi コマンド風（vi keybind ON 時）
   j / k               次 / 前の兄弟ノードへ移動
   0 / ^ / $           兄弟の先頭 / 先頭 / 末尾ノードへ移動
   gg / G              ルートノード / 最深末尾ノードへ移動
+  i / I               選択ノードの先頭からテキスト挿入（インライン編集）
+  a / A               選択ノードの末尾からテキスト挿入（インライン編集）
   o / O               選択ノードの直後 / 直前に兄弟ノードを挿入して編集
   z1〜z6 / z0         指定 # レベル以下の見出しを折り畳み / 全折り畳み解除
   zM / zR             全折り畳み / 全折り畳み解除
@@ -2389,6 +2407,8 @@ VI-STYLE COMMANDS (when vi keybind is ON)
   j / k               Move to next / prev sibling
   0 / ^ / $           Move to first / first / last sibling
   gg / G              Move to root / deepest last node
+  i / I               Insert text at start of current node (inline edit)
+  a / A               Append text at end of current node (inline edit)
   o / O               Insert sibling node after / before current and edit
   z1-z6 / z0          Fold #..###### headings and below / unfold all
   zM / zR             Fold all / unfold all

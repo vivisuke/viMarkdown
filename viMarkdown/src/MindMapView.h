@@ -104,7 +104,8 @@ private:
 	void toggleNode(Node *node);
 	void foldByHeadingLevel(int minLevel);
 	void ensureNodeVisible(const Node &node);
-	void startInlineEdit(Node *node);
+	enum class EditStartMode { SelectAll, Start, End };
+	void startInlineEdit(Node *node, EditStartMode mode = EditStartMode::SelectAll);
 	void updateInlineEditGeometry(const Node &node);
 	void finishInlineEdit(bool commit);
 	void insertSiblingNode(Node *cur, bool after);

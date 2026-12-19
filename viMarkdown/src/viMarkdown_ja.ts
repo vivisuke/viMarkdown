@@ -56,6 +56,62 @@
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Heading</source>
+        <translation>見出し行</translation>
+    </message>
+    <message>
+        <source>Title (#)</source>
+        <translation>タイトル (#)</translation>
+    </message>
+    <message>
+        <source>Size Scale:</source>
+        <translation>サイズ倍率:</translation>
+    </message>
+    <message>
+        <source>Top Margin:</source>
+        <translation>上余白:</translation>
+    </message>
+    <message>
+        <source>Bottom:</source>
+        <translation>下:</translation>
+    </message>
+    <message>
+        <source>Heading Style (## - ######)</source>
+        <translation>見出しスタイル (## ～ ######)</translation>
+    </message>
+    <message>
+        <source>Size Scale</source>
+        <translation>サイズ倍率</translation>
+    </message>
+    <message>
+        <source>Bar Width</source>
+        <translation>矩形幅</translation>
+    </message>
+    <message>
+        <source>Bar Color (Light / Dark)</source>
+        <translation>矩形色 (ライト/ダーク)</translation>
+    </message>
+    <message>
+        <source>Top Margin</source>
+        <translation>上余白</translation>
+    </message>
+    <message>
+        <source>Bottom Margin</source>
+        <translation>下余白</translation>
+    </message>
+    <message>
+        <source>Separator</source>
+        <translation>区切り線</translation>
+    </message>
+    <message>
+        <source>* Bar Width 0 px hides the bar</source>
+        <translation>※矩形幅 0 px で非表示</translation>
+    </message>
+    <message>
+        <source>Reset Heading Settings</source>
+        <translation>見出し設定リセット</translation>
+    </message>
+    <message>
         <source>&amp;Search</source>
         <translation type="vanished">検索(&amp;S)</translation>
     </message>
@@ -1037,6 +1093,14 @@ Do you want to save your changes?</source>
         <location filename="MainWindow.cpp" line="3154"/>
         <source>Reset Colors</source>
         <translation>色設定リセット</translation>
+    </message>
+    <message>
+        <source>Bar Color (Light)</source>
+        <translation>矩形色（ライト）</translation>
+    </message>
+    <message>
+        <source>Bar Color (Dark)</source>
+        <translation>矩形色（ダーク）</translation>
     </message>
     <message>
         <location filename="MainWindow.cpp" line="2794"/>
