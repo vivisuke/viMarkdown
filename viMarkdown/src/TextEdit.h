@@ -6,6 +6,7 @@
 
 #include <QAbstractScrollArea>
 #include <QColor>
+#include <QCoreApplication>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QVector>
@@ -57,6 +58,7 @@ class SvgCompleter;
 
 class TextEdit : public QAbstractScrollArea
 {
+	Q_DECLARE_TR_FUNCTIONS(TextEdit)
 public:
 	explicit TextEdit(QWidget *parent = nullptr);
 	~TextEdit() override = default;
