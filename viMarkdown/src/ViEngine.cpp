@@ -767,6 +767,79 @@ bool exCmdMatch(const QString &cmd, const char *shortName, const char *fullName)
 	const QString shrt = QString::fromLatin1(shortName);
 	return cmd.size() >= shrt.size() && full.startsWith(cmd);
 }
+
+int blockCharWidthAt(const TextDocument &doc, const ViewLineMgr &mgr, int vl, int col, int *outStartCol = nullptr, int *outEndCol = nullptr)
+{
+	if( vl >= 0 && vl < mgr.viewLineCount() ) {
+		const TextDocument::pos_t ls = mgr.viewLineStartPos(vl);
+		const TextDocument::pos_t len = mgr.viewLineLength(vl);
+		int c = 0;
+		for( TextDocument::pos_t i = 0; i < len; ++i ) {
+			const QChar ch = doc.characterAt(ls + i);
+			if( ch == QChar('\n') || ch == QChar('\r') )
+				break;
+			const int cw = mgr.charWidth(ch, c);
+			if( c <= col && col < c + cw ) {
+				if( outStartCol ) *outStartCol = c;
+				if( outEndCol ) *outEndCol = c + cw;
+				return cw;
+			}
+			c += cw;
+		}
+	}
+	if( outStartCol ) *outStartCol = col;
+	if( outEndCol ) *outEndCol = col + 1;
+	return 1;
+}
+
+int stepBlockColRight(const TextDocument &doc, const ViewLineMgr &mgr, int vl, int col)
+{
+	int sCol = col, eCol = col + 1;
+	blockCharWidthAt(doc, mgr, vl, col, &sCol, &eCol);
+	return qMin(10000, eCol);
+}
+
+int stepBlockColLeft(const TextDocument &doc, const ViewLineMgr &mgr, int vl, int col)
+{
+	if( col <= 0 ) return 0;
+	if( vl >= 0 && vl < mgr.viewLineCount() ) {
+		const TextDocument::pos_t ls = mgr.viewLineStartPos(vl);
+		const TextDocument::pos_t len = mgr.viewLineLength(vl);
+		int c = 0;
+		for( TextDocument::pos_t i = 0; i < len; ++i ) {
+			const QChar ch = doc.characterAt(ls + i);
+			if( ch == QChar('\n') || ch == QChar('\r') )
+				break;
+			const int cw = mgr.charWidth(ch, c);
+			if( c < col && col <= c + cw )
+				return c;
+			c += cw;
+		}
+	}
+	return col - 1;
+}
+
+TextDocument::pos_t posAtVirtualVLCol(const TextDocument &doc, const ViewLineMgr &mgr, int vl, int targetCol)
+{
+	const int nVL = mgr.viewLineCount();
+	if( nVL <= 0 ) return 0;
+	const int clampedVL = qBound(0, vl, nVL - 1);
+	const TextDocument::pos_t ls = mgr.viewLineStartPos(clampedVL);
+	const TextDocument::pos_t len = mgr.viewLineLength(clampedVL);
+	int col = 0;
+	TextDocument::pos_t p = ls;
+	for( TextDocument::pos_t i = 0; i < len; ++i ) {
+		const QChar ch = doc.characterAt(ls + i);
+		if( ch == QChar('\n') || ch == QChar('\r') )
+			break;
+		const int cw = mgr.charWidth(ch, col);
+		if( col + cw > targetCol )
+			break;
+		col += cw;
+		p = ls + i + 1;
+	}
+	return p;
+}
 }
 
 void ViEngine::setEnabled(bool enabled, TextEdit *edit)
@@ -775,6 +848,7 @@ void ViEngine::setEnabled(bool enabled, TextEdit *edit)
 		edit->document()->undoMgr().closeBlock();
 	m_enabled = enabled;
 	m_changeUndoOpen = false;
+	m_blockInsertActive = false;
 	m_recordingInsert = false;
 	m_preferredCol = -1;
 	m_lastVisualMode = ViMode::Normal;
@@ -791,11 +865,22 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 		edit->document()->undoMgr().closeBlock();
 		m_changeUndoOpen = false;
 	}
+	if( m != ViMode::Insert )
+		m_blockInsertActive = false;
 	const ViMode prevMode = m_mode;
-	if( m == ViMode::Normal && (prevMode == ViMode::Visual || prevMode == ViMode::VisualLine) ) {
+	auto isVisual = [](ViMode vm) {
+		return vm == ViMode::Visual || vm == ViMode::VisualLine || vm == ViMode::VisualBlock;
+	};
+	if( m == ViMode::Normal && isVisual(prevMode) ) {
 		m_lastVisualMode = prevMode;
 		m_lastVisualAnchor = m_visualAnchor;
 		m_lastVisualCursor = m_visualCursor;
+		if( prevMode == ViMode::VisualBlock ) {
+			m_lastBlockAnchorVL = m_blockAnchorVL;
+			m_lastBlockAnchorCol = m_blockAnchorCol;
+			m_lastBlockCursorVL = m_blockCursorVL;
+			m_lastBlockCursorCol = m_blockCursorCol;
+		}
 	}
 	m_mode = m;
 	if( m == ViMode::Insert ) {
@@ -821,15 +906,22 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 		if( m_mode == ViMode::Normal ) {
 			edit->document()->undoMgr().prohibitMergeUndo();
 			TextCursor c = edit->textCursor();
-			if( prevMode == ViMode::Visual || prevMode == ViMode::VisualLine )
+			if( isVisual(prevMode) )
 				c.setPosition(m_visualCursor);
 			else
 				c.clearSelection();
 			edit->setTextCursor(c);
 			clampCursorInNormal(edit);
-		} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+		} else if( isVisual(m_mode) ) {
 			m_visualAnchor = edit->textCursor().position();
 			m_visualCursor = m_visualAnchor;
+			if( m_mode == ViMode::VisualBlock ) {
+				const ViewLineMgr &mgr = edit->document()->lineMgr();
+				m_blockAnchorVL = mgr.viewLineAtPos(m_visualAnchor);
+				m_blockAnchorCol = mgr.viewLineColumnAtPos(m_visualAnchor);
+				m_blockCursorVL = m_blockAnchorVL;
+				m_blockCursorCol = m_blockAnchorCol;
+			}
 			updateVisualSelection(edit);
 		}
 		notifyMode(edit);
@@ -856,6 +948,7 @@ QString ViEngine::modeLabel() const
 	case ViMode::Insert:		return QStringLiteral("-- INSERT --");
 	case ViMode::Visual:		return QStringLiteral("-- VISUAL --");
 	case ViMode::VisualLine:	return QStringLiteral("-- VISUAL LINE --");
+	case ViMode::VisualBlock:	return QStringLiteral("-- VISUAL BLOCK --");
 	case ViMode::Replace:		return QStringLiteral("-- REPLACE --");
 	case ViMode::Keisen:		return m_keisenThick ? QStringLiteral("-- KEISEN (THICK) --") : QStringLiteral("-- KEISEN --");
 	}
@@ -1019,7 +1112,31 @@ void ViEngine::updateVisualSelection(TextEdit *edit)
 			c.setPosition(cur, TextCursor::KeepAnchor);
 		}
 		edit->setTextCursor(c);
+	} else if( m_mode == ViMode::VisualBlock ) {
+		const int topVL = qMin(m_blockAnchorVL, m_blockCursorVL);
+		const int botVL = qMax(m_blockAnchorVL, m_blockCursorVL);
+		const int leftCol = qMin(m_blockAnchorCol, m_blockCursorCol);
+		const int maxCol = qMax(m_blockAnchorCol, m_blockCursorCol);
+		const int ownerVL = (m_blockCursorCol >= m_blockAnchorCol) ? m_blockCursorVL : m_blockAnchorVL;
+		int sCol = maxCol, eCol = maxCol + 1;
+		blockCharWidthAt(*doc, mgr, ownerVL, maxCol, &sCol, &eCol);
+		const int rightCol = eCol;
+		m_visualCursor = posAtVirtualVLCol(*doc, mgr, m_blockCursorVL, m_blockCursorCol);
+		const TextDocument::pos_t anchorPos = posAtVirtualVLCol(*doc, mgr, m_blockAnchorVL, m_blockAnchorCol);
+		c.setPosition(anchorPos, TextCursor::MoveAnchor);
+		c.setPosition(m_visualCursor, TextCursor::KeepAnchor);
+		c.setVirtualBoxBounds(topVL, botVL, leftCol, rightCol);
+		edit->setTextCursor(c);
 	}
+}
+
+void ViEngine::syncBlockCursorFromPos(const TextDocument *doc, TextDocument::pos_t pos)
+{
+	if( !doc || m_mode != ViMode::VisualBlock )
+		return;
+	const ViewLineMgr &mgr = doc->lineMgr();
+	m_blockCursorVL = mgr.viewLineAtPos(pos);
+	m_blockCursorCol = mgr.viewLineColumnAtPos(pos);
 }
 
 bool ViEngine::computeMotionTarget(
@@ -1029,7 +1146,7 @@ bool ViEngine::computeMotionTarget(
 {
 	TextDocument *doc = edit->document();
 	const ViewLineMgr &mgr = doc->lineMgr();
-	const TextDocument::pos_t pos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine)
+	const TextDocument::pos_t pos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock)
 		? m_visualCursor
 		: edit->textCursor().position();
 	const int curLine = mgr.lineAtPos(pos);
@@ -1734,8 +1851,9 @@ bool ViEngine::search(TextEdit *edit, const QString &pattern, bool forward, int 
 	doc->setMark(QChar('\''), origPos);
 	if( doc->lineMgr().unfoldContaining(doc->lineMgr().lineAtPos(cur)) )
 		edit->refreshAfterFold();
-	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 		m_visualCursor = cur;
+		syncBlockCursorFromPos(doc, cur);
 		updateVisualSelection(edit);
 	} else {
 		TextCursor c = edit->textCursor();
@@ -1797,8 +1915,9 @@ bool ViEngine::previewSearch(TextEdit *edit, const QString &pattern, bool forwar
 	const TextDocument::pos_t target = static_cast<TextDocument::pos_t>(foundPos);
 	if( doc->lineMgr().unfoldContaining(doc->lineMgr().lineAtPos(target)) )
 		edit->refreshAfterFold();
-	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 		m_visualCursor = target;
+		syncBlockCursorFromPos(doc, target);
 		updateVisualSelection(edit);
 	} else {
 		TextCursor c = edit->textCursor();
@@ -1922,6 +2041,45 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			}
 			const bool wasInsert = (m_mode == ViMode::Insert);
 			TextCursor c = edit->textCursor();
+			if( wasInsert && m_blockInsertActive ) {
+				m_blockInsertActive = false;
+				TextDocument *doc = edit->document();
+				const TextDocument::pos_t endPos = c.position();
+				if( endPos > m_blockInsertStartPos
+					&& doc->lineMgr().lineAtPos(endPos) == m_blockInsertTopLn ) {
+					QString inserted;
+					inserted.reserve(static_cast<qsizetype>(endPos - m_blockInsertStartPos));
+					for( TextDocument::pos_t p = m_blockInsertStartPos; p < endPos; ++p )
+						inserted.append(doc->characterAt(p));
+					for( int ln = m_blockInsertTopLn + 1; ln <= m_blockInsertBotLn; ++ln ) {
+						while( doc->lineMgr().lineCount() <= ln )
+							doc->insert(doc->characterCount(), QStringLiteral("\n"));
+						const ViewLineMgr &lmgr = doc->lineMgr();
+						const TextDocument::pos_t ls = lmgr.lineStartPos(ln);
+						const TextDocument::pos_t le = lmgr.lineEndPos(ln);
+						int col = 0;
+						TextDocument::pos_t insPos = ls;
+						while( insPos < le && col < m_blockInsertCol ) {
+							const int cw = lmgr.charWidth(doc->characterAt(insPos), col);
+							if( col + cw > m_blockInsertCol )
+								break;
+							col += cw;
+							++insPos;
+						}
+						QString toIns;
+						if( col < m_blockInsertCol )
+							toIns.append(QString(m_blockInsertCol - col, QChar(' ')));
+						toIns.append(inserted);
+						doc->insert(insPos, toIns);
+					}
+					edit->notifyTextChanged();
+				}
+				doc->setMark(QChar('^'), m_blockInsertStartPos);
+				c.setPosition(m_blockInsertStartPos);
+				edit->setTextCursor(c);
+				setMode(ViMode::Normal, edit);
+				return true;
+			}
 			if( wasInsert )
 				edit->document()->setMark(QChar('^'), c.position());
 			const int ln = edit->document()->lineMgr().lineAtPos(c.position());
@@ -1975,7 +2133,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	if( key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Meta )
 		return true;
 
-	//	罫線モード（gb/gB）：Ctrl+上下左右で罫線描画、Shift+上下左右（および Ctrl+Shift+上下左右）で罫線消去
+	//	罫線モード（gl/gL）：Ctrl+上下左右で罫線描画、Shift+上下左右（および Ctrl+Shift+上下左右）で罫線消去
 	if( m_mode == ViMode::Keisen && !alt
 		&& (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) ) {
 		const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
@@ -2003,6 +2161,34 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 
 	//	Ctrl+C / Ctrl+V / Ctrl+S / Ctrl+O / Ctrl+T / Ctrl+W / F8 等のメニューショートカットは邪魔しない
 	if( ctrl && !alt ) {
+		if( (key == Qt::Key_Delete || key == Qt::Key_Backspace)
+			&& (m_mode == ViMode::VisualBlock
+				|| ((m_mode == ViMode::Normal || m_mode == ViMode::Keisen) && edit->textCursor().isBoxSelection())) ) {
+			TextCursor cur = edit->textCursor();
+			const QChar reg = m_register;
+			const QString yanked = cur.selectedText();
+			const bool wasVisualBlock = (m_mode == ViMode::VisualBlock);
+			if( wasVisualBlock ) {
+				m_lastVisualMode = m_mode;
+				m_lastVisualAnchor = m_visualAnchor;
+				m_lastVisualCursor = m_visualCursor;
+				m_lastBlockAnchorVL = m_blockAnchorVL;
+				m_lastBlockAnchorCol = m_blockAnchorCol;
+				m_lastBlockCursorVL = m_blockCursorVL;
+				m_lastBlockCursorCol = m_blockCursorCol;
+				m_mode = ViMode::Normal;
+			}
+			resetPending();
+			storeRegister(reg, yanked, false, true, true);
+			cur.removeSelectedText();
+			edit->setTextCursor(cur);
+			clampCursorInNormal(edit);
+			edit->notifyTextChanged();
+			if( wasVisualBlock )
+				notifyMode(edit);
+			discardCurrentCmd();
+			return true;
+		}
 		if( key == Qt::Key_R ) {
 			resetPending();
 			discardCurrentCmd();
@@ -2028,8 +2214,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				const int targetVLine = qBound(0, edit->viewLineForDisplayRow(targetDispRow), qMax(0, mgr.viewLineCount() - 1));
 				const int targetLn = mgr.viewLineToLine(targetVLine);
 				const TextDocument::pos_t target = firstNonBlankPos(*doc, targetLn);
-				if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+				if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 					m_visualCursor = target;
+					syncBlockCursorFromPos(doc, target);
 					updateVisualSelection(edit);
 				} else {
 					TextCursor c = edit->textCursor();
@@ -2054,8 +2241,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		return false;
 	}
 
-	//	Visual / VisualLine モードの PageUp / PageDown：1ページスクロール＋カーソル1ページ移動で選択範囲を拡張
-	if( (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine) && !ctrl && !alt
+	//	Visual / VisualLine / VisualBlock モードの PageUp / PageDown：1ページスクロール＋カーソル1ページ移動で選択範囲を拡張
+	if( (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock) && !ctrl && !alt
 		&& (event->modifiers() & Qt::ShiftModifier) == 0
 		&& (key == Qt::Key_PageUp || key == Qt::Key_PageDown) ) {
 		const int page = qMax(1, edit->visibleLineCount());
@@ -2068,6 +2255,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			const int cv = mgr.viewLineAtPos(m_visualCursor);
 			const int targetVL = qBound(0, cv + step, mgr.viewLineCount() - 1);
 			m_visualCursor = mgr.viewLineStartPos(targetVL);
+			syncBlockCursorFromPos(doc, m_visualCursor);
 			updateVisualSelection(edit);
 		}
 		resetPending();
@@ -2182,7 +2370,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			const TextDocument::pos_t mp = doc->markPos(markKey);
 			if( mp >= 0 ) {
 				const ViewLineMgr &mgr = doc->lineMgr();
-				const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine)
+				const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock)
 					? m_visualCursor : edit->textCursor().position();
 				const int targetLn = mgr.lineAtPos(mp);
 				TextDocument::pos_t target = linewise ? firstNonBlankPos(*doc, targetLn) : mp;
@@ -2198,8 +2386,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					doc->setMark(QChar('\''), curPos);
 					if( doc->lineMgr().unfoldContaining(targetLn) )
 						edit->refreshAfterFold();
-					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 						m_visualCursor = target;
+						syncBlockCursorFromPos(doc, target);
 						updateVisualSelection(edit);
 					} else {
 						TextCursor c = edit->textCursor();
@@ -2258,8 +2447,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				if( computeMotionTarget(edit, pref, false, cnt, !op.isNull(), op, target, lw, inc) ) {
 					if( !op.isNull() ) {
 						applyOperatorRange(edit, op, edit->textCursor().position(), target, lw, inc, reg);
-					} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 						m_visualCursor = target;
+						syncBlockCursorFromPos(edit->document(), target);
 						updateVisualSelection(edit);
 					} else {
 						TextCursor c = edit->textCursor();
@@ -2285,9 +2475,10 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				} else {
 					if( doc->lineMgr().unfoldContaining(targetLn) )
 						edit->refreshAfterFold();
-					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 						doc->setMark(QChar('\''), m_visualCursor);
 						m_visualCursor = target;
+						syncBlockCursorFromPos(doc, target);
 						updateVisualSelection(edit);
 					} else {
 						doc->setMark(QChar('\''), edit->textCursor().position());
@@ -2305,7 +2496,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					int effVLines = totalVLines;
 					if( mgr.lineCount() > 1 && mgr.lineLength(mgr.lineCount() - 1) == 0 && effVLines > 1 )
 						--effVLines;
-					const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine)
+					const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock)
 						? m_visualCursor : edit->textCursor().position();
 					const int curVl = qBound(0, mgr.viewLineAtPos(curPos), effVLines - 1);
 					TextDocument::pos_t target = curPos;
@@ -2372,8 +2563,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					if( ok ) {
 						if( !op.isNull() ) {
 							applyOperatorRange(edit, op, curPos, target, false, false, reg);
-						} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+						} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 							m_visualCursor = target;
+							syncBlockCursorFromPos(doc, target);
 							updateVisualSelection(edit);
 						} else {
 							TextCursor c = edit->textCursor();
@@ -2439,21 +2631,37 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					}
 				}
 			} else if( effCh == QChar('v') && op.isNull() ) {
-				if( (m_lastVisualMode == ViMode::Visual || m_lastVisualMode == ViMode::VisualLine)
+				if( (m_lastVisualMode == ViMode::Visual || m_lastVisualMode == ViMode::VisualLine || m_lastVisualMode == ViMode::VisualBlock)
 					&& m_lastVisualAnchor >= 0 && m_lastVisualCursor >= 0 ) {
 					TextDocument *doc = edit->document();
 					const TextDocument::pos_t maxPos = qMax(static_cast<TextDocument::pos_t>(0), doc->characterCount() - 1);
 					const ViMode nextMode = m_lastVisualMode;
 					const TextDocument::pos_t nextAnchor = qBound(static_cast<TextDocument::pos_t>(0), m_lastVisualAnchor, maxPos);
 					const TextDocument::pos_t nextCursor = qBound(static_cast<TextDocument::pos_t>(0), m_lastVisualCursor, maxPos);
-					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					const int nextBlockAnchorVL = m_lastBlockAnchorVL;
+					const int nextBlockAnchorCol = m_lastBlockAnchorCol;
+					const int nextBlockCursorVL = m_lastBlockCursorVL;
+					const int nextBlockCursorCol = m_lastBlockCursorCol;
+					if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 						m_lastVisualMode = m_mode;
 						m_lastVisualAnchor = m_visualAnchor;
 						m_lastVisualCursor = m_visualCursor;
+						if( m_mode == ViMode::VisualBlock ) {
+							m_lastBlockAnchorVL = m_blockAnchorVL;
+							m_lastBlockAnchorCol = m_blockAnchorCol;
+							m_lastBlockCursorVL = m_blockCursorVL;
+							m_lastBlockCursorCol = m_blockCursorCol;
+						}
 					}
 					m_mode = nextMode;
 					m_visualAnchor = nextAnchor;
 					m_visualCursor = nextCursor;
+					if( nextMode == ViMode::VisualBlock ) {
+						m_blockAnchorVL = nextBlockAnchorVL;
+						m_blockAnchorCol = nextBlockAnchorCol;
+						m_blockCursorVL = nextBlockCursorVL;
+						m_blockCursorCol = nextBlockCursorCol;
+					}
 					updateVisualSelection(edit);
 					notifyMode(edit);
 				}
@@ -2477,9 +2685,24 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					m_cb.openFile(path);
 				else if( m_cb.showStatus )
 					m_cb.showStatus(QStringLiteral("No file name under cursor"));
-			} else if( (effCh == QChar('b') || effCh == QChar('B')) && op.isNull()
+			} else if( effCh == QChar('b') && op.isNull() ) {
+				if( m_mode == ViMode::VisualBlock ) {
+					setMode(ViMode::Normal, edit);
+				} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					const ViewLineMgr &mgr = edit->document()->lineMgr();
+					m_blockAnchorVL = mgr.viewLineAtPos(m_visualAnchor);
+					m_blockAnchorCol = mgr.viewLineColumnAtPos(m_visualAnchor);
+					m_blockCursorVL = mgr.viewLineAtPos(m_visualCursor);
+					m_blockCursorCol = mgr.viewLineColumnAtPos(m_visualCursor);
+					m_mode = ViMode::VisualBlock;
+					updateVisualSelection(edit);
+					notifyMode(edit);
+				} else if( m_mode == ViMode::Normal || m_mode == ViMode::Keisen ) {
+					setMode(ViMode::VisualBlock, edit);
+				}
+			} else if( (effCh == QChar('l') || effCh == QChar('L')) && op.isNull()
 				&& (m_mode == ViMode::Normal || m_mode == ViMode::Keisen) ) {
-				m_keisenThick = (effCh == QChar('B'));
+				m_keisenThick = (effCh == QChar('L'));
 				setMode(ViMode::Keisen, edit);
 			}
 			discardCurrentCmd();
@@ -2570,8 +2793,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					const TextDocument::pos_t target = mgr.lineStartPos(targetLn);
 					if( !op.isNull() ) {
 						applyOperatorRange(edit, op, edit->textCursor().position(), target, true, false, reg);
-					} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+					} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 						m_visualCursor = target;
+						syncBlockCursorFromPos(edit->document(), target);
 						updateVisualSelection(edit);
 					} else {
 						TextCursor c = edit->textCursor();
@@ -2770,6 +2994,147 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		}
 	}
 
+	//	VisualBlock (BOX 選択) モードでの操作
+	if( m_mode == ViMode::VisualBlock ) {
+		if( effCh == QChar('"') ) { m_prefix = QChar('"'); return true; }
+		if( effCh == QChar('h') || effCh == QChar('j') || effCh == QChar('k') || effCh == QChar('l') ) {
+			if( effCh == QChar('h') ) {
+				for( int i = 0; i < cnt; ++i )
+					m_blockCursorCol = stepBlockColLeft(*doc, mgr, m_blockCursorVL, m_blockCursorCol);
+			} else if( effCh == QChar('l') ) {
+				for( int i = 0; i < cnt; ++i )
+					m_blockCursorCol = stepBlockColRight(*doc, mgr, m_blockCursorVL, m_blockCursorCol);
+			} else if( effCh == QChar('k') ) {
+				m_blockCursorVL = qMax(0, m_blockCursorVL - cnt);
+			} else {	//	'j'
+				m_blockCursorVL = qMin(mgr.viewLineCount() + 10000, m_blockCursorVL + cnt);
+			}
+			resetPending();
+			discardCurrentCmd();
+			updateVisualSelection(edit);
+			return true;
+		}
+		if( effCh == QChar('I') || effCh == QChar('A') ) {
+			const bool isAppend = (effCh == QChar('A'));
+			const int topVL = qMin(m_blockAnchorVL, m_blockCursorVL);
+			const int botVL = qMax(m_blockAnchorVL, m_blockCursorVL);
+			int targetCol = qMin(m_blockAnchorCol, m_blockCursorCol);
+			if( isAppend ) {
+				const int maxCol = qMax(m_blockAnchorCol, m_blockCursorCol);
+				const int ownerVL = (m_blockCursorCol >= m_blockAnchorCol) ? m_blockCursorVL : m_blockAnchorVL;
+				int sCol = maxCol, eCol = maxCol + 1;
+				blockCharWidthAt(*doc, mgr, ownerVL, maxCol, &sCol, &eCol);
+				targetCol = eCol;
+			}
+			const int nVL = mgr.viewLineCount();
+			const int nLines = mgr.lineCount();
+			const int topLn = (topVL < nVL) ? mgr.viewLineToLine(topVL) : ((nLines - 1) + (topVL - (nVL - 1)));
+			const int botLn = (botVL < nVL) ? mgr.viewLineToLine(botVL) : ((nLines - 1) + (botVL - (nVL - 1)));
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
+			m_lastBlockAnchorVL = m_blockAnchorVL;
+			m_lastBlockAnchorCol = m_blockAnchorCol;
+			m_lastBlockCursorVL = m_blockCursorVL;
+			m_lastBlockCursorCol = m_blockCursorCol;
+			if( !m_changeUndoOpen && !m_replayingDot ) {
+				doc->undoMgr().openBlock();
+				m_changeUndoOpen = true;
+			}
+			while( doc->lineMgr().lineCount() <= topLn )
+				doc->insert(doc->characterCount(), QStringLiteral("\n"));
+			const ViewLineMgr &lmgr = doc->lineMgr();
+			const TextDocument::pos_t ls = lmgr.lineStartPos(topLn);
+			const TextDocument::pos_t le = lmgr.lineEndPos(topLn);
+			int col = 0;
+			TextDocument::pos_t insPos = ls;
+			while( insPos < le && col < targetCol ) {
+				const int cw = lmgr.charWidth(doc->characterAt(insPos), col);
+				if( col + cw > targetCol )
+					break;
+				col += cw;
+				++insPos;
+			}
+			if( col < targetCol ) {
+				const QString pad(targetCol - col, QChar(' '));
+				doc->insert(insPos, pad);
+				insPos += static_cast<TextDocument::pos_t>(pad.size());
+				edit->notifyTextChanged();
+			}
+			m_blockInsertActive = true;
+			m_blockInsertTopLn = topLn;
+			m_blockInsertBotLn = botLn;
+			m_blockInsertCol = targetCol;
+			m_blockInsertStartPos = insPos;
+			TextCursor cur = edit->textCursor();
+			cur.setPosition(insPos, TextCursor::MoveAnchor);
+			edit->setTextCursor(cur);
+			m_insertRepeatCount = 1;
+			setMode(ViMode::Insert, edit);
+			return true;
+		}
+		if( effCh == QChar('v') ) {
+			m_mode = ViMode::Visual;
+			updateVisualSelection(edit);
+			notifyMode(edit);
+			resetPending();
+			return true;
+		}
+		if( effCh == QChar('V') ) {
+			m_mode = ViMode::VisualLine;
+			updateVisualSelection(edit);
+			notifyMode(edit);
+			resetPending();
+			return true;
+		}
+		if( key == Qt::Key_Delete || effCh == QChar('d') || effCh == QChar('x') || effCh == QChar('X') ) {
+			TextCursor cur = edit->textCursor();
+			const QChar reg = m_register;
+			const QString yanked = cur.selectedText();
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
+			m_lastBlockAnchorVL = m_blockAnchorVL;
+			m_lastBlockAnchorCol = m_blockAnchorCol;
+			m_lastBlockCursorVL = m_blockCursorVL;
+			m_lastBlockCursorCol = m_blockCursorCol;
+			m_mode = ViMode::Normal;
+			resetPending();
+			storeRegister(reg, yanked, false, true, true);
+			cur.replaceBoxSelectionWithSpaces();
+			edit->setTextCursor(cur);
+			clampCursorInNormal(edit);
+			edit->notifyTextChanged();
+			notifyMode(edit);
+			discardCurrentCmd();
+			return true;
+		}
+		if( effCh == QChar('y') ) {
+			TextCursor cur = edit->textCursor();
+			const QChar reg = m_register;
+			const QString yanked = cur.selectedText();
+			m_lastVisualMode = m_mode;
+			m_lastVisualAnchor = m_visualAnchor;
+			m_lastVisualCursor = m_visualCursor;
+			m_lastBlockAnchorVL = m_blockAnchorVL;
+			m_lastBlockAnchorCol = m_blockAnchorCol;
+			m_lastBlockCursorVL = m_blockCursorVL;
+			m_lastBlockCursorCol = m_blockCursorCol;
+			m_mode = ViMode::Normal;
+			resetPending();
+			storeRegister(reg, yanked, false, false, true);
+			cur.clearSelection();
+			cur.setPosition(posAtVirtualVLCol(*doc, mgr, qMin(m_lastBlockAnchorVL, m_lastBlockCursorVL), qMin(m_lastBlockAnchorCol, m_lastBlockCursorCol)));
+			edit->setTextCursor(cur);
+			clampCursorInNormal(edit);
+			notifyMode(edit);
+			if( m_cb.showStatus )
+				m_cb.showStatus(QStringLiteral("Box yanked"));
+			discardCurrentCmd();
+			return true;
+		}
+	}
+
 	//	Visual / VisualLine モードでの操作
 	if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
 		if( effCh == QChar('"') ) { m_prefix = QChar('"'); return true; }
@@ -2856,7 +3221,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		m_prefix = effCh;
 		return true;
 	}
-	//	罫線モード（gb）：hjkl で罫線描画、HJKL で罫線消去（カウント指定対応）、他は通常コマンド動作
+	//	罫線モード（gl/gL）：hjkl で罫線描画、HJKL で罫線消去（カウント指定対応）、他は通常コマンド動作
 	if( m_mode == ViMode::Keisen && key != Qt::Key_Backspace
 		&& (effCh == QChar('h') || effCh == QChar('j') || effCh == QChar('k') || effCh == QChar('l')
 			|| effCh == QChar('H') || effCh == QChar('J') || effCh == QChar('K') || effCh == QChar('L')) ) {
@@ -2897,8 +3262,9 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				&& doc->lineMgr().unfoldContaining(doc->lineMgr().lineAtPos(target)) ) {
 				edit->refreshAfterFold();
 			}
-			if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine ) {
+			if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
 				m_visualCursor = target;
+				syncBlockCursorFromPos(doc, target);
 				updateVisualSelection(edit);
 			} else {
 				TextCursor c = edit->textCursor();
@@ -2931,7 +3297,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		if( cur.hasSelection() ) {
 			word = cur.selectedText();
 			const TextDocument::pos_t selStart = cur.selectionStart();
-			if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine )
+			if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock )
 				setMode(ViMode::Normal, edit);
 			TextCursor c = edit->textCursor();
 			c.clearSelection();
@@ -3677,9 +4043,9 @@ QString ViEngine::cheatSheet()
 MODE
   i/a/o/O  insert before/after/below/above   I/A         line start/end
   s/S/cc   delete char/line and insert       Esc/Ctrl-[  normal mode
-  v/V      visual / visual line mode         gv          reselect last visual
+  v/V/gb   visual / line / BOX mode          gv          reselect last visual
   gi       resume insert at last pos         R           replace mode
-  gb/gB    keisen mode thin/thick (hjkl draw, HJKL erase, Esc normal)
+  gl/gL    keisen mode thin/thick (hjkl draw, HJKL erase, Esc normal)
  
 MOTION
   h/j/k/l  left/down/up/right                0/^/$       line start(col0)/nonblank/end

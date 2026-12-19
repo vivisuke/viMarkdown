@@ -46,13 +46,15 @@ public:
 		}
 	}
 	TextCursor(const TextCursor &o)
-		: m_doc(o.m_doc), m_pos(o.m_pos), m_anchor(o.m_anchor), m_goalColumn(o.m_goalColumn), m_goalLineColumn(o.m_goalLineColumn), m_boxSelection(o.m_boxSelection) {
+		: m_doc(o.m_doc), m_pos(o.m_pos), m_anchor(o.m_anchor), m_goalColumn(o.m_goalColumn), m_goalLineColumn(o.m_goalLineColumn), m_boxSelection(o.m_boxSelection)
+		, m_hasVirtualBox(o.m_hasVirtualBox), m_vBoxTopVL(o.m_vBoxTopVL), m_vBoxBotVL(o.m_vBoxBotVL), m_vBoxLeftCol(o.m_vBoxLeftCol), m_vBoxRightCol(o.m_vBoxRightCol) {
 		if( m_doc != nullptr ) m_doc->registerCursor(this);
 	}
 	TextCursor& operator=(const TextCursor &o) {
 		if( this != &o ) {
 			if( m_doc != nullptr ) m_doc->unregisterCursor(this);
 			m_doc = o.m_doc; m_pos = o.m_pos; m_anchor = o.m_anchor; m_goalColumn = o.m_goalColumn; m_goalLineColumn = o.m_goalLineColumn; m_boxSelection = o.m_boxSelection;
+			m_hasVirtualBox = o.m_hasVirtualBox; m_vBoxTopVL = o.m_vBoxTopVL; m_vBoxBotVL = o.m_vBoxBotVL; m_vBoxLeftCol = o.m_vBoxLeftCol; m_vBoxRightCol = o.m_vBoxRightCol;
 			if( m_doc != nullptr ) m_doc->registerCursor(this);
 		}
 		return *this;
@@ -67,12 +69,28 @@ public:
 	//	位置・選択
 	pos_t position() const { return m_pos; }
 	pos_t anchor() const { return m_anchor; }
-	bool hasSelection() const { return m_pos != m_anchor; }
-	void setBoxSelection(bool enabled) { m_boxSelection = enabled; }
+	bool hasSelection() const { return m_pos != m_anchor || (m_boxSelection && m_hasVirtualBox); }
+	void setBoxSelection(bool enabled) { m_boxSelection = enabled; if( !enabled ) m_hasVirtualBox = false; }
+	void setVirtualBoxBounds(int topVL, int botVL, int leftCol, int rightCol) {
+		m_boxSelection = true;
+		m_hasVirtualBox = true;
+		m_vBoxTopVL = topVL < 0 ? 0 : topVL;
+		m_vBoxBotVL = botVL < m_vBoxTopVL ? m_vBoxTopVL : botVL;
+		m_vBoxLeftCol = leftCol < 0 ? 0 : leftCol;
+		m_vBoxRightCol = rightCol < m_vBoxLeftCol ? m_vBoxLeftCol : rightCol;
+	}
+	bool hasVirtualBoxBounds() const { return m_boxSelection && m_hasVirtualBox; }
 	bool boxSelectionMode() const { return m_boxSelection; }
 	bool isBoxSelection() const { return m_boxSelection && hasSelection(); }
 	bool boxSelectionViewBounds(int &outTopVL, int &outBotVL, int &outLeftCol, int &outRightCol) const {
 		if( m_doc == nullptr || !isBoxSelection() ) return false;
+		if( m_hasVirtualBox ) {
+			outTopVL = m_vBoxTopVL;
+			outBotVL = m_vBoxBotVL;
+			outLeftCol = m_vBoxLeftCol;
+			outRightCol = m_vBoxRightCol;
+			return true;
+		}
 		const ViewLineMgr &mgr = m_doc->lineMgr();
 		if( mgr.viewLineCount() <= 0 ) return false;
 		const int vlA = mgr.viewLineAtPos(m_anchor);
@@ -148,13 +166,14 @@ public:
 			text[i] = m_doc->characterAt(s + i);
 		return text;
 	}
-	void clearSelection() { m_anchor = m_pos; m_boxSelection = false; }
+	void clearSelection() { m_anchor = m_pos; m_boxSelection = false; m_hasVirtualBox = false; }
 	void setPosition(pos_t pos, MoveMode mode = MoveAnchor) {
 		if( m_doc == nullptr ) return;
 		m_pos = clampPos(pos);
 		if( mode == MoveAnchor ) {
 			m_anchor = m_pos;
 			m_boxSelection = false;
+			m_hasVirtualBox = false;
 		}
 		m_goalColumn = -1;
 		m_goalLineColumn = -1;
@@ -182,6 +201,7 @@ public:
 		if( mode == MoveAnchor ) {
 			m_anchor = m_pos;	//	移動できなくても選択は解除される
 			m_boxSelection = false;
+			m_hasVirtualBox = false;
 		}
 		return m_pos != before;
 	}
@@ -373,6 +393,7 @@ public:
 		}
 		m_doc->erase(selectionStart(), selectionEnd());	//	調整で位置・アンカーとも開始位置へ
 		m_boxSelection = false;
+		m_hasVirtualBox = false;
 		m_goalColumn = -1;
 		m_goalLineColumn = -1;
 	}
@@ -585,4 +606,9 @@ private:
 	int m_goalColumn;	//	Up/Down 継続時の目標カラム（表示幅単位、-1 = 未設定）
 	int m_goalLineColumn;	//	UpLine/DownLine 継続時の目標カラム（文字単位、-1 = 未設定）
 	bool m_boxSelection;	//	BOX（矩形）選択モード
+	bool m_hasVirtualBox = false;	//	改行右・EOF下を含む仮想矩形選択
+	int m_vBoxTopVL = 0;
+	int m_vBoxBotVL = 0;
+	int m_vBoxLeftCol = 0;
+	int m_vBoxRightCol = 0;
 };

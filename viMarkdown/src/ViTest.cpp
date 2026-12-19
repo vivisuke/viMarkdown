@@ -4100,6 +4100,58 @@ const QVector<ViTestCase> kViTestCases = {
 			"2.",     "‖6\n",
 		}
 	},
+	{ "VisualBlock (gb) - BOX yank, delete to spaces, shift-left delete, and overwrite put",
+		"‖abcd\n1234\nwxyz\n",
+		{
+			"lgbjly",   "a‖bcd\n1234\nwxyz\n",
+			"jj0p",     "abcd\n1234\nw‖bcz\n 23\n",
+			"u",        "abcd\n1234\nw‖xyz\n",
+			"gglgbjld", "a‖  d\n1  4\nwxyz\n",
+			"u",        "a‖bcd\n1234\nwxyz\n",
+			"gbjl<C-Delete>", "a‖d\n14\nwxyz\n",
+			"u",              "a‖bcd\n1234\nwxyz\n",
+			"gbjl<C-BS>",     "a‖d\n14\nwxyz\n",
+			"u",              "a‖bcd\n1234\nwxyz\n",
+		}
+	},
+	{ "VisualBlock (gb) - free cursor past EOL and EOF",
+		"‖ab\n12345\n",
+		{
+			"gb4ljd",            "‖  \n     \n",
+			"u",                 "‖ab\n12345\n",
+			"gb2l3j<C-Delete>",  "‖\n45\n",
+			"u",                 "‖ab\n12345\n",
+		}
+	},
+	{ "VisualBlock (gb) - block insert (I text Esc)",
+		"‖aaa\nbbb\nccc\n",
+		{
+			"gb2jI// ", "‖// aaa\n// bbb\n// ccc\n",
+			"u",        "‖aaa\nbbb\nccc\n",
+		}
+	},
+	{ "VisualBlock (gb) - block insert with short line padding",
+		"123‖45\nab\n12345\n",
+		{
+			"gb2jI|", "123‖|45\nab |\n123|45\n",
+			"u",      "123‖45\nab\n12345\n",
+		}
+	},
+	{ "VisualBlock (gb) - block append (A text Esc)",
+		"‖aaa\nbb\nccc\n",
+		{
+			"gb2l2jA;", "aaa‖;\nbb ;\nccc;\n",
+			"u",        "aa‖a\nbb\nccc\n",
+		}
+	},
+	{ "Keisen mode (gl / gL) - thin and thick draw",
+		"‖    \n    \n",
+		{
+			"gll\x1b", "─‖→\n    \n",
+			"u",       "‖    \n    \n",
+			"gLl\x1b", "━‖→\n    \n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
@@ -4225,6 +4277,8 @@ bool trySendSpecialToken(TextEdit *edit, const QString &cmd, qsizetype &i)
 	else if( tok == QStringLiteral("Right") ) key = Qt::Key_Right;
 	else if( tok == QStringLiteral("Up") ) key = Qt::Key_Up;
 	else if( tok == QStringLiteral("Down") ) key = Qt::Key_Down;
+	else if( tok == QStringLiteral("Delete") ) key = Qt::Key_Delete;
+	else if( tok == QStringLiteral("BS") ) key = Qt::Key_Backspace;
 	else if( tok == QStringLiteral("r") && mods == Qt::ControlModifier ) key = Qt::Key_R;
 	else return false;
 

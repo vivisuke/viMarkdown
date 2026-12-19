@@ -3173,7 +3173,13 @@ int TextEdit::xOfVirtualLineCol(int ln, int targetCol) const
 
 void TextEdit::updateScrollBars()
 {
-	int maxTop = totalDisplayRows() - pageLines();
+	int rowsCount = totalDisplayRows();
+	if( m_cursor.hasVirtualBoxBounds() ) {
+		int topVL = 0, botVL = 0, lc = 0, rc = 0;
+		if( m_cursor.boxSelectionViewBounds(topVL, botVL, lc, rc) )
+			rowsCount = qMax(rowsCount, botVL + 1);
+	}
+	int maxTop = rowsCount - pageLines();
 	if( maxTop < 0 ) maxTop = 0;
 	QScrollBar *bar = verticalScrollBar();
 	bar->setRange(0, maxTop);
@@ -3200,7 +3206,9 @@ void TextEdit::updateWrapWidth()
 void TextEdit::ensureCursorVisible()
 {
 	const ViewLineMgr &mgr = m_doc.lineMgr();
-	int cv = displayRowForViewLine(mgr.viewLineAtPos(m_cursor.position()));
+	int cv = (m_vi.isEnabled() && m_vi.mode() == ViMode::VisualBlock && !(m_diffMode && !m_diffRows.isEmpty()))
+		? m_vi.blockCursorVL()
+		: displayRowForViewLine(mgr.viewLineAtPos(m_cursor.position()));
 	QScrollBar *bar = verticalScrollBar();
 	int top = bar->value();
 	if( cv < top )
@@ -3470,7 +3478,7 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 				m_onCursorChanged();
 			return;
 		}
-		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
 			m_vi.setMode(ViMode::Normal, this);
 		if( (event->modifiers() & Qt::ShiftModifier) != 0 && m_lineAnchor >= 0 ) {
 			selectLogicalLineRange(m_lineAnchor, ln);
@@ -3650,14 +3658,22 @@ void TextEdit::paintEvent(QPaintEvent *event)
 	int boxTopVL = 0, boxBotVL = -1;
 	int boxX1 = 0, boxX2 = 0;
 	if( isBoxSel ) {
-		const int vlA = mgr.viewLineAtPos(m_cursor.anchor());
-		const int vlP = mgr.viewLineAtPos(m_cursor.position());
-		boxTopVL = qMin(vlA, vlP);
-		boxBotVL = qMax(vlA, vlP);
-		const int xA = xOfPosInViewLine(vlA, m_cursor.anchor());
-		const int xP = xOfPosInViewLine(vlP, m_cursor.position());
-		boxX1 = qMin(xA, xP);
-		boxX2 = qMax(xA, xP);
+		if( m_cursor.hasVirtualBoxBounds() ) {
+			int leftCol = 0, rightCol = 0;
+			m_cursor.boxSelectionViewBounds(boxTopVL, boxBotVL, leftCol, rightCol);
+			const int halfW = qMax(1, fm.horizontalAdvance(QChar(' ')));
+			boxX1 = LEFT_MARGIN + leftCol * halfW;
+			boxX2 = LEFT_MARGIN + rightCol * halfW;
+		} else {
+			const int vlA = mgr.viewLineAtPos(m_cursor.anchor());
+			const int vlP = mgr.viewLineAtPos(m_cursor.position());
+			boxTopVL = qMin(vlA, vlP);
+			boxBotVL = qMax(vlA, vlP);
+			const int xA = xOfPosInViewLine(vlA, m_cursor.anchor());
+			const int xP = xOfPosInViewLine(vlP, m_cursor.position());
+			boxX1 = qMin(xA, xP);
+			boxX2 = qMax(xA, xP);
+		}
 	}
 
 	const QColor defaultTextColor = palette().color(QPalette::Text);
@@ -3928,6 +3944,25 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				const int gx = xOfPosInViewLine(viewLine, gp);
 				painter.fillRect(gx - 1, y + 2, 2, qMax(4, lh - 4), kDiffGapColor);
 			}
+		}
+	}
+	//	EOF を超えて拡張された仮想 BOX 選択領域の描画
+	if( isBoxSel && m_cursor.hasVirtualBoxBounds() && !useDiffRows && boxBotVL >= mgr.viewLineCount() ) {
+		const QColor boxFill = isDarkBg ? QColor(0x2A, 0x7A, 0x5E, 0xC8) : QColor(0x98, 0xE2, 0xC6, 0xB8);
+		const QColor boxBorder = isDarkBg ? QColor(0x58, 0xC8, 0x9E, 0xE0) : QColor(0x20, 0x90, 0x68, 0xD0);
+		const int w = boxX2 > boxX1 ? (boxX2 - boxX1) : 2;
+		const int startVL = qMax(mgr.viewLineCount(), qMax(boxTopVL, top + firstRow));
+		const int endVL = qMin(boxBotVL, top + lastRow);
+		for( int vl = startVL; vl <= endVL; ++vl ) {
+			const int y = (vl - top) * lh;
+			painter.fillRect(boxX1, y, w, lh, boxFill);
+			painter.setPen(boxBorder);
+			painter.drawLine(boxX1, y, boxX1, y + lh - 1);
+			painter.drawLine(boxX1 + w - 1, y, boxX1 + w - 1, y + lh - 1);
+			if( vl == boxTopVL )
+				painter.drawLine(boxX1, y, boxX1 + w - 1, y);
+			if( vl == boxBotVL )
+				painter.drawLine(boxX1, y + lh - 1, boxX1 + w - 1, y + lh - 1);
 		}
 	}
 	//	カーソル（フォーカス時は赤 2px 縦棒、非フォーカス時は黒 2px 幅 I ビーム）
@@ -4274,8 +4309,9 @@ void TextEdit::openLineWithKeisen(bool nextLine)
 		int topVL = 0, botVL = 0, leftCol = 0, rightCol = 0;
 		if( !m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol) )
 			return;
-		const int topLn = qBound(0, mgr.viewLineToLine(topVL), nLines - 1);
-		const int botLn = qBound(topLn, mgr.viewLineToLine(botVL), nLines - 1);
+		const int maxVL = qMax(0, mgr.viewLineCount() - 1);
+		const int topLn = qBound(0, mgr.viewLineToLine(qBound(0, topVL, maxVL)), nLines - 1);
+		const int botLn = qBound(topLn, mgr.viewLineToLine(qBound(0, botVL, maxVL)), nLines - 1);
 		const int targetCol = nextLine ? leftCol : rightCol;
 
 		enum HLineKind { HL_None = 0, HL_Thin, HL_Thick, HL_Double };
@@ -4994,10 +5030,14 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 	}
 	case Qt::Key_Backspace:
 		if( m_cursor.hasSelection() ) {
-			if( m_cursor.isBoxSelection() )
-				m_cursor.replaceBoxSelectionWithSpaces();
-			else
+			if( m_cursor.isBoxSelection() ) {
+				if( ctrl )
+					m_cursor.removeSelectedText();
+				else
+					m_cursor.replaceBoxSelectionWithSpaces();
+			} else {
 				replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
+			}
 			textChanged = true;
 		} else if( m_cursor.position() > 0 ) {
 			const TextDocument::pos_t pos = m_cursor.position();
@@ -5035,10 +5075,14 @@ void TextEdit::keyPressEvent(QKeyEvent *event)
 			}
 		}
 		if( m_cursor.hasSelection() ) {
-			if( m_cursor.isBoxSelection() )
-				m_cursor.replaceBoxSelectionWithSpaces();
-			else
+			if( m_cursor.isBoxSelection() ) {
+				if( ctrl )
+					m_cursor.removeSelectedText();
+				else
+					m_cursor.replaceBoxSelectionWithSpaces();
+			} else {
 				replaceRangeKeepingKeisen(m_cursor.selectionStart(), m_cursor.selectionEnd(), QString());
+			}
 			textChanged = true;
 		} else if( m_cursor.position() < m_doc.characterCount() ) {
 			const TextDocument::pos_t pos = m_cursor.position();
@@ -5172,18 +5216,29 @@ bool TextEdit::isPointInSelection(const QPoint &pt) const
 	if( m_cursor.isBoxSelection() ) {
 		const ViewLineMgr &mgr = m_doc.lineMgr();
 		if( mgr.viewLineCount() <= 0 ) return false;
-		const int vlA = mgr.viewLineAtPos(m_cursor.anchor());
-		const int vlP = mgr.viewLineAtPos(m_cursor.position());
-		const int topVL = qMin(vlA, vlP);
-		const int botVL = qMax(vlA, vlP);
-		const int xA = xOfPosInViewLine(vlA, m_cursor.anchor());
-		const int xP = xOfPosInViewLine(vlP, m_cursor.position());
-		const int x1 = qMin(xA, xP);
-		const int x2 = qMax(xA, xP);
+		int topVL = 0, botVL = 0, x1 = 0, x2 = 0;
+		if( m_cursor.hasVirtualBoxBounds() ) {
+			int leftCol = 0, rightCol = 0;
+			m_cursor.boxSelectionViewBounds(topVL, botVL, leftCol, rightCol);
+			const int halfW = qMax(1, fontMetrics().horizontalAdvance(QChar(' ')));
+			x1 = LEFT_MARGIN + leftCol * halfW;
+			x2 = LEFT_MARGIN + rightCol * halfW;
+		} else {
+			const int vlA = mgr.viewLineAtPos(m_cursor.anchor());
+			const int vlP = mgr.viewLineAtPos(m_cursor.position());
+			topVL = qMin(vlA, vlP);
+			botVL = qMax(vlA, vlP);
+			const int xA = xOfPosInViewLine(vlA, m_cursor.anchor());
+			const int xP = xOfPosInViewLine(vlP, m_cursor.position());
+			x1 = qMin(xA, xP);
+			x2 = qMax(xA, xP);
+		}
 		if( x2 <= x1 ) return false;
 		const int lh = qMax(1, lineHeight());
 		const int dispRow = verticalScrollBar()->value() + pt.y() / lh;
-		const int vl = viewLineForDisplayRow(dispRow);
+		const int vl = m_cursor.hasVirtualBoxBounds() && !(m_diffMode && !m_diffRows.isEmpty())
+			? dispRow
+			: viewLineForDisplayRow(dispRow);
 		return vl >= topVL && vl <= botVL && pt.x() >= x1 && pt.x() <= x2;
 	}
 	const TextDocument::pos_t pos = posFromPoint(pt);
@@ -5206,7 +5261,7 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 			setFocus();
 			return;
 		}
-		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
 			m_vi.setMode(ViMode::Normal, this);
 		m_dragPending = false;
 		m_dragging = true;
@@ -5241,7 +5296,7 @@ void TextEdit::mousePressEvent(QMouseEvent *event)
 void TextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 {
 	if( event->button() == Qt::LeftButton ) {
-		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
 			m_vi.setMode(ViMode::Normal, this);
 		m_dragPending = false;
 		wordBoundsAt(posFromPoint(event->pos()), m_wordAnchorStart, m_wordAnchorEnd);
@@ -5550,7 +5605,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 			}
 		}
 
-		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
 			m_vi.setMode(ViMode::Normal, this);
 
 		const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;

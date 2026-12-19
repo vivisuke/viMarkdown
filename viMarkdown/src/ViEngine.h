@@ -17,6 +17,7 @@ enum class ViMode {
 	Insert,
 	Visual,
 	VisualLine,
+	VisualBlock,
 	Replace,
 	Keisen,
 };
@@ -46,6 +47,8 @@ public:
 	QString modeLabel() const;
 	TextDocument::pos_t visualAnchor() const { return m_visualAnchor; }
 	TextDocument::pos_t visualCursor() const { return m_visualCursor; }
+	int blockCursorVL() const { return m_blockCursorVL; }
+	int blockCursorCol() const { return m_blockCursorCol; }
 
 	void setCallbacks(Callbacks cb) { m_cb = std::move(cb); }
 
@@ -99,6 +102,7 @@ private:
 	bool applyOperatorRange(TextEdit *edit, QChar op, TextDocument::pos_t p1, TextDocument::pos_t p2,
 	                        bool linewise, bool inclusive, QChar reg = QChar());
 	void updateVisualSelection(TextEdit *edit);
+	void syncBlockCursorFromPos(const TextDocument *doc, TextDocument::pos_t pos);
 	bool doPut(TextEdit *edit, bool before, int count, QChar reg = QChar());
 	void storeRegister(QChar reg, const QString &text, bool linewise, bool isDelete, bool boxwise = false);
 	bool resolveRegister(QChar reg, QString &outText, bool &outLinewise, bool *outBoxwise = nullptr) const;
@@ -125,6 +129,19 @@ private:
 	ViMode m_lastVisualMode = ViMode::Normal;
 	TextDocument::pos_t m_lastVisualAnchor = -1;
 	TextDocument::pos_t m_lastVisualCursor = -1;
+	int m_blockAnchorVL = 0;
+	int m_blockAnchorCol = 0;
+	int m_blockCursorVL = 0;
+	int m_blockCursorCol = 0;
+	int m_lastBlockAnchorVL = 0;
+	int m_lastBlockAnchorCol = 0;
+	int m_lastBlockCursorVL = 0;
+	int m_lastBlockCursorCol = 0;
+	bool m_blockInsertActive = false;
+	int m_blockInsertTopLn = 0;
+	int m_blockInsertBotLn = 0;
+	int m_blockInsertCol = 0;
+	TextDocument::pos_t m_blockInsertStartPos = 0;
 	bool m_changeUndoOpen = false;
 	RegisterEntry m_unnamedReg;			//	""（無名レジスタ）
 	RegisterEntry m_yankReg;			//	"0（直前ヤンク専用）
