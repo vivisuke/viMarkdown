@@ -4191,6 +4191,7 @@ Pandoc スパン: [強調]{style="color: #cc0000; background-color: #fff3a0;"} /
 1. 連番
 - リスト
 - [ ] チェックボックス
+> 引用
 リンク: [テキスト](url) or [テキスト](filename.md#見出し)
 画像: ![テキスト](image.png) or 画像ペースト
 表組み:（Table: 行と {header=N width=...} は省略可）
@@ -4238,6 +4239,7 @@ Style definition:
 1. Numbered list
 - Bullet list
 - [ ] Checkbox
+> Blockquote
 Link: [Text](url) or [Text](filename.md#heading)
 Image: ![Text](image.png) or Paste image
 Table: (Table: line and {header=N width=...} are optional)
