@@ -4170,25 +4170,37 @@ void MainWindow::onClipboardHistory()
 
 void MainWindow::onAction_MarkdownCheatSheet()
 {
-    const bool isJapanese = (QLocale::system().language() == QLocale::Japanese);
+    const int lang = QSettings().value(KEY_LANGUAGE, SystemDefault).toInt();
+    const bool isJapanese = (lang == Japanese)
+        || (lang == SystemDefault && QLocale::system().language() == QLocale::Japanese);
     do_output(isJapanese ? QStringLiteral(R"(
 マークダウン書式：
 # タイトル
 ## 大見出し
 ### 中見出し
 本文...
-**ボールド** *イタリック* ~~打ち消し線~~
+**ボールド** *イタリック* ~~打ち消し線~~ `code`
+脚注: 本文^[脚注テキスト]（通し番号 *1, *2... で自動採番）
+Pandoc スパン: [強調]{style="color: #cc0000; background-color: #fff3a0;"} / [テキスト]{.class #id}
+スタイル定義:
+<style>
+  .warn { color: #cc0000; font-weight: bold; }
+  #lead { background-color: #fff3a0; font-size: 14pt; }
+</style>
+[注意]{.warn} / <div id="lead">本文</div>
 1. 連番
 - リスト
 - [ ] チェックボックス
 リンク: [テキスト](url) or [テキスト](filename.md#見出し)
 画像: ![テキスト](image.png) or 画像ペースト
-表組み:
+表組み:（Table: 行と {header=N width=...} は省略可）
+Table: title-text
 |見出し|見出し|
 |-----:|------|
 |   123|abc   |
 
-```CSV
+Table: title-text
+```CSV{header=1 width=50%}
 見出し, 見出し
 123, abc
 ```
@@ -4196,9 +4208,14 @@ void MainWindow::onAction_MarkdownCheatSheet()
 <svg width="320" height="200">
   <ellipse cx="160" cy="100" rx="100" ry="50" fill="yellow" stroke="green" stroke-width="2"/>
   <text x="160" y="100" font-family="Arial" font-size="24" text-anchor="middle" dominant-baseline="central" >
-Hello SVG!
-</text>
+    Hello SVG!
+  </text>
 </svg>
+```
+```keisen
+┌────┐    ┌────┐
+│  入力  │─→│  出力  │
+└────┘    └────┘
 ```
 罫線モード: Shift + F5
 　罫線描画: Ctrl + 上下左右キー
@@ -4209,18 +4226,28 @@ Markdown syntax:
 ## Heading 1
 ### Heading 2
 Body text...
-**Bold** *Italic* ~~Strikethrough~~
+**Bold** *Italic* ~~Strikethrough~~ `code`
+Footnote: text^[footnote text] (auto-numbered *1, *2...)
+Pandoc span: [text]{style="color: #cc0000; background-color: #fff3a0;"} / [text]{.class #id}
+Style definition:
+<style>
+  .warn { color: #cc0000; font-weight: bold; }
+  #lead { background-color: #fff3a0; font-size: 14pt; }
+</style>
+[Warning]{.warn} / <div id="lead">Body</div>
 1. Numbered list
 - Bullet list
 - [ ] Checkbox
 Link: [Text](url) or [Text](filename.md#heading)
 Image: ![Text](image.png) or Paste image
-Table:
+Table: (Table: line and {header=N width=...} are optional)
+Table: title-text
 |Header|Header|
 |-----:|------|
 |   123|abc   |
 
-```CSV
+Table: title-text
+```CSV{header=1 width=50%}
 Header, Header
 123, abc
 ```
@@ -4228,9 +4255,14 @@ Header, Header
 <svg width="320" height="200">
   <ellipse cx="160" cy="100" rx="100" ry="50" fill="yellow" stroke="green" stroke-width="2"/>
   <text x="160" y="100" font-family="Arial" font-size="24" text-anchor="middle" dominant-baseline="central" >
-Hello SVG!
-</text>
+    Hello SVG!
+  </text>
 </svg>
+```
+```keisen
+┌────┐    ┌────┐
+│ Input  │─→│ Output │
+└────┘    └────┘
 ```
 Keisen mode: Shift + F5
 　Draw: Ctrl + Arrow keys

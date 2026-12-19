@@ -1504,21 +1504,21 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="685"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="631"/>
         <source>&amp;PDF</source>
-        <translation>PDF(&amp;P)</translation>
+        <translation>&amp;PDF</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="377"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="686"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="632"/>
         <source>&amp;HTML</source>
-        <translation>HTML(&amp;H)</translation>
+        <translation>&amp;HTML</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="382"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="687"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="633"/>
         <source>&amp;ODT</source>
-        <translation>ODT(&amp;O)</translation>
+        <translation>&amp;ODT</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="391"/>
@@ -1812,14 +1812,14 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="769"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="715"/>
         <source>CSV -&gt; &amp;GFM Table</source>
-        <translation>CSV → GFM テーブル(&amp;G)</translation>
+        <translation>CSV → &amp;GFM テーブル</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="617"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="770"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="716"/>
         <source>GFM -&gt; &amp;CSV Table</source>
-        <translation>GFM テーブル → CSV(&amp;C)</translation>
+        <translation>GFM テーブル → &amp;CSV</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="622"/>
@@ -2017,7 +2017,7 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="812"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="746"/>
         <source>&amp;Grep...</source>
-        <translation>Grep(&amp;G)...</translation>
+        <translation>&amp;Grep...</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="778"/>
@@ -2243,7 +2243,7 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="871"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="805"/>
         <source>&amp;Markdown</source>
-        <translation>Markdown(&amp;M)</translation>
+        <translation>&amp;Markdown</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="940"/>
@@ -2253,14 +2253,14 @@ Do you want to save your changes?</source>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="806"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="818"/>
         <source>&amp;vi</source>
-        <translation>vi(&amp;V)</translation>
+        <translation>&amp;vi</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="945"/>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="873"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="807"/>
         <source>MindMa&amp;p</source>
-        <translation>MindMap(&amp;P)</translation>
+        <translation>MindMa&amp;p</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="950"/>
@@ -2316,7 +2316,7 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="888"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="822"/>
         <source>&amp;Diff</source>
-        <translation>Diff(&amp;D)</translation>
+        <translation>&amp;Diff</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="1009"/>
@@ -2330,7 +2330,7 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="892"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="826"/>
         <source>CursorSync(&amp;S)</source>
-        <translation>CursorSync(&amp;S)</translation>
+        <translation>Cursor&amp;Sync</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="1017"/>
@@ -2412,7 +2412,7 @@ Do you want to save your changes?</source>
         <location filename="x64/Debug/qt/uic/ui_MainWindow.h" line="883"/>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="817"/>
         <source>&amp;vi keybind</source>
-        <translation>vi キーバインド(&amp;V)</translation>
+        <translation>&amp;vi キーバインド</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="1029"/>
