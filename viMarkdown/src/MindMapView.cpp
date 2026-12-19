@@ -91,15 +91,51 @@ NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox
 			 QColor(0x94, 0xA3, 0xB8), QColor(0x64, 0x74, 0x8B), 1.3 };
 }
 
-bool isFenceLine(const QString &line)
+bool parseFenceOpen(const QString &line, QChar &outChar, int &outLen, QString &outInfo)
 {
 	qsizetype i = 0;
-	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
 		++i;
-	return QStringView(line).mid(i).startsWith(u"```");
+	if( i + 3 > line.size() )
+		return false;
+	const QChar fc = line[i];
+	if( fc != QChar('`') && fc != QChar('~') )
+		return false;
+	qsizetype j = i;
+	while( j < line.size() && line[j] == fc )
+		++j;
+	const int len = static_cast<int>(j - i);
+	if( len < 3 )
+		return false;
+	const QString rest = line.mid(j);
+	//	CommonMark: バッククォートフェンスの info string に '`' が含まれる場合はインラインコード扱い
+	if( fc == QChar('`') && rest.contains(QChar('`')) )
+		return false;
+	outChar = fc;
+	outLen = len;
+	outInfo = rest.trimmed();
+	return true;
 }
 
-int parseHeadingLine(const QString &line, QString &outText)
+bool isFenceClose(const QString &line, QChar fenceChar, int minLen)
+{
+	qsizetype i = 0;
+	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
+		++i;
+	qsizetype j = i;
+	while( j < line.size() && line[j] == fenceChar )
+		++j;
+	if( static_cast<int>(j - i) < minLen )
+		return false;
+	while( j < line.size() ) {
+		if( !line[j].isSpace() )
+			return false;
+		++j;
+	}
+	return true;
+}
+
+int parseHeadingLine(const QString &line, QString &outText, QString &outPrefix)
 {
 	qsizetype lead = 0;
 	while( lead < line.size() && lead < 3 && line[lead] == QChar(' ') )
@@ -115,11 +151,14 @@ int parseHeadingLine(const QString &line, QString &outText)
 	qsizetype textStart = i;
 	while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
 		++textStart;
+	outPrefix = line.left(textStart);
+	if( textStart == i )
+		outPrefix.append(QChar(' '));
 	outText = line.mid(textStart).trimmed();
 	return static_cast<int>(level);
 }
 
-bool parseCheckboxLine(const QString &line, int &outIndent, bool &outChecked, QString &outText)
+bool parseCheckboxLine(const QString &line, int &outIndent, bool &outChecked, QString &outText, QString &outPrefix)
 {
 	qsizetype i = 0;
 	int spaces = 0;
@@ -136,13 +175,17 @@ bool parseCheckboxLine(const QString &line, int &outIndent, bool &outChecked, QS
 	const QChar chk = line[i + 3];
 	if( chk != QChar(' ') && chk != QChar('x') && chk != QChar('X') ) return false;
 	if( line[i + 5] != QChar(' ') && line[i + 5] != QChar('\t') ) return false;
+	qsizetype textStart = i + 6;
+	while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+		++textStart;
 	outIndent = spaces;
 	outChecked = (chk == QChar('x') || chk == QChar('X'));
-	outText = line.mid(i + 6).trimmed();
+	outPrefix = line.left(textStart);
+	outText = line.mid(textStart).trimmed();
 	return true;
 }
 
-bool parseListLine(const QString &line, int &outIndent, QString &outText)
+bool parseListLine(const QString &line, int &outIndent, QString &outText, QString &outPrefix)
 {
 	qsizetype i = 0;
 	int spaces = 0;
@@ -155,8 +198,12 @@ bool parseListLine(const QString &line, int &outIndent, QString &outText)
 		const QChar m = line[i];
 		if( (m == QChar('-') || m == QChar('*') || m == QChar('+'))
 			&& (line[i + 1] == QChar(' ') || line[i + 1] == QChar('\t')) ) {
+			qsizetype textStart = i + 2;
+			while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+				++textStart;
 			outIndent = spaces;
-			outText = line.mid(i + 2).trimmed();
+			outPrefix = line.left(textStart);
+			outText = line.mid(textStart).trimmed();
 			return true;
 		}
 	}
@@ -165,23 +212,31 @@ bool parseListLine(const QString &line, int &outIndent, QString &outText)
 		++d;
 	if( d > i && d + 1 < line.size() && line[d] == QChar('.')
 		&& (line[d + 1] == QChar(' ') || line[d + 1] == QChar('\t')) ) {
+		qsizetype textStart = d + 2;
+		while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+			++textStart;
 		outIndent = spaces;
-		outText = line.mid(d + 2).trimmed();
+		outPrefix = line.left(textStart);
+		outText = line.mid(textStart).trimmed();
 		return true;
 	}
 	return false;
 }
 
-bool parseQuoteLine(const QString &line, QString &outText)
+bool parseQuoteLine(const QString &line, QString &outText, QString &outPrefix)
 {
 	qsizetype i = 0;
 	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
 		++i;
 	if( i < line.size() && line[i] == QChar('>') ) {
 		++i;
-		if( i < line.size() && line[i] == QChar(' ') )
-			++i;
-		outText = line.mid(i).trimmed();
+		qsizetype textStart = i;
+		while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+			++textStart;
+		outPrefix = line.left(textStart);
+		if( textStart == i )
+			outPrefix.append(QChar(' '));
+		outText = line.mid(textStart).trimmed();
 		return true;
 	}
 	return false;
@@ -189,24 +244,82 @@ bool parseQuoteLine(const QString &line, QString &outText)
 
 bool parseImageLine(const QString &line, QString &outAlt, QString &outSrc)
 {
-	static const QRegularExpression reImgLine(QStringLiteral(R"(^\s*!\[([^\]]*)\]\((.+)\)\s*$)"));
-	const QRegularExpressionMatch m = reImgLine.match(line);
-	if( !m.hasMatch() )
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("![")) || !t.endsWith(QChar(')')) )
 		return false;
-	outAlt = m.captured(1).trimmed();
-	QString rawTarget = m.captured(2).trimmed();
-	if( rawTarget.startsWith(QChar('<')) ) {
-		const qsizetype closeAngle = rawTarget.indexOf(QChar('>'));
-		if( closeAngle > 1 )
-			rawTarget = rawTarget.mid(1, closeAngle - 1).trimmed();
-	} else {
-		//	"title" や 'title' が後ろに付いていれば取り除く
-		const qsizetype sp = rawTarget.indexOf(QRegularExpression(QStringLiteral(R"(\s+["'])")));
-		if( sp > 0 )
-			rawTarget = rawTarget.left(sp).trimmed();
+	qsizetype closeBracket = -1;
+	for( qsizetype i = 2; i < t.size(); ++i ) {
+		if( t[i] == QChar('\\') && i + 1 < t.size() ) {
+			++i;
+			continue;
+		}
+		if( t[i] == QChar(']') ) {
+			closeBracket = i;
+			break;
+		}
 	}
-	outSrc = rawTarget;
-	return !outSrc.isEmpty();
+	if( closeBracket < 2 || closeBracket + 2 >= t.size() || t[closeBracket + 1] != QChar('(') )
+		return false;
+
+	qsizetype p = closeBracket + 2;
+	while( p < t.size() && t[p].isSpace() )
+		++p;
+	if( p >= t.size() )
+		return false;
+
+	QString target;
+	if( t[p] == QChar('<') ) {
+		const qsizetype closeAngle = t.indexOf(QChar('>'), p + 1);
+		if( closeAngle <= p + 1 )
+			return false;
+		target = t.mid(p + 1, closeAngle - p - 1).trimmed();
+		p = closeAngle + 1;
+	} else {
+		const qsizetype urlStart = p;
+		int parenDepth = 0;
+		while( p < t.size() ) {
+			const QChar c = t[p];
+			if( c.isSpace() )
+				break;
+			if( c == QChar('\\') && p + 1 < t.size() ) {
+				p += 2;
+				continue;
+			}
+			if( c == QChar('(') ) {
+				++parenDepth;
+			} else if( c == QChar(')') ) {
+				if( parenDepth == 0 )
+					break;
+				--parenDepth;
+			}
+			++p;
+		}
+		target = t.mid(urlStart, p - urlStart).trimmed();
+	}
+	if( target.isEmpty() )
+		return false;
+
+	while( p < t.size() && t[p].isSpace() )
+		++p;
+	//	任意のタイトル ("..." / '...') を許容し、直後の ')' が行末であること
+	if( p < t.size() && (t[p] == QChar('"') || t[p] == QChar('\'')) ) {
+		const QChar q = t[p++];
+		while( p < t.size() && t[p] != q ) {
+			if( t[p] == QChar('\\') && p + 1 < t.size() ) ++p;
+			++p;
+		}
+		if( p >= t.size() )
+			return false;
+		++p;
+		while( p < t.size() && t[p].isSpace() )
+			++p;
+	}
+	if( p != t.size() - 1 || t[p] != QChar(')') )
+		return false;
+
+	outAlt = t.mid(2, closeBracket - 2).trimmed();
+	outSrc = target;
+	return true;
 }
 
 QString resolveImagePath(const QString &src, const QString &baseDir)
@@ -387,19 +500,6 @@ QString cleanInlineMarkdown(QString s)
 	}
 	return s.trimmed();
 }
-QString extractPrefix(const QString &line, const QString &parsed)
-{
-	if( parsed.isEmpty() ) {
-		if( !line.isEmpty() && line.back() != QChar(' ') && line.back() != QChar('\t') )
-			return line + QChar(' ');
-		return line;
-	}
-	qsizetype end = line.size();
-	while( end > 0 && (line[end - 1] == QChar(' ') || line[end - 1] == QChar('\t')) )
-		--end;
-	const qsizetype prefLen = end - parsed.size();
-	return (prefLen > 0) ? line.left(prefLen) : QString();
-}
 } // namespace
 
 MindMapView::MindMapView(QWidget *parent)
@@ -419,12 +519,17 @@ MindMapView::MindMapView(QWidget *parent)
 		"border-radius: 6px; padding: 3px 6px; }"));
 }
 
-const QPixmap &MindMapView::loadImageCached(const QString &path) const
+const QPixmap &MindMapView::loadImageCached(const QString &path, bool checkDisk) const
 {
-	const QFileInfo fi(path);
-	const bool exists = !path.isEmpty() && fi.exists();
-	const QDateTime mtime = exists ? fi.lastModified() : QDateTime();
+	static const QPixmap kNullPixmap;
+	if( path.isEmpty() )
+		return kNullPixmap;
 	auto it = m_imageCache.find(path);
+	if( !checkDisk )
+		return (it != m_imageCache.end()) ? it->pixmap : kNullPixmap;
+	const QFileInfo fi(path);
+	const bool exists = fi.exists();
+	const QDateTime mtime = exists ? fi.lastModified() : QDateTime();
 	if( it != m_imageCache.end() && it->lastModified == mtime )
 		return it->pixmap;
 	QPixmap pm;
@@ -465,6 +570,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 
 	const QStringList rawLines = markdown.split(QChar('\n'));
 	bool inCodeBlock = false;
+	QChar codeFenceChar;
+	int codeFenceLen = 0;
 	int codeStartLine = -1;
 	QString codeLang;
 	QString codeFirstLine;
@@ -533,25 +640,30 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		QString line = rawLines[ln];
 		if( line.endsWith(QChar('\r')) ) line.chop(1);
 
-		if( isFenceLine(line) ) {
-			if( !inCodeBlock ) {
-				inCodeBlock = true;
-				codeStartLine = ln;
-				qsizetype i = 0;
-				while( i < line.size() && i < 3 && line[i] == QChar(' ') ) ++i;
-				codeLang = line.mid(i + 3).trimmed();
-				codeFirstLine.clear();
-				codeLines.clear();
-			} else {
+		if( inCodeBlock ) {
+			if( isFenceClose(line, codeFenceChar, codeFenceLen) ) {
 				flushCodeNode(ln);
+			} else {
+				if( codeFirstLine.isEmpty() && !line.trimmed().isEmpty() )
+					codeFirstLine = line.trimmed();
+				codeLines.append(line);
 			}
 			continue;
 		}
-		if( inCodeBlock ) {
-			if( codeFirstLine.isEmpty() && !line.trimmed().isEmpty() )
-				codeFirstLine = line.trimmed();
-			codeLines.append(line);
-			continue;
+		{
+			QChar fc;
+			int fl = 0;
+			QString fi;
+			if( parseFenceOpen(line, fc, fl, fi) ) {
+				inCodeBlock = true;
+				codeFenceChar = fc;
+				codeFenceLen = fl;
+				codeStartLine = ln;
+				codeLang = fi;
+				codeFirstLine.clear();
+				codeLines.clear();
+				continue;
+			}
 		}
 
 		const QString trimmed = line.trimmed();
@@ -564,14 +676,15 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			continue;
 
 		QString parsed;
-		if( const int hLevel = parseHeadingLine(line, parsed); hLevel > 0 ) {
+		QString rawPref;
+		if( const int hLevel = parseHeadingLine(line, parsed, rawPref); hLevel > 0 ) {
 			listStack.clear();
 			while( !headingStack.isEmpty() && headingStack.back().level >= hLevel )
 				headingStack.pop_back();
 			auto n = std::make_shared<Node>();
 			n->text = cleanInlineMarkdown(parsed);
 			if( n->text.isEmpty() ) n->text = QStringLiteral("(Heading)");
-			n->rawPrefix = extractPrefix(line, parsed);
+			n->rawPrefix = rawPref;
 			n->rawContent = parsed;
 			n->srcLine = ln;
 			n->headingLevel = hLevel;
@@ -582,14 +695,14 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 
 		int indent = 0;
 		bool checked = false;
-		if( parseCheckboxLine(line, indent, checked, parsed) ) {
+		if( parseCheckboxLine(line, indent, checked, parsed, rawPref) ) {
 			while( !listStack.isEmpty() && listStack.back().indent >= indent )
 				listStack.pop_back();
 			auto n = std::make_shared<Node>();
 			n->isCheckbox = true;
 			n->checked = checked;
 			n->text = (checked ? QStringLiteral("☑ ") : QStringLiteral("☐ ")) + cleanInlineMarkdown(parsed);
-			n->rawPrefix = extractPrefix(line, parsed);
+			n->rawPrefix = rawPref;
 			n->rawContent = parsed;
 			n->srcLine = ln;
 			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
@@ -598,14 +711,14 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			continue;
 		}
 
-		if( parseListLine(line, indent, parsed) ) {
+		if( parseListLine(line, indent, parsed, rawPref) ) {
 			while( !listStack.isEmpty() && listStack.back().indent >= indent )
 				listStack.pop_back();
 			auto n = std::make_shared<Node>();
 			n->isList = true;
 			n->text = cleanInlineMarkdown(parsed);
 			if( n->text.isEmpty() ) n->text = QStringLiteral("...");
-			n->rawPrefix = extractPrefix(line, parsed);
+			n->rawPrefix = rawPref;
 			n->rawContent = parsed;
 			n->srcLine = ln;
 			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
@@ -614,12 +727,12 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			continue;
 		}
 
-		if( parseQuoteLine(line, parsed) ) {
+		if( parseQuoteLine(line, parsed, rawPref) ) {
 			const QString cleaned = cleanInlineMarkdown(parsed);
 			if( !cleaned.isEmpty() ) {
 				auto n = std::make_shared<Node>();
 				n->text = cleaned;
-				n->rawPrefix = extractPrefix(line, parsed);
+				n->rawPrefix = rawPref;
 				n->rawContent = parsed;
 				n->srcLine = ln;
 				n->isQuote = true;
@@ -630,6 +743,10 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		}
 
 		//	GFM 表（ヘッダ行[複数行可] + 区切り行 + データ行...）
+		auto isFenceStart = [](const QString &l) {
+			QChar fc; int fl = 0; QString fi;
+			return parseFenceOpen(l, fc, fl, fi);
+		};
 		if( trimmed.contains(QChar('|')) && ln + 1 < rawLines.size() ) {
 			QVector<Qt::Alignment> aligns;
 			int sepLn = -1;
@@ -639,7 +756,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 					QString cand = rawLines[s];
 					if( cand.endsWith(QChar('\r')) ) cand.chop(1);
 					const QString ctrim = cand.trimmed();
-					if( ctrim.isEmpty() || !ctrim.contains(QChar('|')) || isFenceLine(cand) )
+					if( ctrim.isEmpty() || !ctrim.contains(QChar('|')) || isFenceStart(cand) )
 						break;
 					if( parseGfmSeparatorRow(cand, aligns) ) {
 						sepLn = s;
@@ -665,7 +782,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 					QString rline = rawLines[ln];
 					if( rline.endsWith(QChar('\r')) ) rline.chop(1);
 					const QString rtrim = rline.trimmed();
-					if( rtrim.isEmpty() || !rtrim.contains(QChar('|')) || isFenceLine(rline) )
+					if( rtrim.isEmpty() || !rtrim.contains(QChar('|')) || isFenceStart(rline) )
 						break;
 					QStringList cols = splitGfmTableRow(rline);
 					for( QString &c : cols ) c = cleanInlineMarkdown(c);
@@ -715,9 +832,12 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 
 		const QString cleaned = cleanInlineMarkdown(trimmed);
 		if( !cleaned.isEmpty() ) {
+			qsizetype lead = 0;
+			while( lead < line.size() && line[lead].isSpace() )
+				++lead;
 			auto n = std::make_shared<Node>();
 			n->text = cleaned;
-			n->rawPrefix = extractPrefix(line, trimmed);
+			n->rawPrefix = line.left(lead);
 			n->rawContent = trimmed;
 			n->srcLine = ln;
 			Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
@@ -813,6 +933,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		else
 			++it;
 	}
+	for( const QString &imgPath : usedImages )
+		loadImageCached(imgPath, true);
 
 	rebuildLayout();
 	if( !m_panInitialized && isVisible() && width() > 0 && height() > 0 ) {
@@ -854,7 +976,11 @@ void MindMapView::resetView()
 	m_zoom = 1.0;
 	if( m_root ) {
 		const qreal rootCenterY = m_root->rect.center().y();
-		m_pan = QPointF(32.0, qMax(24.0, height() * 0.5 - rootCenterY));
+		const qreal centeredY = height() * 0.5 - rootCenterY;
+		const qreal panY = (m_root->subtreeHeight + 48.0 <= height())
+			? qMax(24.0, centeredY)
+			: centeredY;
+		m_pan = QPointF(32.0, panY);
 	} else {
 		m_pan = QPointF(32.0, 32.0);
 	}
@@ -1538,7 +1664,11 @@ void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 	m_editingVirtualRoot = isVirtualRoot;
 	m_editingSrcLine = node->srcLine;
 	m_editingPrefix = isVirtualRoot ? QStringLiteral("# ") : node->rawPrefix;
-	m_editingOrigContent = isVirtualRoot ? node->text : node->rawContent;
+	m_editingCollapseKey = node->collapseKey;
+	QString editText = isVirtualRoot ? node->text : node->rawContent;
+	static const QRegularExpression reEditBr(QStringLiteral(R"((?<!\\)<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
+	editText.replace(reEditBr, QStringLiteral("\n"));
+	m_editingOrigContent = editText;
 
 	QFont f = font();
 	if( node->depth == 0 ) {
@@ -1580,11 +1710,13 @@ void MindMapView::finishInlineEdit(bool commit)
 	const int srcLine = m_editingSrcLine;
 	const QString prefix = m_editingPrefix;
 	const QString origContent = m_editingOrigContent;
+	const QString oldCollapseKey = m_editingCollapseKey;
 	const QString newContent = m_inlineEdit->toPlainText();
 	m_editingVirtualRoot = false;
 	m_editingSrcLine = -1;
 	m_editingPrefix.clear();
 	m_editingOrigContent.clear();
+	m_editingCollapseKey.clear();
 	m_inlineEdit->hide();
 	if( hadFocus )
 		setFocus(Qt::OtherFocusReason);
@@ -1592,21 +1724,71 @@ void MindMapView::finishInlineEdit(bool commit)
 		m_onStatusMessage(QString());
 
 	if( commit && m_onNodeEdited ) {
+		auto encodeNewlines = [](QString s) -> QString {
+			s.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+			s.replace(QChar('\r'), QChar('\n'));
+			s.replace(QChar('\n'), QStringLiteral("<br/>"));
+			return s;
+		};
+		auto migrateKeys = [&](const QString &oldKey, const QString &newKey, Node *updatedNode) {
+			if( oldKey.isEmpty() || newKey.isEmpty() || oldKey == newKey )
+				return;
+			const QString oldSub = oldKey + QLatin1Char('/');
+			auto migrateSet = [&](QSet<QString> &set) -> bool {
+				QVector<QPair<QString, QString>> changes;
+				for( const QString &k : set ) {
+					if( k == oldKey )
+						changes.append({ k, newKey });
+					else if( k.startsWith(oldSub) )
+						changes.append({ k, newKey + k.mid(oldKey.size()) });
+				}
+				for( const auto &ch : changes ) {
+					set.remove(ch.first);
+					set.insert(ch.second);
+				}
+				return !changes.isEmpty();
+			};
+			const bool changedCol = migrateSet(m_collapsedKeys);
+			const bool changedImg = migrateSet(m_expandedImageKeys);
+			if( (changedCol || changedImg) && updatedNode ) {
+				std::function<void(Node &)> syncSub = [&](Node &n) {
+					if( n.isImage )
+						n.collapsed = !m_expandedImageKeys.contains(n.collapseKey);
+					else
+						n.collapsed = m_collapsedKeys.contains(n.collapseKey);
+					for( auto &ch : n.children )
+						syncSub(*ch);
+				};
+				syncSub(*updatedNode);
+				rebuildLayout();
+			}
+		};
 		if( isVirtualRoot ) {
 			if( !newContent.trimmed().isEmpty() ) {
-				m_onNodeEdited(-1, prefix + newContent);
+				m_onNodeEdited(-1, prefix + encodeNewlines(newContent));
 				if( m_root ) {
 					Node *updated = findNodeByLine(*m_root, 0);
 					if( !updated ) updated = m_root.get();
+					migrateKeys(oldCollapseKey, updated->collapseKey, updated);
 					m_currentKey = updated->collapseKey;
 					if( updated->srcLine >= 0 ) m_activeLine = updated->srcLine;
 					ensureNodeVisible(*updated);
 				}
 			}
 		} else if( srcLine >= 0 && newContent != origContent ) {
-			m_onNodeEdited(srcLine, prefix + newContent);
+			m_onNodeEdited(srcLine, prefix + encodeNewlines(newContent));
 			if( m_root ) {
-				if( Node *updated = findNodeByLine(*m_root, srcLine) ) {
+				std::function<Node *(Node &)> findAnyByLine = [&](Node &n) -> Node * {
+					if( !n.isGroupDummy && !n.isImagePreview && n.srcLine == srcLine )
+						return &n;
+					for( auto &ch : n.children ) {
+						if( Node *hit = findAnyByLine(*ch) )
+							return hit;
+					}
+					return nullptr;
+				};
+				if( Node *updated = findAnyByLine(*m_root) ) {
+					migrateKeys(oldCollapseKey, updated->collapseKey, updated);
 					m_currentKey = updated->collapseKey;
 					m_activeLine = srcLine;
 					ensureNodeVisible(*updated);
@@ -1654,6 +1836,19 @@ void MindMapView::insertSiblingNode(Node *cur, bool after)
 
 	const int insertLine = after ? (maxLine + 1) : minLine;
 	QString prefix;
+	auto inheritParentBlockPrefix = [](const Node *parent) -> QString {
+		if( !parent )
+			return QString();
+		if( parent->isList || parent->isCheckbox ) {
+			qsizetype sp = 0;
+			while( sp < parent->rawPrefix.size() && (parent->rawPrefix[sp] == QChar(' ') || parent->rawPrefix[sp] == QChar('\t')) )
+				++sp;
+			return parent->rawPrefix.left(sp) + QStringLiteral("  - ");
+		}
+		if( parent->isQuote )
+			return parent->rawPrefix.isEmpty() ? QStringLiteral("> ") : parent->rawPrefix;
+		return QString();
+	};
 	if( cur->headingLevel > 0 ) {
 		prefix = QString(cur->headingLevel, QChar('#')) + QStringLiteral(" ");
 	} else if( cur->isCheckbox ) {
@@ -1664,6 +1859,8 @@ void MindMapView::insertSiblingNode(Node *cur, bool after)
 			prefix = QStringLiteral("- [ ] ");
 	} else if( cur->isList || cur->isQuote ) {
 		prefix = cur->rawPrefix;
+	} else if( cur->isTable || cur->isCode || cur->isImage || cur->isGroupDummy ) {
+		prefix = inheritParentBlockPrefix(cur->parent);
 	} else {
 		prefix = cur->rawPrefix;
 	}
@@ -1745,6 +1942,7 @@ bool MindMapView::eventFilter(QObject *obj, QEvent *event)
 void MindMapView::mousePressEvent(QMouseEvent *event)
 {
 	m_pendingG = false;
+	m_pendingZ = false;
 	if( m_inlineEdit && m_inlineEdit->isVisible() )
 		finishInlineEdit(true);
 	setFocus(Qt::MouseFocusReason);

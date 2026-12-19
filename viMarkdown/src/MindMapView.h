@@ -121,7 +121,7 @@ private:
 	QSet<QString> m_expandedImageKeys;
 	QString m_baseDir;
 	mutable QHash<QString, CachedImage> m_imageCache;
-	const QPixmap &loadImageCached(const QString &path) const;
+	const QPixmap &loadImageCached(const QString &path, bool checkDisk = false) const;
 	int m_activeLine = -1;
 	QString m_currentKey;
 	QString m_selectionAnchorKey;
@@ -134,6 +134,7 @@ private:
 	bool m_editingVirtualRoot = false;
 	QString m_editingPrefix;
 	QString m_editingOrigContent;
+	QString m_editingCollapseKey;
 	bool m_finishingEdit = false;
 	qreal m_zoom = 1.0;
 	QPointF m_pan = QPointF(32.0, 32.0);
