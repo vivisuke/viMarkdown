@@ -21,6 +21,12 @@
       <UniqueIdentifier>{639EADAA-A684-42e4-A9AD-28FC9BCB8F7C}</UniqueIdentifier>
       <Extensions>ts</Extensions>
     </Filter>
+    <Filter Include="lunasvg">
+      <UniqueIdentifier>{A1B2C3D4-E5F6-4789-90AB-CDEF12345678}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="MicroTeX">
+      <UniqueIdentifier>{B2C3D4E5-F6A7-4890-ABCD-EF1234567890}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <QtRcc Include="MainWindow.qrc">
@@ -56,67 +62,307 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-blend.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-canvas.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-font.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-math.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-raster.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-stroker.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-matrix.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-paint.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-path.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-rasterize.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-surface.c">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\graphics.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\lunasvg.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svgelement.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svggeometryelement.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svglayoutstate.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svgpaintelement.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svgparser.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svgproperty.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svgrenderstate.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClCompile>
     <ClCompile Include="..\3rdparty\lunasvg\source\svgtextelement.cpp">
-      <Filter>Source Files</Filter>
+      <Filter>lunasvg</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_basic.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_char.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_impl.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_matrix.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_row.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\atom_space.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\colors_def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\atom\unit_conversion.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_factory.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_group.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\box\box_single.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\core.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\formula_def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\glue.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\localized_num.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\macro_impl.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\core\parser.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\alphabet.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_basic.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\font_info.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\fonts\fonts.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\latex.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\platform\qt\graphic_qt.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\render.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\formula_mappings.res.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\symbol_mapping.res.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_param.res.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\builtin\tex_symbols.res.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bi10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\bx10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbsy10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbx10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmbxti10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmex10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmi10_unchanged.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmmib10_unchanged.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmr10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmss10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssbx10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmssi10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmsy10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmti10_unchanged.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\cmtt10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\dsrom10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufb10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\eufm10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\i10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\moustache.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msam10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\msbm10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\r10_unchanged.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\rsfs10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sb10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\sbi10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\si10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\special.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\ss10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\stmary10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\font\tt10.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\font_parser.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\parser\formula_parser.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_font_reg.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\reg\builtin_syms_reg.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amsfonts.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\amssymb.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\base.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\stmaryrd.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\res\sym\symspecial.def.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\string_utils.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utf.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\src\utils\utils.cpp">
+      <Filter>MicroTeX</Filter>
+    </ClCompile>
+    <ClCompile Include="..\3rdparty\MicroTex\third_party\tinyxml2\tinyxml2.cpp">
+      <Filter>MicroTeX</Filter>
     </ClCompile>
     <ClCompile Include="AutoTest.cpp">
       <Filter>Source Files</Filter>
@@ -184,64 +430,64 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\include\plutovg.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-math.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-raster.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-stroker.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-ft-types.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-private.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-image-write.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-image.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-stb-truetype.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\3rdparty\plutovg\source\plutovg-utils.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\include\lunasvg.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\graphics.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svgelement.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svggeometryelement.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svglayoutstate.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svgpaintelement.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svgparserutils.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svgproperty.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svgrenderstate.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="..\3rdparty\lunasvg\source\svgtextelement.h">
-      <Filter>Header Files</Filter>
+      <Filter>lunasvg</Filter>
     </ClInclude>
     <ClInclude Include="diff.h">
       <Filter>Header Files</Filter>
