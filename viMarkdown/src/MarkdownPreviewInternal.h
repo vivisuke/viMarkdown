@@ -46,6 +46,7 @@ constexpr int kPropHeadingBarWidth = QTextFormat::UserProperty + 115;
 constexpr int kPropHeadingBarColor = QTextFormat::UserProperty + 116;
 constexpr int kPropHeadingSeparator = QTextFormat::UserProperty + 117;
 constexpr int kPropBoxBgColor = QTextFormat::UserProperty + 118;
+constexpr int kPropBoxSrcLine = QTextFormat::UserProperty + 119;
 constexpr qreal kHeadingBarGap = 8.0;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;

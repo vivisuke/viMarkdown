@@ -1,6 +1,6 @@
 []{bg=lightyellow center} text
-[]{center round} text
-
+[]{round} - [ ] text
+[] {hoge}
 
 []{center -> color=red} text
   [] 1. h**og**e
@@ -15,4 +15,28 @@
 
 - [ ] abcde
 
+---
+
 []{center round} text
+
+[]{-> round} title
+  [] 1. hoge
+  [] 1. fuga
+
+[]{->} title
+  [] 1. hoge
+  [] 1. fuga
+
+[] title-2
+  [] 1. hoge
+  [] 1. fuga
+
+
+
+
+
+
+
+
+
+

@@ -310,6 +310,36 @@ void MarkdownPreview::mousePressEvent(QMouseEvent *event)
 			const qreal lx = (scaleX > 0.0) ? ((event->pos().x() - r.left()) / scaleX) : 0.0;
 			const qreal ly = (scaleY > 0.0) ? ((event->pos().y() - r.top()) / scaleY) : 0.0;
 			QAbstractTextDocumentLayout *bl = bb.boxDoc->documentLayout();
+			//	BOX 内のチェックボックスマーククリック判定
+			if( bl ) {
+				for( QTextBlock b = bb.boxDoc->begin(); b.isValid(); b = b.next() ) {
+					if( b.userState() != kBlockCheckbox )
+						continue;
+					if( !b.blockFormat().hasProperty(kPropBoxSrcLine) )
+						continue;
+					const QRectF bRect = bl->blockBoundingRect(b);
+					if( !bRect.isValid() )
+						continue;
+					qreal textLeft = bRect.left();
+					qreal lineTop = bRect.top();
+					qreal lineBot = bRect.bottom();
+					if( QTextLayout *tl = b.layout(); tl && tl->lineCount() > 0 ) {
+						const QTextLine line0 = tl->lineAt(0);
+						textLeft = bRect.left() + line0.cursorToX(0);
+						lineTop = bRect.top() + line0.y();
+						lineBot = lineTop + line0.height();
+					}
+					if( ly >= lineTop && ly <= lineBot && lx >= textLeft - 40.0 && lx <= textLeft + 4.0 ) {
+						const int srcLine = b.blockFormat().intProperty(kPropBoxSrcLine);
+						const bool newChecked = (b.blockFormat().marker() != QTextBlockFormat::MarkerType::Checked);
+						m_pressedCheckbox = true;
+						if( srcLine >= 0 && m_onCheckboxToggled )
+							m_onCheckboxToggled(srcLine, newChecked);
+						event->accept();
+						return;
+					}
+				}
+			}
 			int docPos = bl ? bl->hitTest(QPointF(lx, ly), Qt::FuzzyHit) : 0;
 			const int maxValidDocPos = bb.syncSpans.last().prvPos + bb.syncSpans.last().len;
 			if( docPos < 0 )

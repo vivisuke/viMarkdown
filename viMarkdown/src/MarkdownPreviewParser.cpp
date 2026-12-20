@@ -2918,6 +2918,8 @@ LineMgr::LineType parseAndAppendLine(
 		}
 		QTextBlockFormat bf = cursor.blockFormat();
 		bf.setMarker(checked ? QTextBlockFormat::MarkerType::Checked : QTextBlockFormat::MarkerType::Unchecked);
+		if( srcLine >= 0 )
+			bf.setProperty(kPropBoxSrcLine, srcLine);
 		cursor.setBlockFormat(bf);
 		applyAlignIfNeeded();
 		cursor.block().setUserState(kBlockCheckbox);
@@ -2964,9 +2966,11 @@ LineMgr::LineType parseAndAppendLine(
 		const bool sameList = curList
 			&& curList->format().indent() == listIndent
 			&& curList->format().style() == QTextListFormat::ListDecimal;
-		const int expectedNext = sameList ? (st.listNum + 1) : 1;
+		const bool indentChanged = (st.activeListIndent > 0 && st.activeListIndent != listIndent);
+		const bool canContinue = (st.listNum > 0 && !indentChanged);
+		const int expectedNext = canContinue ? (st.listNum + 1) : 1;
 		const bool explicitJump = (listNum != 1 && listNum != expectedNext);
-		if( !sameList ) {
+		if( !canContinue ) {
 			st.listNum = qMax(1, listNum);
 		} else if( explicitJump ) {
 			st.listNum = listNum;
@@ -4386,7 +4390,6 @@ void renderBoxNode(
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	}
 	st.activeListIndent = 0;
-	st.listNum = 0;
 	if( QTextList *curList = cursor.currentList() ) {
 		if( st.hasEmittedBlock )
 			cursor.insertBlock();
@@ -4421,7 +4424,6 @@ void renderBoxNode(
 		QTextCursor cellCur = cell.firstCursorPosition();
 		ParseState cellSt = st;
 		cellSt.activeListIndent = 0;
-		cellSt.listNum = 0;
 		cellSt.inQuote = false;
 		cellSt.inCodeBlock = false;
 		cellSt.codeHasLines = false;
@@ -4440,7 +4442,7 @@ void renderBoxNode(
 
 		if( !node.title.isEmpty() || node.children.isEmpty() ) {
 			parseAndAppendLine(cellCur, node.title, cellSt, node.srcLine, node.srcBasePos, spans);
-			if( cellSt.lastLineEmitted && node.opt.align != Qt::AlignLeft && cellCur.blockFormat().alignment() == Qt::Alignment() ) {
+			if( cellSt.lastLineEmitted && node.opt.align != Qt::AlignLeft && !cellCur.blockFormat().hasProperty(QTextFormat::BlockAlignment) ) {
 				QTextBlockFormat bf = cellCur.blockFormat();
 				bf.setAlignment(node.opt.align);
 				cellCur.setBlockFormat(bf);
@@ -4529,7 +4531,6 @@ void renderBoxNode(
 							QTextCursor colCur = colCell.firstCursorPosition();
 							ParseState colSt = cellSt;
 							colSt.activeListIndent = 0;
-							colSt.listNum = 0;
 							colSt.inQuote = false;
 							colSt.inCodeBlock = false;
 							colSt.codeHasLines = false;
@@ -4562,6 +4563,7 @@ void renderBoxNode(
 								finishBlockMarginIfNeeded(colCur, kBlockCode);
 							if( colSt.hasImages )
 								cellSt.hasImages = true;
+							cellSt.listNum = colSt.listNum;
 						}
 						if( withArrows && c + 1 < colCount ) {
 							QTextTableCell arrowCell = rowTable->cellAt(0, tc + 1);
@@ -4599,7 +4601,7 @@ void renderBoxNode(
 					const int linePos = (child.lineStartPos >= 0) ? (child.lineStartPos + strippedChars) : -1;
 					parseAndAppendLine(cellCur, innerLine, cellSt, child.srcLine, linePos, spans);
 					if( cellSt.lastLineEmitted ) {
-						if( node.opt.align != Qt::AlignLeft && cellCur.blockFormat().alignment() == Qt::Alignment() ) {
+						if( node.opt.align != Qt::AlignLeft && !cellCur.blockFormat().hasProperty(QTextFormat::BlockAlignment) ) {
 							QTextBlockFormat bf = cellCur.blockFormat();
 							bf.setAlignment(node.opt.align);
 							cellCur.setBlockFormat(bf);
@@ -4623,6 +4625,7 @@ void renderBoxNode(
 			finishBlockMarginIfNeeded(cellCur, kBlockCode);
 		if( cellSt.hasImages )
 			st.hasImages = true;
+		st.listNum = cellSt.listNum;
 	}
 
 	cursor.setPosition(table->lastPosition());
@@ -4748,7 +4751,6 @@ int parseAndInsertBoxBlock(
 	QTextCursor boxCur(boxDoc.get());
 	ParseState boxSt = st;
 	boxSt.activeListIndent = 0;
-	boxSt.listNum = 0;
 	boxSt.inQuote = false;
 	boxSt.inCodeBlock = false;
 	boxSt.codeHasLines = false;
@@ -4816,7 +4818,7 @@ int parseAndInsertBoxBlock(
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	}
 	st.activeListIndent = 0;
-	st.listNum = 0;
+	st.listNum = boxSt.listNum;
 
 	if( st.hasEmittedBlock )
 		cursor.insertBlock();

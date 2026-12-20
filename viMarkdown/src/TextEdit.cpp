@@ -1268,19 +1268,65 @@ void TextEdit::selectAll()
 	afterChange(false);
 }
 
-void TextEdit::toggleCheckboxAtLine(int line, bool checked)
+namespace {
+TextDocument::pos_t findCheckboxMarkPos(const TextDocument &doc, int line)
 {
-	const ViewLineMgr &mgr = m_doc.lineMgr();
-	if( line < 0 || line >= mgr.lineCount() || mgr.lineType(line) != LineMgr::LT_CHECKBOX )
-		return;
+	const ViewLineMgr &mgr = doc.lineMgr();
+	if( line < 0 || line >= mgr.lineCount() )
+		return -1;
+	const LineMgr::LineType lt = mgr.lineType(line);
+	if( lt != LineMgr::LT_CHECKBOX && lt != LineMgr::LT_TABLE )
+		return -1;
 	const TextDocument::pos_t lineStart = mgr.lineStartPos(line);
 	const TextDocument::pos_t lineLen = mgr.lineLength(line);
 	TextDocument::pos_t i = 0;
-	while( i < lineLen && (m_doc.characterAt(lineStart + i) == QChar(' ') || m_doc.characterAt(lineStart + i) == QChar('\t')) )
+	while( i < lineLen && (doc.characterAt(lineStart + i) == QChar(' ') || doc.characterAt(lineStart + i) == QChar('\t')) )
 		++i;
-	if( i + 4 >= lineLen )
+	//	BOX 先頭行（"[] - [ ] ..." / "[]{opt} - [ ] ..."）のプレフィックスをスキップ
+	if( lt == LineMgr::LT_TABLE && i + 2 < lineLen
+		&& doc.characterAt(lineStart + i) == QChar('[') && doc.characterAt(lineStart + i + 1) == QChar(']') )
+	{
+		TextDocument::pos_t after = i + 2;
+		if( after < lineLen && doc.characterAt(lineStart + after) == QChar('{') ) {
+			++after;
+			while( after < lineLen && doc.characterAt(lineStart + after) != QChar('}') )
+				++after;
+			if( after < lineLen && doc.characterAt(lineStart + after) == QChar('}') )
+				++after;
+			else
+				after = i;
+		}
+		if( after > i && after < lineLen && doc.characterAt(lineStart + after) == QChar(' ') ) {
+			i = after + 1;
+			while( i < lineLen && (doc.characterAt(lineStart + i) == QChar(' ') || doc.characterAt(lineStart + i) == QChar('\t')) )
+				++i;
+		}
+	}
+	if( i + 6 > lineLen )
+		return -1;
+	const QChar marker = doc.characterAt(lineStart + i);
+	if( marker != QChar('-') && marker != QChar('*') && marker != QChar('+') )
+		return -1;
+	const QChar sp1 = doc.characterAt(lineStart + i + 1);
+	if( sp1 != QChar(' ') && sp1 != QChar('\t') )
+		return -1;
+	if( doc.characterAt(lineStart + i + 2) != QChar('[') || doc.characterAt(lineStart + i + 4) != QChar(']') )
+		return -1;
+	const QChar chk = doc.characterAt(lineStart + i + 3);
+	if( chk != QChar(' ') && chk != QChar('x') && chk != QChar('X') )
+		return -1;
+	const QChar sp2 = doc.characterAt(lineStart + i + 5);
+	if( sp2 != QChar(' ') && sp2 != QChar('\t') )
+		return -1;
+	return lineStart + i + 3;
+}
+}
+
+void TextEdit::toggleCheckboxAtLine(int line, bool checked)
+{
+	const TextDocument::pos_t chkPos = findCheckboxMarkPos(m_doc, line);
+	if( chkPos < 0 )
 		return;
-	const TextDocument::pos_t chkPos = lineStart + i + 3;	//	"- [ ]" の中括弧内の文字位置
 	const QChar target = checked ? QChar('x') : QChar(' ');
 	if( m_doc.characterAt(chkPos) == target )
 		return;
@@ -1292,17 +1338,9 @@ void TextEdit::toggleCheckboxAtLine(int line, bool checked)
 
 bool TextEdit::toggleCheckboxAtLine(int line)
 {
-	const ViewLineMgr &mgr = m_doc.lineMgr();
-	if( line < 0 || line >= mgr.lineCount() || mgr.lineType(line) != LineMgr::LT_CHECKBOX )
+	const TextDocument::pos_t chkPos = findCheckboxMarkPos(m_doc, line);
+	if( chkPos < 0 )
 		return false;
-	const TextDocument::pos_t lineStart = mgr.lineStartPos(line);
-	const TextDocument::pos_t lineLen = mgr.lineLength(line);
-	TextDocument::pos_t i = 0;
-	while( i < lineLen && (m_doc.characterAt(lineStart + i) == QChar(' ') || m_doc.characterAt(lineStart + i) == QChar('\t')) )
-		++i;
-	if( i + 4 >= lineLen )
-		return false;
-	const TextDocument::pos_t chkPos = lineStart + i + 3;
 	const bool nowChecked = (m_doc.characterAt(chkPos) != QChar(' '));
 	toggleCheckboxAtLine(line, !nowChecked);
 	return true;
