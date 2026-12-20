@@ -506,9 +506,9 @@ SPR# 状 P Open Close ver     Type  概要
 0502 ◎ C 12/20 12/20 04009│問題│TextCursor：adjustReset()/moveTo() で m_hasVirtualBox のリセット漏れ（agy）
 0503 ◎ C 12/20 12/20 04009│ToDo│main.cpp：アプリケーション名が "TestBuffer" のまま（QSettings 保存先移行検討）（agy）
 0504 ◎ C 12/21 12/21 04009│ToDo│:::style CSS指定 ::: サポート
-0505 ● C 12/21            │ToDo│
-0506 ● C 12/21            │ToDo│
-0507 ● C 12/21            │ToDo│
+0505 ◎ C 12/21 12/21 04009│ToDo│BOX記法：[]{options} text 改行 に変更
+0506 ◎ C 12/21 12/21 04009│ToDo│[]{ 直後で Ctrl + Space 押下された場合は、BOX記法オプションポップアップ
+0507 ◎ C 12/21 12/21 04009│ToDo│BOX記法：[] - text がリスト行にならない
 0508 ● C 12/21            │ToDo│
 0509 ● C 12/21            │ToDo│
 0510 ● C 12/21            │ToDo│

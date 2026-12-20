@@ -1990,7 +1990,8 @@ QString stripIndentWidth(const QString &line, int maxIndent, int *outStrippedCha
 	return line.mid(i);
 }
 
-//	枠ブロック行（[空白]* "[オプション...] テキスト" または単独の "[オプション...]"）を判定
+//	枠ブロック行（[空白]* "[]{オプション...} テキスト" / "[] テキスト" または単独の "[]" / "[]{オプション...}"）を判定
+//	※ "]{ " のように ] と { の間に空白は不可、"] テキスト" / "]{opt} テキスト" 間は半角空白必須
 //	オプションは空白区切り: > (横並び), -> (→付き横並び), <-> (←→付き横並び), round (角丸), left, center, right, bg=色, color=色
 bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QString &outText, int *outTextCol)
 {
@@ -2007,75 +2008,80 @@ bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QStri
 			break;
 		}
 	}
-	if( i >= line.size() || line[i] != QChar('[') )
-		return false;
-	const qsizetype closePos = line.indexOf(QChar(']'), i + 1);
-	if( closePos < 0 )
-		return false;
-	if( closePos + 1 < line.size() && line[closePos + 1] != QChar(' ') && line[closePos + 1] != QChar('\t') )
+	if( i + 1 >= line.size() || line[i] != QChar('[') || line[i + 1] != QChar(']') )
 		return false;
 
+	qsizetype afterPos = i + 2;
 	BoxOptions opt;
-	const QStringView inner = QStringView(line).mid(i + 1, closePos - (i + 1));
-	qsizetype p = 0;
-	auto parseBoxColor = [](QStringView raw) -> QColor {
-		QString val = raw.toString();
-		if( val.size() >= 2 && ((val.startsWith(QChar('"')) && val.endsWith(QChar('"')))
-			|| (val.startsWith(QChar('\'')) && val.endsWith(QChar('\'')))) )
-			val = val.mid(1, val.size() - 2);
-		return QColor::fromString(val);
-	};
-	while( p < inner.size() ) {
-		while( p < inner.size() && (inner[p] == QChar(' ') || inner[p] == QChar('\t')) )
-			++p;
-		if( p >= inner.size() )
-			break;
-		const qsizetype tokStart = p;
-		while( p < inner.size() && inner[p] != QChar(' ') && inner[p] != QChar('\t') )
-			++p;
-		const QStringView tok = inner.mid(tokStart, p - tokStart);
-		if( tok == u">" ) {
-			opt.horizontal = true;
-		} else if( tok == u"->" ) {
-			opt.horizontal = true;
-			opt.arrow = true;
-			opt.biArrow = false;
-		} else if( tok == u"<->" ) {
-			opt.horizontal = true;
-			opt.arrow = true;
-			opt.biArrow = true;
-		} else if( tok.compare(u"round", Qt::CaseInsensitive) == 0 ) {
-			opt.rounded = true;
-		} else if( tok.compare(u"left", Qt::CaseInsensitive) == 0 ) {
-			opt.align = Qt::AlignLeft;
-		} else if( tok.compare(u"center", Qt::CaseInsensitive) == 0 ) {
-			opt.align = Qt::AlignCenter;
-		} else if( tok.compare(u"right", Qt::CaseInsensitive) == 0 ) {
-			opt.align = Qt::AlignRight;
-		} else if( tok.startsWith(u"bg=", Qt::CaseInsensitive) ) {
-			const QColor c = parseBoxColor(tok.mid(3));
-			if( !c.isValid() )
-				return false;
-			opt.bgColor = c;
-		} else if( tok.startsWith(u"color=", Qt::CaseInsensitive) ) {
-			const QColor c = parseBoxColor(tok.mid(6));
-			if( !c.isValid() )
-				return false;
-			opt.textColor = c;
-		} else {
-			return false;	//	未知の単語を含む [Note] 等は通常のテキストとして扱う
+	if( afterPos < line.size() && line[afterPos] == QChar('{') ) {
+		const qsizetype closeBrace = line.indexOf(QChar('}'), afterPos + 1);
+		if( closeBrace < 0 )
+			return false;
+		const QStringView inner = QStringView(line).mid(afterPos + 1, closeBrace - (afterPos + 1));
+		qsizetype p = 0;
+		auto parseBoxColor = [](QStringView raw) -> QColor {
+			QString val = raw.toString();
+			if( val.size() >= 2 && ((val.startsWith(QChar('"')) && val.endsWith(QChar('"')))
+				|| (val.startsWith(QChar('\'')) && val.endsWith(QChar('\'')))) )
+				val = val.mid(1, val.size() - 2);
+			return QColor::fromString(val);
+		};
+		while( p < inner.size() ) {
+			while( p < inner.size() && (inner[p] == QChar(' ') || inner[p] == QChar('\t')) )
+				++p;
+			if( p >= inner.size() )
+				break;
+			const qsizetype tokStart = p;
+			while( p < inner.size() && inner[p] != QChar(' ') && inner[p] != QChar('\t') )
+				++p;
+			const QStringView tok = inner.mid(tokStart, p - tokStart);
+			if( tok == u">" ) {
+				opt.horizontal = true;
+			} else if( tok == u"->" ) {
+				opt.horizontal = true;
+				opt.arrow = true;
+				opt.biArrow = false;
+			} else if( tok == u"<->" ) {
+				opt.horizontal = true;
+				opt.arrow = true;
+				opt.biArrow = true;
+			} else if( tok.compare(u"round", Qt::CaseInsensitive) == 0 ) {
+				opt.rounded = true;
+			} else if( tok.compare(u"left", Qt::CaseInsensitive) == 0 ) {
+				opt.align = Qt::AlignLeft;
+			} else if( tok.compare(u"center", Qt::CaseInsensitive) == 0 ) {
+				opt.align = Qt::AlignCenter;
+			} else if( tok.compare(u"right", Qt::CaseInsensitive) == 0 ) {
+				opt.align = Qt::AlignRight;
+			} else if( tok.startsWith(u"bg=", Qt::CaseInsensitive) ) {
+				const QColor c = parseBoxColor(tok.mid(3));
+				if( !c.isValid() )
+					return false;
+				opt.bgColor = c;
+			} else if( tok.startsWith(u"color=", Qt::CaseInsensitive) ) {
+				const QColor c = parseBoxColor(tok.mid(6));
+				if( !c.isValid() )
+					return false;
+				opt.textColor = c;
+			} else {
+				return false;	//	未知のオプションを含む場合は BOX として扱わない
+			}
 		}
+		afterPos = closeBrace + 1;
 	}
+
+	if( afterPos < line.size() && line[afterPos] != QChar(' ') )
+		return false;
 
 	outIndent = spaces;
 	outOpt = opt;
-	if( closePos + 1 == line.size() ) {
+	if( afterPos == line.size() ) {
 		outText.clear();
-		if( outTextCol ) *outTextCol = static_cast<int>(closePos + 1);
+		if( outTextCol ) *outTextCol = static_cast<int>(afterPos);
 		return true;
 	}
-	outText = line.mid(closePos + 2);
-	if( outTextCol ) *outTextCol = static_cast<int>(closePos + 2);
+	outText = line.mid(afterPos + 1);
+	if( outTextCol ) *outTextCol = static_cast<int>(afterPos + 1);
 	return true;
 }
 
@@ -4433,23 +4439,12 @@ void renderBoxNode(
 			? mergeDivStack(cellSt.divStack).color : QColor();
 
 		if( !node.title.isEmpty() || node.children.isEmpty() ) {
-			QTextBlockFormat titleBf;
-			titleBf.setAlignment(node.opt.align);
-			cellCur.setBlockFormat(titleBf);
-			QTextCharFormat cf;
-			if( activeTitleColor.isValid() )
-				cf.setForeground(activeTitleColor);
-			cellCur.setCharFormat(cf);
-			const qsizetype spansBefore = spans ? spans->size() : 0;
-			const int cellPrvStart = cellCur.position();
-			QVector<FootnoteEntry> *fns = cellSt.footnotes();
-			const qsizetype fnBefore = fns ? fns->size() : 0;
-			insertInlineFormatted(cellCur, node.title, cf, cellSt.basePt, cellSt.maxImgWidth, &cellSt.hasImages, node.srcBasePos, spans, 0, fns, cellSt.footnoteCounter(), &cellSt.cssRules, cellSt.devicePixelRatio, cellSt.dynamicResources, cellSt.textColor);
-			if( fns && fns->size() > fnBefore && cellSt.footnoteSrcLines && node.srcLine >= 0 )
-				cellSt.footnoteSrcLines->insert(node.srcLine);
-			if( spans && node.srcBasePos >= 0 && spans->size() == spansBefore )
-				spans->push_back({node.srcBasePos, cellPrvStart, 0});
-			cellSt.hasEmittedBlock = true;
+			parseAndAppendLine(cellCur, node.title, cellSt, node.srcLine, node.srcBasePos, spans);
+			if( cellSt.lastLineEmitted && node.opt.align != Qt::AlignLeft && cellCur.blockFormat().alignment() == Qt::Alignment() ) {
+				QTextBlockFormat bf = cellCur.blockFormat();
+				bf.setAlignment(node.opt.align);
+				cellCur.setBlockFormat(bf);
+			}
 
 			const int bn = cell.firstCursorPosition().block().blockNumber();
 			if( node.srcLine >= 0 ) {

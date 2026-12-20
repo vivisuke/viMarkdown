@@ -630,6 +630,7 @@ enum class CompleterMode {
 	FontFamily,
 	CssStyle,
 	PandocSpan,
+	BoxOption,
 	Word,
 };
 
@@ -723,6 +724,28 @@ public:
 			QStringLiteral(R"(#|})"),
 			QStringLiteral(R"(id="" class="|"})"),
 		};
+		static const QStringList kBoxOptionList = {
+			QStringLiteral(">"),
+			QStringLiteral("->"),
+			QStringLiteral("<->"),
+			QStringLiteral("round"),
+			QStringLiteral("left"),
+			QStringLiteral("center"),
+			QStringLiteral("right"),
+			QStringLiteral("bg=|"),
+			QStringLiteral("color=|"),
+		};
+		static const QStringList kBoxOptionDispList = {
+			QStringLiteral(">       : horizontal layout"),
+			QStringLiteral("->      : horizontal with arrow (→)"),
+			QStringLiteral("<->     : horizontal with bi-arrow (←→)"),
+			QStringLiteral("round   : rounded border"),
+			QStringLiteral("left    : align left"),
+			QStringLiteral("center  : align center"),
+			QStringLiteral("right   : align right"),
+			QStringLiteral("bg=     : background color (#RRGGBB / name)"),
+			QStringLiteral("color=  : text color (#RRGGBB / name)"),
+		};
 		QStringList dispList;
 		if( mode == CompleterMode::SvgTag ) {
 			m_cmplList = kSvgTagList;
@@ -742,6 +765,9 @@ public:
 		} else if( mode == CompleterMode::PandocSpan ) {
 			m_cmplList = kPandocSpanList;
 			dispList = kPandocSpanList;
+		} else if( mode == CompleterMode::BoxOption ) {
+			m_cmplList = kBoxOptionList;
+			dispList = kBoxOptionDispList;
 		} else if( mode == CompleterMode::Word ) {
 			m_cmplList = customList;
 			dispList = customList;
@@ -837,7 +863,7 @@ protected:
 				? QStringLiteral("&")
 				: (m_mode == CompleterMode::Word
 					? m_wordPrefix
-					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan) ? QString() : QStringLiteral("<")));
+					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan || m_mode == CompleterMode::BoxOption) ? QString() : QStringLiteral("<")));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
@@ -2629,6 +2655,7 @@ void TextEdit::checkSvgCompleter(bool force)
 	bool isAfterFaceQuote = false;
 	bool isAfterStyleAttr = false;
 	bool isAfterPandocSpanBrace = false;
+	bool isAfterBoxOption = false;
 	if( inNonCodeForce ) {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
@@ -2641,11 +2668,18 @@ void TextEdit::checkSvgCompleter(bool force)
 				isAfterStyleAttr = reStyleAttr.match(before).hasMatch();
 			}
 		} else if( prevCh == QChar('{') && before.endsWith(QStringLiteral("]{")) ) {
-			isAfterPandocSpanBrace = true;
+			if( before.trimmed() == QStringLiteral("[]{") )
+				isAfterBoxOption = true;
+			else
+				isAfterPandocSpanBrace = true;
 		} else if( prevCh == QChar(';') || prevCh == QChar(' ') || prevCh == QChar('\t') ) {
 			static const QRegularExpression reStyleSemiD(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*"[^"]*;\s*$)"), QRegularExpression::CaseInsensitiveOption);
 			static const QRegularExpression reStyleSemiS(QStringLiteral(R"((?:^|[^A-Za-z0-9_])style\s*=\s*'[^']*;\s*$)"), QRegularExpression::CaseInsensitiveOption);
 			isAfterStyleAttr = reStyleSemiD.match(before).hasMatch() || reStyleSemiS.match(before).hasMatch();
+			if( !isAfterStyleAttr && (prevCh == QChar(' ') || prevCh == QChar('\t')) ) {
+				static const QRegularExpression reBoxOptSpace(QStringLiteral(R"(^[ \t]*\[\]\{[^}]*[ \t]+$)"));
+				isAfterBoxOption = reBoxOptSpace.match(before).hasMatch();
+			}
 		}
 	}
 	if( isAfterFaceQuote ) {
@@ -2656,6 +2690,10 @@ void TextEdit::checkSvgCompleter(bool force)
 		mode = CompleterMode::CssStyle;
 		popupW = 340;
 		popupH = 280;
+	} else if( isAfterBoxOption ) {
+		mode = CompleterMode::BoxOption;
+		popupW = 440;
+		popupH = 220;
 	} else if( isAfterPandocSpanBrace ) {
 		mode = CompleterMode::PandocSpan;
 		popupW = 420;
@@ -5909,39 +5947,47 @@ void TextEdit::handleReturnKey()
 			qsizetype i = 0;
 			while( i < lineText.size() && (lineText[i] == QChar(' ') || lineText[i] == QChar('\t')) )
 				++i;
-			//	枠ブロック行（"[オプション...] "）の行末 Enter で "[] " を自動継続（マーカーのみ行なら終了）
+			//	枠ブロック行（"[]{オプション...} " / "[] "）の行末 Enter で "[] " を自動継続（マーカーのみ行なら終了）
 			const QStringView rest = QStringView(lineText).mid(i);
-			if( rest.startsWith(QChar('[')) ) {
-				const qsizetype closePos = rest.indexOf(QChar(']'), 1);
-				if( closePos > 0 && (closePos + 1 == rest.size() || rest[closePos + 1] == QChar(' ') || rest[closePos + 1] == QChar('\t')) ) {
-					const QStringView inner = rest.mid(1, closePos - 1);
-					bool validBox = true;
-					qsizetype p = 0;
-					while( p < inner.size() ) {
-						while( p < inner.size() && (inner[p] == QChar(' ') || inner[p] == QChar('\t')) ) ++p;
-						if( p >= inner.size() ) break;
-						const qsizetype s = p;
-						while( p < inner.size() && inner[p] != QChar(' ') && inner[p] != QChar('\t') ) ++p;
-						const QStringView tok = inner.mid(s, p - s);
-						if( tok != u">" && tok != u"->"
-							&& tok.compare(u"round", Qt::CaseInsensitive) != 0
-							&& tok.compare(u"left", Qt::CaseInsensitive) != 0
-							&& tok.compare(u"center", Qt::CaseInsensitive) != 0
-							&& tok.compare(u"right", Qt::CaseInsensitive) != 0 ) {
-							validBox = false;
-							break;
+			if( rest.startsWith(u"[]") ) {
+				qsizetype afterPos = 2;
+				bool validBox = true;
+				if( afterPos < rest.size() && rest[afterPos] == QChar('{') ) {
+					const qsizetype closeBrace = rest.indexOf(QChar('}'), afterPos + 1);
+					if( closeBrace < 0 ) {
+						validBox = false;
+					} else {
+						const QStringView inner = rest.mid(afterPos + 1, closeBrace - (afterPos + 1));
+						qsizetype p = 0;
+						while( p < inner.size() ) {
+							while( p < inner.size() && (inner[p] == QChar(' ') || inner[p] == QChar('\t')) ) ++p;
+							if( p >= inner.size() ) break;
+							const qsizetype s = p;
+							while( p < inner.size() && inner[p] != QChar(' ') && inner[p] != QChar('\t') ) ++p;
+							const QStringView tok = inner.mid(s, p - s);
+							if( tok != u">" && tok != u"->" && tok != u"<->"
+								&& tok.compare(u"round", Qt::CaseInsensitive) != 0
+								&& tok.compare(u"left", Qt::CaseInsensitive) != 0
+								&& tok.compare(u"center", Qt::CaseInsensitive) != 0
+								&& tok.compare(u"right", Qt::CaseInsensitive) != 0
+								&& !tok.startsWith(u"bg=", Qt::CaseInsensitive)
+								&& !tok.startsWith(u"color=", Qt::CaseInsensitive) ) {
+								validBox = false;
+								break;
+							}
 						}
+						afterPos = closeBrace + 1;
 					}
-					if( validBox ) {
-						if( rest.mid(closePos + 1).trimmed().isEmpty() ) {
-							m_doc.erase(lineStart, lineEnd);
-							m_cursor.setPosition(lineStart);
-							return;
-						}
-						const QString prefix = lineText.left(i) + QStringLiteral("[] ");
-						m_cursor.insertText(QStringLiteral("\n") + prefix);
+				}
+				if( validBox && (afterPos == rest.size() || rest[afterPos] == QChar(' ')) ) {
+					if( rest.mid(afterPos).trimmed().isEmpty() ) {
+						m_doc.erase(lineStart, lineEnd);
+						m_cursor.setPosition(lineStart);
 						return;
 					}
+					const QString prefix = lineText.left(i) + QStringLiteral("[] ");
+					m_cursor.insertText(QStringLiteral("\n") + prefix);
+					return;
 				}
 			}
 		}
