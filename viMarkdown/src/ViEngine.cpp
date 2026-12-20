@@ -2025,11 +2025,13 @@ static QString smartListPrefix(const TextDocument &doc, int ln)
 				const qsizetype s = p;
 				while( p < inner.size() && inner[p] != QChar(' ') && inner[p] != QChar('\t') ) ++p;
 				const QStringView tok = inner.mid(s, p - s);
-				if( tok != u">" && tok != u"->"
+				if( tok != u">" && tok != u"->" && tok != u"<->"
 					&& tok.compare(u"round", Qt::CaseInsensitive) != 0
 					&& tok.compare(u"left", Qt::CaseInsensitive) != 0
 					&& tok.compare(u"center", Qt::CaseInsensitive) != 0
-					&& tok.compare(u"right", Qt::CaseInsensitive) != 0 ) {
+					&& tok.compare(u"right", Qt::CaseInsensitive) != 0
+					&& !tok.startsWith(u"bg=", Qt::CaseInsensitive)
+					&& !tok.startsWith(u"color=", Qt::CaseInsensitive) ) {
 					validBox = false;
 					break;
 				}

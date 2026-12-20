@@ -459,7 +459,7 @@ SPR# 状 P Open Close ver     Type  概要
 0455 ◎ C 12/18 12/18 04007│問題│罫線関連ショートカット・アクセスキーが間違っている
 0456 ◎ C 12/18 12/18 04007│ToDo│矩形選択状態 > F7・Shift + F7：右・左行オープン＆罫線補完
 0457 ◎ C 12/18 12/18 04007│ToDo│タブドラッグ：現ウィンドウ外への移動を可能に
-0458 ● C 12/18            │ToDo│Differential Testing（差分更新後 == フル再構築後 の等価テスト）（Gemini）
+0458 ● C 12/18            │ToDo│Differential Testing（差分更新後 == フル再構築後 の等価テスト、アルファ版で実装予定）（Gemini）
 0459 ◎ C 12/18 12/19 04007│ToDo│見出し行プレビュー設定（フォント拡大、アンダーライン等）
 0460 ◎ C 12/18 12/19 04007│ToDo│マインドマップ：i I ノードテキスト先頭からテキスト挿入
 0461 ◎ C 12/18 12/19 04007│ToDo│マインドマップ：a A ノードテキスト先頭からテキスト挿入
@@ -490,6 +490,26 @@ SPR# 状 P Open Close ver     Type  概要
 0486 ◎ C 12/20 12/20 04008│問題│2"ayy のように " の前にカウントを付けたオペレータで、y/d/c 入力時にカウントが 1 で上書きされて無視される（agy）
 0487 ◎ C 12/20 12/20 04008│問題│罫線モード：gl gL に変更したのに、vi 自動テストが未対応（agy）
 0488 ◎ C 12/20 12/20 04008│ToDo│VS プロジェクト：MicroTeX, lunasvg ソースをそれぞれのディレクトリにまとめる
-0489 ● C 12/20            │ToDo│
-0490 ● C 12/20            │ToDo│
-9999 ● C 12/20            │ToDo│
+0489 ◎ C 12/20 12/20 04009│ToDo│BOX記法：<-> オプションで、←→ を描画
+0490 ◎ C 12/20 12/20 04009│ToDo│BOX記法：color=#RRGGBB or 色名 で、テキスト色を指定可能に
+0491 ◎ C 12/20 12/20 04009│ToDo│BOX記法：bg=#RRGGBB or 色名 で、矩形背景色を指定可能に
+0492 ◎ C 12/20 12/20 04009│問題│フルスクリーン MindMap：edit / win 生ポインタキャプチャによる Use-After-Free（QPointer 化）（agy）
+0493 ◎ C 12/20 12/20 04009│問題│gap_buffer：insert()/get_data()/resize()/コピーコンストラクタの境界外・負数・NULL チェック漏れ（agy）
+0494 ◎ C 12/20 12/20 04009│問題│MarkdownPreview：AsyncBuildState::srcDoc 生ポインタ保持による非同期構築中の Use-After-Free リスク（agy）
+0495 ◎ C 12/20 12/20 04009│問題│UndoMgr::push_back_insText()：Undo ブロック境界をまたぐマージおよび m_buffer NULL チェック漏れ（agy）
+0496 ◎ C 12/20 12/20 04009│問題│ViewLineMgr：折り畳み見出しを含む insert()/erase() で配下行が永久非表示になる（rebuildVisibility 呼び出し漏れ）（agy）
+0497 ◎ C 12/20 12/20 04009│問題│MathRenderer：Windows 日本語パス環境での MicroTeX 初期化失敗（UTF-8→CP932）および release() 後の再初期化不能（agy）
+0498 ◎ C 12/20 12/20 04009│問題│MainWindow::doReplaceNext()：先読み・後読み・単語境界を含む正規表現置換がスキップされる（agy）
+0499 ◎ C 12/20 12/20 04009│問題│MainWindow::doGrep()：巨大ファイル・バイナリファイルの無制限同期読込による UI フリーズリスク（agy）
+0500 ◎ C 12/20 12/20 04009│問題│UndoMgr：push_back_delText()/push_back_repText() に本番ビルドでも走る qDebug() が残存（agy）
+0501 ◎ C 12/20 12/20 04009│問題│SlideShow：コードフェンス誤判定・2枚目以降への <style> 未引き継ぎ・HeadingStyle 設定未反映（agy）
+0502 ◎ C 12/20 12/20 04009│問題│TextCursor：adjustReset()/moveTo() で m_hasVirtualBox のリセット漏れ（agy）
+0503 ◎ C 12/20 12/20 04009│ToDo│main.cpp：アプリケーション名が "TestBuffer" のまま（QSettings 保存先移行検討）（agy）
+0504 ◎ C 12/21 12/21 04009│ToDo│:::style CSS指定 ::: サポート
+0505 ● C 12/21            │ToDo│
+0506 ● C 12/21            │ToDo│
+0507 ● C 12/21            │ToDo│
+0508 ● C 12/21            │ToDo│
+0509 ● C 12/21            │ToDo│
+0510 ● C 12/21            │ToDo│
+9999 ● C 12/21            │ToDo│

@@ -14,7 +14,22 @@ int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("VisualSoftLab");
-    QCoreApplication::setApplicationName("TestBuffer");
+    QCoreApplication::setApplicationName("viMarkdown");
+
+    //	旧アプリ名 ("TestBuffer") からの初回限定・非破壊設定マイグレーション
+    {
+        QSettings newSettings;
+        if (!newSettings.value(QStringLiteral("_migratedFromTestBuffer"), false).toBool()) {
+            QSettings oldSettings(QStringLiteral("VisualSoftLab"), QStringLiteral("TestBuffer"));
+            const QStringList oldKeys = oldSettings.allKeys();
+            for (const QString &k : oldKeys) {
+                if (!newSettings.contains(k))
+                    newSettings.setValue(k, oldSettings.value(k));
+            }
+            newSettings.setValue(QStringLiteral("_migratedFromTestBuffer"), true);
+            newSettings.sync();
+        }
+    }
 
     const QString exeDir = QCoreApplication::applicationDirPath();
     QSettings settings;

@@ -197,10 +197,13 @@ bool UndoMgr::push_back_insText(int pos, int sz, uint8_t prevState)
 {
 	// 改行以外の文字を連続した場所に挿入した場合は、直前のアクションに結合（マージ）する
 	if( m_cur != 0 && m_stack[m_cur - 1]->m_type == UndoAction::ACT_INSERT
-		&& !isNewLine(m_buffer->characterAt(pos)) )
+		&& !isBlockOpened()
+		&& (!m_buffer || !isNewLine(m_buffer->characterAt(pos))) )
 	{
 		UndoActionInsert *ptr = (UndoActionInsert *)m_stack[m_cur - 1];
-		if( !ptr->m_prohibitMerge && ptr->m_pos + ptr->m_size == pos )
+		if( !ptr->m_prohibitMerge
+			&& (ptr->m_flags & UndoAction::FLAG_BLOCK) == 0
+			&& ptr->m_pos + ptr->m_size == pos )
 		{
 			ptr->m_size += sz;
 			truncateRedo();
@@ -244,7 +247,6 @@ bool UndoMgr::push_back_delText(int pos, int sz, bool BS /*, int ln*/)
 			act->m_prevStates.push_back(static_cast<uint8_t>(mgr.lineState(ln)));
 	}
 	push_back(act);
-	qDebug() << "push_back_delText() pos = " << pos << ", sz = " << sz << ", ix = " << ix << ", delText = " << m_delText.mid(ix, sz);
 	return true;
 }
 
@@ -297,7 +299,6 @@ UndoActionReplace *UndoMgr::push_back_repText(int pos, int dsz, int isz /*, int 
 			act->m_prevStates.push_back(static_cast<uint8_t>(mgr.lineState(ln)));
 	}
 	push_back(act);
-	qDebug() << "push_back_repText() pos = " << pos << ", dsz = " << dsz << ", ix = " << ix << ", delText = " << m_delText.mid(ix, dsz);
 	return act;
 }
 int UndoMgr::undo()

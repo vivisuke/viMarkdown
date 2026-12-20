@@ -10,12 +10,89 @@
 #include <QVBoxLayout>
 
 namespace {
-bool isFenceLine(const QString &line)
+bool parseFenceOpen(const QString &line, QChar &fenceChar, int &fenceLen)
 {
 	qsizetype i = 0;
-	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
 		++i;
-	return QStringView(line).mid(i).startsWith(u"```");
+	if( i >= line.size() )
+		return false;
+	const QChar ch = line[i];
+	if( ch != QChar('`') && ch != QChar('~') )
+		return false;
+	qsizetype j = i;
+	while( j < line.size() && line[j] == ch )
+		++j;
+	const int len = static_cast<int>(j - i);
+	if( len < 3 )
+		return false;
+	//	バッククォートフェンスの info string に '`' が含まれる場合は単一行インラインコードとみなす
+	if( ch == QChar('`') ) {
+		for( qsizetype k = j; k < line.size(); ++k ) {
+			if( line[k] == QChar('`') )
+				return false;
+		}
+	}
+	fenceChar = ch;
+	fenceLen = len;
+	return true;
+}
+
+bool isFenceClose(const QString &line, QChar fenceChar, int fenceLen)
+{
+	qsizetype i = 0;
+	while( i < line.size() && (line[i] == QChar(' ') || line[i] == QChar('\t')) )
+		++i;
+	qsizetype j = i;
+	while( j < line.size() && line[j] == fenceChar )
+		++j;
+	if( static_cast<int>(j - i) < fenceLen )
+		return false;
+	while( j < line.size() ) {
+		if( !line[j].isSpace() )
+			return false;
+		++j;
+	}
+	return true;
+}
+
+bool isStyleOpenLine(const QString &line)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive) )
+		return false;
+	if( t.size() == 6 )
+		return true;
+	const QChar next = t[6];
+	return next == QChar('>') || next.isSpace();
+}
+
+bool containsStyleClose(const QString &line)
+{
+	return line.contains(QStringLiteral("</style>"), Qt::CaseInsensitive);
+}
+
+bool isStyleFenceOpen(const QString &line)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral(":::")) )
+		return false;
+	qsizetype c = 0;
+	while( c < t.size() && t[c] == QChar(':') )
+		++c;
+	return QStringView(t).mid(c).trimmed().compare(u"style", Qt::CaseInsensitive) == 0;
+}
+
+bool isStyleFenceClose(const QString &line)
+{
+	const QString t = line.trimmed();
+	if( t.size() < 3 )
+		return false;
+	for( QChar ch : t ) {
+		if( ch != QChar(':') )
+			return false;
+	}
+	return true;
 }
 
 //	# または ## 見出し（先頭空白 0〜3 個許容、### 以下は false）
@@ -87,6 +164,12 @@ SlideShow::SlideShow(QWidget *parent)
 	rootLayout->addLayout(footerLayout);
 }
 
+void SlideShow::setHeadingStyle(const MarkdownPreview::HeadingStyle &style, bool darkMode)
+{
+	if( m_preview )
+		m_preview->setHeadingStyle(style, darkMode);
+}
+
 void SlideShow::setSlidesFromMarkdown(
 	const QString &markdown,
 	int cursorLine,
@@ -111,8 +194,13 @@ void SlideShow::setSlidesFromMarkdown(
 	QVector<int> slideEndLines;
 
 	QStringList curLines;
+	QStringList sharedStyleLines;
 	int curStart = 0;
 	bool inCodeBlock = false;
+	QChar fenceChar;
+	int fenceLen = 0;
+	bool inStyleBlock = false;
+	bool styleIsFence = false;
 	auto flushSlide = [&](int endLine) {
 		bool hasContent = false;
 		for( const QString &l : curLines ) {
@@ -133,29 +221,68 @@ void SlideShow::setSlidesFromMarkdown(
 		QString line = rawLines[ln];
 		if( line.endsWith(QChar('\r')) ) line.chop(1);
 
-		if( isFenceLine(line) ) {
-			inCodeBlock = !inCodeBlock;
+		if( inCodeBlock ) {
+			if( isFenceClose(line, fenceChar, fenceLen) ) {
+				inCodeBlock = false;
+				fenceLen = 0;
+			}
 			if( curLines.isEmpty() ) curStart = ln;
 			curLines.append(line);
 			continue;
 		}
-		if( !inCodeBlock ) {
-			if( isHorizontalRule(line) ) {
-				flushSlide(ln - 1);
-				curStart = ln + 1;
-				continue;
+		if( inStyleBlock ) {
+			sharedStyleLines.append(line);
+			if( styleIsFence ? isStyleFenceClose(line) : containsStyleClose(line) ) {
+				inStyleBlock = false;
+				styleIsFence = false;
 			}
-			if( isSlideHeading(line) ) {
-				flushSlide(ln - 1);
-				curStart = ln;
-				curLines.append(line);
-				continue;
+			continue;
+		}
+		if( isStyleFenceOpen(line) ) {
+			sharedStyleLines.append(line);
+			inStyleBlock = true;
+			styleIsFence = true;
+			continue;
+		}
+		if( isStyleOpenLine(line) ) {
+			sharedStyleLines.append(line);
+			if( !containsStyleClose(line) ) {
+				inStyleBlock = true;
+				styleIsFence = false;
 			}
+			continue;
+		}
+		QChar openChar;
+		int openLen = 0;
+		if( parseFenceOpen(line, openChar, openLen) ) {
+			inCodeBlock = true;
+			fenceChar = openChar;
+			fenceLen = openLen;
+			if( curLines.isEmpty() ) curStart = ln;
+			curLines.append(line);
+			continue;
+		}
+		if( isHorizontalRule(line) ) {
+			flushSlide(ln - 1);
+			curStart = ln + 1;
+			continue;
+		}
+		if( isSlideHeading(line) ) {
+			flushSlide(ln - 1);
+			curStart = ln;
+			curLines.append(line);
+			continue;
 		}
 		if( curLines.isEmpty() ) curStart = ln;
 		curLines.append(line);
 	}
 	flushSlide(static_cast<int>(rawLines.size()) - 1);
+
+	if( !sharedStyleLines.isEmpty() && !m_slides.isEmpty() ) {
+		const QString stylePrefix = sharedStyleLines.join(QChar('\n')) + QStringLiteral("\n\n");
+		for( QString &slide : m_slides )
+			slide.prepend(stylePrefix);
+	}
 
 	if( m_slides.isEmpty() ) {
 		m_slides.append(QString());

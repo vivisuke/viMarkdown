@@ -31,6 +31,7 @@ public:
 		if( pos < 0 ) pos = 0;
 		if( pos > size() ) pos = size();
 		int line = lineAtPos(pos);
+		const bool touchedFold = m_vinfo[line].folded || m_vinfo[line].hidden;
 		int oldCount = segCount(line);
 		int nNewLines = 0;
 		for( pos_t i = 0; i < len; ++i )
@@ -41,6 +42,10 @@ public:
 		for( int ln = line; ln <= line + nNewLines; ++ln ) {
 			rewrapLine(ln);
 			newTotal += segCount(ln);
+		}
+		if( touchedFold ) {
+			rebuildVisibility();
+			return;
 		}
 		int delta = newTotal - oldCount;
 		moveVGap(line + 1);
@@ -67,12 +72,20 @@ public:
 		pos_t end = pos + len;
 		int line1 = lineAtPos(pos);
 		int line2 = lineAtPos(end);
+		bool touchedFold = false;
 		int oldCount = 0;
-		for( int ln = line1; ln <= line2; ++ln )
+		for( int ln = line1; ln <= line2; ++ln ) {
+			if( m_vinfo[ln].folded || m_vinfo[ln].hidden )
+				touchedFold = true;
 			oldCount += segCount(ln);
+		}
 		LineMgr::erase(pos, len);
 		m_vinfo.erase(m_vinfo.begin() + line1 + 1, m_vinfo.begin() + line2 + 1);
 		rewrapLine(line1);			//	結合した行を再ラップ
+		if( touchedFold ) {
+			rebuildVisibility();
+			return;
+		}
 		int delta = segCount(line1) - oldCount;
 		moveVGap(line1 + 1);
 		for( int i = 0; i < line2 - line1; ++i )
@@ -436,6 +449,7 @@ private:
 			acc += segCount(ln);
 		}
 		m_viewLineTotal = (int)acc;
+		if( m_viewLineTotal < 1 ) m_viewLineTotal = 1;
 	}
 	//	論理行を現在の行幅で再ラップする
 	void rewrapLine(int line) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MarkdownPreview.h"
+
 #include <QColor>
 #include <QStringList>
 #include <QUrl>
@@ -7,7 +9,6 @@
 #include <QWidget>
 
 class QLabel;
-class MarkdownPreview;
 
 class SlideShow : public QWidget
 {
@@ -16,6 +17,8 @@ class SlideShow : public QWidget
 public:
 	explicit SlideShow(QWidget *parent = nullptr);
 	~SlideShow() override = default;
+
+	void setHeadingStyle(const MarkdownPreview::HeadingStyle &style, bool darkMode = false);
 
 	void setSlidesFromMarkdown(
 		const QString &markdown,

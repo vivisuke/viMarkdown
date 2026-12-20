@@ -52,6 +52,7 @@ using namespace mdpreview;
 
 struct MarkdownPreview::AsyncBuildState {
 	TextDocument *srcDoc = nullptr;
+	std::weak_ptr<bool> srcDocAlive;
 	QStringList lines;
 	QVector<int> lineStarts;
 	ParseState st;
@@ -3026,7 +3027,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 
 void MarkdownPreview::processAsyncChunk()
 {
-	if( !m_async || !m_async->srcDoc ) {
+	if( !m_async || !m_async->srcDoc || m_async->srcDocAlive.expired() ) {
 		cancelAsyncBuild();
 		return;
 	}
@@ -3164,6 +3165,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		m_prevHasMultiLineState = false;
 		auto state = std::make_unique<AsyncBuildState>();
 		state->srcDoc = srcDoc;
+		state->srcDocAlive = srcDoc->aliveToken();
 		state->lines = std::move(lines);
 		state->lineStarts = std::move(lineStarts);
 		state->st = st;
@@ -3230,6 +3232,8 @@ static bool isSimpleSingleLine(const QString &line)
 	if( rest.startsWith(u"Table:", Qt::CaseInsensitive) )
 		return false;
 	if( rest.startsWith(u"::toc", Qt::CaseInsensitive) )
+		return false;
+	if( rest.startsWith(u":::") )
 		return false;
 	if( c0 == QChar('[') ) {
 		int dummyIndent = 0;

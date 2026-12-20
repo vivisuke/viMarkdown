@@ -1991,7 +1991,7 @@ QString stripIndentWidth(const QString &line, int maxIndent, int *outStrippedCha
 }
 
 //	枠ブロック行（[空白]* "[オプション...] テキスト" または単独の "[オプション...]"）を判定
-//	オプションは空白区切り: > (横並び), -> (矢印付き横並び), round (角丸), left, center, right
+//	オプションは空白区切り: > (横並び), -> (→付き横並び), <-> (←→付き横並び), round (角丸), left, center, right, bg=色, color=色
 bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QString &outText, int *outTextCol)
 {
 	qsizetype i = 0;
@@ -2018,6 +2018,13 @@ bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QStri
 	BoxOptions opt;
 	const QStringView inner = QStringView(line).mid(i + 1, closePos - (i + 1));
 	qsizetype p = 0;
+	auto parseBoxColor = [](QStringView raw) -> QColor {
+		QString val = raw.toString();
+		if( val.size() >= 2 && ((val.startsWith(QChar('"')) && val.endsWith(QChar('"')))
+			|| (val.startsWith(QChar('\'')) && val.endsWith(QChar('\'')))) )
+			val = val.mid(1, val.size() - 2);
+		return QColor::fromString(val);
+	};
 	while( p < inner.size() ) {
 		while( p < inner.size() && (inner[p] == QChar(' ') || inner[p] == QChar('\t')) )
 			++p;
@@ -2032,6 +2039,11 @@ bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QStri
 		} else if( tok == u"->" ) {
 			opt.horizontal = true;
 			opt.arrow = true;
+			opt.biArrow = false;
+		} else if( tok == u"<->" ) {
+			opt.horizontal = true;
+			opt.arrow = true;
+			opt.biArrow = true;
 		} else if( tok.compare(u"round", Qt::CaseInsensitive) == 0 ) {
 			opt.rounded = true;
 		} else if( tok.compare(u"left", Qt::CaseInsensitive) == 0 ) {
@@ -2040,6 +2052,16 @@ bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QStri
 			opt.align = Qt::AlignCenter;
 		} else if( tok.compare(u"right", Qt::CaseInsensitive) == 0 ) {
 			opt.align = Qt::AlignRight;
+		} else if( tok.startsWith(u"bg=", Qt::CaseInsensitive) ) {
+			const QColor c = parseBoxColor(tok.mid(3));
+			if( !c.isValid() )
+				return false;
+			opt.bgColor = c;
+		} else if( tok.startsWith(u"color=", Qt::CaseInsensitive) ) {
+			const QColor c = parseBoxColor(tok.mid(6));
+			if( !c.isValid() )
+				return false;
+			opt.textColor = c;
 		} else {
 			return false;	//	未知の単語を含む [Note] 等は通常のテキストとして扱う
 		}
@@ -2549,6 +2571,27 @@ LineMgr::LineType parseAndAppendLine(
 			spans->push_back({srcBase, prvStart, 0});
 	};
 
+	//	:::style ... ::: ブロック内は他の行判定（コードフェンスや HTML コメント等）より先に消費する
+	if( st.inStyleBlock && st.styleIsFence ) {
+		st.sawStyle = true;
+		const QString trimmed = rawLine.trimmed();
+		bool isClose = (trimmed.size() >= 3);
+		for( qsizetype k = 0; isClose && k < trimmed.size(); ++k ) {
+			if( trimmed[k] != QChar(':') )
+				isClose = false;
+		}
+		if( isClose ) {
+			parseCssRules(st.styleBuf, st.cssRules);
+			st.styleBuf.clear();
+			st.inStyleBlock = false;
+			st.styleIsFence = false;
+		} else {
+			st.styleBuf.append(rawLine);
+			st.styleBuf.append(QChar('\n'));
+		}
+		return LineMgr::LT_BODY;
+	}
+
 	if( !st.inHtmlComment && isCodeFence(rawLine) ) {
 		finishQuoteIfNeeded();
 		st.activeListIndent = 0;
@@ -2604,7 +2647,7 @@ LineMgr::LineType parseAndAppendLine(
 		return LineMgr::LT_BODY;
 	int strippedLineStart = (lineStartPos >= 0) ? (lineStartPos + static_cast<int>(leadStrip)) : -1;
 
-	//	HTML <style> ... </style> ブロック（非表示にし、中身を CSS ルールとして登録）
+	//	HTML <style> ... </style> または :::style ... ::: ブロック（非表示にし、中身を CSS ルールとして登録）
 	if( st.inStyleBlock ) {
 		st.sawStyle = true;
 		const qsizetype closeIdx = line.indexOf(QStringLiteral("</style>"), 0, Qt::CaseInsensitive);
@@ -2613,6 +2656,7 @@ LineMgr::LineType parseAndAppendLine(
 			parseCssRules(st.styleBuf, st.cssRules);
 			st.styleBuf.clear();
 			st.inStyleBlock = false;
+			st.styleIsFence = false;
 		} else {
 			st.styleBuf.append(line);
 			st.styleBuf.append(QChar('\n'));
@@ -2621,6 +2665,20 @@ LineMgr::LineType parseAndAppendLine(
 	}
 	{
 		const QString trimmedStyle = line.trimmed();
+		//	:::style 開始行（3個以上の ':' + 任意空白 + "style"、大文字小文字不問）
+		if( trimmedStyle.startsWith(QStringLiteral(":::")) ) {
+			qsizetype c = 0;
+			while( c < trimmedStyle.size() && trimmedStyle[c] == QChar(':') )
+				++c;
+			const QStringView afterColons = QStringView(trimmedStyle).mid(c).trimmed();
+			if( afterColons.compare(u"style", Qt::CaseInsensitive) == 0 ) {
+				st.sawStyle = true;
+				st.inStyleBlock = true;
+				st.styleIsFence = true;
+				st.styleBuf.clear();
+				return LineMgr::LT_BODY;
+			}
+		}
 		if( trimmedStyle.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
 			&& trimmedStyle.size() >= 7
 			&& (trimmedStyle[6] == QChar('>') || trimmedStyle[6] == QChar(' ') || trimmedStyle[6] == QChar('\t')) )
@@ -2634,6 +2692,7 @@ LineMgr::LineType parseAndAppendLine(
 					parseCssRules(afterOpen.left(closeIdx), st.cssRules);
 				} else {
 					st.inStyleBlock = true;
+					st.styleIsFence = false;
 					st.styleBuf = afterOpen + QChar('\n');
 				}
 				return LineMgr::LT_BODY;
@@ -3774,12 +3833,18 @@ void updateTableCaptionAlignments(QTextDocument *doc)
 		cur.endEditBlock();
 }
 
-QRectF drawRoundedBoxFrames(
-	QPainter &p,
+struct BoxDrawEntry {
+	QRectF drawRect;
+	qreal radius = 0.0;
+	bool drawBorder = false;
+	QColor bgColor;
+};
+
+QRectF collectBoxFrames(
 	QTextFrame *frame,
 	QAbstractTextDocumentLayout *layout,
 	const QPointF &offset,
-	const QRectF &clipRect)
+	QVector<BoxDrawEntry> &entries)
 {
 	if( !frame )
 		return QRectF();
@@ -3793,7 +3858,7 @@ QRectF drawRoundedBoxFrames(
 
 	for( QTextFrame::iterator it = frame->begin(); !it.atEnd(); ++it ) {
 		if( QTextFrame *child = it.currentFrame() ) {
-			uniteRect(drawRoundedBoxFrames(p, child, layout, offset, clipRect));
+			uniteRect(collectBoxFrames(child, layout, offset, entries));
 		} else {
 			const QTextBlock blk = it.currentBlock();
 			if( blk.isValid() )
@@ -3807,26 +3872,53 @@ QRectF drawRoundedBoxFrames(
 		const qreal pad = tf.cellPadding();
 		const qreal border = tf.border();
 		const bool isRoundedBox = tf.boolProperty(kPropBoxRounded);
+		const QColor bgColor = tf.hasProperty(kPropBoxBgColor) ? tf.colorProperty(kPropBoxBgColor) : QColor();
 		if( outerRect.isValid() ) {
 			if( isRoundedBox ) {
 				const qreal halfPen = kBoxBorderWidth * 0.5;
 				const QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen).translated(offset);
-				if( p.isActive() && drawRect.intersects(clipRect) ) {
-					const qreal radius = qMin(kBoxRoundRadius, qMin(drawRect.width(), drawRect.height()) * 0.5);
-					p.save();
-					p.setRenderHint(QPainter::Antialiasing, true);
-					p.setBrush(Qt::NoBrush);
-					p.setPen(QPen(QColor(0x66, 0x77, 0x88), kBoxBorderWidth));
-					p.drawRoundedRect(drawRect, radius, radius);
-					p.restore();
-				}
+				const qreal radius = qMin(kBoxRoundRadius, qMin(drawRect.width(), drawRect.height()) * 0.5);
+				entries.append({drawRect, radius, true, bgColor});
 				outerRect = outerRect.adjusted(-pad - kBoxBorderWidth, -pad - kBoxBorderWidth, pad + kBoxBorderWidth, pad + kBoxBorderWidth);
 			} else if( pad > 0.0 || border > 0.0 ) {
+				if( bgColor.isValid() ) {
+					const qreal halfPen = border * 0.5;
+					const QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen).translated(offset);
+					entries.append({drawRect, 0.0, false, bgColor});
+				}
 				outerRect = outerRect.adjusted(-pad - border, -pad - border, pad + border, pad + border);
 			}
 		}
 	}
 	return outerRect;
+}
+
+void drawRoundedBoxFrames(
+	QPainter &p,
+	QTextFrame *frame,
+	QAbstractTextDocumentLayout *layout,
+	const QPointF &offset,
+	const QRectF &clipRect)
+{
+	if( !frame || !p.isActive() )
+		return;
+	QVector<BoxDrawEntry> entries;
+	collectBoxFrames(frame, layout, offset, entries);
+	//	外側（親）から内側（子）の順に描画することで、親の背景色が子ボックスを覆い隠さないようにする
+	for( qsizetype i = entries.size() - 1; i >= 0; --i ) {
+		const BoxDrawEntry &e = entries[i];
+		if( !e.drawRect.intersects(clipRect) )
+			continue;
+		p.save();
+		p.setRenderHint(QPainter::Antialiasing, e.drawBorder);
+		p.setBrush(e.bgColor.isValid() ? QBrush(e.bgColor) : QBrush(Qt::NoBrush));
+		p.setPen(e.drawBorder ? QPen(QColor(0x66, 0x77, 0x88), kBoxBorderWidth) : QPen(Qt::NoPen));
+		if( e.drawBorder )
+			p.drawRoundedRect(e.drawRect, e.radius, e.radius);
+		else
+			p.drawRect(e.drawRect);
+		p.restore();
+	}
 }
 
 void drawCustomBlockDecorations(
@@ -4305,6 +4397,8 @@ void renderBoxNode(
 		tableFmt.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
 		tableFmt.setBorderBrush(QColor(0x66, 0x77, 0x88));
 	}
+	if( node.opt.bgColor.isValid() )
+		tableFmt.setProperty(kPropBoxBgColor, node.opt.bgColor);
 	tableFmt.setBorderCollapse(true);
 	tableFmt.setCellPadding(8.0);
 	tableFmt.setCellSpacing(0.0);
@@ -4329,12 +4423,22 @@ void renderBoxNode(
 		cellSt.hasEmittedBlock = false;
 		cellSt.lastLineEmitted = false;
 		cellSt.hasImages = false;
+		if( node.opt.textColor.isValid() ) {
+			DivStyle colorDs;
+			colorDs.color = node.opt.textColor;
+			cellSt.divStack.push_back(colorDs);
+			cellSt.textColor = node.opt.textColor;
+		}
+		const QColor activeTitleColor = !cellSt.divStack.isEmpty()
+			? mergeDivStack(cellSt.divStack).color : QColor();
 
 		if( !node.title.isEmpty() || node.children.isEmpty() ) {
 			QTextBlockFormat titleBf;
 			titleBf.setAlignment(node.opt.align);
 			cellCur.setBlockFormat(titleBf);
 			QTextCharFormat cf;
+			if( activeTitleColor.isValid() )
+				cf.setForeground(activeTitleColor);
 			cellCur.setCharFormat(cf);
 			const qsizetype spansBefore = spans ? spans->size() : 0;
 			const int cellPrvStart = cellCur.position();
@@ -4404,7 +4508,9 @@ void renderBoxNode(
 				colWidths.reserve(tableCols);
 				if( withArrows ) {
 					const int nArrows = colCount - 1;
-					const qreal arrowPct = qMin(5.0, 20.0 / nArrows);
+					const qreal arrowPct = node.opt.biArrow
+						? qMin(9.0, 30.0 / nArrows)
+						: qMin(5.0, 20.0 / nArrows);
 					const qreal itemPct = (100.0 - arrowPct * nArrows) / colCount;
 					for( int tc = 0; tc < tableCols; ++tc ) {
 						const qreal pct = ((tc % 2) == 1) ? arrowPct : itemPct;
@@ -4475,8 +4581,8 @@ void renderBoxNode(
 								QTextCharFormat acf;
 								acf.setFontWeight(QFont::Bold);
 								acf.setFontPointSize(cellSt.basePt * 1.2);
-								acf.setForeground(QColor(0x55, 0x66, 0x77));
-								arrowCur.insertText(QStringLiteral("\u2192"), acf);
+								acf.setForeground(activeTitleColor.isValid() ? activeTitleColor : QColor(0x55, 0x66, 0x77));
+								arrowCur.insertText(node.opt.biArrow ? QStringLiteral("\u2190\u2192") : QStringLiteral("\u2192"), acf);
 							}
 						}
 					}
@@ -4673,7 +4779,17 @@ int parseAndInsertBoxBlock(
 
 	QAbstractTextDocumentLayout *boxLayout = boxDoc->documentLayout();
 	const QSizeF docSz = boxLayout ? boxLayout->documentSize() : boxDoc->size();
-	const QRectF cropRect(0.0, 0.0, qMax(1.0, docSz.width()), qMax(1.0, docSz.height()));
+	qreal cropW = qMax(1.0, docSz.width());
+	qreal cropH = qMax(1.0, docSz.height());
+	if( boxLayout ) {
+		QVector<BoxDrawEntry> probeEntries;
+		collectBoxFrames(boxDoc->rootFrame(), boxLayout, QPointF(0.0, 0.0), probeEntries);
+		for( const BoxDrawEntry &e : probeEntries ) {
+			cropW = qMax(cropW, e.drawRect.right() + kBoxBorderWidth + 2.0);
+			cropH = qMax(cropH, e.drawRect.bottom() + kBoxBorderWidth + 2.0);
+		}
+	}
+	const QRectF cropRect(0.0, 0.0, cropW, cropH);
 	const qreal logW = qBound(1.0, std::ceil(cropRect.width()), 4096.0);
 	const qreal logH = qBound(1.0, std::ceil(cropRect.height()), 4096.0);
 	//	QTextEdit は縮小画像に SmoothPixmapTransform を適用しないため、

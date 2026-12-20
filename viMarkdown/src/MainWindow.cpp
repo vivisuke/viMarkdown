@@ -2221,23 +2221,24 @@ void MainWindow::bindMindMapEditCallbacks(MindMapView *mindMap, TextEdit *edit)
 {
     if (!mindMap || !edit)
         return;
+    QPointer<TextEdit> pEdit(edit);
     mindMap->setViKeybind(m_viKeybind);
-    mindMap->setUndoRedoCallback([edit](bool isRedo) {
-        if (!edit) return;
+    mindMap->setUndoRedoCallback([pEdit](bool isRedo) {
+        if (!pEdit) return;
         if (isRedo)
-            edit->redo();
+            pEdit->redo();
         else
-            edit->undo();
+            pEdit->undo();
     });
-    mindMap->setNodeEditedCallback([edit](int srcLine, const QString &newLineText) {
-        if (!edit) return;
-        TextDocument *doc = edit->document();
+    mindMap->setNodeEditedCallback([pEdit](int srcLine, const QString &newLineText) {
+        if (!pEdit) return;
+        TextDocument *doc = pEdit->document();
         const ViewLineMgr &mgr = doc->lineMgr();
         if (srcLine < 0) {
             const QString insertText = (doc->characterCount() == 0)
                 ? newLineText
                 : (newLineText + QLatin1Char('\n'));
-            edit->applyPreviewEdit(0, 0, insertText);
+            pEdit->applyPreviewEdit(0, 0, insertText);
             return;
         }
         if (srcLine >= mgr.lineCount())
@@ -2247,22 +2248,22 @@ void MainWindow::bindMindMapEditCallbacks(MindMapView *mindMap, TextEdit *edit)
         int len = static_cast<int>(oldLine.size());
         if (len > 0 && oldLine[len - 1] == QChar('\n')) --len;
         if (len > 0 && oldLine[len - 1] == QChar('\r')) --len;
-        edit->applyPreviewEdit(startPos, startPos + len, newLineText);
+        pEdit->applyPreviewEdit(startPos, startPos + len, newLineText);
     });
-    mindMap->setLineInsertedCallback([edit](int insertLine, const QString &lineText) {
-        if (!edit) return;
-        TextDocument *doc = edit->document();
+    mindMap->setLineInsertedCallback([pEdit](int insertLine, const QString &lineText) {
+        if (!pEdit) return;
+        TextDocument *doc = pEdit->document();
         const ViewLineMgr &mgr = doc->lineMgr();
         const int lineCount = mgr.lineCount();
         if (doc->characterCount() == 0) {
-            edit->applyPreviewEdit(0, 0, lineText);
+            pEdit->applyPreviewEdit(0, 0, lineText);
             return;
         }
         if (insertLine <= 0) {
-            edit->applyPreviewEdit(0, 0, lineText + QLatin1Char('\n'));
+            pEdit->applyPreviewEdit(0, 0, lineText + QLatin1Char('\n'));
         } else if (insertLine < lineCount) {
             const int pos = static_cast<int>(mgr.lineStartPos(insertLine));
-            edit->applyPreviewEdit(pos, pos, lineText + QLatin1Char('\n'));
+            pEdit->applyPreviewEdit(pos, pos, lineText + QLatin1Char('\n'));
         } else {
             const int endPos = static_cast<int>(doc->characterCount());
             const QString lastLine = doc->findBlockByNumber(lineCount - 1).text();
@@ -2270,12 +2271,12 @@ void MainWindow::bindMindMapEditCallbacks(MindMapView *mindMap, TextEdit *edit)
             const QString ins = endsWithNl
                 ? (lineText + QLatin1Char('\n'))
                 : (QLatin1Char('\n') + lineText);
-            edit->applyPreviewEdit(endPos, endPos, ins);
+            pEdit->applyPreviewEdit(endPos, endPos, ins);
         }
     });
-    mindMap->setLinesDeletedCallback([edit](int startLine, int endLine) {
-        if (!edit) return;
-        TextDocument *doc = edit->document();
+    mindMap->setLinesDeletedCallback([pEdit](int startLine, int endLine) {
+        if (!pEdit) return;
+        TextDocument *doc = pEdit->document();
         const ViewLineMgr &mgr = doc->lineMgr();
         const int lineCount = mgr.lineCount();
         if (lineCount <= 0 || startLine < 0 || endLine < startLine)
@@ -2292,7 +2293,7 @@ void MainWindow::bindMindMapEditCallbacks(MindMapView *mindMap, TextEdit *edit)
                 --startPos;	//	最終行削除時は直前の改行も削除
         }
         if (endPos > startPos)
-            edit->applyPreviewEdit(startPos, endPos, QString());
+            pEdit->applyPreviewEdit(startPos, endPos, QString());
     });
 }
 
@@ -2343,19 +2344,20 @@ void MainWindow::onFullScreenMindMapMode()
     auto *win = new FullScreenMindMapWindow(isSystemDarkMode(), this);
     MindMapView *mm = win->mindMapView();
     bindMindMapEditCallbacks(mm, edit);
-    mm->setStatusMessageCallback([win](const QString &msg) {
-        if (win)
-            win->setStatusMessage(msg);
+    QPointer<FullScreenMindMapWindow> pWin(win);
+    QPointer<TextEdit> pEdit(edit);
+    mm->setStatusMessageCallback([pWin](const QString &msg) {
+        if (pWin)
+            pWin->setStatusMessage(msg);
     });
-    mm->setNodeClickedCallback([edit](int srcLine, bool /*focusEditor*/) {
-        if (!edit) return;
-        const ViewLineMgr &mgr = edit->document()->lineMgr();
+    mm->setNodeClickedCallback([pEdit](int srcLine, bool /*focusEditor*/) {
+        if (!pEdit) return;
+        const ViewLineMgr &mgr = pEdit->document()->lineMgr();
         if (srcLine >= 0 && srcLine < mgr.lineCount()) {
             const int pos = static_cast<int>(mgr.lineStartPos(srcLine));
-            edit->setCursorPosition(pos);
+            pEdit->setCursorPosition(pos);
         }
     });
-    QPointer<FullScreenMindMapWindow> pWin(win);
     win->setSaveCallback([this, pWin]() {
         onSave();
         if (pWin) {
@@ -4183,10 +4185,10 @@ void MainWindow::onAction_MarkdownCheatSheet()
 脚注: 本文^[脚注テキスト]（通し番号 *1, *2... で自動採番）
 Pandoc スパン: [強調]{style="color: #cc0000; background-color: #fff3a0;"} / [テキスト]{.class #id}
 スタイル定義:
-<style>
+:::style
   .warn { color: #cc0000; font-weight: bold; }
   #lead { background-color: #fff3a0; font-size: 14pt; }
-</style>
+:::
 [注意]{.warn} / <div id="lead">本文</div>
 1. 連番
 - リスト
@@ -4231,10 +4233,10 @@ Body text...
 Footnote: text^[footnote text] (auto-numbered *1, *2...)
 Pandoc span: [text]{style="color: #cc0000; background-color: #fff3a0;"} / [text]{.class #id}
 Style definition:
-<style>
+:::style
   .warn { color: #cc0000; font-weight: bold; }
   #lead { background-color: #fff3a0; font-size: 14pt; }
-</style>
+:::
 [Warning]{.warn} / <div id="lead">Body</div>
 1. Numbered list
 - Bullet list
@@ -6355,6 +6357,7 @@ void MainWindow::onSlideShow(bool fromCurrent)
 
     const ThemeColors &tc = activeColors();
     auto *slide = new SlideShow(this);
+    slide->setHeadingStyle(m_headingStyle, false);
     slide->setSlidesFromMarkdown(
         md,
         curLine,

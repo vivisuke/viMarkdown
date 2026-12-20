@@ -8,6 +8,7 @@
 #include <QChar>
 #include <QString>
 #include <QVector>
+#include <memory>
 
 class TextCursor;
 
@@ -177,6 +178,9 @@ public:
 	ViewLineBlock firstViewLine() const { return findViewLineByNumber(0); }
 	ViewLineBlock lastViewLine() const { return findViewLineByNumber(m_lineMgr.viewLineCount() - 1); }
 
+	//	寿命監視トークン（非同期処理からのダングリングポインタ防止用）
+	std::weak_ptr<bool> aliveToken() const { return m_alive; }
+
 private:
 	//	登録カーソルへの編集通知（TextDocument.cpp で定義）
 	void adjustCursorsForInsert(pos_t pos, pos_t len);
@@ -190,4 +194,5 @@ private:
 	pos_t m_prevJumpPos = -1;
 	pos_t m_lastInsertPos = -1;
 	bool m_modified = false;
+	std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };

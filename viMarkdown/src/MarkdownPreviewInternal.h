@@ -45,6 +45,7 @@ constexpr int kPropTableCaption = QTextFormat::UserProperty + 114;
 constexpr int kPropHeadingBarWidth = QTextFormat::UserProperty + 115;
 constexpr int kPropHeadingBarColor = QTextFormat::UserProperty + 116;
 constexpr int kPropHeadingSeparator = QTextFormat::UserProperty + 117;
+constexpr int kPropBoxBgColor = QTextFormat::UserProperty + 118;
 constexpr qreal kHeadingBarGap = 8.0;
 constexpr qreal kBoxBorderWidth = 1.5;
 constexpr qreal kBoxRoundRadius = 8.0;
@@ -84,8 +85,11 @@ struct CssRule {
 struct BoxOptions {
 	bool horizontal = false;
 	bool arrow = false;
+	bool biArrow = false;
 	bool rounded = false;
 	Qt::Alignment align = Qt::AlignLeft;
+	QColor bgColor;
+	QColor textColor;
 };
 
 enum class CodeLang {
@@ -108,6 +112,7 @@ struct ParseState {
 	bool inHtmlComment = false;
 	bool sawHtmlComment = false;
 	bool inStyleBlock = false;
+	bool styleIsFence = false;
 	bool sawStyle = false;
 	QString styleBuf;
 	QVector<CssRule> cssRules;

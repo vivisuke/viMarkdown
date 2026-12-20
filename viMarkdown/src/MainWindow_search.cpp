@@ -8,6 +8,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -194,13 +195,17 @@ void MainWindow::doReplaceNext(const QString &src, const QString &dst)
 
     const TextCursor cur = edit->textCursor();
     if (cur.hasSelection()) {
-        const QString sel = cur.selectedText();
-        const QRegularExpressionMatch m = re.match(sel);
-        if (m.hasMatch() && m.capturedStart() == 0 && m.capturedLength() == sel.size()) {
-            const QString rep = expandReplaceText(dst, m, m_searchRegExp);
-            edit->applyPreviewEdit(static_cast<int>(cur.selectionStart()), static_cast<int>(cur.selectionEnd()), rep);
-            findAndSelectMatch(src, true);
-            return;
+        const int selStart = static_cast<int>(cur.selectionStart());
+        const int selEnd = static_cast<int>(cur.selectionEnd());
+        const QString fullText = edit->document()->toPlainText();
+        if (selStart >= 0 && selEnd >= selStart && selEnd <= fullText.size()) {
+            const QRegularExpressionMatch m = re.match(fullText, selStart);
+            if (m.hasMatch() && m.capturedStart() == selStart && m.capturedLength() == (selEnd - selStart)) {
+                const QString rep = expandReplaceText(dst, m, m_searchRegExp);
+                edit->applyPreviewEdit(selStart, selEnd, rep);
+                findAndSelectMatch(src, true);
+                return;
+            }
         }
     }
     findAndSelectMatch(src, true);
@@ -586,12 +591,38 @@ void MainWindow::doGrep(const QString &searchText, const QString &dirPath, const
     if (subDir)
         flags |= QDirIterator::Subdirectories;
 
+    constexpr qint64 kMaxGrepFileSize = 16 * 1024 * 1024; // 16 MB
+    auto isLikelyBinaryFile = [](const QString &path) -> bool {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            return false;
+        const QByteArray head = f.read(4096);
+        if (head.size() >= 2) {
+            const unsigned char b0 = static_cast<unsigned char>(head[0]);
+            const unsigned char b1 = static_cast<unsigned char>(head[1]);
+            // UTF-16 LE / BE BOM はテキストとして許可
+            if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF))
+                return false;
+        }
+        return head.contains('\0');
+    };
+
     int matchedFiles = 0;
     int matchedLines = 0;
+    int skippedFiles = 0;
     QDirIterator it(dirPath, filters, QDir::Files | QDir::NoDotAndDotDot, flags);
     while (it.hasNext()) {
         it.next();
-        const QString absPath = QDir::cleanPath(it.fileInfo().absoluteFilePath());
+        const QFileInfo fi = it.fileInfo();
+        if (fi.size() > kMaxGrepFileSize) {
+            ++skippedFiles;
+            continue;
+        }
+        const QString absPath = QDir::cleanPath(fi.absoluteFilePath());
+        if (isLikelyBinaryFile(absPath)) {
+            ++skippedFiles;
+            continue;
+        }
         QString content, errMsg;
         QStringConverter::Encoding enc = QStringConverter::Utf8;
         bool bom = false, crlf = false;
@@ -614,6 +645,8 @@ void MainWindow::doGrep(const QString &searchText, const QString &dirPath, const
         }
     }
     outBuf += tr("\n%1 line(s) matched in %2 file(s).\n").arg(matchedLines).arg(matchedFiles);
+    if (skippedFiles > 0)
+        outBuf += tr("(%1 binary or >16MB file(s) skipped.)\n").arg(skippedFiles);
     do_output(outBuf);
     statusBar()->showMessage(tr("Grep: %1 line(s) in %2 file(s)").arg(matchedLines).arg(matchedFiles), 5000);
 }

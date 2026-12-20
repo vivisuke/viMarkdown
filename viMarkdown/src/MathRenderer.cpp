@@ -13,6 +13,12 @@
 #include <cmath>
 #include <exception>
 #include <memory>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -55,7 +61,24 @@ bool ensureInitialized()
 		return false;
 	}
 	try {
-		tex::LaTeX::init(resDir.toStdString());
+#ifdef Q_OS_WIN
+		std::string initDir;
+		const std::wstring wNative = QDir::toNativeSeparators(resDir).toStdWString();
+		const DWORD shortLen = GetShortPathNameW(wNative.c_str(), nullptr, 0);
+		if( shortLen > 0 ) {
+			std::wstring wShort(shortLen, L'\0');
+			const DWORD got = GetShortPathNameW(wNative.c_str(), wShort.data(), shortLen);
+			if( got > 0 && got < shortLen ) {
+				wShort.resize(got);
+				initDir = QString::fromStdWString(wShort).toLocal8Bit().toStdString();
+			}
+		}
+		if( initDir.empty() )
+			initDir = QDir::toNativeSeparators(resDir).toLocal8Bit().toStdString();
+		tex::LaTeX::init(initDir);
+#else
+		tex::LaTeX::init(resDir.toLocal8Bit().toStdString());
+#endif
 		g_initialized = true;
 		return true;
 	} catch( const std::exception &e ) {
@@ -198,4 +221,6 @@ void MathRenderer::release()
 		}
 		g_initialized = false;
 	}
+	g_initAttempted = false;
+	g_initError.clear();
 }

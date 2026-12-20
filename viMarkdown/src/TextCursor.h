@@ -438,6 +438,7 @@ private:
 	void adjustReset() {
 		m_pos = m_anchor = 0;
 		m_boxSelection = false;
+		m_hasVirtualBox = false;
 		m_goalColumn = -1;
 		m_goalLineColumn = -1;
 	}
@@ -457,6 +458,7 @@ private:
 		if( mode == MoveAnchor ) {
 			m_anchor = m_pos;
 			m_boxSelection = false;
+			m_hasVirtualBox = false;
 		}
 	}
 	int displayColumn(pos_t pos) const {	//	表示行内での表示カラム（半角単位）

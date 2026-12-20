@@ -570,6 +570,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 
 	const QStringList rawLines = markdown.split(QChar('\n'));
 	bool inCodeBlock = false;
+	bool inStyleBlock = false;
+	bool styleIsFence = false;
 	QChar codeFenceChar;
 	int codeFenceLen = 0;
 	int codeStartLine = -1;
@@ -662,6 +664,46 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				codeLang = fi;
 				codeFirstLine.clear();
 				codeLines.clear();
+				continue;
+			}
+		}
+
+		if( inStyleBlock ) {
+			const QString t = line.trimmed();
+			if( styleIsFence ) {
+				bool isClose = (t.size() >= 3);
+				for( qsizetype k = 0; isClose && k < t.size(); ++k ) {
+					if( t[k] != QChar(':') )
+						isClose = false;
+				}
+				if( isClose ) {
+					inStyleBlock = false;
+					styleIsFence = false;
+				}
+			} else if( line.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+				inStyleBlock = false;
+			}
+			continue;
+		}
+		{
+			const QString t = line.trimmed();
+			if( t.startsWith(QStringLiteral(":::")) ) {
+				qsizetype c = 0;
+				while( c < t.size() && t[c] == QChar(':') )
+					++c;
+				if( QStringView(t).mid(c).trimmed().compare(u"style", Qt::CaseInsensitive) == 0 ) {
+					inStyleBlock = true;
+					styleIsFence = true;
+					continue;
+				}
+			} else if( t.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
+				&& t.size() >= 7
+				&& (t[6] == QChar('>') || t[6].isSpace()) )
+			{
+				if( !t.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+					inStyleBlock = true;
+					styleIsFence = false;
+				}
 				continue;
 			}
 		}

@@ -75,6 +75,10 @@ public:
 			size_t cp = x.capacity();
 #ifdef _WIN32
 			m_data = (pointer)VirtualAlloc(0, cp*sizeof(Type), MEM_COMMIT, PAGE_READWRITE);
+			if( !m_data ) {
+				m_gapIndex = m_gapSize = m_size = 0;
+				throw std::bad_alloc();
+			}
 #else
 			m_data = new value_type[cp];
 #endif
@@ -161,8 +165,8 @@ public:
 	{
 		//Q_ASSERT( bufSize > 0 );
 		if( bufSize <= 0 ) return 0;
-		if( isEmpty() ) return 0;
-		if( bufSize > size() - ix ) bufSize = size() - ix;
+		if( isEmpty() || ix < 0 || ix >= size() ) return 0;
+		if( bufSize > size() - ix ) bufSize = (int)(size() - ix);
 		ssize_t copiedSize = 0;
 		if( ix < m_gapIndex ) {
 			if( ix + bufSize <= m_gapIndex ) {	//	データが前半部に全てある場合
@@ -263,6 +267,7 @@ public:
 	}
 	void resize(size_type sz, Type t = Type())
 	{
+		if( sz < 0 ) sz = 0;
 		if (!reserve(sz))
 			return;
 		size_type s = size();
@@ -389,9 +394,10 @@ public:
 	}
 	bool insert(pos_t ix, const_pointer first, ssize_t sz)
 	{
+		if( !first || sz <= 0 ) return true;
 		if( !reserve(size() + sz) ) return false;
 		move_gap(ix);
-		memcpy((void *)(m_data + ix), (void *)first, sz*sizeof(value_type));
+		memcpy((void *)(m_data + m_gapIndex), (void *)first, (size_t)sz * sizeof(value_type));
 		m_gapIndex += sz;
 		m_gapSize -= sz;
 		m_size += sz;
