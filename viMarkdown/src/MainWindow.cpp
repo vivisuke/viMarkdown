@@ -290,6 +290,7 @@ const QStringView KEY_DIRBAR_FILTER(u"dirBar/filter");
 const QStringView KEY_CLIPBOARD_HISTORY(u"edit/clipboardHistory");
 const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
 const QStringView KEY_WINDOW_STATE(u"window/state");
+const QStringView KEY_SETTINGS_LAST_TAB(u"settings/lastTab");
 const QStringView KEY_USER_TYPE(u"userType");
 const QStringView KEY_AUTH_PASSWORD(u"authPassword");
 const QStringView KEY_AUTH_PASSWORD_LEN(u"authPasswordLen");
@@ -1437,7 +1438,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     updateUndoRedoEnabled();
     connect(ui->action_Language, &QAction::triggered, this, &MainWindow::onAction_Language);
-    connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(0); });
+    connect(ui->action_Settings, &QAction::triggered, this, [this]() { onSettings(); });
     auto *fontColorSettingsSc = new QShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F8), this);
     connect(fontColorSettingsSc, &QShortcut::activated, this, [this]() { onSettings(1); });
     m_cmdLine = new QLineEdit(this);
@@ -3822,7 +3823,10 @@ void MainWindow::onSettings(int initialTab)
     printLayout->addStretch();
     tabs->addTab(printPage, tr("Print / PDF"));
 
-    tabs->setCurrentIndex(qBound(0, initialTab, tabs->count() - 1));
+    const int startTab = (initialTab >= 0)
+        ? initialTab
+        : QSettings().value(KEY_SETTINGS_LAST_TAB, 0).toInt();
+    tabs->setCurrentIndex(qBound(0, startTab, tabs->count() - 1));
     layout->addWidget(tabs, 1);
 
     auto *bottomRow = new QHBoxLayout();
@@ -3879,7 +3883,9 @@ void MainWindow::onSettings(int initialTab)
     bottomRow->addWidget(buttons);
     layout->addLayout(bottomRow);
 
-    if (dlg.exec() == QDialog::Accepted) {
+    const int execRes = dlg.exec();
+    QSettings().setValue(KEY_SETTINGS_LAST_TAB, tabs->currentIndex());
+    if (execRes == QDialog::Accepted) {
         const QString newDefaultDir = QDir::cleanPath(defaultDirEdit->text().trimmed());
         if (!newDefaultDir.isEmpty()) {
             QSettings settings;

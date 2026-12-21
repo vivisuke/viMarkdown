@@ -131,7 +131,7 @@ private:
     void updateUndoRedoEnabled();
     void onClipboardDataChanged();
     void onClipboardHistory();
-    void onSettings(int initialTab = 0);
+    void onSettings(int initialTab = -1);
     void onReplace();
     bool findAndSelectMatch(const QString &src, bool forward);
     void doReplaceNext(const QString &src, const QString &dst);
