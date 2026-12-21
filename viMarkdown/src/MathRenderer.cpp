@@ -1,5 +1,18 @@
 #include "MathRenderer.h"
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifdef TRANSPARENT
+#undef TRANSPARENT
+#endif
+#endif
+
 #include "latex.h"
 #include "core/formula.h"
 #include "platform/qt/graphic_qt.h"
@@ -13,12 +26,6 @@
 #include <cmath>
 #include <exception>
 #include <memory>
-#ifdef Q_OS_WIN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace {
 

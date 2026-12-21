@@ -135,6 +135,7 @@ private:
 	QString m_editingPrefix;
 	QString m_editingOrigContent;
 	QString m_editingCollapseKey;
+	QString m_editingBreakToken;
 	bool m_finishingEdit = false;
 	qreal m_zoom = 1.0;
 	QPointF m_pan = QPointF(32.0, 32.0);

@@ -114,8 +114,6 @@ public:
 	bool hasFootnotes() const { return !m_footnoteSrcLines.isEmpty(); }
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void setPrintPageFormat(int pageSizeId, bool landscape);
-	void setPrintFontSize(int pointSize);
-	int printFontSize() const { return m_printFontSize; }
 	void setPrintHeaderFooter(const PrintHeaderFooter &hf);
 	const PrintHeaderFooter &printHeaderFooter() const { return m_printHF; }
 	void scrollToSourceLine(int srcLine, qreal subLineFrac = 0.0);
@@ -234,7 +232,6 @@ private:
 	int m_printMarginBottomMm = 10;
 	int m_printPageSizeId = -1;
 	bool m_printLandscape = false;
-	int m_printFontSize = 10;
 	PrintHeaderFooter m_printHF;
 	qreal m_pageWidthPx = 0.0;
 	qreal m_pageHeightPx = 0.0;

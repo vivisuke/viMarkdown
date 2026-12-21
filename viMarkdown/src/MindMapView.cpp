@@ -484,6 +484,7 @@ QString cleanInlineMarkdown(QString s)
 	static const QRegularExpression reStrike(QStringLiteral(R"(~~([^~]+)~~)"));
 	static const QRegularExpression reItalic(QStringLiteral(R"(\*([^*]+)\*)"));
 	static const QRegularExpression reBr(QStringLiteral(R"((?<!\\)<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression reColonBr(QStringLiteral(R"((?<!\\):br:)"));
 	s.remove(reComment);
 	s.remove(reFootnote);
 	s.replace(reImg, QStringLiteral("[\\1]"));
@@ -493,6 +494,7 @@ QString cleanInlineMarkdown(QString s)
 	s.replace(reStrike, QStringLiteral("\\1"));
 	s.replace(reItalic, QStringLiteral("\\1"));
 	s.replace(reBr, QStringLiteral("\n"));
+	s.replace(reColonBr, QStringLiteral("\n"));
 
 	for( int idx = 0; idx < codeSpans.size(); ++idx ) {
 		const QString token = QString(QChar(0xE000)) + QString::number(idx) + QChar(0xE001);
@@ -1709,7 +1711,14 @@ void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 	m_editingCollapseKey = node->collapseKey;
 	QString editText = isVirtualRoot ? node->text : node->rawContent;
 	static const QRegularExpression reEditBr(QStringLiteral(R"((?<!\\)<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression reEditColonBr(QStringLiteral(R"((?<!\\):br:)"));
+	const QRegularExpressionMatch brMatch = reEditBr.match(editText);
+	const bool hasColonBr = reEditColonBr.match(editText).hasMatch();
+	m_editingBreakToken = (brMatch.hasMatch() && !hasColonBr)
+		? brMatch.captured(0)
+		: QStringLiteral(":br:");
 	editText.replace(reEditBr, QStringLiteral("\n"));
+	editText.replace(reEditColonBr, QStringLiteral("\n"));
 	m_editingOrigContent = editText;
 
 	QFont f = font();
@@ -1753,12 +1762,14 @@ void MindMapView::finishInlineEdit(bool commit)
 	const QString prefix = m_editingPrefix;
 	const QString origContent = m_editingOrigContent;
 	const QString oldCollapseKey = m_editingCollapseKey;
+	const QString breakToken = m_editingBreakToken.isEmpty() ? QStringLiteral(":br:") : m_editingBreakToken;
 	const QString newContent = m_inlineEdit->toPlainText();
 	m_editingVirtualRoot = false;
 	m_editingSrcLine = -1;
 	m_editingPrefix.clear();
 	m_editingOrigContent.clear();
 	m_editingCollapseKey.clear();
+	m_editingBreakToken.clear();
 	m_inlineEdit->hide();
 	if( hadFocus )
 		setFocus(Qt::OtherFocusReason);
@@ -1766,10 +1777,10 @@ void MindMapView::finishInlineEdit(bool commit)
 		m_onStatusMessage(QString());
 
 	if( commit && m_onNodeEdited ) {
-		auto encodeNewlines = [](QString s) -> QString {
+		auto encodeNewlines = [&breakToken](QString s) -> QString {
 			s.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 			s.replace(QChar('\r'), QChar('\n'));
-			s.replace(QChar('\n'), QStringLiteral("<br/>"));
+			s.replace(QChar('\n'), breakToken);
 			return s;
 		};
 		auto migrateKeys = [&](const QString &oldKey, const QString &newKey, Node *updatedNode) {

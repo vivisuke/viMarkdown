@@ -760,7 +760,6 @@ MainWindow::MainWindow(QWidget *parent)
         m_editorFontSize = qBound(3, settings.value(KEY_EDITOR_FONT_SIZE, 10).toInt(), 64);
         m_previewFontFamily = settings.value(KEY_PREVIEW_FONT_FAMILY).toString();
         m_previewFontSize = qBound(3, settings.value(KEY_PREVIEW_FONT_SIZE, 10).toInt(), 64);
-        m_printFontSize = qBound(3, settings.value(KEY_PRINT_FONT_SIZE, 10).toInt(), 64);
         m_outputFontFamily = settings.value(KEY_OUTPUT_FONT_FAMILY, QStringLiteral("Courier New")).toString();
         if (m_outputFontFamily.trimmed().isEmpty())
             m_outputFontFamily = QStringLiteral("Courier New");
@@ -994,15 +993,10 @@ MainWindow::MainWindow(QWidget *parent)
         QSettings settings;
         settings.setValue(KEY_PAGE_LAYOUT_MODE, m_pageLayoutMode);
         if (m_tabWidget) {
-            const int effPt = effectivePreviewFontSize();
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
                     auto *ed = dynamic_cast<TextEdit *>(sp->widget(0));
                     if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1))) {
-                        QFont pf = pv->font();
-                        pf.setPointSize(effPt);
-                        pv->setFont(pf);
-                        pv->document()->setDefaultFont(pf);
                         pv->setPageLayoutMode(m_pageLayoutMode);
                         if (ed && ed->markdownHighlight() && !ed->isDiffMode())
                             pv->setMarkdown(ed->document());
@@ -1640,7 +1634,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             pf.setFamily(m_previewFontFamily);
         else
             m_previewFontFamily = pf.family();
-        pf.setPointSize(effectivePreviewFontSize());
+        pf.setPointSize(m_previewFontSize);
         preview->setFont(pf);
         preview->document()->setDefaultFont(pf);
         preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
@@ -1648,7 +1642,6 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         preview->setHeadingStyle(m_headingStyle, isSystemDarkMode());
         preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
         preview->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
-        preview->setPrintFontSize(m_printFontSize);
         preview->setPrintHeaderFooter(m_printHF);
         preview->setZoomPercent(m_previewZoomPercent);
         preview->setPageLayoutMode(m_pageLayoutMode);
@@ -1865,23 +1858,13 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
     });
 
     preview->setFontSizeChangeCallback([this](int delta) {
-        if (m_pageLayoutMode) {
-            const int newSize = qBound(3, m_printFontSize + delta, 64);
-            if (newSize != m_printFontSize) {
-                applyPrintFontSize(newSize);
-                QSettings settings;
-                settings.setValue(KEY_PRINT_FONT_SIZE, m_printFontSize);
-            }
-            statusBar()->showMessage(tr("Print / PDF Font Size: %1 pt").arg(m_printFontSize), 5000);
-        } else {
-            const int newSize = qBound(3, m_previewFontSize + delta, 64);
-            if (newSize != m_previewFontSize) {
-                applyPreviewFont(m_previewFontFamily, newSize);
-                QSettings settings;
-                settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
-            }
-            statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
+        const int newSize = qBound(3, m_previewFontSize + delta, 64);
+        if (newSize != m_previewFontSize) {
+            applyPreviewFont(m_previewFontFamily, newSize);
+            QSettings settings;
+            settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
         }
+        statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
     });
     preview->setZoomChangeCallback([this](int deltaPercent) {
         const int newZoom = (deltaPercent == 0) ? 100 : qBound(10, m_previewZoomPercent + deltaPercent, 300);
@@ -3046,7 +3029,6 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
     m_previewFontSize = qBound(3, pointSize, 64);
     if (!m_tabWidget)
         return;
-    const int effPt = effectivePreviewFontSize();
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
@@ -3055,36 +3037,11 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
             QFont f = preview->font();
             if (!m_previewFontFamily.isEmpty())
                 f.setFamily(m_previewFontFamily);
-            f.setPointSize(effPt);
+            f.setPointSize(m_previewFontSize);
             preview->setFont(f);
             preview->document()->setDefaultFont(f);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
-        }
-    }
-}
-
-void MainWindow::applyPrintFontSize(int pointSize)
-{
-    m_printFontSize = qBound(3, pointSize, 64);
-    if (!m_tabWidget)
-        return;
-    for (int i = 0; i < m_tabWidget->count(); ++i) {
-        auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
-        auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
-        if (preview) {
-            preview->setPrintFontSize(m_printFontSize);
-            if (m_pageLayoutMode) {
-                QFont f = preview->font();
-                if (!m_previewFontFamily.isEmpty())
-                    f.setFamily(m_previewFontFamily);
-                f.setPointSize(m_printFontSize);
-                preview->setFont(f);
-                preview->document()->setDefaultFont(f);
-                if (edit && edit->markdownHighlight())
-                    preview->setMarkdown(edit->document());
-            }
         }
     }
 }
@@ -3223,7 +3180,6 @@ void MainWindow::onSettings(int initialTab)
     const int origFontSize = m_editorFontSize;
     const QString origPreviewFontFamily = m_previewFontFamily;
     const int origPreviewFontSize = m_previewFontSize;
-    const int origPrintFontSize = m_printFontSize;
     const MarkdownPreview::PrintHeaderFooter origPrintHF = m_printHF;
     const MarkdownPreview::HeadingStyle origHeadingStyle = m_headingStyle;
     const QString origOutputFontFamily = m_outputFontFamily;
@@ -3668,22 +3624,11 @@ void MainWindow::onSettings(int initialTab)
     orientationCombo->addItem(tr("Landscape"), true);
     orientationCombo->setCurrentIndex(m_printLandscape ? 1 : 0);
 
-    auto *printTabFontSpin = new QSpinBox(printLayoutGroup);
-    printTabFontSpin->setRange(3, 64);
-    printTabFontSpin->setSingleStep(1);
-    printTabFontSpin->setSuffix(QStringLiteral(" pt"));
-    printTabFontSpin->setValue(m_printFontSize);
-    connect(printTabFontSpin, &QSpinBox::valueChanged, this, [this](int val) {
-        applyPrintFontSize(val);
-    });
     printPageRow->addWidget(new QLabel(tr("Page Size:"), printLayoutGroup));
     printPageRow->addWidget(pageSizeCombo);
     printPageRow->addSpacing(12);
     printPageRow->addWidget(new QLabel(tr("Orientation:"), printLayoutGroup));
     printPageRow->addWidget(orientationCombo);
-    printPageRow->addSpacing(12);
-    printPageRow->addWidget(new QLabel(tr("Base Font Size:"), printLayoutGroup));
-    printPageRow->addWidget(printTabFontSpin);
     printPageRow->addStretch();
     printLayoutVBox->addLayout(printPageRow);
 
@@ -3980,7 +3925,6 @@ void MainWindow::onSettings(int initialTab)
         }
         applyEditorFont(fontCombo->currentFont().family(), fontSizeSpin->value());
         applyPreviewFont(previewFontCombo->currentFont().family(), previewFontSizeSpin->value());
-        applyPrintFontSize(printTabFontSpin->value());
         applyOutputFont(outputFontCombo->currentFont().family(), outputFontSizeSpin->value());
         applyLineSpacing(lineSpacingSpin->value());
         QSettings settings;
@@ -4006,7 +3950,6 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
         settings.setValue(KEY_PREVIEW_FONT_FAMILY, m_previewFontFamily);
         settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
-        settings.setValue(KEY_PRINT_FONT_SIZE, m_printFontSize);
         settings.setValue(KEY_LINE_SPACING_PERCENT, m_lineSpacingPercent);
         settings.setValue(KEY_HEADING_COLOR, m_lightColors.heading);
         settings.setValue(KEY_EMPHASIS_COLOR, m_lightColors.emphasis);
@@ -4038,7 +3981,6 @@ void MainWindow::onSettings(int initialTab)
     } else {
         applyEditorFont(origFontFamily, origFontSize);
         applyPreviewFont(origPreviewFontFamily, origPreviewFontSize);
-        applyPrintFontSize(origPrintFontSize);
         m_printHF = origPrintHF;
         applyPrintHeaderFooter();
         applyOutputFont(origOutputFontFamily, origOutputFontSize);
@@ -5056,7 +4998,7 @@ void MainWindow::onExportPDF()
     printer.setOutputFormat(QPrinter::PdfFormat);
     configureDefaultPrinter(printer);
     printer.setOutputFileName(fileName);
-    preview->print(&printer, m_printFontSize, currentPrintDocFileName());
+    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("PDF exported: %1").arg(fileName), 5000);
 }
 
@@ -5197,7 +5139,7 @@ void MainWindow::onPrint()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    preview->print(&printer, m_printFontSize, currentPrintDocFileName());
+    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("Print completed."), 5000);
 }
 
@@ -5216,7 +5158,7 @@ void MainWindow::onPrintPreview()
     dialog.setWindowTitle(tr("Print Preview"));
     dialog.resize(900, 700);
 
-    int previewPrintPt = m_printFontSize;
+    int previewPrintPt = m_previewFontSize;
     if (QToolBar *tb = dialog.findChild<QToolBar *>()) {
         tb->addSeparator();
         auto *lbl = new QLabel(tr(" Font Size: "), tb);
@@ -5238,19 +5180,19 @@ void MainWindow::onPrintPreview()
             if (pt <= 0 || pt == previewPrintPt)
                 return;
             previewPrintPt = pt;
-            applyPrintFontSize(pt);
+            applyPreviewFont(m_previewFontFamily, pt);
             QSettings settings;
-            settings.setValue(KEY_PRINT_FONT_SIZE, m_printFontSize);
+            settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
             if (QPrintPreviewWidget *ppw = dialog.findChild<QPrintPreviewWidget *>())
                 ppw->updatePreview();
         });
         tb->addSeparator();
         QAction *actPageSettings = tb->addAction(tr("Header/Footer..."));
         connect(actPageSettings, &QAction::triggered, &dialog, [this, &dialog, &printer, cb, &previewPrintPt]() {
-            onSettings(2);
+            onSettings(3);
             configureDefaultPrinter(printer);
-            if (m_printFontSize != previewPrintPt) {
-                previewPrintPt = m_printFontSize;
+            if (m_previewFontSize != previewPrintPt) {
+                previewPrintPt = m_previewFontSize;
                 QSignalBlocker sb(cb);
                 int idx = cb->findData(previewPrintPt);
                 if (idx < 0) {

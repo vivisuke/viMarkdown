@@ -1876,11 +1876,6 @@ void MarkdownPreview::setPrintPageFormat(int pageSizeId, bool landscape)
 		applyPageLayout();
 }
 
-void MarkdownPreview::setPrintFontSize(int pointSize)
-{
-	m_printFontSize = qBound(3, pointSize, 64);
-}
-
 void MarkdownPreview::setPrintHeaderFooter(const PrintHeaderFooter &hf)
 {
 	m_printHF = hf;
@@ -2139,9 +2134,9 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	if( !printDoc )
 		return;
 
-	//	印刷 / PDF 専用のベースフォントサイズを適用（画面プレビューのフォントサイズから独立させる）
+	//	ベースフォントサイズ指定がある場合は適用（省略時はプレビューの defaultFont をそのまま使用）
 	const qreal srcBasePt = printDoc->defaultFont().pointSizeF() > 0.0 ? printDoc->defaultFont().pointSizeF() : 10.0;
-	const qreal targetBasePt = (baseFontPt > 0.0) ? baseFontPt : static_cast<qreal>(m_printFontSize);
+	const qreal targetBasePt = (baseFontPt > 0.0) ? baseFontPt : srcBasePt;
 	if( qAbs(targetBasePt - srcBasePt) > 0.05 ) {
 		const qreal fontScale = targetBasePt / srcBasePt;
 		QFont df = printDoc->defaultFont();

@@ -396,7 +396,7 @@ bool isEscapablePunct(QChar ch)
 	switch( ch.unicode() ) {
 	case '\\': case '`': case '*': case '_': case '~':
 	case '^': case '[': case ']': case '(': case ')':
-	case '{': case '}': case '#': case '-': case '+': case '<': case '>': case '$':
+	case '{': case '}': case '#': case '-': case '+': case '<': case '>': case '$': case ':':
 		return true;
 	default:
 		return false;
@@ -1063,6 +1063,19 @@ void insertInlineFormatted(
 				i = closeBrace + 1;
 				continue;
 			}
+		}
+
+		//	ソフト改行ショートコード（:br:）
+		if( ch == QChar(':') && i + 4 <= len && QStringView(text).mid(i, 4) == u":br:" ) {
+			flushPlain();
+			const int prvStart = cursor.position();
+			cursor.insertText(QString(QChar::LineSeparator), baseFmt);
+			if( spans && srcBasePos >= 0 ) {
+				spans->push_back({srcBasePos + static_cast<int>(i), prvStart, 0, depth});
+				spans->push_back({srcBasePos + static_cast<int>(i + 4), cursor.position(), 0, depth});
+			}
+			i += 4;
+			continue;
 		}
 
 		//	HTML 上付き・下付きタグ（<sup>text</sup> / <sub>text</sub>、大文字小文字不問）および改行タグ（<br> / <br/> / <br />）
