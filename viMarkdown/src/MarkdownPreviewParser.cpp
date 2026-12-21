@@ -3883,20 +3883,33 @@ QRectF collectBoxFrames(
 		const qreal border = tf.border();
 		const bool isRoundedBox = tf.boolProperty(kPropBoxRounded);
 		const QColor bgColor = tf.hasProperty(kPropBoxBgColor) ? tf.colorProperty(kPropBoxBgColor) : QColor();
+		const QRectF tblRect = layout->frameBoundingRect(table);
 		if( outerRect.isValid() ) {
 			if( isRoundedBox ) {
 				const qreal halfPen = kBoxBorderWidth * 0.5;
-				const QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen).translated(offset);
+				QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen);
+				if( tblRect.isValid() && tblRect.width() > 1.0 )
+					drawRect.setRight(drawRect.left() + tblRect.width() - kBoxBorderWidth);
+				drawRect.translate(offset);
 				const qreal radius = qMin(kBoxRoundRadius, qMin(drawRect.width(), drawRect.height()) * 0.5);
 				entries.append({drawRect, radius, true, bgColor});
 				outerRect = outerRect.adjusted(-pad - kBoxBorderWidth, -pad - kBoxBorderWidth, pad + kBoxBorderWidth, pad + kBoxBorderWidth);
+				if( tblRect.isValid() && tblRect.width() > 1.0 )
+					outerRect.setRight(outerRect.left() + tblRect.width());
 			} else if( pad > 0.0 || border > 0.0 ) {
 				if( bgColor.isValid() ) {
 					const qreal halfPen = border * 0.5;
-					const QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen).translated(offset);
+					QRectF drawRect = outerRect.adjusted(-pad - halfPen, -pad - halfPen, pad + halfPen, pad + halfPen);
+					if( tblRect.isValid() && tblRect.width() > 1.0 )
+						drawRect.setRight(drawRect.left() + tblRect.width() - border);
+					drawRect.translate(offset);
 					entries.append({drawRect, 0.0, false, bgColor});
 				}
 				outerRect = outerRect.adjusted(-pad - border, -pad - border, pad + border, pad + border);
+				if( tblRect.isValid() && tblRect.width() > 1.0 )
+					outerRect.setRight(outerRect.left() + tblRect.width());
+			} else if( tblRect.isValid() && tblRect.width() > 1.0 ) {
+				outerRect.setRight(outerRect.left() + tblRect.width());
 			}
 		}
 	}
