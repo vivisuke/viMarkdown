@@ -2986,6 +2986,24 @@ LineMgr::LineType parseAndAppendLine(
 			bool prevWasAff = false;
 			QTextCharFormat supCf = cf;
 			supCf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+			QTextCharFormat tightSupCf = supCf;
+			{
+				QFont supFont = cursor.document() ? cursor.document()->defaultFont() : QFont();
+				if( cf.fontPointSize() > 0.0 )
+					supFont.setPointSizeF(cf.fontPointSize() * 0.67);
+				const QFontMetricsF supFm(supFont);
+				const qreal dagAdv = supFm.horizontalAdvance(QChar(0x2020));
+				const qreal pct = (dagAdv > supFm.height() * 0.65) ? 55.0 : 80.0;
+				tightSupCf.setFontLetterSpacingType(QFont::PercentageSpacing);
+				tightSupCf.setFontLetterSpacing(pct);
+			}
+			auto insertDaggers = [&](int count) {
+				if( count <= 0 )
+					return;
+				if( count > 1 )
+					cursor.insertText(QString(count - 1, QChar(0x2020)), tightSupCf);
+				cursor.insertText(QString(QChar(0x2020)), supCf);
+			};
 			for( qsizetype pos = 0; pos < plen; ) {
 				if( parsedText[pos] == QChar('\\') && pos + 1 < plen ) {
 					pos += 2;
@@ -3007,8 +3025,9 @@ LineMgr::LineType parseAndAppendLine(
 								affiliations.append(aff);
 							}
 							const int prvMarkStart = cursor.position();
-							const QString mark = (prevWasAff ? QStringLiteral(",") : QString()) + QString(affIdx + 1, QChar(0x2020));
-							cursor.insertText(mark, supCf);
+							if( prevWasAff )
+								cursor.insertText(QStringLiteral(","), supCf);
+							insertDaggers(affIdx + 1);
 							if( spans && srcBase >= 0 ) {
 								spans->push_back({srcBase + static_cast<int>(pos), prvMarkStart, 0});
 								spans->push_back({srcBase + static_cast<int>(closeB + 1), cursor.position(), 0});
@@ -3050,7 +3069,7 @@ LineMgr::LineType parseAndAppendLine(
 				for( int ai = 0; ai < affiliations.size(); ++ai ) {
 					if( ai > 0 )
 						cursor.insertText(oneLine ? sep : QString(QChar::LineSeparator), cf);
-					cursor.insertText(QString(ai + 1, QChar(0x2020)), supCf);
+					insertDaggers(ai + 1);
 					cursor.insertText(QString(QChar(0x00A0)), cf);
 					insertInlineFormatted(cursor, affiliations[ai], cf, cf.fontPointSize(), st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr, nullptr, &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
 				}
