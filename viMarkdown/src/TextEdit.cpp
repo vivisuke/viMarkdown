@@ -631,6 +631,8 @@ enum class CompleterMode {
 	CssStyle,
 	PandocSpan,
 	BoxOption,
+	ColonDirective,
+	ColonInline,
 	Word,
 };
 
@@ -746,6 +748,24 @@ public:
 			QStringLiteral("bg=     : background color (#RRGGBB / name)"),
 			QStringLiteral("color=  : text color (#RRGGBB / name)"),
 		};
+		static const QStringList kColonDirectiveList = {
+			QStringLiteral(":br:"),
+			QStringLiteral("::toc"),
+			QStringLiteral("::toc depth=|"),
+			QStringLiteral(R"(:::style\n  |\n:::\n)"),
+		};
+		static const QStringList kColonDirectiveDispList = {
+			QStringLiteral(":br:              : soft line break"),
+			QStringLiteral("::toc             : table of contents (depth=2)"),
+			QStringLiteral("::toc depth=      : table of contents (custom depth)"),
+			QStringLiteral(":::style ... :::  : CSS style block"),
+		};
+		static const QStringList kColonInlineList = {
+			QStringLiteral(":br:"),
+		};
+		static const QStringList kColonInlineDispList = {
+			QStringLiteral(":br:              : soft line break"),
+		};
 		QStringList dispList;
 		if( mode == CompleterMode::SvgTag ) {
 			m_cmplList = kSvgTagList;
@@ -768,6 +788,12 @@ public:
 		} else if( mode == CompleterMode::BoxOption ) {
 			m_cmplList = kBoxOptionList;
 			dispList = kBoxOptionDispList;
+		} else if( mode == CompleterMode::ColonDirective ) {
+			m_cmplList = kColonDirectiveList;
+			dispList = kColonDirectiveDispList;
+		} else if( mode == CompleterMode::ColonInline ) {
+			m_cmplList = kColonInlineList;
+			dispList = kColonInlineDispList;
 		} else if( mode == CompleterMode::Word ) {
 			m_cmplList = customList;
 			dispList = customList;
@@ -792,7 +818,7 @@ public:
 		return m_cmplList[m_curIx];
 	}
 	int replaceCharsBefore() const {
-		if( m_mode == CompleterMode::Word )
+		if( m_mode == CompleterMode::Word || m_mode == CompleterMode::ColonDirective || m_mode == CompleterMode::ColonInline )
 			return m_customReplaceBefore;
 		return (m_mode == CompleterMode::HtmlTag || m_mode == CompleterMode::HtmlEntity) ? 1 : 0;
 	}
@@ -863,12 +889,19 @@ protected:
 				? QStringLiteral("&")
 				: (m_mode == CompleterMode::Word
 					? m_wordPrefix
-					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan || m_mode == CompleterMode::BoxOption) ? QString() : QStringLiteral("<")));
+					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan || m_mode == CompleterMode::BoxOption || m_mode == CompleterMode::ColonDirective || m_mode == CompleterMode::ColonInline) ? QString() : QStringLiteral("<")));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
 				if( ix == m_curIx ) break;
-				if( m_cmplList[ix].startsWith(lead + txt, Qt::CaseInsensitive) ) {
+				QStringView target = m_cmplList[ix];
+				if( m_mode == CompleterMode::ColonDirective || m_mode == CompleterMode::ColonInline ) {
+					qsizetype k = 0;
+					while( k < target.size() && target[k] == QChar(':') )
+						++k;
+					target = target.mid(k);
+				}
+				if( target.startsWith(lead + txt, Qt::CaseInsensitive) ) {
 					m_curIx = ix;
 					highlightCurLine();
 					viewport()->update();
@@ -2744,6 +2777,37 @@ void TextEdit::checkSvgCompleter(bool force)
 		mode = CompleterMode::HtmlEntity;
 		popupW = 360;
 		popupH = 160;
+	} else if( prevCh == QChar(':') ) {
+		int colonCount = 0;
+		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
+		TextDocument::pos_t p = m_cursor.position();
+		while( p > lineStart && colonCount < 3 && m_doc.characterAt(p - 1) == QChar(':') ) {
+			--p;
+			++colonCount;
+		}
+		bool atLineHead = true;
+		for( TextDocument::pos_t q = lineStart; q < p; ++q ) {
+			const QChar qc = m_doc.characterAt(q);
+			if( qc != QChar(' ') && qc != QChar('\t') ) {
+				atLineHead = false;
+				break;
+			}
+		}
+		if( atLineHead ) {
+			mode = CompleterMode::ColonDirective;
+			customReplaceBefore = qMax(1, colonCount);
+			if( colonCount == 2 )
+				initialCurIx = 1;	//	::toc
+			else if( colonCount >= 3 )
+				initialCurIx = 3;	//	:::style
+			popupW = 460;
+			popupH = 140;
+		} else {
+			mode = CompleterMode::ColonInline;
+			customReplaceBefore = 1;
+			popupW = 360;
+			popupH = 60;
+		}
 	} else {
 		bool handledSvg = false;
 		if( m_markdownHighlight && rawLineText(curLine).trimmed().isEmpty() && mgr.lineType(curLine) == LineMgr::LT_CODE_BLOCK ) {

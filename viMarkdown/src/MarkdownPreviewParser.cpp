@@ -1548,7 +1548,7 @@ bool isCsvFence(const QString &line, int *outHeaderRows = nullptr, QString *outW
 	return true;
 }
 
-//	TOC ディレクティブ行（先頭 0〜3 個の空白 + "::toc" [+ 任意オプション {depth=N}]、大文字小文字不問）を判定
+//	TOC ディレクティブ行（先頭 0〜3 個の空白 + "::toc" [+ 空白区切り任意オプション depth=N]、大文字小文字不問）を判定
 bool parseTocDirective(const QString &line, int *outDepth = nullptr)
 {
 	if( outDepth )
@@ -1559,12 +1559,12 @@ bool parseTocDirective(const QString &line, int *outDepth = nullptr)
 	const QStringView rest = QStringView(line).mid(i).trimmed();
 	if( !rest.startsWith(u"::toc", Qt::CaseInsensitive) )
 		return false;
-	const QStringView after = rest.mid(5).trimmed();
-	if( after.isEmpty() )
+	const QStringView rawAfter = rest.mid(5);
+	if( rawAfter.isEmpty() )
 		return true;
-	if( after.size() < 2 || after.front() != QChar('{') || after.back() != QChar('}') )
+	if( !rawAfter[0].isSpace() )
 		return false;
-	const QStringView body = after.mid(1, after.size() - 2);
+	const QStringView body = rawAfter.trimmed();
 	int depth = 2;
 	qsizetype p = 0;
 	const qsizetype blen = body.size();
@@ -1579,31 +1579,34 @@ bool parseTocDirective(const QString &line, int *outDepth = nullptr)
 		const QString key = body.mid(kStart, p - kStart).toString().toLower();
 		while( p < blen && body[p].isSpace() )
 			++p;
-		if( p < blen && body[p] == QChar('=') ) {
+		if( p >= blen || body[p] != QChar('=') )
+			return false;
+		++p;
+		while( p < blen && body[p].isSpace() )
 			++p;
-			while( p < blen && body[p].isSpace() )
+		QString val;
+		if( p < blen && (body[p] == QChar('"') || body[p] == QChar('\'')) ) {
+			const QChar q = body[p++];
+			const qsizetype vStart = p;
+			while( p < blen && body[p] != q )
 				++p;
-			QString val;
-			if( p < blen && (body[p] == QChar('"') || body[p] == QChar('\'')) ) {
-				const QChar q = body[p++];
-				const qsizetype vStart = p;
-				while( p < blen && body[p] != q )
-					++p;
-				val = body.mid(vStart, p - vStart).toString();
-				if( p < blen && body[p] == q )
-					++p;
-			} else {
-				const qsizetype vStart = p;
-				while( p < blen && !body[p].isSpace() && body[p] != QChar(',') && body[p] != QChar(';') )
-					++p;
-				val = body.mid(vStart, p - vStart).toString();
-			}
-			if( key == QStringLiteral("depth") ) {
-				bool ok = false;
-				const int n = val.trimmed().toInt(&ok);
-				if( ok && n >= 1 )
-					depth = qBound(1, n, 6);
-			}
+			val = body.mid(vStart, p - vStart).toString();
+			if( p < blen && body[p] == q )
+				++p;
+		} else {
+			const qsizetype vStart = p;
+			while( p < blen && !body[p].isSpace() && body[p] != QChar(',') && body[p] != QChar(';') )
+				++p;
+			val = body.mid(vStart, p - vStart).toString();
+		}
+		if( key == QStringLiteral("depth") ) {
+			bool ok = false;
+			const int n = val.trimmed().toInt(&ok);
+			if( !ok || n < 1 )
+				return false;
+			depth = qBound(1, n, 6);
+		} else {
+			return false;
 		}
 	}
 	if( outDepth )
