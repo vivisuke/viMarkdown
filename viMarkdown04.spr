@@ -522,7 +522,7 @@ SPR# 状 P Open Close ver     Type  概要
 0518 ◎ C 12/22 12/22 04010│ToDo│設定ダイアログ：現ページ保存・復帰
 0519 ◎ C 12/22 12/22 04010│ToDo│: 直後で Ctrl + Space で補完ポップアップ表示
 0520 ◎ C 12/22 12/22 04010│ToDo│::toc depth=2 に書式変更
-0521 ● C 12/22            │ToDo│
+0521 ◎ C 12/22 12/22 04010│ToDo│::suntitle, ::author 対応
 0522 ● C 12/22            │ToDo│
 0523 ● C 12/22            │ToDo│
 0524 ● C 12/22            │ToDo│

@@ -752,12 +752,16 @@ public:
 			QStringLiteral(":br:"),
 			QStringLiteral("::toc"),
 			QStringLiteral("::toc depth=|"),
+			QStringLiteral("::subtitle |"),
+			QStringLiteral("::author |"),
 			QStringLiteral(R"(:::style\n  |\n:::\n)"),
 		};
 		static const QStringList kColonDirectiveDispList = {
 			QStringLiteral(":br:              : soft line break"),
 			QStringLiteral("::toc             : table of contents (depth=2)"),
 			QStringLiteral("::toc depth=      : table of contents (custom depth)"),
+			QStringLiteral("::subtitle        : centered subtitle"),
+			QStringLiteral("::author          : centered author name"),
 			QStringLiteral(":::style ... :::  : CSS style block"),
 		};
 		static const QStringList kColonInlineList = {
@@ -2799,9 +2803,9 @@ void TextEdit::checkSvgCompleter(bool force)
 			if( colonCount == 2 )
 				initialCurIx = 1;	//	::toc
 			else if( colonCount >= 3 )
-				initialCurIx = 3;	//	:::style
+				initialCurIx = 5;	//	:::style
 			popupW = 460;
-			popupH = 140;
+			popupH = 180;
 		} else {
 			mode = CompleterMode::ColonInline;
 			customReplaceBefore = 1;

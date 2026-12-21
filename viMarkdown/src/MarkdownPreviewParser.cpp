@@ -1614,6 +1614,40 @@ bool parseTocDirective(const QString &line, int *outDepth = nullptr)
 	return true;
 }
 
+//	::subtitle text / ::author name 行（先頭 0〜3 個の空白 + "::subtitle" / "::author" + 空白 + テキスト、大文字小文字不問）を判定
+//	戻り値: 0=非該当, 1=subtitle, 2=author
+int parseTitleMetaDirective(const QString &line, QString &outText, int *outTextCol = nullptr)
+{
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	const QStringView rest = QStringView(line).mid(i);
+	int kind = 0;
+	qsizetype kwLen = 0;
+	if( rest.startsWith(u"::subtitle", Qt::CaseInsensitive) ) {
+		kind = 1;
+		kwLen = 10;
+	} else if( rest.startsWith(u"::author", Qt::CaseInsensitive) ) {
+		kind = 2;
+		kwLen = 8;
+	} else {
+		return 0;
+	}
+	if( rest.size() == kwLen ) {
+		outText.clear();
+		if( outTextCol ) *outTextCol = static_cast<int>(i + kwLen);
+		return kind;
+	}
+	if( rest[kwLen] != QChar(' ') && rest[kwLen] != QChar('\t') )
+		return 0;
+	qsizetype textStart = i + kwLen;
+	while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+		++textStart;
+	outText = line.mid(textStart);
+	if( outTextCol ) *outTextCol = static_cast<int>(textStart);
+	return kind;
+}
+
 //	数式ブロック開始行（先頭 0〜3 個の空白 + "$$"）を判定（単一行 $$ ... $$ も検出）
 bool isMathFenceStart(const QString &line, QString *outFirstFormula = nullptr, bool *outSingleLine = nullptr)
 {
@@ -2913,6 +2947,39 @@ LineMgr::LineType parseAndAppendLine(
 		const int srcBase = (strippedLineStart >= 0) ? (strippedLineStart + static_cast<int>(line.size() - parsedText.size())) : -1;
 		emitInlineWithAnchor(parsedText, cf, srcBase);
 		return LineMgr::LT_HEADING;
+	}
+
+	int metaTextCol = 0;
+	if( const int metaKind = parseTitleMetaDirective(line, parsedText, &metaTextCol); metaKind > 0 ) {
+		finishQuoteIfNeeded();
+		st.activeListIndent = 0;
+		st.listNum = 0;
+		beginEmittedBlock();
+		if( QTextList *curList = cursor.currentList() )
+			curList->remove(cursor.block());
+		QTextBlockFormat bf;
+		bf.setMarker(QTextBlockFormat::MarkerType::NoMarker);
+		bf.setAlignment(Qt::AlignCenter);
+		QTextCharFormat cf;
+		if( metaKind == 1 ) {
+			const qreal h1Pt = st.basePt * (st.headingStyle.h1ScalePct / 100.0);
+			cf.setFontPointSize((h1Pt + st.basePt) * 0.5);
+			bf.setTopMargin(2.0);
+			bf.setBottomMargin(8.0);
+		} else {
+			cf.setFontPointSize(st.basePt);
+			bf.setTopMargin(2.0);
+			bf.setBottomMargin(10.0);
+		}
+		if( hasActiveDiv )
+			applyDivStyleToCharFormat(activeDivStyle, cf);
+		cursor.setBlockFormat(bf);
+		cursor.setBlockCharFormat(cf);
+		applyAlignIfNeeded();
+		cursor.block().setUserState(kBlockNormal);
+		const int srcBase = (strippedLineStart >= 0) ? (strippedLineStart + metaTextCol) : -1;
+		emitInlineWithAnchor(parsedText, cf, srcBase);
+		return LineMgr::LT_BODY;
 	}
 
 	int indent = 0;
