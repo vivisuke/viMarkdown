@@ -2962,12 +2962,13 @@ LineMgr::LineType parseAndAppendLine(
 		bf.setAlignment(Qt::AlignCenter);
 		QTextCharFormat cf;
 		if( metaKind == 1 ) {
-			const qreal h1Pt = st.basePt * (st.headingStyle.h1ScalePct / 100.0);
-			cf.setFontPointSize((h1Pt + st.basePt) * 0.5);
+			const qreal subPt = st.basePt * (st.headingStyle.levels[1].scalePct / 100.0);
+			cf.setFontPointSize(subPt);
 			bf.setTopMargin(2.0);
 			bf.setBottomMargin(8.0);
 		} else {
-			cf.setFontPointSize(st.basePt);
+			const qreal authPt = st.basePt * (st.headingStyle.levels[2].scalePct / 100.0);
+			cf.setFontPointSize(authPt);
 			bf.setTopMargin(2.0);
 			bf.setBottomMargin(10.0);
 		}
@@ -2978,7 +2979,85 @@ LineMgr::LineType parseAndAppendLine(
 		applyAlignIfNeeded();
 		cursor.block().setUserState(kBlockNormal);
 		const int srcBase = (strippedLineStart >= 0) ? (strippedLineStart + metaTextCol) : -1;
-		emitInlineWithAnchor(parsedText, cf, srcBase);
+		if( metaKind == 2 && parsedText.contains(QStringLiteral("@[")) ) {
+			QStringList affiliations;
+			const qsizetype plen = parsedText.size();
+			qsizetype segStart = 0;
+			bool prevWasAff = false;
+			QTextCharFormat supCf = cf;
+			supCf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+			for( qsizetype pos = 0; pos < plen; ) {
+				if( parsedText[pos] == QChar('\\') && pos + 1 < plen ) {
+					pos += 2;
+					continue;
+				}
+				if( parsedText[pos] == QChar('@') && pos + 1 < plen && parsedText[pos + 1] == QChar('[') ) {
+					const qsizetype closeB = parsedText.indexOf(QChar(']'), pos + 2);
+					if( closeB > pos + 2 ) {
+						const QString aff = parsedText.mid(pos + 2, closeB - (pos + 2)).trimmed();
+						if( !aff.isEmpty() ) {
+							if( pos > segStart ) {
+								const int segSrc = (srcBase >= 0) ? (srcBase + static_cast<int>(segStart)) : -1;
+								emitInlineWithAnchor(parsedText.mid(segStart, pos - segStart), cf, segSrc);
+								prevWasAff = false;
+							}
+							int affIdx = static_cast<int>(affiliations.indexOf(aff));
+							if( affIdx < 0 ) {
+								affIdx = static_cast<int>(affiliations.size());
+								affiliations.append(aff);
+							}
+							const int prvMarkStart = cursor.position();
+							const QString mark = (prevWasAff ? QStringLiteral(",") : QString()) + QString(affIdx + 1, QChar(0x2020));
+							cursor.insertText(mark, supCf);
+							if( spans && srcBase >= 0 ) {
+								spans->push_back({srcBase + static_cast<int>(pos), prvMarkStart, 0});
+								spans->push_back({srcBase + static_cast<int>(closeB + 1), cursor.position(), 0});
+							}
+							pos = closeB + 1;
+							segStart = pos;
+							prevWasAff = true;
+							continue;
+						}
+					}
+				}
+				++pos;
+			}
+			if( segStart < plen ) {
+				const int segSrc = (srcBase >= 0) ? (srcBase + static_cast<int>(segStart)) : -1;
+				emitInlineWithAnchor(parsedText.mid(segStart), cf, segSrc);
+			} else if( spans && srcBase >= 0 && affiliations.isEmpty() ) {
+				spans->push_back({srcBase, cursor.position(), 0});
+			}
+			if( !affiliations.isEmpty() ) {
+				const QString sep = QStringLiteral("   ");
+				bool oneLine = true;
+				if( affiliations.size() > 1 && st.maxImgWidth > 0.0 ) {
+					QFont affFont = cursor.document() ? cursor.document()->defaultFont() : QFont();
+					if( cf.fontPointSize() > 0.0 )
+						affFont.setPointSizeF(cf.fontPointSize());
+					const QFontMetricsF fm(affFont);
+					qreal totalW = 0.0;
+					for( int ai = 0; ai < affiliations.size(); ++ai ) {
+						if( ai > 0 )
+							totalW += fm.horizontalAdvance(sep);
+						const QString label = QString(ai + 1, QChar(0x2020)) + QChar(' ') + affiliations[ai];
+						totalW += fm.horizontalAdvance(label);
+					}
+					if( totalW > st.maxImgWidth )
+						oneLine = false;
+				}
+				cursor.insertText(QString(QChar::LineSeparator), cf);
+				for( int ai = 0; ai < affiliations.size(); ++ai ) {
+					if( ai > 0 )
+						cursor.insertText(oneLine ? sep : QString(QChar::LineSeparator), cf);
+					cursor.insertText(QString(ai + 1, QChar(0x2020)), supCf);
+					cursor.insertText(QString(QChar(0x00A0)), cf);
+					insertInlineFormatted(cursor, affiliations[ai], cf, cf.fontPointSize(), st.maxImgWidth, &st.hasImages, -1, nullptr, 0, nullptr, nullptr, &st.cssRules, st.devicePixelRatio, st.dynamicResources, st.textColor);
+				}
+			}
+		} else {
+			emitInlineWithAnchor(parsedText, cf, srcBase);
+		}
 		return LineMgr::LT_BODY;
 	}
 

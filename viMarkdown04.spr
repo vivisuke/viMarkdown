@@ -523,7 +523,7 @@ SPR# 状 P Open Close ver     Type  概要
 0519 ◎ C 12/22 12/22 04010│ToDo│: 直後で Ctrl + Space で補完ポップアップ表示
 0520 ◎ C 12/22 12/22 04010│ToDo│::toc depth=2 に書式変更
 0521 ◎ C 12/22 12/22 04010│ToDo│::suntitle, ::author 対応
-0522 ● C 12/22            │ToDo│
+0522 ◎ C 12/22 12/22 04010│ToDo│::author @[所属名] 対応
 0523 ● C 12/22            │ToDo│
 0524 ● C 12/22            │ToDo│
 0525 ● C 12/22            │ToDo│
