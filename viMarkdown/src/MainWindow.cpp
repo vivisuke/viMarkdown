@@ -1774,6 +1774,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     auto *previewProto = new MarkdownPreviewProto(splitter);
     previewProto->setFont(preview->font());
+    previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
     previewProto->setZoomPercent(m_previewZoomPercent);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     splitter->addWidget(edit);
@@ -2493,6 +2494,7 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
     } else if (m_useRichTextEditPreview) {
         preview->hide();
         previewProto->setFont(preview->font());
+        previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
         previewProto->setZoomPercent(m_previewZoomPercent);
         previewProto->setPageLayoutMode(m_pageLayoutMode);
         previewProto->setMarkdown(edit->document());
@@ -3077,6 +3079,10 @@ void MainWindow::applyHeadingStyle(const MarkdownPreview::HeadingStyle &style)
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
         }
+        if (splitter && splitter->count() >= 6) {
+            if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                proto->setHeadingStyle(m_headingStyle, dark);
+        }
     }
 }
 
@@ -3125,8 +3131,11 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
             if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5))) {
                     proto->setFont(f);
+                    if (edit && edit->markdownHighlight() && m_useRichTextEditPreview)
+                        proto->setMarkdown(edit->document());
+                }
             }
         }
     }

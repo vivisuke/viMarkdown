@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QAbstractScrollArea>
+#include <QColor>
 #include <QMarginsF>
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
+#include <QTextLayout>
 #include <QUrl>
 #include <QVector>
 #include <functional>
@@ -14,8 +16,55 @@
 class QEvent;
 class QPaintEvent;
 class QResizeEvent;
-class QTextLayout;
 class QWheelEvent;
+
+struct RichCharStyle {
+	bool bold = false;
+	bool italic = false;
+	bool strikeOut = false;
+	bool underline = false;
+	bool monospace = false;
+	qreal fontPointSize = 0.0;	//	0 = 継承（ブロックまたは基本フォントサイズ）
+	QString fontFamily;
+	QColor foreground;
+	QColor background;
+	int verticalAlign = 0;		//	0=Normal, +1=SuperScript, -1=SubScript
+	QString linkHref;
+};
+
+struct RichInlineSpan {
+	int start = 0;
+	int length = 0;
+	RichCharStyle style;
+};
+
+struct RichBlockStyle {
+	Qt::Alignment alignment = Qt::AlignLeft;
+	qreal topMargin = 0.0;
+	qreal bottomMargin = 4.0;
+	qreal leftMargin = 0.0;
+	qreal rightMargin = 0.0;
+	int headingLevel = 0;
+	int headingBarWidth = 0;
+	QColor headingBarColor;
+	bool headingSeparator = false;
+	bool keepWithNext = false;
+};
+
+struct RichBlock {
+	QString displayText;
+	std::vector<RichInlineSpan> spans;
+	RichBlockStyle blockStyle;
+	RichCharStyle baseCharStyle;
+	int srcStartLine = -1;
+	int srcEndLine = -1;
+
+	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
+	std::unique_ptr<QTextLayout> layout;
+	qreal minY = 0.0;
+	qreal maxY = 0.0;
+	QRectF startColumnRect;
+};
 
 class RichTextEdit : public QAbstractScrollArea
 {
@@ -29,6 +78,9 @@ public:
 
 	void setPlainText(const QString &text);
 	QString toPlainText() const { return m_plainText; }
+
+	void setBlocks(std::vector<RichBlock> blocks);
+	const std::vector<RichBlock> &blocks() const { return m_blocks; }
 
 	//	テキストを割り付ける矩形領域（論理座標・複数指定で多段組／複数フレームへ順に流し込む）
 	//	各矩形の height() <= 0 の場合は高さ無制限として扱う。空の場合はビューポート幅の単一矩形を使用。
@@ -70,13 +122,6 @@ protected:
 
 	void updateScrollBars();
 
-	struct ParagraphBlock {
-		QString text;
-		std::unique_ptr<QTextLayout> layout;
-		qreal minY = 0.0;
-		qreal maxY = 0.0;
-	};
-
 	bool m_readOnly = false;
 	QUrl m_baseUrl;
 	int m_zoomPercent = 100;
@@ -89,11 +134,10 @@ protected:
 	qreal m_columnGap = 24.0;
 	qreal m_pageGap = 24.0;
 	QVector<QRectF> m_pageRects;
-	std::vector<ParagraphBlock> m_blocks;
+	std::vector<RichBlock> m_blocks;
 	qreal m_contentWidth = 0.0;
 	qreal m_contentHeight = 0.0;
 	qreal m_margin = 16.0;
-	qreal m_paragraphSpacing = 4.0;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void(int)> m_onZoomChange;
 };

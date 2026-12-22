@@ -1,17 +1,80 @@
 #include "RichTextEdit.h"
 
 #include <QEvent>
+#include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPen>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QTextCharFormat>
 #include <QTextLayout>
 #include <QTextOption>
 #include <QWheelEvent>
 #include <cmath>
 #include <limits>
+
+namespace {
+QFont resolveMonospaceFont(qreal pt)
+{
+	static const QStringList kCandidates = {
+		QStringLiteral("BIZ UDGothic"),
+		QStringLiteral("Consolas"),
+		QStringLiteral("MS Gothic"),
+	};
+	for( const QString &name : kCandidates ) {
+		if( QFontDatabase::hasFamily(name) ) {
+			QFont f(name);
+			if( pt > 0.0 )
+				f.setPointSizeF(pt);
+			return f;
+		}
+	}
+	QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+	if( pt > 0.0 )
+		f.setPointSizeF(pt);
+	return f;
+}
+
+QTextCharFormat toTextCharFormat(const RichCharStyle &st, const QFont &baseFont, bool isDark)
+{
+	QTextCharFormat cf;
+	const qreal basePt = (baseFont.pointSizeF() > 0.0) ? baseFont.pointSizeF() : 10.0;
+	const qreal pt = (st.fontPointSize > 0.0) ? st.fontPointSize : basePt;
+	if( st.monospace ) {
+		QFont mf = resolveMonospaceFont(pt);
+		if( st.bold ) mf.setBold(true);
+		if( st.italic ) mf.setItalic(true);
+		cf.setFont(mf);
+		cf.setBackground(st.background.isValid() ? st.background : (isDark ? QColor(0x33, 0x38, 0x42) : QColor(0xEA, 0xEC, 0xEF)));
+	} else {
+		if( !st.fontFamily.isEmpty() )
+			cf.setFontFamilies({st.fontFamily});
+		if( st.fontPointSize > 0.0 )
+			cf.setFontPointSize(st.fontPointSize);
+		if( st.bold )
+			cf.setFontWeight(QFont::Bold);
+		if( st.italic )
+			cf.setFontItalic(true);
+		if( st.background.isValid() )
+			cf.setBackground(st.background);
+	}
+	if( st.strikeOut )
+		cf.setFontStrikeOut(true);
+	if( st.underline || !st.linkHref.isEmpty() )
+		cf.setFontUnderline(true);
+	if( st.foreground.isValid() )
+		cf.setForeground(st.foreground);
+	else if( !st.linkHref.isEmpty() )
+		cf.setForeground(isDark ? QColor(0x6C, 0xB6, 0xFF) : QColor(0x00, 0x55, 0xCC));
+	if( st.verticalAlign > 0 )
+		cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+	else if( st.verticalAlign < 0 )
+		cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
+	return cf;
+}
+} // namespace
 
 RichTextEdit::RichTextEdit(QWidget *parent)
 	: QAbstractScrollArea(parent)
@@ -36,14 +99,22 @@ void RichTextEdit::setPlainText(const QString &text)
 	normalized.replace(QChar('\r'), QChar('\n'));
 	m_plainText = std::move(normalized);
 
-	m_blocks.clear();
+	std::vector<RichBlock> blocks;
 	const QStringList lines = m_plainText.split(QChar('\n'));
-	m_blocks.reserve(static_cast<size_t>(lines.size()));
-	for( const QString &ln : lines ) {
-		ParagraphBlock blk;
-		blk.text = ln;
-		m_blocks.push_back(std::move(blk));
+	blocks.reserve(static_cast<size_t>(lines.size()));
+	for( qsizetype i = 0; i < lines.size(); ++i ) {
+		RichBlock blk;
+		blk.displayText = lines[i];
+		blk.srcStartLine = static_cast<int>(i);
+		blk.srcEndLine = static_cast<int>(i);
+		blocks.push_back(std::move(blk));
 	}
+	setBlocks(std::move(blocks));
+}
+
+void RichTextEdit::setBlocks(std::vector<RichBlock> blocks)
+{
+	m_blocks = std::move(blocks);
 	relayout();
 }
 
@@ -88,6 +159,7 @@ void RichTextEdit::relayout()
 {
 	const qreal scale = zoomScale();
 	const qreal vpW = viewport() ? static_cast<qreal>(viewport()->width()) : 600.0;
+	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
 
 	m_pageRects.clear();
 	QVector<QRectF> activeRects;
@@ -118,12 +190,7 @@ void RichTextEdit::relayout()
 		activeRects.append(QRectF(m_margin, m_margin, availW, 0.0));
 	}
 
-	const QFont f = font();
-	const QFontMetricsF fm(f);
-	const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
-	QTextOption opt;
-	opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-
+	const QFont baseFont = font();
 	int rectIdx = 0;
 	QRectF curRect = activeRects[0];
 	qreal curY = curRect.top();
@@ -147,19 +214,72 @@ void RichTextEdit::relayout()
 		return false;
 	};
 
-	for( ParagraphBlock &blk : m_blocks ) {
-		blk.layout = std::make_unique<QTextLayout>(blk.text, f);
+	for( RichBlock &blk : m_blocks ) {
+		QFont blkFont = baseFont;
+		if( blk.baseCharStyle.monospace )
+			blkFont = resolveMonospaceFont(blk.baseCharStyle.fontPointSize > 0.0 ? blk.baseCharStyle.fontPointSize : baseFont.pointSizeF());
+		else {
+			if( !blk.baseCharStyle.fontFamily.isEmpty() )
+				blkFont.setFamily(blk.baseCharStyle.fontFamily);
+			if( blk.baseCharStyle.fontPointSize > 0.0 )
+				blkFont.setPointSizeF(blk.baseCharStyle.fontPointSize);
+		}
+		if( blk.baseCharStyle.bold )
+			blkFont.setBold(true);
+		if( blk.baseCharStyle.italic )
+			blkFont.setItalic(true);
+		if( blk.baseCharStyle.strikeOut )
+			blkFont.setStrikeOut(true);
+		if( blk.baseCharStyle.underline )
+			blkFont.setUnderline(true);
+
+		const QFontMetricsF fm(blkFont);
+		const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
+
+		if( curY > curRect.top() && blk.blockStyle.topMargin > 0.0 )
+			curY += blk.blockStyle.topMargin;
+
+		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
+		QTextOption opt;
+		opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+		opt.setAlignment(blk.blockStyle.alignment);
 		blk.layout->setTextOption(opt);
+
+		if( !blk.spans.empty() ) {
+			QList<QTextLayout::FormatRange> formats;
+			formats.reserve(static_cast<qsizetype>(blk.spans.size()));
+			for( const RichInlineSpan &sp : blk.spans ) {
+				if( sp.length <= 0 )
+					continue;
+				QTextLayout::FormatRange fr;
+				fr.start = sp.start;
+				fr.length = sp.length;
+				fr.format = toTextCharFormat(sp.style, blkFont, isDark);
+				formats.append(fr);
+			}
+			if( !formats.isEmpty() )
+				blk.layout->setFormats(formats);
+		}
+
 		blk.minY = std::numeric_limits<qreal>::max();
 		blk.maxY = std::numeric_limits<qreal>::lowest();
+		blk.startColumnRect = curRect;
+		bool recordedStartRect = false;
+
+		const qreal leftM = blk.blockStyle.leftMargin;
+		const qreal rightM = blk.blockStyle.rightMargin;
+		auto effWidth = [&]() -> qreal {
+			return qMax(10.0, curRect.width() - leftM - rightM);
+		};
 
 		blk.layout->beginLayout();
-		if( blk.text.isEmpty() ) {
+		if( blk.displayText.isEmpty() ) {
 			advanceRectIfNeeded(emptyLineH);
+			blk.startColumnRect = curRect;
 			QTextLine line = blk.layout->createLine();
 			if( line.isValid() ) {
-				line.setLineWidth(qMax(1.0, curRect.width()));
-				line.setPosition(QPointF(curRect.left(), curY));
+				line.setLineWidth(effWidth());
+				line.setPosition(QPointF(curRect.left() + leftM, curY));
 				const qreal lh = qMax(emptyLineH, line.height());
 				blk.minY = curY;
 				blk.maxY = curY + lh;
@@ -174,14 +294,18 @@ void RichTextEdit::relayout()
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
 					break;
-				line.setLineWidth(qMax(1.0, curRect.width()));
+				line.setLineWidth(effWidth());
 				if( advanceRectIfNeeded(line.height()) )
-					line.setLineWidth(qMax(1.0, curRect.width()));
-				line.setPosition(QPointF(curRect.left(), curY));
+					line.setLineWidth(effWidth());
+				if( !recordedStartRect ) {
+					blk.startColumnRect = curRect;
+					recordedStartRect = true;
+				}
+				line.setPosition(QPointF(curRect.left() + leftM, curY));
 				const qreal lh = line.height();
 				blk.minY = qMin(blk.minY, curY);
 				blk.maxY = qMax(blk.maxY, curY + lh);
-				maxRight = qMax(maxRight, curRect.left() + line.naturalTextWidth());
+				maxRight = qMax(maxRight, curRect.left() + leftM + line.naturalTextWidth());
 				curY += lh;
 			}
 		}
@@ -191,7 +315,7 @@ void RichTextEdit::relayout()
 			maxBottom = qMax(maxBottom, blk.maxY);
 		else
 			blk.minY = blk.maxY = curY;
-		curY += m_paragraphSpacing;
+		curY += blk.blockStyle.bottomMargin;
 	}
 
 	if( m_pageColumnsEnabled ) {
@@ -336,13 +460,31 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 	}
 
 	if( !m_blocks.empty() ) {
-		p.setPen(palette().color(QPalette::Text));
-		for( const ParagraphBlock &blk : m_blocks ) {
+		const QColor textCol = palette().color(QPalette::Text);
+		const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
+		for( const RichBlock &blk : m_blocks ) {
 			if( !blk.layout )
 				continue;
-			if( blk.maxY < visTop || blk.minY > visBottom )
+			if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
 				continue;
+
+			if( blk.blockStyle.headingBarWidth > 0 && blk.blockStyle.headingBarColor.isValid() && blk.maxY > blk.minY ) {
+				const QRectF barR(blk.startColumnRect.left(),
+				                  blk.minY + 1.0,
+				                  static_cast<qreal>(blk.blockStyle.headingBarWidth),
+				                  qMax(4.0, blk.maxY - blk.minY - 2.0));
+				p.fillRect(barR, blk.blockStyle.headingBarColor);
+			}
+
+			p.setPen(blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol);
 			blk.layout->draw(&p, QPointF(0.0, 0.0));
+
+			if( blk.blockStyle.headingSeparator && blk.maxY > blk.minY ) {
+				const qreal sepY = blk.maxY + 2.0;
+				p.setPen(QPen(sepCol, 1.0));
+				p.drawLine(QPointF(blk.startColumnRect.left(), sepY),
+				           QPointF(blk.startColumnRect.right(), sepY));
+			}
 		}
 	}
 	p.restore();
