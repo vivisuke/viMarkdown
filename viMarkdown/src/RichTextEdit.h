@@ -2,6 +2,7 @@
 
 #include <QAbstractScrollArea>
 #include <QColor>
+#include <QImage>
 #include <QMarginsF>
 #include <QRectF>
 #include <QSizeF>
@@ -59,6 +60,7 @@ struct RichBlockStyle {
 	QColor headingBarColor;
 	bool headingSeparator = false;
 	bool keepWithNext = false;
+	bool spanAllColumns = false;
 	RichListMarker listMarker = RichListMarker::None;
 	int listIndent = 0;
 	QString listMarkerText;
@@ -72,6 +74,11 @@ struct RichBlock {
 	int srcStartLine = -1;
 	int srcEndLine = -1;
 
+	//	画像ブロック用（!image.isNull() のとき画像ブロックとしてレイアウト・描画）
+	QImage image;
+	QString imageWidthSpec;
+	QString imageHeightSpec;
+
 	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
 	std::unique_ptr<QTextLayout> layout;
 	qreal minY = 0.0;
@@ -80,6 +87,7 @@ struct RichBlock {
 	qreal firstLineH = 0.0;
 	QRectF startColumnRect;
 	QRectF markerRect;
+	QRectF imageRect;
 };
 
 class RichTextEdit : public QAbstractScrollArea
@@ -149,7 +157,13 @@ protected:
 	int m_columnCount = 1;
 	qreal m_columnGap = 24.0;
 	qreal m_pageGap = 24.0;
+	struct PageGuideSpan {
+		int pageIndex = 0;
+		qreal topY = 0.0;
+		qreal bottomY = 0.0;
+	};
 	QVector<QRectF> m_pageRects;
+	QVector<PageGuideSpan> m_pageGuideSpans;
 	std::vector<RichBlock> m_blocks;
 	qreal m_contentWidth = 0.0;
 	qreal m_contentHeight = 0.0;

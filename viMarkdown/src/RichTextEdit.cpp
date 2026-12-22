@@ -74,6 +74,62 @@ QTextCharFormat toTextCharFormat(const RichCharStyle &st, const QFont &baseFont,
 		cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
 	return cf;
 }
+
+bool parseImgDimSpec(const QString &spec, qreal refPx, qreal origPx, qreal &outPx)
+{
+	QString s = spec.trimmed().toLower();
+	if( s.isEmpty() )
+		return false;
+	qreal mult = 1.0;
+	bool isPercent = false;
+	if( s.endsWith(QStringLiteral("px")) ) {
+		s.chop(2);
+	} else if( s.endsWith(QStringLiteral("pt")) ) {
+		s.chop(2);
+		mult = 96.0 / 72.0;
+	} else if( s.endsWith(QChar('%')) ) {
+		s.chop(1);
+		isPercent = true;
+	}
+	bool ok = false;
+	const qreal val = s.trimmed().toDouble(&ok);
+	if( !ok || val <= 0.0 )
+		return false;
+	if( isPercent ) {
+		const qreal base = (refPx > 0.0) ? refPx : origPx;
+		outPx = base * val / 100.0;
+	} else {
+		outPx = val * mult;
+	}
+	return outPx > 0.0;
+}
+
+QSizeF computeImageTargetSize(const QSizeF &origSz, qreal maxW, const QString &widthSpec, const QString &heightSpec)
+{
+	if( origSz.width() <= 0.0 || origSz.height() <= 0.0 )
+		return origSz;
+	qreal reqW = 0.0;
+	qreal reqH = 0.0;
+	const bool hasW = parseImgDimSpec(widthSpec, maxW, origSz.width(), reqW);
+	const bool hasH = parseImgDimSpec(heightSpec, 0.0, origSz.height(), reqH);
+	qreal targetW = origSz.width();
+	qreal targetH = origSz.height();
+	if( hasW && hasH ) {
+		targetW = reqW;
+		targetH = reqH;
+	} else if( hasW ) {
+		targetW = reqW;
+		targetH = origSz.height() * (targetW / origSz.width());
+	} else if( hasH ) {
+		targetH = reqH;
+		targetW = origSz.width() * (targetH / origSz.height());
+	}
+	if( maxW > 0.0 && targetW > maxW ) {
+		targetH = targetH * (maxW / targetW);
+		targetW = maxW;
+	}
+	return QSizeF(qMax(1.0, targetW), qMax(1.0, targetH));
+}
 } // namespace
 
 RichTextEdit::RichTextEdit(QWidget *parent)
@@ -162,59 +218,150 @@ void RichTextEdit::relayout()
 	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
 
 	m_pageRects.clear();
+	m_pageGuideSpans.clear();
 	QVector<QRectF> activeRects;
 
+	const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+	const qreal pageContentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
+	const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+
 	qreal pageX = m_margin;
-	auto appendPage = [&]() {
+	auto appendPage = [&]() -> int {
 		const int pageIdx = static_cast<int>(m_pageRects.size());
 		const qreal pageTop = m_pageGap + pageIdx * (m_pageSize.height() + m_pageGap);
 		const QRectF pageR(pageX, pageTop, m_pageSize.width(), m_pageSize.height());
 		m_pageRects.append(pageR);
-
-		const qreal contentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
-		const qreal contentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
-		const qreal colW = qMax(20.0, (contentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
-		for( int c = 0; c < m_columnCount; ++c ) {
-			const qreal colX = pageX + m_pageMargins.left() + c * (colW + m_columnGap);
-			activeRects.append(QRectF(colX, pageTop + m_pageMargins.top(), colW, contentH));
-		}
+		return pageIdx;
 	};
+	auto pageContentTop = [&](int pageIdx) -> qreal {
+		return m_pageRects[pageIdx].top() + m_pageMargins.top();
+	};
+	auto pageContentBottom = [&](int pageIdx) -> qreal {
+		return m_pageRects[pageIdx].bottom() - m_pageMargins.bottom();
+	};
+	auto pageFullRect = [&](int pageIdx, qreal topY) -> QRectF {
+		const qreal bot = pageContentBottom(pageIdx);
+		return QRectF(pageX + m_pageMargins.left(), topY, pageContentW, qMax(1.0, bot - topY));
+	};
+	auto pageColRect = [&](int pageIdx, int colIdx, qreal topY) -> QRectF {
+		const qreal bot = pageContentBottom(pageIdx);
+		const qreal colX = pageX + m_pageMargins.left() + colIdx * (pageColW + m_columnGap);
+		return QRectF(colX, topY, pageColW, qMax(1.0, bot - topY));
+	};
+
+	int curPageIdx = 0;
+	int curColIdx = 0;
+	qreal sectionTopY = 0.0;
+	qreal sectionMaxY = 0.0;
+	bool hasColumnContentInSection = false;
+	auto flushGuideSpan = [&](qreal endY) {
+		if( !m_pageColumnsEnabled || m_columnCount <= 1 || !hasColumnContentInSection )
+			return;
+		const qreal clampedTop = qMax(pageContentTop(curPageIdx), sectionTopY);
+		const qreal clampedBot = qMin(pageContentBottom(curPageIdx), endY);
+		if( clampedBot > clampedTop + 4.0 )
+			m_pageGuideSpans.append({curPageIdx, clampedTop, clampedBot});
+	};
+
+	int rectIdx = 0;
+	QRectF curRect;
+	qreal curY = 0.0;
 
 	if( m_pageColumnsEnabled ) {
 		pageX = qMax(m_pageGap, (vpW / scale - m_pageSize.width()) * 0.5);
-		appendPage();
-	} else if( !m_layoutRects.isEmpty() ) {
-		activeRects = m_layoutRects;
+		curPageIdx = appendPage();
+		curColIdx = 0;
+		sectionTopY = pageContentTop(curPageIdx);
+		sectionMaxY = sectionTopY;
+		curRect = pageColRect(curPageIdx, 0, sectionTopY);
+		curY = sectionTopY;
 	} else {
-		const qreal availW = qMax(40.0, vpW / scale - m_margin * 2.0);
-		activeRects.append(QRectF(m_margin, m_margin, availW, 0.0));
+		if( !m_layoutRects.isEmpty() ) {
+			activeRects = m_layoutRects;
+		} else {
+			const qreal availW = qMax(40.0, vpW / scale - m_margin * 2.0);
+			activeRects.append(QRectF(m_margin, m_margin, availW, 0.0));
+		}
+		curRect = activeRects[0];
+		curY = curRect.top();
 	}
 
 	const QFont baseFont = font();
-	int rectIdx = 0;
-	QRectF curRect = activeRects[0];
-	qreal curY = curRect.top();
 	qreal maxRight = 0.0;
 	qreal maxBottom = 0.0;
 
-	auto advanceRectIfNeeded = [&](qreal itemH) -> bool {
-		if( curRect.height() > 0.0
-			&& curY + itemH > curRect.bottom()
-			&& curY > curRect.top() )
-		{
-			if( rectIdx + 1 >= activeRects.size() && m_pageColumnsEnabled )
-				appendPage();
-			if( rectIdx + 1 < activeRects.size() ) {
+	for( RichBlock &blk : m_blocks ) {
+		const bool isSpanAll = (m_pageColumnsEnabled && m_columnCount > 1 && blk.blockStyle.spanAllColumns);
+		const bool isImageBlock = !blk.image.isNull();
+		const bool hasVisibleContent = isImageBlock || !blk.displayText.isEmpty() || blk.blockStyle.listMarker != RichListMarker::None;
+
+		if( m_pageColumnsEnabled ) {
+			if( isSpanAll ) {
+				if( hasColumnContentInSection ) {
+					curY = qMax(curY, sectionMaxY);
+					flushGuideSpan(curY);
+					sectionTopY = curY;
+					sectionMaxY = curY;
+					curColIdx = 0;
+					hasColumnContentInSection = false;
+				} else if( curY > sectionTopY ) {
+					sectionTopY = curY;
+					sectionMaxY = curY;
+				}
+				curRect = pageFullRect(curPageIdx, sectionTopY);
+			} else {
+				curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
+			}
+		}
+
+		auto advanceRectIfNeeded = [&](qreal itemH) -> bool {
+			if( m_pageColumnsEnabled ) {
+				const qreal pageBot = pageContentBottom(curPageIdx);
+				const qreal minTop = isSpanAll ? pageContentTop(curPageIdx) : sectionTopY;
+				if( curY + itemH > pageBot && curY > minTop ) {
+					if( isSpanAll ) {
+						flushGuideSpan(pageBot);
+						curPageIdx = appendPage();
+						curColIdx = 0;
+						sectionTopY = pageContentTop(curPageIdx);
+						sectionMaxY = sectionTopY;
+						hasColumnContentInSection = false;
+						curRect = pageFullRect(curPageIdx, sectionTopY);
+						curY = sectionTopY;
+						return true;
+					}
+					sectionMaxY = qMax(sectionMaxY, curY);
+					if( curColIdx + 1 < m_columnCount ) {
+						++curColIdx;
+						curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
+						curY = sectionTopY;
+						return true;
+					}
+					flushGuideSpan(pageBot);
+					curPageIdx = appendPage();
+					curColIdx = 0;
+					sectionTopY = pageContentTop(curPageIdx);
+					sectionMaxY = sectionTopY;
+					hasColumnContentInSection = false;
+					curRect = pageColRect(curPageIdx, 0, sectionTopY);
+					curY = sectionTopY;
+					return true;
+				}
+				return false;
+			}
+			if( curRect.height() > 0.0
+				&& curY + itemH > curRect.bottom()
+				&& curY > curRect.top()
+				&& rectIdx + 1 < activeRects.size() )
+			{
 				++rectIdx;
 				curRect = activeRects[rectIdx];
 				curY = curRect.top();
 				return true;
 			}
-		}
-		return false;
-	};
+			return false;
+		};
 
-	for( RichBlock &blk : m_blocks ) {
 		QFont blkFont = baseFont;
 		if( blk.baseCharStyle.monospace )
 			blkFont = resolveMonospaceFont(blk.baseCharStyle.fontPointSize > 0.0 ? blk.baseCharStyle.fontPointSize : baseFont.pointSizeF());
@@ -236,8 +383,65 @@ void RichTextEdit::relayout()
 		const QFontMetricsF fm(blkFont);
 		const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
 
-		if( curY > curRect.top() && blk.blockStyle.topMargin > 0.0 )
+		const qreal topAnchor = m_pageColumnsEnabled ? (isSpanAll ? pageContentTop(curPageIdx) : sectionTopY) : curRect.top();
+		if( curY > topAnchor && blk.blockStyle.topMargin > 0.0 )
 			curY += blk.blockStyle.topMargin;
+
+		blk.minY = std::numeric_limits<qreal>::max();
+		blk.maxY = std::numeric_limits<qreal>::lowest();
+		blk.firstLineY = curY;
+		blk.firstLineH = emptyLineH;
+		blk.startColumnRect = curRect;
+		blk.markerRect = QRectF();
+		blk.imageRect = QRectF();
+
+		if( isImageBlock ) {
+			blk.layout.reset();
+			const qreal leftM = blk.blockStyle.leftMargin;
+			const qreal rightM = blk.blockStyle.rightMargin;
+			auto calcImgSize = [&]() -> QSizeF {
+				const qreal availW = qMax(10.0, curRect.width() - leftM - rightM);
+				QSizeF sz = computeImageTargetSize(blk.image.deviceIndependentSize(), availW, blk.imageWidthSpec, blk.imageHeightSpec);
+				if( m_pageColumnsEnabled && pageContentH > 10.0 && sz.height() > pageContentH ) {
+					const qreal scaleDown = pageContentH / sz.height();
+					sz = QSizeF(qMax(1.0, sz.width() * scaleDown), pageContentH);
+				}
+				return sz;
+			};
+			QSizeF targetSz = calcImgSize();
+			if( advanceRectIfNeeded(targetSz.height()) )
+				targetSz = calcImgSize();
+
+			const qreal availW = qMax(10.0, curRect.width() - leftM - rightM);
+			qreal imgX = curRect.left() + leftM;
+			if( (blk.blockStyle.alignment & Qt::AlignHCenter) != 0 )
+				imgX += qMax(0.0, (availW - targetSz.width()) * 0.5);
+			else if( (blk.blockStyle.alignment & Qt::AlignRight) != 0 )
+				imgX += qMax(0.0, availW - targetSz.width());
+
+			blk.startColumnRect = curRect;
+			blk.imageRect = QRectF(imgX, curY, targetSz.width(), targetSz.height());
+			blk.minY = curY;
+			blk.maxY = curY + targetSz.height();
+			blk.firstLineY = curY;
+			blk.firstLineH = targetSz.height();
+			maxRight = qMax(maxRight, blk.imageRect.right());
+			maxBottom = qMax(maxBottom, blk.maxY);
+			curY += targetSz.height() + blk.blockStyle.bottomMargin;
+
+			if( m_pageColumnsEnabled ) {
+				if( isSpanAll ) {
+					sectionTopY = curY;
+					sectionMaxY = curY;
+					curColIdx = 0;
+					hasColumnContentInSection = false;
+				} else {
+					hasColumnContentInSection = true;
+					sectionMaxY = qMax(sectionMaxY, curY);
+				}
+			}
+			continue;
+		}
 
 		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
 		QTextOption opt;
@@ -261,12 +465,6 @@ void RichTextEdit::relayout()
 				blk.layout->setFormats(formats);
 		}
 
-		blk.minY = std::numeric_limits<qreal>::max();
-		blk.maxY = std::numeric_limits<qreal>::lowest();
-		blk.firstLineY = curY;
-		blk.firstLineH = emptyLineH;
-		blk.startColumnRect = curRect;
-		blk.markerRect = QRectF();
 		bool recordedStartRect = false;
 
 		qreal leftM = blk.blockStyle.leftMargin;
@@ -321,6 +519,10 @@ void RichTextEdit::relayout()
 				blk.maxY = qMax(blk.maxY, curY + lh);
 				maxRight = qMax(maxRight, curRect.left() + leftM + line.naturalTextWidth());
 				curY += lh;
+				if( m_pageColumnsEnabled && !isSpanAll && hasVisibleContent ) {
+					hasColumnContentInSection = true;
+					sectionMaxY = qMax(sectionMaxY, curY);
+				}
 			}
 		}
 		blk.layout->endLayout();
@@ -339,9 +541,22 @@ void RichTextEdit::relayout()
 		else
 			blk.minY = blk.maxY = curY;
 		curY += blk.blockStyle.bottomMargin;
+
+		if( m_pageColumnsEnabled ) {
+			if( isSpanAll ) {
+				sectionTopY = curY;
+				sectionMaxY = curY;
+				curColIdx = 0;
+				hasColumnContentInSection = false;
+			} else if( hasVisibleContent ) {
+				hasColumnContentInSection = true;
+				sectionMaxY = qMax(sectionMaxY, curY);
+			}
+		}
 	}
 
 	if( m_pageColumnsEnabled ) {
+		flushGuideSpan(pageContentBottom(curPageIdx));
 		for( const QRectF &pr : m_pageRects ) {
 			maxRight = qMax(maxRight, pr.right());
 			maxBottom = qMax(maxBottom, pr.bottom());
@@ -392,6 +607,7 @@ void RichTextEdit::clear()
 	m_plainText.clear();
 	m_blocks.clear();
 	m_pageRects.clear();
+	m_pageGuideSpans.clear();
 	m_contentWidth = 0.0;
 	m_contentHeight = 0.0;
 	if( m_pageColumnsEnabled )
@@ -465,10 +681,17 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 				const qreal contentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
 				const qreal colW = qMax(20.0, (contentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
 				p.setPen(QPen(guideCol, 1.0, Qt::DashLine));
-				for( int c = 1; c < m_columnCount; ++c ) {
-					const qreal midX = pr.left() + m_pageMargins.left() + c * colW + (c - 0.5) * m_columnGap;
-					p.drawLine(QPointF(midX, pr.top() + m_pageMargins.top()),
-					           QPointF(midX, pr.bottom() - m_pageMargins.bottom()));
+				for( const PageGuideSpan &sp : m_pageGuideSpans ) {
+					if( sp.pageIndex != pi )
+						continue;
+					const qreal guideTop = qMax(pr.top() + m_pageMargins.top(), sp.topY);
+					const qreal guideBot = qMin(pr.bottom() - m_pageMargins.bottom(), sp.bottomY);
+					if( guideBot <= guideTop + 4.0 )
+						continue;
+					for( int c = 1; c < m_columnCount; ++c ) {
+						const qreal midX = pr.left() + m_pageMargins.left() + c * colW + (c - 0.5) * m_columnGap;
+						p.drawLine(QPointF(midX, guideTop), QPointF(midX, guideBot));
+					}
 				}
 			}
 
@@ -486,10 +709,18 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		const QColor textCol = palette().color(QPalette::Text);
 		const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
 		for( const RichBlock &blk : m_blocks ) {
-			if( !blk.layout )
+			if( !blk.layout && blk.image.isNull() )
 				continue;
 			if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
 				continue;
+
+			if( !blk.image.isNull() && blk.imageRect.isValid() ) {
+				p.save();
+				p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+				p.drawImage(blk.imageRect, blk.image);
+				p.restore();
+				continue;
+			}
 
 			if( blk.blockStyle.headingBarWidth > 0 && blk.blockStyle.headingBarColor.isValid() && blk.maxY > blk.minY ) {
 				const QRectF barR(blk.startColumnRect.left(),

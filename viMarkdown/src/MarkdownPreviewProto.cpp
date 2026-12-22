@@ -1,7 +1,9 @@
 #include "MarkdownPreviewProto.h"
 #include "TextDocument.h"
 
+#include <QFileInfo>
 #include <QFontMetricsF>
+#include <QImage>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QRegularExpression>
@@ -548,6 +550,51 @@ void parseInlineFormatted(
 			continue;
 		}
 
+		//	インライン画像（![alt](src){width=... height=...}）
+		if( ch == QChar('!') && i + 1 < len && text[i + 1] == QChar('[') ) {
+			int bdepth = 1;
+			qsizetype closeBracket = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') ) { ++pos; continue; }
+				if( text[pos] == QChar('[') ) ++bdepth;
+				else if( text[pos] == QChar(']') ) {
+					if( --bdepth == 0 ) { closeBracket = pos; break; }
+				}
+			}
+			if( closeBracket >= 0 && closeBracket + 1 < len && text[closeBracket + 1] == QChar('(') ) {
+				int pdepth = 1;
+				qsizetype closeParen = -1;
+				for( qsizetype pos = closeBracket + 2; pos < len; ++pos ) {
+					if( text[pos] == QChar('\\') ) { ++pos; continue; }
+					if( text[pos] == QChar('(') ) ++pdepth;
+					else if( text[pos] == QChar(')') ) {
+						if( --pdepth == 0 ) { closeParen = pos; break; }
+					}
+				}
+				if( closeParen >= 0 ) {
+					flushPlain();
+					const QString alt = text.mid(i + 2, closeBracket - (i + 2));
+					QString src = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
+					if( src.startsWith(QChar('<')) && src.endsWith(QChar('>')) && src.size() >= 2 )
+						src = src.mid(1, src.size() - 2);
+					qsizetype nextIdx = closeParen + 1;
+					qsizetype braceStart = nextIdx;
+					while( braceStart < len && (text[braceStart] == QChar(' ') || text[braceStart] == QChar('\t')) )
+						++braceStart;
+					if( braceStart < len && text[braceStart] == QChar('{') ) {
+						const qsizetype closeBrace = text.indexOf(QChar('}'), braceStart + 1);
+						if( closeBrace > braceStart + 1 )
+							nextIdx = closeBrace + 1;
+					}
+					RichCharStyle st = curStyle;
+					st.foreground = QColor(0x88, 0x88, 0x88);
+					appendStyledText(outText, outSpans, alt.isEmpty() ? src : QStringLiteral("[%1]").arg(alt), st, true);
+					i = nextIdx;
+					continue;
+				}
+			}
+		}
+
 		//	リンク（[text](url)）および Pandoc ブラケットスパン（[text]{style="..." .class #id}）
 		if( ch == QChar('[') ) {
 			int bdepth = 1;
@@ -833,6 +880,91 @@ void parseInlineFormatted(
 	}
 	flushPlain();
 }
+
+bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &outSrc, QString &outWidthSpec, QString &outHeightSpec)
+{
+	const QString t = line.trimmed();
+	const qsizetype len = t.size();
+	if( len < 5 || t[0] != QChar('!') || t[1] != QChar('[') )
+		return false;
+	int bdepth = 1;
+	qsizetype closeBracket = -1;
+	for( qsizetype pos = 2; pos < len; ++pos ) {
+		if( t[pos] == QChar('\\') ) { ++pos; continue; }
+		if( t[pos] == QChar('[') ) ++bdepth;
+		else if( t[pos] == QChar(']') ) {
+			if( --bdepth == 0 ) { closeBracket = pos; break; }
+		}
+	}
+	if( closeBracket < 0 || closeBracket + 1 >= len || t[closeBracket + 1] != QChar('(') )
+		return false;
+	int pdepth = 1;
+	qsizetype closeParen = -1;
+	for( qsizetype pos = closeBracket + 2; pos < len; ++pos ) {
+		if( t[pos] == QChar('\\') ) { ++pos; continue; }
+		if( t[pos] == QChar('(') ) ++pdepth;
+		else if( t[pos] == QChar(')') ) {
+			if( --pdepth == 0 ) { closeParen = pos; break; }
+		}
+	}
+	if( closeParen < 0 )
+		return false;
+
+	QString widthSpec, heightSpec;
+	qsizetype nextIdx = closeParen + 1;
+	qsizetype braceStart = nextIdx;
+	while( braceStart < len && (t[braceStart] == QChar(' ') || t[braceStart] == QChar('\t')) )
+		++braceStart;
+	if( braceStart < len && t[braceStart] == QChar('{') ) {
+		const qsizetype closeBrace = t.indexOf(QChar('}'), braceStart + 1);
+		if( closeBrace > braceStart + 1 ) {
+			QString candW, candH;
+			qsizetype p = braceStart + 1;
+			while( p < closeBrace ) {
+				while( p < closeBrace && t[p].isSpace() ) ++p;
+				if( p >= closeBrace ) break;
+				const qsizetype kStart = p;
+				while( p < closeBrace && !t[p].isSpace() && t[p] != QChar('=') ) ++p;
+				const QString key = t.mid(kStart, p - kStart).toLower();
+				while( p < closeBrace && t[p].isSpace() ) ++p;
+				if( p < closeBrace && t[p] == QChar('=') ) {
+					++p;
+					while( p < closeBrace && t[p].isSpace() ) ++p;
+					QString val;
+					if( p < closeBrace && (t[p] == QChar('"') || t[p] == QChar('\'')) ) {
+						const QChar q = t[p++];
+						const qsizetype vStart = p;
+						while( p < closeBrace && t[p] != q ) ++p;
+						val = t.mid(vStart, p - vStart);
+						if( p < closeBrace && t[p] == q ) ++p;
+					} else {
+						const qsizetype vStart = p;
+						while( p < closeBrace && !t[p].isSpace() ) ++p;
+						val = t.mid(vStart, p - vStart);
+					}
+					if( key == QStringLiteral("width") ) candW = val.trimmed();
+					else if( key == QStringLiteral("height") ) candH = val.trimmed();
+				}
+			}
+			if( !candW.isEmpty() || !candH.isEmpty() ) {
+				widthSpec = candW;
+				heightSpec = candH;
+				nextIdx = closeBrace + 1;
+			}
+		}
+	}
+	if( nextIdx != len )
+		return false;
+
+	outAlt = t.mid(2, closeBracket - 2);
+	QString src = t.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
+	if( src.startsWith(QChar('<')) && src.endsWith(QChar('>')) && src.size() >= 2 )
+		src = src.mid(1, src.size() - 2);
+	outSrc = src;
+	outWidthSpec = widthSpec;
+	outHeightSpec = heightSpec;
+	return !outSrc.isEmpty();
+}
 } // namespace
 
 MarkdownPreviewProto::MarkdownPreviewProto(QWidget *parent)
@@ -1056,6 +1188,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			if( level == 1 ) {
 				if( m_headingStyle.h1Center )
 					blk.blockStyle.alignment = Qt::AlignCenter;
+				blk.blockStyle.spanAllColumns = true;
 				blk.blockStyle.topMargin = static_cast<qreal>(m_headingStyle.h1TopMarginPx);
 				blk.blockStyle.bottomMargin = static_cast<qreal>(m_headingStyle.h1BottomMarginPx);
 				blk.baseCharStyle.fontPointSize = basePt * (m_headingStyle.h1ScalePct / 100.0);
@@ -1092,6 +1225,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
 			blk.blockStyle.alignment = Qt::AlignCenter;
+			blk.blockStyle.spanAllColumns = true;
 			if( metaKind == 1 ) {
 				blk.baseCharStyle.fontPointSize = basePt * (m_headingStyle.levels[1].scalePct / 100.0);
 				blk.blockStyle.topMargin = 2.0;
@@ -1214,6 +1348,33 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules);
+			blocks.push_back(std::move(blk));
+			continue;
+		}
+
+		//	単独画像行（![alt](src){width=... height=...}）
+		QString imgAlt, imgSrc, imgWSpec, imgHSpec;
+		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
+			activeListIndent = -1;
+			resetOrderedNums();
+			RichBlock blk;
+			blk.srcStartLine = static_cast<int>(ln);
+			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.topMargin = 4.0;
+			blk.blockStyle.bottomMargin = 6.0;
+			QUrl url(imgSrc);
+			if( url.isRelative() && baseUrl().isValid() )
+				url = baseUrl().resolved(url);
+			const QString localPath = url.isLocalFile() ? url.toLocalFile() : imgSrc;
+			QImage img(localPath);
+			if( !img.isNull() ) {
+				blk.image = std::move(img);
+				blk.imageWidthSpec = imgWSpec;
+				blk.imageHeightSpec = imgHSpec;
+			} else {
+				blk.displayText = imgAlt.isEmpty() ? imgSrc : QStringLiteral("[%1]").arg(imgAlt);
+				blk.baseCharStyle.foreground = QColor(0x88, 0x88, 0x88);
+			}
 			blocks.push_back(std::move(blk));
 			continue;
 		}
