@@ -145,12 +145,22 @@ bool isCjkJustifyChar(QChar c)
 		|| (u >= 0xFFE0 && u <= 0xFFE6);
 }
 
+bool isHangingPunctuation(QChar c)
+{
+	const ushort u = c.unicode();
+	return u == 0x3001	//	、
+		|| u == 0x3002	//	。
+		|| u == 0xFF0C	//	，
+		|| u == 0xFF0E;	//	．
+}
+
 struct JustifyLineSnapshot {
 	int start = 0;
 	int length = 0;
 	QPointF pos;
 	qreal width = 0.0;
 	qreal naturalWidth = 0.0;
+	int hungChars = 0;
 };
 
 //	スペース文字を特別扱いせず、スペースと日本語文字間（CJK間・和欧境界）に余白を均等配分する
@@ -180,7 +190,7 @@ void applyUniformJustify(
 		if( extra <= 0.5 || extra >= sn.width * 0.45 )
 			continue;
 
-		int trimmedEnd = lineEnd;
+		int trimmedEnd = lineEnd - sn.hungChars;
 		while( trimmedEnd > lineStart && text[trimmedEnd - 1].isSpace() )
 			--trimmedEnd;
 		if( trimmedEnd - lineStart <= 1 )
@@ -1358,6 +1368,8 @@ void RichTextEdit::relayout()
 				curY += emptyLineH;
 			}
 		} else {
+			const bool allowHangingPunct = (blk.blockStyle.headingLevel == 0 && !blk.baseCharStyle.monospace);
+			const int textLen = static_cast<int>(blk.displayText.size());
 			for( ;; ) {
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
@@ -1368,6 +1380,36 @@ void RichTextEdit::relayout()
 					lineW = effWidth();
 					line.setLineWidth(lineW);
 				}
+
+				int hungChars = 0;
+				qreal bodyNatW = line.naturalTextWidth();
+				if( allowHangingPunct ) {
+					const int origLen = line.textLength();
+					const int nextIdx = line.textStart() + origLen;
+					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
+						if( isHangingPunctuation(blk.displayText[nextIdx]) ) {
+							//	次行先頭の句読点を現在行末へぶら下げ
+							line.setNumColumns(origLen + 1);
+							hungChars = 1;
+						} else if( nextIdx + 1 < textLen
+							&& !blk.displayText[nextIdx].isHighSurrogate()
+							&& blk.displayText[nextIdx] != QChar::LineSeparator
+							&& isHangingPunctuation(blk.displayText[nextIdx + 1]) )
+						{
+							//	行頭禁則で直前1文字ごと次行へ追い出された場合、直前文字が行内に収まるなら2文字とも引き戻して句読点だけぶら下げ
+							line.setNumColumns(origLen + 1);
+							const qreal withPrevW = line.naturalTextWidth();
+							if( withPrevW <= lineW + 0.5 ) {
+								bodyNatW = withPrevW;
+								line.setNumColumns(origLen + 2);
+								hungChars = 1;
+							} else {
+								line.setLineWidth(lineW);
+							}
+						}
+					}
+				}
+
 				if( !recordedStartRect ) {
 					blk.startColumnRect = curRect;
 					blk.firstLineY = curY;
@@ -1377,11 +1419,11 @@ void RichTextEdit::relayout()
 				const QPointF linePos(curRect.left() + leftM, curY);
 				line.setPosition(linePos);
 				if( wantUniformJustify )
-					justifySnapshots.append({line.textStart(), line.textLength(), linePos, lineW, line.naturalTextWidth()});
+					justifySnapshots.append({line.textStart(), line.textLength(), linePos, lineW, bodyNatW, hungChars});
 				const qreal lh = line.height();
 				blk.minY = qMin(blk.minY, curY);
 				blk.maxY = qMax(blk.maxY, curY + lh);
-				maxRight = qMax(maxRight, curRect.left() + leftM + line.naturalTextWidth());
+				maxRight = qMax(maxRight, curRect.left() + leftM + qMin(lineW, bodyNatW));
 				curY += lh;
 				if( m_pageColumnsEnabled && !isSpanAll && hasVisibleContent ) {
 					hasColumnContentInSection = true;
