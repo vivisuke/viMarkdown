@@ -2,6 +2,7 @@
 #include "MathRenderer.h"
 #include "TextDocument.h"
 
+#include <QBuffer>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QFontMetricsF>
@@ -18,6 +19,8 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QSettings>
+#include <QTextDocument>
+#include <QTextDocumentWriter>
 #include <QUrl>
 #include <QXmlStreamReader>
 #include "lunasvg.h"
@@ -3215,6 +3218,586 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 		printView.paintPage(p, page - 1, true, screenDpiY);
 		p.restore();
 	}
+}
+
+namespace {
+
+QString cssAlignStr(Qt::Alignment align)
+{
+	if( align & Qt::AlignHCenter ) return QStringLiteral("center");
+	if( align & Qt::AlignRight ) return QStringLiteral("right");
+	if( align & Qt::AlignJustify ) return QStringLiteral("justify");
+	return QStringLiteral("left");
+}
+
+QString cssColorStr(const QColor &c)
+{
+	if( !c.isValid() ) return QString();
+	if( c.alpha() < 255 )
+		return QStringLiteral("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alphaF(), 0, 'f', 2);
+	return c.name();
+}
+
+bool charStyleEqual(const RichCharStyle &a, const RichCharStyle &b)
+{
+	return a.bold == b.bold
+		&& a.italic == b.italic
+		&& a.strikeOut == b.strikeOut
+		&& a.underline == b.underline
+		&& a.monospace == b.monospace
+		&& qAbs(a.fontPointSize - b.fontPointSize) < 0.01
+		&& a.fontFamily == b.fontFamily
+		&& a.foreground == b.foreground
+		&& a.background == b.background
+		&& a.verticalAlign == b.verticalAlign
+		&& a.linkHref == b.linkHref;
+}
+
+void mergeCharStyle(RichCharStyle &dst, const RichCharStyle &src)
+{
+	if( src.bold ) dst.bold = true;
+	if( src.italic ) dst.italic = true;
+	if( src.strikeOut ) dst.strikeOut = true;
+	if( src.underline ) dst.underline = true;
+	if( src.monospace ) dst.monospace = true;
+	if( src.fontPointSize > 0.0 ) dst.fontPointSize = src.fontPointSize;
+	if( !src.fontFamily.isEmpty() ) dst.fontFamily = src.fontFamily;
+	if( src.foreground.isValid() ) dst.foreground = src.foreground;
+	if( src.background.isValid() ) dst.background = src.background;
+	if( src.verticalAlign != 0 ) dst.verticalAlign = src.verticalAlign;
+	if( !src.linkHref.isEmpty() ) dst.linkHref = src.linkHref;
+}
+
+using HtmlImageResolver = std::function<QString(const QImage &)>;
+
+QString renderInlineRunToHtml(const QString &text, const RichCharStyle &st, const RichCharStyle &baseSt)
+{
+	if( text.isEmpty() )
+		return QString();
+
+	QString escaped;
+	escaped.reserve(text.size() + 16);
+	for( const QChar ch : text ) {
+		if( ch == QChar::LineSeparator || ch == QChar('\n') ) {
+			escaped += QStringLiteral("<br/>");
+		} else if( ch == QChar('&') ) {
+			escaped += QStringLiteral("&amp;");
+		} else if( ch == QChar('<') ) {
+			escaped += QStringLiteral("&lt;");
+		} else if( ch == QChar('>') ) {
+			escaped += QStringLiteral("&gt;");
+		} else if( ch == QChar('"') ) {
+			escaped += QStringLiteral("&quot;");
+		} else {
+			escaped += ch;
+		}
+	}
+
+	QStringList css;
+	if( st.fontPointSize > 0.0 && qAbs(st.fontPointSize - baseSt.fontPointSize) >= 0.05 )
+		css << QStringLiteral("font-size:%1pt").arg(st.fontPointSize, 0, 'f', 1);
+	if( !st.fontFamily.isEmpty() && st.fontFamily != baseSt.fontFamily )
+		css << QStringLiteral("font-family:'%1'").arg(st.fontFamily.toHtmlEscaped());
+	if( st.foreground.isValid() && st.foreground != baseSt.foreground )
+		css << QStringLiteral("color:%1").arg(cssColorStr(st.foreground));
+	if( st.background.isValid() && st.background != baseSt.background )
+		css << QStringLiteral("background-color:%1").arg(cssColorStr(st.background));
+
+	QString out = escaped;
+	if( st.monospace && !baseSt.monospace ) {
+		QString codeStyle = QStringLiteral("font-family:Consolas,'Courier New',monospace;padding:1px 3px;border-radius:3px;");
+		if( !st.background.isValid() )
+			codeStyle += QStringLiteral("background-color:#f0f2f5;");
+		if( !css.isEmpty() ) {
+			codeStyle += css.join(QLatin1Char(';')) + QLatin1Char(';');
+			css.clear();
+		}
+		out = QStringLiteral("<code style=\"%1\">%2</code>").arg(codeStyle, out);
+	}
+	if( !css.isEmpty() )
+		out = QStringLiteral("<span style=\"%1\">%2</span>").arg(css.join(QLatin1Char(';')), out);
+	if( st.verticalAlign > 0 )
+		out = QStringLiteral("<sup>%1</sup>").arg(out);
+	else if( st.verticalAlign < 0 )
+		out = QStringLiteral("<sub>%1</sub>").arg(out);
+	if( st.bold && !baseSt.bold )
+		out = QStringLiteral("<b>%1</b>").arg(out);
+	if( st.italic && !baseSt.italic )
+		out = QStringLiteral("<i>%1</i>").arg(out);
+	if( st.strikeOut && !baseSt.strikeOut )
+		out = QStringLiteral("<s>%1</s>").arg(out);
+	if( st.underline && !baseSt.underline && st.linkHref.isEmpty() )
+		out = QStringLiteral("<u>%1</u>").arg(out);
+	if( !st.linkHref.isEmpty() )
+		out = QStringLiteral("<a href=\"%1\">%2</a>").arg(st.linkHref.toHtmlEscaped(), out);
+	return out;
+}
+
+QString renderInlineToHtml(
+	const QString &displayText,
+	const std::vector<RichInlineSpan> &spans,
+	const std::vector<RichInlineObject> &inlineObjects,
+	const RichCharStyle &baseSt,
+	const HtmlImageResolver &resolveImg)
+{
+	const int n = static_cast<int>(displayText.size());
+	if( n <= 0 )
+		return QString();
+
+	QMap<int, const RichInlineObject *> objMap;
+	for( const RichInlineObject &obj : inlineObjects )
+		objMap.insert(obj.charIndex, &obj);
+
+	QString out;
+	QString runBuf;
+	RichCharStyle runStyle = baseSt;
+	bool hasRun = false;
+
+	auto flushRun = [&]() {
+		if( hasRun && !runBuf.isEmpty() )
+			out += renderInlineRunToHtml(runBuf, runStyle, baseSt);
+		runBuf.clear();
+		hasRun = false;
+	};
+
+	for( int i = 0; i < n; ++i ) {
+		if( auto it = objMap.constFind(i); it != objMap.constEnd() ) {
+			flushRun();
+			const RichInlineObject *obj = it.value();
+			if( obj && !obj->image.isNull() ) {
+				const QString src = resolveImg(obj->image);
+				if( !src.isEmpty() ) {
+					const int w = qMax(1, qRound(obj->logicalWidth > 0.0 ? obj->logicalWidth : obj->image.deviceIndependentSize().width()));
+					const int h = qMax(1, qRound(obj->logicalHeight > 0.0 ? obj->logicalHeight : obj->image.deviceIndependentSize().height()));
+					const int vOff = qRound(-obj->depthPx);
+					out += QStringLiteral("<img src=\"%1\" width=\"%2\" height=\"%3\" style=\"vertical-align:%4px;\"/>")
+						.arg(src, QString::number(w), QString::number(h), QString::number(vOff));
+				}
+			}
+			continue;
+		}
+		if( displayText[i] == QChar::ObjectReplacementCharacter )
+			continue;
+
+		RichCharStyle st = baseSt;
+		for( const RichInlineSpan &sp : spans ) {
+			if( i >= sp.start && i < sp.start + sp.length )
+				mergeCharStyle(st, sp.style);
+		}
+		if( !hasRun ) {
+			runStyle = st;
+			hasRun = true;
+		} else if( !charStyleEqual(runStyle, st) ) {
+			flushRun();
+			runStyle = st;
+			hasRun = true;
+		}
+		runBuf.append(displayText[i]);
+	}
+	flushRun();
+	return out;
+}
+
+QString renderRichBlockListToHtml(
+	const std::vector<RichBlock> &blocks,
+	qreal basePt,
+	const HtmlImageResolver &resolveImg,
+	bool forOdt);
+
+QString renderBoxToHtml(
+	const RichBoxData &box,
+	qreal basePt,
+	const HtmlImageResolver &resolveImg,
+	bool forOdt)
+{
+	const QString bgCss = box.bgColor.isValid() ? cssColorStr(box.bgColor) : QStringLiteral("#ffffff");
+	const QString bdCss = box.borderColor.isValid() ? cssColorStr(box.borderColor) : QStringLiteral("#667788");
+	const QString fgCss = box.textColor.isValid() ? QStringLiteral("color:%1;").arg(cssColorStr(box.textColor)) : QString();
+	const QString radCss = box.rounded ? QStringLiteral("border-radius:%1px;").arg(box.cornerRadius, 0, 'f', 0) : QString();
+	const qreal pad = qMax(4.0, box.padding);
+	const QString arrowText = box.biArrow
+		? (box.horizontal ? QStringLiteral("↔") : QStringLiteral("↕"))
+		: (box.horizontal ? QStringLiteral("→") : QStringLiteral("↓"));
+
+	if( forOdt ) {
+		QString out = QStringLiteral("<table style=\"border:%1px solid %2;background-color:%3;%4border-collapse:separate;margin:6px 0;width:100%;\">")
+			.arg(box.borderWidth, 0, 'f', 1).arg(bdCss, bgCss, fgCss);
+		if( !box.headerBlocks.empty() ) {
+			const int colSpan = box.horizontal
+				? qMax(1, static_cast<int>(box.children.size()) * (box.arrow || box.biArrow ? 2 : 1) - (box.arrow || box.biArrow ? 1 : 0))
+				: 1;
+			out += QStringLiteral("<tr><td colspan=\"%1\" style=\"padding:%2px;text-align:%3;\">%4</td></tr>")
+				.arg(colSpan)
+				.arg(pad, 0, 'f', 0)
+				.arg(cssAlignStr(box.alignment), renderRichBlockListToHtml(box.headerBlocks, basePt, resolveImg, true));
+		}
+		if( !box.children.empty() ) {
+			if( box.horizontal ) {
+				out += QStringLiteral("<tr>");
+				for( size_t i = 0; i < box.children.size(); ++i ) {
+					if( i > 0 && (box.arrow || box.biArrow) ) {
+						out += QStringLiteral("<td style=\"vertical-align:middle;text-align:center;padding:0 4px;color:%1;\">%2</td>")
+							.arg(bdCss, arrowText);
+					}
+					out += QStringLiteral("<td style=\"vertical-align:top;padding:%1px;\">%2</td>")
+						.arg(pad, 0, 'f', 0)
+						.arg(renderRichBlockListToHtml(box.children[i], basePt, resolveImg, true));
+				}
+				out += QStringLiteral("</tr>");
+			} else {
+				for( size_t i = 0; i < box.children.size(); ++i ) {
+					if( i > 0 && (box.arrow || box.biArrow) ) {
+						out += QStringLiteral("<tr><td style=\"text-align:center;padding:2px 0;color:%1;\">%2</td></tr>")
+							.arg(bdCss, arrowText);
+					}
+					out += QStringLiteral("<tr><td style=\"padding:%1px;\">%2</td></tr>")
+						.arg(pad, 0, 'f', 0)
+						.arg(renderRichBlockListToHtml(box.children[i], basePt, resolveImg, true));
+				}
+			}
+		}
+		out += QStringLiteral("</table>\n");
+		return out;
+	}
+
+	QString out = QStringLiteral("<div style=\"border:%1px solid %2;%3background-color:%4;%5padding:%6px;margin:8px 0;\">")
+		.arg(box.borderWidth, 0, 'f', 1).arg(bdCss, radCss, bgCss, fgCss).arg(pad, 0, 'f', 0);
+	if( !box.headerBlocks.empty() ) {
+		out += QStringLiteral("<div style=\"text-align:%1;margin-bottom:%2px;\">%3</div>")
+			.arg(cssAlignStr(box.alignment))
+			.arg(box.children.empty() ? 0 : 6)
+			.arg(renderRichBlockListToHtml(box.headerBlocks, basePt, resolveImg, false));
+	}
+	if( !box.children.empty() ) {
+		if( box.horizontal ) {
+			out += QStringLiteral("<div style=\"display:flex;align-items:stretch;gap:8px;\">");
+			for( size_t i = 0; i < box.children.size(); ++i ) {
+				if( i > 0 && (box.arrow || box.biArrow) ) {
+					out += QStringLiteral("<div style=\"display:flex;align-items:center;justify-content:center;color:%1;font-size:1.1em;\">%2</div>")
+						.arg(bdCss, arrowText);
+				}
+				out += QStringLiteral("<div style=\"flex:1;\">%1</div>")
+					.arg(renderRichBlockListToHtml(box.children[i], basePt, resolveImg, false));
+			}
+			out += QStringLiteral("</div>");
+		} else {
+			for( size_t i = 0; i < box.children.size(); ++i ) {
+				if( i > 0 && (box.arrow || box.biArrow) ) {
+					out += QStringLiteral("<div style=\"text-align:center;color:%1;margin:2px 0;\">%2</div>")
+						.arg(bdCss, arrowText);
+				}
+				out += QStringLiteral("<div>%1</div>")
+					.arg(renderRichBlockListToHtml(box.children[i], basePt, resolveImg, false));
+			}
+		}
+	}
+	out += QStringLiteral("</div>\n");
+	return out;
+}
+
+QString renderRichBlockListToHtml(
+	const std::vector<RichBlock> &blocks,
+	qreal basePt,
+	const HtmlImageResolver &resolveImg,
+	bool forOdt)
+{
+	QString out;
+	for( const RichBlock &blk : blocks ) {
+		const RichBlockStyle &bs = blk.blockStyle;
+
+		//	BOX ブロック
+		if( blk.box ) {
+			out += renderBoxToHtml(*blk.box, basePt, resolveImg, forOdt);
+			continue;
+		}
+
+		//	テーブルブロック
+		if( blk.table ) {
+			const RichTableData &td = *blk.table;
+			QString tblStyle = QStringLiteral("border-collapse:collapse;margin:%1px 0 %2px 0;")
+				.arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0);
+			if( !td.widthSpec.trimmed().isEmpty() )
+				tblStyle += QStringLiteral("width:%1;").arg(td.widthSpec.trimmed().toHtmlEscaped());
+			out += QStringLiteral("<table style=\"%1\">\n").arg(tblStyle);
+			const QString bdCol = cssColorStr(td.borderColor.isValid() ? td.borderColor : QColor(0xB8, 0xC4, 0xD0));
+			const qreal pad = qMax(2.0, td.cellPadding);
+			for( int r = 0; r < td.rowCount; ++r ) {
+				out += QStringLiteral("<tr>");
+				for( const RichTableCell &cell : td.cells ) {
+					if( cell.row != r )
+						continue;
+					const QString tag = cell.isHeader ? QStringLiteral("th") : QStringLiteral("td");
+					QString attrs;
+					if( cell.colSpan > 1 ) attrs += QStringLiteral(" colspan=\"%1\"").arg(cell.colSpan);
+					if( cell.rowSpan > 1 ) attrs += QStringLiteral(" rowspan=\"%1\"").arg(cell.rowSpan);
+					QString cellCss = QStringLiteral("border:1px solid %1;padding:%2px;text-align:%3;")
+						.arg(bdCol).arg(pad, 0, 'f', 0).arg(cssAlignStr(cell.alignment));
+					if( cell.background.isValid() )
+						cellCss += QStringLiteral("background-color:%1;").arg(cssColorStr(cell.background));
+					if( cell.isHeader )
+						cellCss += QStringLiteral("font-weight:bold;");
+					const QString inner = renderInlineToHtml(cell.displayText, cell.spans, cell.inlineObjects, cell.baseCharStyle, resolveImg);
+					out += QStringLiteral("<%1%2 style=\"%3\">%4</%1>")
+						.arg(tag, attrs, cellCss, inner.isEmpty() ? QStringLiteral("&nbsp;") : inner);
+				}
+				out += QStringLiteral("</tr>\n");
+			}
+			out += QStringLiteral("</table>\n");
+			continue;
+		}
+
+		//	画像ブロック
+		if( !blk.image.isNull() ) {
+			const QString src = resolveImg(blk.image);
+			if( !src.isEmpty() ) {
+				QString imgStyle;
+				QString sizeAttrs;
+				if( !blk.imageWidthSpec.trimmed().isEmpty() )
+					imgStyle += QStringLiteral("width:%1;").arg(blk.imageWidthSpec.trimmed().toHtmlEscaped());
+				if( !blk.imageHeightSpec.trimmed().isEmpty() )
+					imgStyle += QStringLiteral("height:%1;").arg(blk.imageHeightSpec.trimmed().toHtmlEscaped());
+				if( imgStyle.isEmpty() ) {
+					const QSizeF dip = blk.image.deviceIndependentSize();
+					if( dip.width() > 0.0 && dip.height() > 0.0 ) {
+						sizeAttrs = QStringLiteral(" width=\"%1\" height=\"%2\"")
+							.arg(qRound(dip.width())).arg(qRound(dip.height()));
+					}
+				}
+				out += QStringLiteral("<p style=\"margin:%1px 0 %2px 0;text-align:%3;\"><img src=\"%4\"%5 style=\"max-width:100%;%6\"/></p>\n")
+					.arg(bs.topMargin, 0, 'f', 0)
+					.arg(bs.bottomMargin, 0, 'f', 0)
+					.arg(cssAlignStr(bs.alignment), src, sizeAttrs, imgStyle);
+			}
+			continue;
+		}
+
+		//	水平線（空ブロック＋セパレータ）
+		if( bs.headingSeparator && blk.displayText.isEmpty() && bs.headingLevel == 0 ) {
+			out += QStringLiteral("<hr style=\"border:none;border-top:1px solid #cccccc;margin:10px 0;\"/>\n");
+			continue;
+		}
+
+		//	空行
+		if( blk.displayText.isEmpty() && blk.inlineObjects.empty() && bs.listMarker == RichListMarker::None )
+			continue;
+
+		const QString inner = renderInlineToHtml(blk.displayText, blk.spans, blk.inlineObjects, blk.baseCharStyle, resolveImg);
+
+		//	見出し
+		if( bs.headingLevel >= 1 && bs.headingLevel <= 6 ) {
+			QStringList css;
+			css << QStringLiteral("margin:%1px 0 %2px 0").arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0);
+			css << QStringLiteral("text-align:%1").arg(cssAlignStr(bs.alignment));
+			if( blk.baseCharStyle.fontPointSize > 0.0 )
+				css << QStringLiteral("font-size:%1pt").arg(blk.baseCharStyle.fontPointSize, 0, 'f', 1);
+			if( blk.baseCharStyle.foreground.isValid() )
+				css << QStringLiteral("color:%1").arg(cssColorStr(blk.baseCharStyle.foreground));
+			if( bs.headingBarWidth > 0 && bs.headingBarColor.isValid() )
+				css << QStringLiteral("border-left:%1px solid %2;padding-left:8px").arg(bs.headingBarWidth).arg(cssColorStr(bs.headingBarColor));
+			if( bs.headingSeparator )
+				css << QStringLiteral("border-bottom:1px solid #cccccc;padding-bottom:4px");
+			out += QStringLiteral("<h%1 style=\"%2\">%3</h%1>\n").arg(bs.headingLevel).arg(css.join(QLatin1Char(';')), inner);
+			continue;
+		}
+
+		//	コードブロック
+		if( blk.baseCharStyle.monospace && bs.bgColor.isValid() ) {
+			QStringList css;
+			css << QStringLiteral("font-family:Consolas,'Courier New',monospace");
+			css << QStringLiteral("background-color:%1").arg(cssColorStr(bs.bgColor));
+			if( bs.borderColor.isValid() )
+				css << QStringLiteral("border:1px solid %1").arg(cssColorStr(bs.borderColor));
+			css << QStringLiteral("padding:%1px 10px %2px 10px").arg(qMax(6.0, bs.padTop), 0, 'f', 0).arg(qMax(6.0, bs.padBottom), 0, 'f', 0);
+			css << QStringLiteral("margin:%1px 0 %2px 0").arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0);
+			css << QStringLiteral("white-space:pre-wrap");
+			if( blk.baseCharStyle.fontPointSize > 0.0 )
+				css << QStringLiteral("font-size:%1pt").arg(blk.baseCharStyle.fontPointSize, 0, 'f', 1);
+			out += QStringLiteral("<pre style=\"%1\">%2</pre>\n").arg(css.join(QLatin1Char(';')), inner);
+			continue;
+		}
+
+		//	引用ブロック
+		if( bs.leftBarWidth > 0.0 && bs.leftBarColor.isValid() ) {
+			QStringList css;
+			css << QStringLiteral("border-left:%1px solid %2").arg(bs.leftBarWidth, 0, 'f', 0).arg(cssColorStr(bs.leftBarColor));
+			if( bs.bgColor.isValid() )
+				css << QStringLiteral("background-color:%1").arg(cssColorStr(bs.bgColor));
+			css << QStringLiteral("padding:%1px 10px %2px 10px").arg(qMax(4.0, bs.padTop), 0, 'f', 0).arg(qMax(4.0, bs.padBottom), 0, 'f', 0);
+			css << QStringLiteral("margin:%1px 0 %2px %3px").arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0).arg(qMax(0.0, bs.leftMargin - 14.0), 0, 'f', 0);
+			if( blk.baseCharStyle.foreground.isValid() )
+				css << QStringLiteral("color:%1").arg(cssColorStr(blk.baseCharStyle.foreground));
+			out += QStringLiteral("<blockquote style=\"%1\">%2</blockquote>\n").arg(css.join(QLatin1Char(';')), inner);
+			continue;
+		}
+
+		//	リスト項目
+		if( bs.listMarker != RichListMarker::None ) {
+			QString markerHtml;
+			switch( bs.listMarker ) {
+			case RichListMarker::Disc: markerHtml = QStringLiteral("• "); break;
+			case RichListMarker::Circle: markerHtml = QStringLiteral("◦ "); break;
+			case RichListMarker::Square: markerHtml = QStringLiteral("▪ "); break;
+			case RichListMarker::Ordered: markerHtml = bs.listMarkerText.toHtmlEscaped() + QLatin1Char(' '); break;
+			case RichListMarker::CheckboxUnchecked: markerHtml = QStringLiteral("☐ "); break;
+			case RichListMarker::CheckboxChecked: markerHtml = QStringLiteral("☑ "); break;
+			default: break;
+			}
+			const qreal indentPx = qMax(16.0, bs.leftMargin);
+			QStringList css;
+			css << QStringLiteral("margin:%1px 0 %2px %3px").arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0).arg(indentPx, 0, 'f', 0);
+			css << QStringLiteral("text-indent:-14px");
+			if( blk.baseCharStyle.fontPointSize > 0.0 && qAbs(blk.baseCharStyle.fontPointSize - basePt) >= 0.05 )
+				css << QStringLiteral("font-size:%1pt").arg(blk.baseCharStyle.fontPointSize, 0, 'f', 1);
+			if( blk.baseCharStyle.foreground.isValid() )
+				css << QStringLiteral("color:%1").arg(cssColorStr(blk.baseCharStyle.foreground));
+			out += QStringLiteral("<p style=\"%1\">%2%3</p>\n").arg(css.join(QLatin1Char(';')), markerHtml, inner);
+			continue;
+		}
+
+		//	通常段落
+		QStringList css;
+		css << QStringLiteral("margin:%1px %2px %3px %4px")
+			.arg(bs.topMargin, 0, 'f', 0)
+			.arg(bs.rightMargin, 0, 'f', 0)
+			.arg(bs.bottomMargin, 0, 'f', 0)
+			.arg(bs.leftMargin, 0, 'f', 0);
+		css << QStringLiteral("text-align:%1").arg(cssAlignStr(bs.alignment));
+		if( blk.baseCharStyle.fontPointSize > 0.0 && qAbs(blk.baseCharStyle.fontPointSize - basePt) >= 0.05 )
+			css << QStringLiteral("font-size:%1pt").arg(blk.baseCharStyle.fontPointSize, 0, 'f', 1);
+		if( blk.baseCharStyle.bold )
+			css << QStringLiteral("font-weight:bold");
+		if( blk.baseCharStyle.italic )
+			css << QStringLiteral("font-style:italic");
+		if( blk.baseCharStyle.foreground.isValid() )
+			css << QStringLiteral("color:%1").arg(cssColorStr(blk.baseCharStyle.foreground));
+		if( bs.bgColor.isValid() )
+			css << QStringLiteral("background-color:%1;padding:4px 8px").arg(cssColorStr(bs.bgColor));
+		out += QStringLiteral("<p style=\"%1\">%2</p>\n").arg(css.join(QLatin1Char(';')), inner);
+	}
+	return out;
+}
+
+} // namespace
+
+QString MarkdownPreview::toHtml(const QString &docTitle) const
+{
+	const qreal basePt = font().pointSizeF() > 0.0 ? font().pointSizeF() : 10.0;
+
+	//	ライト配色でオフスクリーン再構築（ダークモード時でも読みやすい白背景 HTML を出力）
+	MarkdownPreview exportView;
+	QPalette lightPal = exportView.palette();
+	lightPal.setColor(QPalette::Base, Qt::white);
+	lightPal.setColor(QPalette::Window, Qt::white);
+	lightPal.setColor(QPalette::Text, Qt::black);
+	lightPal.setColor(QPalette::WindowText, Qt::black);
+	exportView.setPalette(lightPal);
+	if( exportView.viewport() )
+		exportView.viewport()->setPalette(lightPal);
+	exportView.setFont(font());
+	exportView.setBaseUrl(baseUrl());
+
+	const QColor tblHdr = (m_tableHeaderColor.lightness() < 128) ? QColor(0xE6, 0xF0, 0xFF) : m_tableHeaderColor;
+	const QColor tblZ1 = (m_tableZebraColor1.lightness() < 128) ? QColor(0xFF, 0xFF, 0xFF) : m_tableZebraColor1;
+	const QColor tblZ2 = (m_tableZebraColor2.lightness() < 128) ? QColor(0xFF, 0xFF, 0xE0) : m_tableZebraColor2;
+	const QColor codeBg = (m_codeBlockBgColor.lightness() < 128) ? QColor(0xF8, 0xF8, 0xF8) : m_codeBlockBgColor;
+	const QColor quoteBg = (m_quoteBgColor.lightness() < 128) ? QColor(0xF0, 0xF8, 0xFF) : m_quoteBgColor;
+	exportView.setTableColors(tblHdr, tblZ1, tblZ2);
+	exportView.setBlockBgColors(codeBg, quoteBg);
+	exportView.setHeadingStyle(m_headingStyle, false);
+	exportView.setJustifyBody(m_justifyBody);
+	exportView.setMarkdown(m_lastMarkdown);
+
+	auto resolveBase64Img = [](const QImage &img) -> QString {
+		if( img.isNull() )
+			return QString();
+		QByteArray pngBytes;
+		QBuffer buf(&pngBytes);
+		buf.open(QIODevice::WriteOnly);
+		if( !img.save(&buf, "PNG") )
+			return QString();
+		return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+	};
+
+	QString title = docTitle;
+	if( title.isEmpty() ) {
+		for( const RichBlock &blk : exportView.blocks() ) {
+			if( blk.blockStyle.headingLevel == 1 ) {
+				QString t = blk.displayText;
+				t.replace(QChar::LineSeparator, QChar(' '));
+				t = t.trimmed();
+				if( !t.isEmpty() ) {
+					title = t;
+					break;
+				}
+			}
+		}
+	}
+
+	const QString bodyHtml = renderRichBlockListToHtml(exportView.blocks(), basePt, resolveBase64Img, false);
+	const QString fontFam = font().family().isEmpty() ? QStringLiteral("sans-serif") : font().family().toHtmlEscaped();
+
+	QString html;
+	html += QStringLiteral("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\"/>\n");
+	if( !title.isEmpty() )
+		html += QStringLiteral("<title>%1</title>\n").arg(title.toHtmlEscaped());
+	html += QStringLiteral(
+		"<style>\n"
+		"body { max-width: 960px; margin: 24px auto; padding: 0 16px; color: #111; background: #fff; font-family: '%1', sans-serif; font-size: %2pt; line-height: 1.6; }\n"
+		"img { max-width: 100%; height: auto; }\n"
+		"a { color: #0969da; }\n"
+		"</style>\n"
+		"</head>\n<body>\n").arg(fontFam).arg(basePt, 0, 'f', 1);
+	html += bodyHtml;
+	html += QStringLiteral("</body>\n</html>\n");
+	return html;
+}
+
+bool MarkdownPreview::exportOdt(const QString &fileName) const
+{
+	if( fileName.isEmpty() )
+		return false;
+
+	const qreal basePt = font().pointSizeF() > 0.0 ? font().pointSizeF() : 10.0;
+
+	MarkdownPreview exportView;
+	QPalette lightPal = exportView.palette();
+	lightPal.setColor(QPalette::Base, Qt::white);
+	lightPal.setColor(QPalette::Window, Qt::white);
+	lightPal.setColor(QPalette::Text, Qt::black);
+	lightPal.setColor(QPalette::WindowText, Qt::black);
+	exportView.setPalette(lightPal);
+	if( exportView.viewport() )
+		exportView.viewport()->setPalette(lightPal);
+	exportView.setFont(font());
+	exportView.setBaseUrl(baseUrl());
+
+	const QColor tblHdr = (m_tableHeaderColor.lightness() < 128) ? QColor(0xE6, 0xF0, 0xFF) : m_tableHeaderColor;
+	const QColor tblZ1 = (m_tableZebraColor1.lightness() < 128) ? QColor(0xFF, 0xFF, 0xFF) : m_tableZebraColor1;
+	const QColor tblZ2 = (m_tableZebraColor2.lightness() < 128) ? QColor(0xFF, 0xFF, 0xE0) : m_tableZebraColor2;
+	const QColor codeBg = (m_codeBlockBgColor.lightness() < 128) ? QColor(0xF8, 0xF8, 0xF8) : m_codeBlockBgColor;
+	const QColor quoteBg = (m_quoteBgColor.lightness() < 128) ? QColor(0xF0, 0xF8, 0xFF) : m_quoteBgColor;
+	exportView.setTableColors(tblHdr, tblZ1, tblZ2);
+	exportView.setBlockBgColors(codeBg, quoteBg);
+	exportView.setHeadingStyle(m_headingStyle, false);
+	exportView.setJustifyBody(m_justifyBody);
+	exportView.setMarkdown(m_lastMarkdown);
+
+	QTextDocument doc;
+	doc.setDefaultFont(font());
+	int imgIdx = 0;
+	auto resolveOdtImg = [&](const QImage &img) -> QString {
+		if( img.isNull() )
+			return QString();
+		const QString key = QStringLiteral("richimg://%1.png").arg(imgIdx++);
+		doc.addResource(QTextDocument::ImageResource, QUrl(key), img);
+		return key;
+	};
+
+	const QString bodyHtml = renderRichBlockListToHtml(exportView.blocks(), basePt, resolveOdtImg, true);
+	doc.setHtml(QStringLiteral("<html><body>") + bodyHtml + QStringLiteral("</body></html>"));
+
+	QTextDocumentWriter writer(fileName, "ODF");
+	return writer.write(&doc);
 }
 
 void MarkdownPreview::paintEvent(QPaintEvent *event)

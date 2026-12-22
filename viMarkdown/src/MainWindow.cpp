@@ -5144,8 +5144,9 @@ void MainWindow::onExportPDF()
 
 void MainWindow::onExportHTML()
 {
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (!preview || !preview->document())
+    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
+    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
+    if (!richPreview && (!preview || !preview->document()))
         return;
 
     QString defaultPath;
@@ -5174,37 +5175,42 @@ void MainWindow::onExportHTML()
         fileName += QStringLiteral(".html");
     }
 
-    QTextDocument *doc = preview->document();
-    QString html = doc->toHtml();
+    QString html;
+    if (richPreview) {
+        html = richPreview->toHtml(QFileInfo(fileName).completeBaseName());
+    } else {
+        QTextDocument *doc = preview->document();
+        html = doc->toHtml();
 
-    //	埋め込み画像・SVG ブロック（svg://... や file:///...）を Base64 Data URI に変換して単一 HTML 化
-    QSet<QString> processed;
-    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
-        for (QTextBlock::iterator it = b.begin(); !it.atEnd(); ++it) {
-            const QTextFragment frag = it.fragment();
-            if (!frag.isValid() || !frag.charFormat().isImageFormat())
-                continue;
-            const QString name = frag.charFormat().toImageFormat().name();
-            if (name.isEmpty() || processed.contains(name))
-                continue;
-            processed.insert(name);
-            const QImage img = doc->resource(QTextDocument::ImageResource, QUrl(name)).value<QImage>();
-            if (img.isNull())
-                continue;
-            QByteArray pngBytes;
-            QBuffer buf(&pngBytes);
-            buf.open(QIODevice::WriteOnly);
-            if (!img.save(&buf, "PNG"))
-                continue;
-            const QString dataUri = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
-            html.replace(QStringLiteral("src=\"%1\"").arg(name.toHtmlEscaped()), QStringLiteral("src=\"%1\"").arg(dataUri));
-            html.replace(QStringLiteral("src=\"%1\"").arg(name), QStringLiteral("src=\"%1\"").arg(dataUri));
+        //	埋め込み画像・SVG ブロック（svg://... や file:///...）を Base64 Data URI に変換して単一 HTML 化
+        QSet<QString> processed;
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+            for (QTextBlock::iterator it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                if (!frag.isValid() || !frag.charFormat().isImageFormat())
+                    continue;
+                const QString name = frag.charFormat().toImageFormat().name();
+                if (name.isEmpty() || processed.contains(name))
+                    continue;
+                processed.insert(name);
+                const QImage img = doc->resource(QTextDocument::ImageResource, QUrl(name)).value<QImage>();
+                if (img.isNull())
+                    continue;
+                QByteArray pngBytes;
+                QBuffer buf(&pngBytes);
+                buf.open(QIODevice::WriteOnly);
+                if (!img.save(&buf, "PNG"))
+                    continue;
+                const QString dataUri = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+                html.replace(QStringLiteral("src=\"%1\"").arg(name.toHtmlEscaped()), QStringLiteral("src=\"%1\"").arg(dataUri));
+                html.replace(QStringLiteral("src=\"%1\"").arg(name), QStringLiteral("src=\"%1\"").arg(dataUri));
+            }
         }
-    }
 
-    const int headEnd = html.indexOf(QStringLiteral("</head>"), 0, Qt::CaseInsensitive);
-    if (headEnd >= 0) {
-        html.insert(headEnd, QStringLiteral("<style>body { max-width: 960px; margin: 24px auto; padding: 0 16px; } img { max-width: 100%; height: auto; }</style>\n"));
+        const int headEnd = html.indexOf(QStringLiteral("</head>"), 0, Qt::CaseInsensitive);
+        if (headEnd >= 0) {
+            html.insert(headEnd, QStringLiteral("<style>body { max-width: 960px; margin: 24px auto; padding: 0 16px; } img { max-width: 100%; height: auto; }</style>\n"));
+        }
     }
 
     QSaveFile file(fileName);
@@ -5223,8 +5229,9 @@ void MainWindow::onExportHTML()
 
 void MainWindow::onExportODT()
 {
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (!preview || !preview->document())
+    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
+    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
+    if (!richPreview && (!preview || !preview->document()))
         return;
 
     QString defaultPath;
@@ -5251,8 +5258,10 @@ void MainWindow::onExportODT()
     if (!fileName.endsWith(QStringLiteral(".odt"), Qt::CaseInsensitive))
         fileName += QStringLiteral(".odt");
 
-    QTextDocumentWriter writer(fileName, "ODF");
-    if (!writer.write(preview->document())) {
+    const bool ok = richPreview
+        ? richPreview->exportOdt(fileName)
+        : QTextDocumentWriter(fileName, "ODF").write(preview->document());
+    if (!ok) {
         QMessageBox::warning(this, tr("Export as ODT"), tr("Cannot write file:\n%1").arg(fileName));
         return;
     }

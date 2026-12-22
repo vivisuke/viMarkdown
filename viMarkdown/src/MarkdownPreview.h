@@ -81,6 +81,8 @@ public:
 	void setAnchorJumpedCallback(std::function<void(int, int)> cb) { m_onAnchorJumped = std::move(cb); }
 
 	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
+	QString toHtml(const QString &docTitle = QString()) const;
+	bool exportOdt(const QString &fileName) const;
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
