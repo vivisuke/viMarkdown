@@ -539,7 +539,17 @@ SPR# 状 P Open Close ver     Type  概要
 0535 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：句読点は次行に送らず、領域を超えて右にレイアウト（ぶら下げ処理）
 0536 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：和欧間四分
 0537 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit > レイアウト処理：キャメルケースの英単語の場合、ダッシュを付加して、大文字部分で単語を分ける
-0538 ● C 12/23            │ToDo│RichTextEdit：数式（MicroTeX）対応
-0539 ● C 12/23            │ToDo│
-0540 ● C 12/23            │ToDo│
+0538 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：数式（MicroTeX）対応
+0539 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：引用、コードブロック、SVGブロック対応
+0540 ● C 12/23            │ToDo│``` 直後で Ctrl + Space：補完ポップアップ表示
+0541 ◎ C 12/23 12/23 04010│ToDo│従来の MarkdownPreview → MarkdownPreviewQ 、MarkdownPreviewProto → MarkdownPreview にリネーム
+0542 ● C 12/23            │ToDo│<!-- --> によるコメントアウトに対応
+0543 ● C 12/23            │ToDo│
+0544 ● C 12/23            │ToDo│
+0545 ● C 12/23            │ToDo│
+0546 ● C 12/23            │ToDo│
+0547 ● C 12/23            │ToDo│
+0548 ● C 12/23            │ToDo│
+0549 ● C 12/23            │ToDo│
+0550 ● C 12/23            │ToDo│
 9999 ● C 12/23            │ToDo│

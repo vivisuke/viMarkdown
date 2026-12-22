@@ -420,7 +420,7 @@
     <ClCompile Include="MainWindow_search.cpp" />
     <ClCompile Include="MarkdownPreview.cpp" />
     <ClCompile Include="MarkdownPreviewParser.cpp" />
-    <ClCompile Include="MarkdownPreviewProto.cpp" />
+    <ClCompile Include="MarkdownPreviewQ.cpp" />
     <ClCompile Include="MathRenderer.cpp" />
     <ClCompile Include="MindMapView.cpp" />
     <ClCompile Include="RichTextEdit.cpp" />
@@ -440,7 +440,7 @@
     <QtUic Include="UserAuthDialog.ui" />
     <QtMoc Include="LangDialog.h" />
     <QtMoc Include="MainWindow.h" />
-    <QtMoc Include="MarkdownPreviewProto.h" />
+    <QtMoc Include="MarkdownPreview.h" />
     <QtMoc Include="MindMapView.h" />
     <QtMoc Include="RichTextEdit.h" />
     <QtMoc Include="SlideShow.h" />
@@ -473,7 +473,7 @@
     <ClInclude Include="LineBlock.h" />
     <ClInclude Include="LineMgr.h" />
     <ClInclude Include="LineMgrTest.h" />
-    <ClInclude Include="MarkdownPreview.h" />
+    <ClInclude Include="MarkdownPreviewQ.h" />
     <ClInclude Include="MarkdownPreviewInternal.h" />
     <ClInclude Include="MathRenderer.h" />
     <ClInclude Include="PieceTable.h" />

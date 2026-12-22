@@ -429,7 +429,7 @@ void insertInlineFormatted(
 	qreal maxImgWidth,
 	bool *outHasImages,
 	int srcBasePos,
-	QVector<MarkdownPreview::SyncSpan> *spans,
+	QVector<MarkdownPreviewQ::SyncSpan> *spans,
 	int depth,
 	QVector<FootnoteEntry> *footnotes,
 	int *footnoteCounter,
@@ -2632,7 +2632,7 @@ LineMgr::LineType parseAndAppendLine(
 	ParseState &st,
 	int srcLine,
 	int lineStartPos,
-	QVector<MarkdownPreview::SyncSpan> *spans)
+	QVector<MarkdownPreviewQ::SyncSpan> *spans)
 {
 	static const QTextListFormat::Style kListStyles[3] = {
 		QTextListFormat::ListDisc,
@@ -3307,7 +3307,7 @@ void insertSvgBlock(
 	QVector<int> &blockToSrcLine,
 	int startSrcPos = -1,
 	int endSrcPos = -1,
-	QVector<MarkdownPreview::SyncSpan> *spans = nullptr)
+	QVector<MarkdownPreviewQ::SyncSpan> *spans = nullptr)
 {
 	if( st.inQuote ) {
 		st.inQuote = false;
@@ -3451,7 +3451,7 @@ void insertMathBlock(
 	QVector<int> &blockToSrcLine,
 	int startSrcPos = -1,
 	int endSrcPos = -1,
-	QVector<MarkdownPreview::SyncSpan> *spans = nullptr)
+	QVector<MarkdownPreviewQ::SyncSpan> *spans = nullptr)
 {
 	if( st.inQuote ) {
 		st.inQuote = false;
@@ -3550,7 +3550,7 @@ void insertTocBlock(
 	QVector<int> &blockToSrcLine,
 	int startSrcPos,
 	int endSrcPos,
-	QVector<MarkdownPreview::SyncSpan> *spans)
+	QVector<MarkdownPreviewQ::SyncSpan> *spans)
 {
 	if( st.inQuote ) {
 		st.inQuote = false;
@@ -3721,9 +3721,9 @@ void insertKeisenBlock(
 	QVector<int> &blockToSrcLine,
 	int startSrcPos = -1,
 	int endSrcPos = -1,
-	QVector<MarkdownPreview::SyncSpan> *spans = nullptr,
+	QVector<MarkdownPreviewQ::SyncSpan> *spans = nullptr,
 	const QVector<int> &keisenLineStarts = {},
-	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks = nullptr)
+	QVector<MarkdownPreviewQ::KeisenBlockInfo> *keisenBlocks = nullptr)
 {
 	if( st.inQuote ) {
 		st.inQuote = false;
@@ -3995,7 +3995,7 @@ void insertKeisenBlock(
 
 	const int bn = cursor.block().blockNumber();
 	if( keisenBlocks && keisenLineStarts.size() == nLines && lineCharX.size() == nLines ) {
-		MarkdownPreview::KeisenBlockInfo info;
+		MarkdownPreviewQ::KeisenBlockInfo info;
 		info.blockNumber = bn;
 		info.prvPos = prvBefore;
 		info.imgWidth = width;
@@ -4363,7 +4363,7 @@ void insertTableCaptionBlock(
 	int textSrcPos,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> *spans)
+	QVector<MarkdownPreviewQ::SyncSpan> *spans)
 {
 	if( st.inQuote ) {
 		st.inQuote = false;
@@ -4430,7 +4430,7 @@ void insertStyledTable(
 	ParseState &st,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> *spans,
+	QVector<MarkdownPreviewQ::SyncSpan> *spans,
 	int headerRows = 1,
 	const QString &widthSpec = QString(),
 	bool hasTopCaption = false,
@@ -4589,7 +4589,7 @@ void insertStyledTable(
 				&& r < rowCellRawEnds.size() && c < rowCellRawEnds[r].size() && spans->size() > spansBefore )
 			{
 				const int cellSrcRawEnd = rowStartPos[r] + rowCellRawEnds[r][c];
-				MarkdownPreview::SyncSpan &lastSpan = spans->back();
+				MarkdownPreviewQ::SyncSpan &lastSpan = spans->back();
 				const int spanEnd = lastSpan.srcPos + lastSpan.len;
 				if( cellSrcRawEnd > spanEnd )
 					lastSpan.srcTrailing = cellSrcRawEnd - spanEnd;
@@ -4640,7 +4640,7 @@ void renderBoxNode(
 	ParseState &st,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> *spans,
+	QVector<MarkdownPreviewQ::SyncSpan> *spans,
 	int depth = 0)
 {
 	if( st.inQuote ) {
@@ -4902,8 +4902,8 @@ int parseAndInsertBoxBlock(
 	ParseState &st,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> *spans,
-	QVector<MarkdownPreview::BoxBlockInfo> *boxBlocks = nullptr)
+	QVector<MarkdownPreviewQ::SyncSpan> *spans,
+	QVector<MarkdownPreviewQ::BoxBlockInfo> *boxBlocks = nullptr)
 {
 	const int nLines = static_cast<int>(lines.size());
 	int rootIndent = 0;
@@ -5023,7 +5023,7 @@ int parseAndInsertBoxBlock(
 	boxSt.externalFootnoteCounter = st.footnoteCounter();
 	QVector<int> dummyS2B;
 	QVector<int> dummyB2S;
-	QVector<MarkdownPreview::SyncSpan> boxSyncSpans;
+	QVector<MarkdownPreviewQ::SyncSpan> boxSyncSpans;
 	renderBoxNode(boxCur, *root, boxSt, dummyS2B, dummyB2S, boxBlocks ? &boxSyncSpans : nullptr, 0);
 	{
 		//	テーブル直後の末尾空ブロックによる余分な縦余白を極小化
@@ -5131,7 +5131,7 @@ int parseAndInsertBoxBlock(
 				spans->push_back({endSrcPos, cursor.position(), 0});
 		}
 		if( boxBlocks && !boxSyncSpans.isEmpty() ) {
-			MarkdownPreview::BoxBlockInfo info;
+			MarkdownPreviewQ::BoxBlockInfo info;
 			info.blockNumber = bn;
 			info.prvPos = prvBefore;
 			info.startSrcPos = startSrcPos;
@@ -5162,9 +5162,9 @@ int appendMarkdownLinesRange(
 	ViewLineMgr *mgr,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> &syncSpans,
-	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks,
-	QVector<MarkdownPreview::BoxBlockInfo> *boxBlocks)
+	QVector<MarkdownPreviewQ::SyncSpan> &syncSpans,
+	QVector<MarkdownPreviewQ::KeisenBlockInfo> *keisenBlocks,
+	QVector<MarkdownPreviewQ::BoxBlockInfo> *boxBlocks)
 {
 	const int nLines = static_cast<int>(lines.size());
 	const int limitLn = qMin(stopLn, nLines);

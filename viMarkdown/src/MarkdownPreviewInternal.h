@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MarkdownPreview.h"
+#include "MarkdownPreviewQ.h"
 #include "LineMgr.h"
 
 #include <QColor>
@@ -160,7 +160,7 @@ void insertInlineFormatted(
 	qreal maxImgWidth,
 	bool *outHasImages = nullptr,
 	int srcBasePos = -1,
-	QVector<MarkdownPreview::SyncSpan> *spans = nullptr,
+	QVector<MarkdownPreviewQ::SyncSpan> *spans = nullptr,
 	int depth = 0,
 	QVector<FootnoteEntry> *footnotes = nullptr,
 	int *footnoteCounter = nullptr,
@@ -183,7 +183,7 @@ LineMgr::LineType parseAndAppendLine(
 	ParseState &st,
 	int srcLine = -1,
 	int lineStartPos = -1,
-	QVector<MarkdownPreview::SyncSpan> *spans = nullptr);
+	QVector<MarkdownPreviewQ::SyncSpan> *spans = nullptr);
 
 int appendMarkdownLinesRange(
 	QTextCursor &cursor,
@@ -195,9 +195,9 @@ int appendMarkdownLinesRange(
 	ViewLineMgr *mgr,
 	QVector<int> &srcLineToBlock,
 	QVector<int> &blockToSrcLine,
-	QVector<MarkdownPreview::SyncSpan> &syncSpans,
-	QVector<MarkdownPreview::KeisenBlockInfo> *keisenBlocks = nullptr,
-	QVector<MarkdownPreview::BoxBlockInfo> *boxBlocks = nullptr);
+	QVector<MarkdownPreviewQ::SyncSpan> &syncSpans,
+	QVector<MarkdownPreviewQ::KeisenBlockInfo> *keisenBlocks = nullptr,
+	QVector<MarkdownPreviewQ::BoxBlockInfo> *boxBlocks = nullptr);
 
 void updateTableCaptionAlignments(QTextDocument *doc);
 

@@ -1,5 +1,5 @@
 #include "SlideShow.h"
-#include "MarkdownPreview.h"
+#include "MarkdownPreviewQ.h"
 
 #include <QEvent>
 #include <QFont>
@@ -139,7 +139,7 @@ SlideShow::SlideShow(QWidget *parent)
 	rootLayout->setContentsMargins(72, 48, 72, 24);
 	rootLayout->setSpacing(12);
 
-	m_preview = new MarkdownPreview(this);
+	m_preview = new MarkdownPreviewQ(this);
 	m_preview->setReadOnly(true);
 	m_preview->setFrameStyle(QFrame::NoFrame);
 	m_preview->setTextInteractionFlags(Qt::TextBrowserInteraction);

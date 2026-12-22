@@ -35,7 +35,7 @@ class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class MarkdownPreview;
-class MarkdownPreviewProto;
+class MarkdownPreviewQ;
 class MindMapView;
 class TextEdit;
 
@@ -71,7 +71,7 @@ private:
     TextEdit *currentTextEdit() const;
     TextEdit *currentDiffEdit() const;
     TextEdit *activeTextEdit() const;
-    MarkdownPreview *currentPreviewEdit() const;
+    MarkdownPreviewQ *currentPreviewEdit() const;
     MindMapView *currentMindMapView() const;
     void onToggleMindMapMode(bool checked);
     void onToggleRichTextEditPreview(bool checked);

@@ -1,5 +1,5 @@
 #include "MainWindow.h"
-#include "MarkdownPreview.h"
+#include "MarkdownPreviewQ.h"
 #include "TextEdit.h"
 #include "GapBufferTest.h"
 #include "LineMgrTest.h"
@@ -57,7 +57,7 @@ void MainWindow::onBenchmarkPushBack(int sections)
     do_output(QStringLiteral("\n[Benchmark] push_back %1 lines: inserting %1 lines (%2 chars) 1 line at a time...\n")
                   .arg(totalLines).arg(totalChars));
 
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (preview)
         preview->resetConvertStats();
 
@@ -122,7 +122,7 @@ void MainWindow::onBenchmarkPushFront(int sections)
     do_output(QStringLiteral("\n[Benchmark] push_front %1 lines: inserting %1 lines (%2 chars) 1 line at a time at pos 0...\n")
                   .arg(totalLines).arg(totalChars));
 
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (preview)
         preview->resetConvertStats();
 
@@ -162,7 +162,7 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
         if (!edit) return;
     }
     QWidget *tab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
 
     const int kSections = qMax(1, sections);
     constexpr int kBodyLinesPerSection = 24;
@@ -488,7 +488,7 @@ bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &o
             log(QStringLiteral("--- END EDITOR TEXT ---"));
         } else if (cmd == QStringLiteral("dump_preview")) {
             log(QStringLiteral("--- PREVIEW TEXT (L%1) ---").arg(lineNo));
-            if (MarkdownPreview *prv = currentPreviewEdit())
+            if (MarkdownPreviewQ *prv = currentPreviewEdit())
                 log(prv->toPlainText());
             log(QStringLiteral("--- END PREVIEW TEXT ---"));
         } else if (cmd == QStringLiteral("dump_output")) {
@@ -1808,7 +1808,7 @@ void MainWindow::onAction_TestCursorSync()
     TextEdit *editor = addEditorTab(QStringLiteral("QA-Sync-%1").arg(++s_qaSyncNum));
     if (!editor) return;
     editor->setMarkdownHighlight(true);
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (!preview) return;
 
     int total_tested = 0;

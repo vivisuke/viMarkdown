@@ -73,6 +73,12 @@ struct RichBlockStyle {
 	RichListMarker listMarker = RichListMarker::None;
 	int listIndent = 0;
 	QString listMarkerText;
+	QColor bgColor;
+	QColor borderColor;
+	QColor leftBarColor;
+	qreal leftBarWidth = 0.0;
+	qreal padTop = 0.0;
+	qreal padBottom = 0.0;
 };
 
 struct RichTableCell {
@@ -142,6 +148,7 @@ struct RichBlock {
 		QColor bgColor;
 	};
 	QVector<LineHyphen> lineHyphens;
+	QVector<QRectF> bgRects;
 	qreal minY = 0.0;
 	qreal maxY = 0.0;
 	qreal firstLineY = 0.0;

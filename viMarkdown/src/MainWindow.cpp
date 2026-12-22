@@ -1,7 +1,7 @@
 #include "MainWindow.h"
 #include "LangDialog.h"
 #include "MarkdownPreview.h"
-#include "MarkdownPreviewProto.h"
+#include "MarkdownPreviewQ.h"
 #include "MindMapView.h"
 #include "SlideShow.h"
 #include "TextEdit.h"
@@ -998,13 +998,13 @@ MainWindow::MainWindow(QWidget *parent)
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
                     auto *ed = dynamic_cast<TextEdit *>(sp->widget(0));
-                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1))) {
+                    if (auto *pv = dynamic_cast<MarkdownPreviewQ *>(sp->widget(1))) {
                         pv->setPageLayoutMode(m_pageLayoutMode);
                         if (ed && ed->markdownHighlight() && !ed->isDiffMode())
                             pv->setMarkdown(ed->document());
                     }
                     if (sp->count() >= 6) {
-                        if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(sp->widget(5)))
+                        if (auto *proto = dynamic_cast<MarkdownPreview *>(sp->widget(5)))
                             proto->setPageLayoutMode(m_pageLayoutMode);
                     }
                 }
@@ -1252,7 +1252,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Cut, &QAction::triggered, this, [this]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->cut(); return; }
-            if (auto *prev = dynamic_cast<MarkdownPreview *>(fw)) { prev->cutToSource(); return; }
+            if (auto *prev = dynamic_cast<MarkdownPreviewQ *>(fw)) { prev->cutToSource(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->cut(); return; }
             if (qobject_cast<QPlainTextEdit *>(fw)) return;
         }
@@ -1271,7 +1271,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Paste, &QAction::triggered, this, [this]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->paste(); return; }
-            if (auto *prev = dynamic_cast<MarkdownPreview *>(fw)) { prev->pasteToSource(); return; }
+            if (auto *prev = dynamic_cast<MarkdownPreviewQ *>(fw)) { prev->pasteToSource(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->paste(); return; }
             if (qobject_cast<QPlainTextEdit *>(fw)) return;
         }
@@ -1426,7 +1426,7 @@ MainWindow::MainWindow(QWidget *parent)
         QWidget *fw = QApplication::focusWidget();
         if (mindMap && fw && (fw == mindMap || mindMap->isAncestorOf(fw)))
             return;
-        MarkdownPreview *preview = currentPreviewEdit();
+        MarkdownPreviewQ *preview = currentPreviewEdit();
         if (preview && fw && (fw == preview || preview->isAncestorOf(fw))) {
             const int srcPos = preview->prvToSrcPos(preview->textCursor().position());
             const int ln = edit->document()->lineMgr().lineAtPos(srcPos);
@@ -1633,7 +1633,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setSavedLineColor(tc.savedLine);
     edit->setModifiedLineColor(tc.modifiedLine);
 
-    auto *preview = new MarkdownPreview(splitter);
+    auto *preview = new MarkdownPreviewQ(splitter);
     preview->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
     {
         QFont pf = preview->font();
@@ -1772,7 +1772,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (focusEditor)
             edit->setFocus();
     });
-    auto *previewProto = new MarkdownPreviewProto(splitter);
+    auto *previewProto = new MarkdownPreview(splitter);
     previewProto->setFont(preview->font());
     previewProto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
     previewProto->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
@@ -1823,7 +1823,7 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
     if (!splitter || splitter->count() < 5)
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
+    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1));
     auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
     auto *mindMap = dynamic_cast<MindMapView *>(splitter->widget(4));
     if (!edit || !preview || !diffEdit || !mindMap)
@@ -1905,7 +1905,7 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
         recordJump(splitter, fromPos, splitter, toPos);
     });
     if (splitter->count() >= 6) {
-        if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5))) {
+        if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
             proto->setFontSizeChangeCallback([this](int delta) {
                 const int newSize = qBound(3, m_previewFontSize + delta, 64);
                 if (newSize != m_previewFontSize) {
@@ -1940,7 +1940,7 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                 headingsChanged = true;
                 preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 if (m_useRichTextEditPreview && splitter->count() >= 6) {
-                    if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                    if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                         proto->updateMarkdown(edit->document(), hintLine);
                 }
                 if (!*syncingCursor) {
@@ -2230,12 +2230,12 @@ TextEdit *MainWindow::activeTextEdit() const
     return currentTextEdit();
 }
 
-MarkdownPreview *MainWindow::currentPreviewEdit() const
+MarkdownPreviewQ *MainWindow::currentPreviewEdit() const
 {
     if (!m_tabWidget)
         return nullptr;
     auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
-    return splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
+    return splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
 }
 
 MindMapView *MainWindow::currentMindMapView() const
@@ -2441,9 +2441,9 @@ void MainWindow::onToggleMindMapMode(bool checked)
     if (!splitter || splitter->count() < 5)
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
+    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1));
     auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4));
-    auto *previewProto = (splitter->count() >= 6) ? dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)) : nullptr;
+    auto *previewProto = (splitter->count() >= 6) ? dynamic_cast<MarkdownPreview *>(splitter->widget(5)) : nullptr;
     if (!edit || !preview || !mm)
         return;
 
@@ -2483,8 +2483,8 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
     if (splitter->property(PROP_DIFF_MODE).toBool() || splitter->property(PROP_MINDMAP_MODE).toBool())
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
-    auto *previewProto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5));
+    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1));
+    auto *previewProto = dynamic_cast<MarkdownPreview *>(splitter->widget(5));
     if (!edit || !preview || !previewProto)
         return;
 
@@ -2708,7 +2708,7 @@ void MainWindow::onSwitchPane()
 {
     TextEdit *edit = currentTextEdit();
     TextEdit *diffEdit = currentDiffEdit();
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     MindMapView *mindMap = currentMindMapView();
     QWidget *fw = QApplication::focusWidget();
     const bool focusInEdit = edit && fw && (fw == edit || edit->isAncestorOf(fw));
@@ -2941,7 +2941,7 @@ void MainWindow::applyActiveThemeColors()
         const bool dark = isSystemDarkMode();
         for (int i = 0; i < m_tabWidget->count(); ++i) {
             if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
                     preview->setHeadingStyle(m_headingStyle, dark);
             }
         }
@@ -3043,14 +3043,14 @@ void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, co
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
+        auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
         if (preview) {
             preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
         }
         if (splitter && splitter->count() >= 6) {
-            if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                 proto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
         }
     }
@@ -3065,8 +3065,12 @@ void MainWindow::applyPreviewBlockBgColors(const QColor &codeBg, const QColor &q
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
-        if (auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr)
+        if (auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr)
             preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+        if (splitter && splitter->count() >= 6) {
+            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
+                proto->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+        }
     }
 }
 
@@ -3079,14 +3083,14 @@ void MainWindow::applyHeadingStyle(const MarkdownPreview::HeadingStyle &style)
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
+        auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
         if (preview) {
             preview->setHeadingStyle(m_headingStyle, dark);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
         }
         if (splitter && splitter->count() >= 6) {
-            if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                 proto->setHeadingStyle(m_headingStyle, dark);
         }
     }
@@ -3126,7 +3130,7 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
+        auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
         if (preview) {
             QFont f = preview->font();
             if (!m_previewFontFamily.isEmpty())
@@ -3137,7 +3141,7 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
             if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5))) {
+                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
                     proto->setFont(f);
                     if (edit && edit->markdownHighlight() && m_useRichTextEditPreview)
                         proto->setMarkdown(edit->document());
@@ -3154,10 +3158,10 @@ void MainWindow::applyPreviewZoom(int percent)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
                 preview->setZoomPercent(m_previewZoomPercent);
             if (splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                     proto->setZoomPercent(m_previewZoomPercent);
             }
         }
@@ -3170,7 +3174,7 @@ void MainWindow::applyPrintHeaderFooter()
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
                 preview->setPrintHeaderFooter(m_printHF);
         }
     }
@@ -4026,7 +4030,7 @@ void MainWindow::onSettings(int initialTab)
                 if (TextEdit *ed = textEditAt(i))
                     ed->setAutoSvgCompleter(m_autoSvgCompleter);
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1))) {
+                    if (auto *pv = dynamic_cast<MarkdownPreviewQ *>(sp->widget(1))) {
                         pv->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
                         pv->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
                     }
@@ -4535,7 +4539,7 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
         if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
             const bool inSpecialMode = tab->property(PROP_DIFF_MODE).toBool()
                 || tab->property(PROP_MINDMAP_MODE).toBool();
-            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
+            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1))) {
                 if (isMarkdown) {
                     preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
                     if (!inSpecialMode) {
@@ -4705,13 +4709,13 @@ bool MainWindow::openFile(const QString &filePath)
     edit->document()->setModified(false);
     m_loadingFile = false;
     updateTabTitle(activeTab);
-    if (MarkdownPreview *preview = currentPreviewEdit()) {
+    if (MarkdownPreviewQ *preview = currentPreviewEdit()) {
         auto *splitter = qobject_cast<QSplitter *>(activeTab);
         if (isMarkdown) {
             preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
             preview->setMarkdown(edit->document());
             if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                     proto->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
             }
             if (splitter)
@@ -4721,7 +4725,7 @@ bool MainWindow::openFile(const QString &filePath)
         } else {
             preview->clear();
             if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                     proto->clear();
             }
             if (splitter)
@@ -4883,7 +4887,7 @@ bool MainWindow::reloadTabFromDisk(int index)
     m_loadingFile = false;
 
     if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
-        if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
+        if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1))) {
             if (isMarkdown) {
                 preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
                 preview->setMarkdown(edit->document());
@@ -5072,7 +5076,7 @@ void MainWindow::configureDefaultPrinter(QPrinter &printer) const
 
 void MainWindow::onExportPDF()
 {
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (!preview)
         return;
 
@@ -5110,7 +5114,7 @@ void MainWindow::onExportPDF()
 
 void MainWindow::onExportHTML()
 {
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (!preview || !preview->document())
         return;
 
@@ -5189,7 +5193,7 @@ void MainWindow::onExportHTML()
 
 void MainWindow::onExportODT()
 {
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (!preview || !preview->document())
         return;
 
@@ -5227,7 +5231,7 @@ void MainWindow::onExportODT()
 
 void MainWindow::onPrint()
 {
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (!preview)
         return;
 
@@ -5251,7 +5255,7 @@ void MainWindow::onPrint()
 
 void MainWindow::onPrintPreview()
 {
-    MarkdownPreview *preview = currentPreviewEdit();
+    MarkdownPreviewQ *preview = currentPreviewEdit();
     if (!preview)
         return;
 
@@ -6081,7 +6085,7 @@ void MainWindow::navigateJumpHistory(int delta)
     //	現在フォーカスがプレビュー側にあれば、復元後もプレビュー側へフォーカスを戻す
     bool focusWasPreview = false;
     if (QWidget *fw = QApplication::focusWidget()) {
-        if (MarkdownPreview *curPrev = currentPreviewEdit())
+        if (MarkdownPreviewQ *curPrev = currentPreviewEdit())
             focusWasPreview = (fw == curPrev || curPrev->isAncestorOf(fw));
     }
 
@@ -6102,7 +6106,7 @@ void MainWindow::navigateJumpHistory(int delta)
                 const int vl = edit->displayRowForViewLine(mgr.lineToViewLine(ln));
                 sb->setValue(qBound(sb->minimum(), qMax(0, vl - 2), sb->maximum()));
             }
-            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
+            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1))) {
                 if (edit->markdownHighlight() && preview->isVisible()) {
                     preview->setCursorFromSrcPos(static_cast<int>(targetPos), -1);
                     preview->scrollToSourceLine(ln, 0.0);
@@ -6427,7 +6431,7 @@ void MainWindow::onSlideShow(bool fromCurrent)
     const QString md = edit->toPlainText();
     const int curLine = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
     QUrl baseUrl;
-    if (MarkdownPreview *prev = currentPreviewEdit(); prev && prev->document())
+    if (MarkdownPreviewQ *prev = currentPreviewEdit(); prev && prev->document())
         baseUrl = prev->document()->baseUrl();
 
     const ThemeColors &tc = activeColors();

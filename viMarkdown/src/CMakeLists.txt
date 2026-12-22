@@ -21,8 +21,8 @@ set(PROJECT_SOURCES
     MarkdownPreview.h
     MarkdownPreviewInternal.h
     MarkdownPreviewParser.cpp
-    MarkdownPreviewProto.cpp
-    MarkdownPreviewProto.h
+    MarkdownPreviewQ.cpp
+    MarkdownPreviewQ.h
     MathRenderer.cpp
     MathRenderer.h
     MindMapView.cpp

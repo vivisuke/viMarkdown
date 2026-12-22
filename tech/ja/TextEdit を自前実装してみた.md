@@ -2,12 +2,20 @@
 ::subtitle -- visual Markdown Editor --
 ::author vivisuke@[Visual Software Laboratory], Neon@[Google Gemini4]
 
+<!--
 ## 目次
 ::toc depth=3
+-->
 ## 1. はじめに
 筆者が開発している **viMarkdown** は、テキスト編集とレンダリング結果の確認を同時に行う「エディタ＋プレビュー」方式の Markdown エディタである。従来のバージョン(v0.3以下)では、エディタ部の実装に Qt 標準の `QPlainTextEdit` の派生クラスを用いてきた。
 しかし、`QPlainTextEdit` には行間を自由に空けられないという制約があるうえ、実テキストには存在しない「ダミー行」を挿入する用途も想定されていない。とりわけダミー行の挿入は、比較対象との行位置を揃える diff 表示に不可欠な機能である。これを `QPlainTextEdit` 上で無理やり実現しようとした結果、超絶技巧的な実装を強いられ、数々のバグに悩まされることとなった。
 そこで、v0.4 においてエディタ部である `TextEdit` を一から自前実装したところ、これらの課題を一気に解決することができた。本稿では、自前実装した `TextEdit` のデータ構造およびアルゴリズムについて解説するとともに、パフォーマンス計測結果についても言及する。
+
+**viMarkdown**, a Markdown editor developed by the author, adopts an "editor + preview" architecture that allows editing text while simultaneously viewing the rendered output. In previous versions (v0.3 and earlier), the editor component was implemented as a subclass of Qt's standard `QPlainTextEdit`.
+
+However, `QPlainTextEdit` has limitations: it does not allow arbitrary line spacing, nor is it designed to support inserting "dummy lines" that do not exist in the actual text. In particular, inserting dummy lines is essential for diff views to keep line positions aligned with the compared document. Attempting to force this behavior onto `QPlainTextEdit` required intricate, hacky workarounds and resulted in numerous bugs.
+
+Therefore, in v0.4, the editor component `TextEdit` was implemented from scratch, which resolved all of these issues at once. This article explains the data structures and algorithms behind the custom `TextEdit` implementation and also presents its performance benchmark results.
 ## 1. QPlainTextEdit 派生クラスの限界
 viMarkdown のエディタ部では、文章の視認性を高めるための自由な**行間制御**と、左右ペインの行位置を合わせて差分を比較する **diff 表示のためのダミー行挿入** を実現したかった。
 しかし、`QPlainTextEdit` およびその内部モデルである `QTextDocument` は、プレーンテキストの高速な編集に特化した構造となっている反面、レイアウトの柔軟性には大きな制約がある。標準の枠組みでは行間を自由に調整することが難しく、さらに文書データ自体には存在しない仮想的なダミー行を表示上だけ差し込む仕組みも想定されていない。

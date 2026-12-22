@@ -50,7 +50,7 @@
     <QtMoc Include="MainWindow.h">
       <Filter>Header Files</Filter>
     </QtMoc>
-    <QtMoc Include="MarkdownPreviewProto.h">
+    <QtMoc Include="MarkdownPreview.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="MindMapView.h">
@@ -400,7 +400,7 @@
     <ClCompile Include="MarkdownPreviewParser.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="MarkdownPreviewProto.cpp">
+    <ClCompile Include="MarkdownPreviewQ.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MathRenderer.cpp">
@@ -519,7 +519,7 @@
     <ClInclude Include="LineMgrTest.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="MarkdownPreview.h">
+    <ClInclude Include="MarkdownPreviewQ.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="MarkdownPreviewInternal.h">

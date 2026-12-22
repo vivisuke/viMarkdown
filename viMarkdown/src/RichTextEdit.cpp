@@ -180,18 +180,34 @@ bool isWesternScriptChar(QChar c)
 bool computeJaEnQuarterSpacing(
 	const QString &text,
 	const std::vector<RichInlineSpan> &spans,
+	const std::vector<RichInlineObject> &inlineObjects,
 	const QFont &blkFont,
 	QVector<qreal> &outSpacing)
 {
 	const int len = static_cast<int>(text.size());
 	outSpacing.assign(len, 0.0);
-	if( len < 2 )
+	if( len == 0 )
 		return false;
 
-	const qreal spaceW = QFontMetricsF(blkFont).horizontalAdvance(QChar(' '));
-	if( spaceW <= 0.5 )
-		return false;
+	const QFontMetricsF fm(blkFont);
+	const qreal spaceW = fm.horizontalAdvance(QChar(' '));
 	const qreal halfSpace = spaceW * 0.5;
+
+	QVector<bool> isInlineObj(len, false);
+	bool any = false;
+	if( !inlineObjects.empty() ) {
+		const qreal nbspW = fm.horizontalAdvance(QChar(0x00A0));
+		for( const RichInlineObject &obj : inlineObjects ) {
+			if( obj.charIndex >= 0 && obj.charIndex < len && obj.logicalWidth > 0.0 ) {
+				isInlineObj[obj.charIndex] = true;
+				outSpacing[obj.charIndex] = obj.logicalWidth - nbspW;
+				any = true;
+			}
+		}
+	}
+
+	if( len < 2 || spaceW <= 0.5 )
+		return any;
 
 	QVector<bool> isMono(len, false);
 	for( const RichInlineSpan &sp : spans ) {
@@ -203,12 +219,13 @@ bool computeJaEnQuarterSpacing(
 			isMono[k] = true;
 	}
 
-	bool any = false;
 	for( int k = 0; k < len - 1; ++k ) {
+		if( isInlineObj[k] )
+			continue;
 		const QChar a = text[k];
 		const QChar b = text[k + 1];
 		//	パターン B: 和文 + 半角空白 + 欧文 / 欧文 + 半角空白 + 和文
-		if( b == QChar(' ') && k + 2 < len ) {
+		if( b == QChar(' ') && k + 2 < len && !isInlineObj[k + 1] && !isInlineObj[k + 2] ) {
 			const QChar c = text[k + 2];
 			if( !(isMono[k] && isMono[k + 1] && isMono[k + 2])
 				&& ((isJapaneseScriptChar(a) && isWesternScriptChar(c))
@@ -216,9 +233,16 @@ bool computeJaEnQuarterSpacing(
 			{
 				outSpacing[k + 1] = -halfSpace;
 				any = true;
-				++k;	//	空白を処理済みとしてスキップ
+				++k;
 				continue;
 			}
+		}
+		if( isInlineObj[k + 1] ) {
+			if( isJapaneseScriptChar(a) ) {
+				outSpacing[k] = halfSpace;
+				any = true;
+			}
+			continue;
 		}
 		//	パターン A: 和文 + 欧文 / 欧文 + 和文（直接隣接）
 		if( isMono[k] && isMono[k + 1] )
@@ -350,6 +374,12 @@ void buildUniformJustifiedLineLayouts(
 	if( nLines == 0 )
 		return;
 
+	QVector<bool> isInlineObj(textLen, false);
+	for( const RichInlineObject &obj : blk.inlineObjects ) {
+		if( obj.charIndex >= 0 && obj.charIndex < textLen )
+			isInlineObj[obj.charIndex] = true;
+	}
+
 	QVector<qreal> totalSpacing = (baseSpacing.size() == textLen) ? baseSpacing : QVector<qreal>(textLen, 0.0);
 	bool anyJustified = false;
 	for( int li = 0; li + 1 < nLines; ++li ) {
@@ -367,7 +397,7 @@ void buildUniformJustifiedLineLayouts(
 			continue;
 
 		int trimmedEnd = lineEnd - sn.hungChars;
-		while( trimmedEnd > lineStart && text[trimmedEnd - 1].isSpace() )
+		while( trimmedEnd > lineStart && text[trimmedEnd - 1].isSpace() && !isInlineObj[trimmedEnd - 1] )
 			--trimmedEnd;
 		if( trimmedEnd - lineStart <= 1 )
 			continue;
@@ -382,6 +412,16 @@ void buildUniformJustifiedLineLayouts(
 			const auto bCat = b.category();
 			if( bCat == QChar::Mark_NonSpacing || bCat == QChar::Mark_SpacingCombining )
 				continue;
+			if( isInlineObj[k] ) {
+				if( isCjkJustifyChar(b) )
+					gapPositions.append(k);
+				continue;
+			}
+			if( isInlineObj[k + 1] ) {
+				if( isCjkJustifyChar(a) || a.isSpace() )
+					gapPositions.append(k);
+				continue;
+			}
 			if( a.isSpace() ) {
 				gapPositions.append(k);
 			} else if( b.isSpace() ) {
@@ -527,12 +567,24 @@ void shiftRichBlockY(RichBlock &blk, qreal dy)
 		if( lh.bgRect.isValid() )
 			lh.bgRect.translate(0.0, dy);
 	}
+	for( QRectF &br : blk.bgRects ) {
+		if( br.isValid() )
+			br.translate(0.0, dy);
+	}
+	for( RichInlineObject &obj : blk.inlineObjects ) {
+		if( obj.drawRect.isValid() )
+			obj.drawRect.translate(0.0, dy);
+	}
 	if( blk.table ) {
 		blk.table->tableRect.translate(0.0, dy);
 		for( RichTableCell &cell : blk.table->cells ) {
 			if( cell.cellRect.isValid() )
 				cell.cellRect.translate(0.0, dy);
 			cell.textPos += QPointF(0.0, dy);
+			for( RichInlineObject &obj : cell.inlineObjects ) {
+				if( obj.drawRect.isValid() )
+					obj.drawRect.translate(0.0, dy);
+			}
 		}
 	}
 	if( blk.box ) {
@@ -702,9 +754,9 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 	opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 	opt.setAlignment(blk.blockStyle.alignment);
 	blk.layout->setTextOption(opt);
-	if( !blk.spans.empty() ) {
+	if( !blk.spans.empty() || !blk.inlineObjects.empty() ) {
 		QList<QTextLayout::FormatRange> formats;
-		formats.reserve(static_cast<qsizetype>(blk.spans.size()));
+		formats.reserve(static_cast<qsizetype>(blk.spans.size() + blk.inlineObjects.size()));
 		for( const RichInlineSpan &sp : blk.spans ) {
 			if( sp.length <= 0 ) continue;
 			QTextLayout::FormatRange fr;
@@ -712,6 +764,12 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 			fr.length = sp.length;
 			fr.format = toTextCharFormat(sp.style, blkFont, isDark);
 			formats.append(fr);
+		}
+		QVector<qreal> boxSpacing;
+		if( !blk.baseCharStyle.monospace
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, boxSpacing) )
+		{
+			appendSpacingFormatRanges(boxSpacing, formats);
 		}
 		if( !formats.isEmpty() )
 			blk.layout->setFormats(formats);
@@ -749,6 +807,18 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 		}
 	}
 	blk.layout->endLayout();
+
+	for( RichInlineObject &obj : blk.inlineObjects ) {
+		obj.drawRect = QRectF();
+		if( obj.image.isNull() || obj.logicalWidth <= 0.0 || obj.logicalHeight <= 0.0 )
+			continue;
+		const QTextLine ln = blk.layout->lineForTextPosition(obj.charIndex);
+		if( !ln.isValid() )
+			continue;
+		const qreal ox = ln.cursorToX(obj.charIndex);
+		const qreal oy = ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
+		obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
+	}
 
 	if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 		|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
@@ -844,10 +914,39 @@ void drawRichBlock(
 				const QColor cPen = cell.baseCharStyle.foreground.isValid() ? cell.baseCharStyle.foreground : textCol;
 				p.setPen(cPen);
 				cell.layout->draw(&p, cell.textPos);
+				if( !cell.inlineObjects.empty() ) {
+					p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+					for( const RichInlineObject &obj : cell.inlineObjects ) {
+						if( !obj.image.isNull() && obj.drawRect.isValid() )
+							p.drawImage(obj.drawRect, obj.image);
+					}
+				}
 				p.restore();
 			}
 		}
 		return;
+	}
+
+	if( !blk.bgRects.isEmpty() ) {
+		p.save();
+		const QColor borderCol = blk.blockStyle.borderColor.isValid()
+			? (isDark ? QColor(0x4A, 0x4E, 0x5A) : blk.blockStyle.borderColor)
+			: QColor();
+		for( const QRectF &br : blk.bgRects ) {
+			if( !br.isValid() || br.bottom() < visTop || br.top() > visBottom )
+				continue;
+			if( blk.blockStyle.bgColor.isValid() )
+				p.fillRect(br, blk.blockStyle.bgColor);
+			if( borderCol.isValid() ) {
+				p.setPen(QPen(borderCol, 1.0));
+				p.setBrush(Qt::NoBrush);
+				p.drawRect(br);
+			}
+			if( blk.blockStyle.leftBarWidth > 0.0 && blk.blockStyle.leftBarColor.isValid() ) {
+				p.fillRect(QRectF(br.left(), br.top(), blk.blockStyle.leftBarWidth, br.height()), blk.blockStyle.leftBarColor);
+			}
+		}
+		p.restore();
 	}
 
 	if( blk.blockStyle.headingBarWidth > 0 && blk.blockStyle.headingBarColor.isValid() && blk.maxY > blk.minY ) {
@@ -933,6 +1032,16 @@ void drawRichBlock(
 	} else if( blk.layout ) {
 		p.setPen(blkPenCol);
 		blk.layout->draw(&p, QPointF(0.0, 0.0));
+	}
+
+	if( !blk.inlineObjects.empty() ) {
+		p.save();
+		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		for( const RichInlineObject &obj : blk.inlineObjects ) {
+			if( !obj.image.isNull() && obj.drawRect.isValid() )
+				p.drawImage(obj.drawRect, obj.image);
+		}
+		p.restore();
 	}
 
 	if( !blk.lineHyphens.isEmpty() ) {
@@ -1330,9 +1439,9 @@ void RichTextEdit::relayout()
 					RichTableCell &cell = tbl.cells[ci];
 					const QFont cf = makeCellFont(cell.baseCharStyle);
 					QTextLayout probe(cell.displayText, cf);
-					if( !cell.spans.empty() ) {
+					if( !cell.spans.empty() || !cell.inlineObjects.empty() ) {
 						QList<QTextLayout::FormatRange> fmts;
-						fmts.reserve(static_cast<qsizetype>(cell.spans.size()));
+						fmts.reserve(static_cast<qsizetype>(cell.spans.size() + cell.inlineObjects.size()));
 						for( const RichInlineSpan &sp : cell.spans ) {
 							if( sp.length <= 0 ) continue;
 							QTextLayout::FormatRange fr;
@@ -1340,6 +1449,12 @@ void RichTextEdit::relayout()
 							fr.length = sp.length;
 							fr.format = toTextCharFormat(sp.style, cf, isDark);
 							fmts.append(fr);
+						}
+						QVector<qreal> cellSp;
+						if( !cell.baseCharStyle.monospace
+							&& computeJaEnQuarterSpacing(cell.displayText, cell.spans, cell.inlineObjects, cf, cellSp) )
+						{
+							appendSpacingFormatRanges(cellSp, fmts);
 						}
 						if( !fmts.isEmpty() )
 							probe.setFormats(fmts);
@@ -1417,9 +1532,9 @@ void RichTextEdit::relayout()
 					copt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 					copt.setAlignment(cell.alignment);
 					cell.layout->setTextOption(copt);
-					if( !cell.spans.empty() ) {
+					if( !cell.spans.empty() || !cell.inlineObjects.empty() ) {
 						QList<QTextLayout::FormatRange> fmts;
-						fmts.reserve(static_cast<qsizetype>(cell.spans.size()));
+						fmts.reserve(static_cast<qsizetype>(cell.spans.size() + cell.inlineObjects.size()));
 						for( const RichInlineSpan &sp : cell.spans ) {
 							if( sp.length <= 0 ) continue;
 							QTextLayout::FormatRange fr;
@@ -1427,6 +1542,12 @@ void RichTextEdit::relayout()
 							fr.length = sp.length;
 							fr.format = toTextCharFormat(sp.style, cf, isDark);
 							fmts.append(fr);
+						}
+						QVector<qreal> cellSp;
+						if( !cell.baseCharStyle.monospace
+							&& computeJaEnQuarterSpacing(cell.displayText, cell.spans, cell.inlineObjects, cf, cellSp) )
+						{
+							appendSpacingFormatRanges(cellSp, fmts);
 						}
 						if( !fmts.isEmpty() )
 							cell.layout->setFormats(fmts);
@@ -1529,6 +1650,19 @@ void RichTextEdit::relayout()
 				const qreal textH = cell.layout ? cell.layout->boundingRect().height() : emptyLineH;
 				const qreal ty = cy + qMax(pad, (ch - textH) * 0.5);
 				cell.textPos = QPointF(cx + pad, ty);
+				if( cell.layout && !cell.inlineObjects.empty() ) {
+					for( RichInlineObject &obj : cell.inlineObjects ) {
+						obj.drawRect = QRectF();
+						if( obj.image.isNull() || obj.logicalWidth <= 0.0 || obj.logicalHeight <= 0.0 )
+							continue;
+						const QTextLine ln = cell.layout->lineForTextPosition(obj.charIndex);
+						if( !ln.isValid() )
+							continue;
+						const qreal ox = cell.textPos.x() + ln.cursorToX(obj.charIndex);
+						const qreal oy = cell.textPos.y() + ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
+						obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
+					}
+				}
 				blk.minY = qMin(blk.minY, cy);
 				blk.maxY = qMax(blk.maxY, cy + ch);
 				maxRight = qMax(maxRight, cx + cw);
@@ -1559,6 +1693,12 @@ void RichTextEdit::relayout()
 		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
 		blk.lineLayouts.clear();
 		blk.lineHyphens.clear();
+		blk.bgRects.clear();
+		const bool hasBgBox = blk.blockStyle.bgColor.isValid()
+			|| blk.blockStyle.borderColor.isValid()
+			|| blk.blockStyle.leftBarWidth > 0.0;
+		if( hasBgBox && blk.blockStyle.padTop > 0.0 )
+			curY += blk.blockStyle.padTop;
 		QTextOption opt;
 		opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 		opt.setAlignment(wantUniformJustify ? Qt::AlignLeft : blk.blockStyle.alignment);
@@ -1579,7 +1719,7 @@ void RichTextEdit::relayout()
 		}
 		QVector<qreal> baseSpacing;
 		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blkFont, baseSpacing);
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing);
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )
@@ -1601,6 +1741,23 @@ void RichTextEdit::relayout()
 		};
 
 		QVector<JustifyLineSnapshot> justifySnapshots;
+		auto recordBgSegment = [&](const QRectF &colR, qreal lineTop, qreal lineBot) {
+			if( !hasBgBox )
+				return;
+			const qreal segTop = lineTop - blk.blockStyle.padTop;
+			const qreal segBot = lineBot + blk.blockStyle.padBottom;
+			if( !blk.bgRects.isEmpty()
+				&& qAbs(blk.bgRects.back().left() - colR.left()) < 1.0
+				&& qAbs(blk.bgRects.back().width() - colR.width()) < 1.0
+				&& lineTop >= blk.bgRects.back().top() - 1.0 )
+			{
+				blk.bgRects.back().setBottom(qMax(blk.bgRects.back().bottom(), segBot));
+			} else {
+				blk.bgRects.append(QRectF(colR.left(), segTop, colR.width(), qMax(1.0, segBot - segTop)));
+			}
+			blk.minY = qMin(blk.minY, segTop);
+			blk.maxY = qMax(blk.maxY, segBot);
+		};
 		blk.layout->beginLayout();
 		if( blk.displayText.isEmpty() ) {
 			advanceRectIfNeeded(emptyLineH);
@@ -1614,12 +1771,14 @@ void RichTextEdit::relayout()
 				blk.maxY = curY + lh;
 				blk.firstLineY = curY;
 				blk.firstLineH = lh;
+				recordBgSegment(curRect, curY, curY + lh);
 				curY += lh;
 			} else {
 				blk.minY = curY;
 				blk.maxY = curY + emptyLineH;
 				blk.firstLineY = curY;
 				blk.firstLineH = emptyLineH;
+				recordBgSegment(curRect, curY, curY + emptyLineH);
 				curY += emptyLineH;
 			}
 		} else {
@@ -1743,10 +1902,31 @@ void RichTextEdit::relayout()
 					});
 				}
 				const qreal lh = line.height();
-				blk.minY = qMin(blk.minY, curY);
-				blk.maxY = qMax(blk.maxY, curY + lh);
+				qreal extraTop = 0.0;
+				qreal extraBot = 0.0;
+				if( !blk.inlineObjects.empty() ) {
+					const int ls = line.textStart();
+					const int le = ls + line.textLength();
+					for( const RichInlineObject &obj : blk.inlineObjects ) {
+						if( obj.charIndex >= ls && obj.charIndex < le && obj.logicalHeight > lh ) {
+							const qreal halfExtra = (obj.logicalHeight - lh) * 0.5 + 1.0;
+							extraTop = qMax(extraTop, halfExtra);
+							extraBot = qMax(extraBot, halfExtra);
+						}
+					}
+				}
+				if( extraTop > 0.0 ) {
+					curY += extraTop;
+					line.setPosition(QPointF(curRect.left() + leftM, curY));
+				}
+				const QPointF finalLinePos(curRect.left() + leftM, curY);
+				if( !justifySnapshots.isEmpty() && justifySnapshots.back().start == line.textStart() )
+					justifySnapshots.back().pos = finalLinePos;
+				blk.minY = qMin(blk.minY, curY - extraTop);
+				blk.maxY = qMax(blk.maxY, curY + lh + extraBot);
+				recordBgSegment(curRect, curY - extraTop, curY + lh + extraBot);
 				maxRight = qMax(maxRight, curRect.left() + leftM + qMin(lineW, bodyNatW));
-				curY += lh;
+				curY += lh + extraBot;
 				if( m_pageColumnsEnabled && !isSpanAll && hasVisibleContent ) {
 					hasColumnContentInSection = true;
 					sectionMaxY = qMax(sectionMaxY, curY);
@@ -1771,6 +1951,35 @@ void RichTextEdit::relayout()
 			}
 		}
 
+		//	インラインオブジェクト（インライン数式等）の描画矩形を確定
+		if( !blk.inlineObjects.empty() ) {
+			for( RichInlineObject &obj : blk.inlineObjects ) {
+				obj.drawRect = QRectF();
+				if( obj.image.isNull() || obj.logicalWidth <= 0.0 || obj.logicalHeight <= 0.0 )
+					continue;
+				if( !blk.lineLayouts.empty() && blk.lineLayouts.size() == static_cast<size_t>(justifySnapshots.size()) ) {
+					for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+						const JustifyLineSnapshot &sn = justifySnapshots[static_cast<qsizetype>(li)];
+						if( obj.charIndex >= sn.start && obj.charIndex < sn.start + sn.length && blk.lineLayouts[li] && blk.lineLayouts[li]->lineCount() > 0 ) {
+							const QTextLine ln = blk.lineLayouts[li]->lineAt(0);
+							const int localIdx = obj.charIndex - sn.start;
+							const qreal ox = ln.cursorToX(localIdx);
+							const qreal oy = ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
+							obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
+							break;
+						}
+					}
+				} else if( blk.layout ) {
+					const QTextLine ln = blk.layout->lineForTextPosition(obj.charIndex);
+					if( ln.isValid() ) {
+						const qreal ox = ln.cursorToX(obj.charIndex);
+						const qreal oy = ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
+						obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
+					}
+				}
+			}
+		}
+
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
 		{
@@ -1784,6 +1993,8 @@ void RichTextEdit::relayout()
 			maxBottom = qMax(maxBottom, blk.maxY);
 		else
 			blk.minY = blk.maxY = curY;
+		if( hasBgBox && blk.blockStyle.padBottom > 0.0 )
+			curY += blk.blockStyle.padBottom;
 		curY += blk.blockStyle.bottomMargin;
 
 		if( m_pageColumnsEnabled ) {
