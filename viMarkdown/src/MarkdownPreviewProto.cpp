@@ -1262,6 +1262,313 @@ RichBlock buildRichTableBlock(
 	blk.table = std::move(tbl);
 	return blk;
 }
+
+int measureBoxIndent(const QString &line)
+{
+	int spaces = 0;
+	for( qsizetype i = 0; i < line.size(); ++i ) {
+		if( line[i] == QChar(' ') ) ++spaces;
+		else if( line[i] == QChar('\t') ) spaces += 2;
+		else break;
+	}
+	return spaces;
+}
+
+QString stripBoxIndent(const QString &line, int maxIndent)
+{
+	int acc = 0;
+	qsizetype i = 0;
+	while( i < line.size() && acc < maxIndent ) {
+		if( line[i] == QChar(' ') ) { ++acc; ++i; }
+		else if( line[i] == QChar('\t') ) { acc += 2; ++i; }
+		else break;
+	}
+	return line.mid(i);
+}
+
+struct ProtoBoxOptions {
+	bool horizontal = false;
+	bool arrow = false;
+	bool biArrow = false;
+	bool rounded = false;
+	Qt::Alignment align = Qt::AlignLeft;
+	QColor bgColor;
+	QColor textColor;
+};
+
+bool parseProtoBoxLine(const QString &line, int &outIndent, ProtoBoxOptions &outOpt, QString &outText)
+{
+	qsizetype i = 0;
+	int spaces = 0;
+	while( i < line.size() ) {
+		if( line[i] == QChar(' ') ) { ++spaces; ++i; }
+		else if( line[i] == QChar('\t') ) { spaces += 2; ++i; }
+		else break;
+	}
+	if( i + 1 >= line.size() || line[i] != QChar('[') || line[i + 1] != QChar(']') )
+		return false;
+
+	qsizetype afterPos = i + 2;
+	ProtoBoxOptions opt;
+	if( afterPos < line.size() && line[afterPos] == QChar('{') ) {
+		const qsizetype closeBrace = line.indexOf(QChar('}'), afterPos + 1);
+		if( closeBrace < 0 )
+			return false;
+		const QStringView inner = QStringView(line).mid(afterPos + 1, closeBrace - (afterPos + 1));
+		auto parseBoxColor = [](QStringView raw) -> QColor {
+			QString val = raw.toString();
+			if( val.size() >= 2 && ((val.startsWith(QChar('"')) && val.endsWith(QChar('"')))
+				|| (val.startsWith(QChar('\'')) && val.endsWith(QChar('\'')))) )
+				val = val.mid(1, val.size() - 2);
+			return QColor::fromString(val);
+		};
+		qsizetype p = 0;
+		while( p < inner.size() ) {
+			while( p < inner.size() && (inner[p] == QChar(' ') || inner[p] == QChar('\t')) ) ++p;
+			if( p >= inner.size() ) break;
+			const qsizetype tokStart = p;
+			while( p < inner.size() && inner[p] != QChar(' ') && inner[p] != QChar('\t') ) ++p;
+			const QStringView tok = inner.mid(tokStart, p - tokStart);
+			if( tok == u">" ) {
+				opt.horizontal = true;
+			} else if( tok == u"->" ) {
+				opt.horizontal = true;
+				opt.arrow = true;
+				opt.biArrow = false;
+			} else if( tok == u"<->" ) {
+				opt.horizontal = true;
+				opt.arrow = true;
+				opt.biArrow = true;
+			} else if( tok.compare(u"round", Qt::CaseInsensitive) == 0 ) {
+				opt.rounded = true;
+			} else if( tok.compare(u"left", Qt::CaseInsensitive) == 0 ) {
+				opt.align = Qt::AlignLeft;
+			} else if( tok.compare(u"center", Qt::CaseInsensitive) == 0 ) {
+				opt.align = Qt::AlignCenter;
+			} else if( tok.compare(u"right", Qt::CaseInsensitive) == 0 ) {
+				opt.align = Qt::AlignRight;
+			} else if( tok.startsWith(u"bg=", Qt::CaseInsensitive) ) {
+				const QColor c = parseBoxColor(tok.mid(3));
+				if( !c.isValid() ) return false;
+				opt.bgColor = c;
+			} else if( tok.startsWith(u"color=", Qt::CaseInsensitive) ) {
+				const QColor c = parseBoxColor(tok.mid(6));
+				if( !c.isValid() ) return false;
+				opt.textColor = c;
+			} else {
+				return false;
+			}
+		}
+		afterPos = closeBrace + 1;
+	}
+	if( afterPos < line.size() && line[afterPos] != QChar(' ') )
+		return false;
+
+	outIndent = spaces;
+	outOpt = opt;
+	outText = (afterPos == line.size()) ? QString() : line.mid(afterPos + 1);
+	return true;
+}
+
+struct ProtoBoxNode;
+struct ProtoBoxChild {
+	bool isBox = false;
+	std::shared_ptr<ProtoBoxNode> box;
+	QString rawLine;
+	int srcLine = -1;
+};
+struct ProtoBoxNode {
+	int indent = 0;
+	int contentBaseIndent = -1;
+	ProtoBoxOptions opt;
+	QString title;
+	int srcLine = -1;
+	QVector<ProtoBoxChild> children;
+};
+
+RichBlock parseBoxInnerLine(
+	const QString &line,
+	int srcLine,
+	qreal basePt,
+	const QColor &inheritedColor,
+	Qt::Alignment defaultAlign,
+	const QUrl &baseUrl,
+	const QVector<ProtoCssRule> *cssRules,
+	int (&orderedNums)[8],
+	int &activeListIndent,
+	qreal &activeListLeftMargin)
+{
+	constexpr qreal kListIndentStep = 20.0;
+	auto resetOrdered = [&]() {
+		for( int &n : orderedNums ) n = 0;
+	};
+
+	RichBlock blk;
+	blk.srcStartLine = srcLine;
+	blk.srcEndLine = srcLine;
+	if( inheritedColor.isValid() )
+		blk.baseCharStyle.foreground = inheritedColor;
+
+	QString parsedText;
+	int indent = 0;
+	bool checked = false;
+	if( parseCheckboxLine(line, indent, checked, parsedText) ) {
+		resetOrdered();
+		blk.blockStyle.listMarker = checked ? RichListMarker::CheckboxChecked : RichListMarker::CheckboxUnchecked;
+		blk.blockStyle.listIndent = indent;
+		blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 4.0;
+		blk.blockStyle.bottomMargin = 2.0;
+		activeListIndent = indent;
+		activeListLeftMargin = blk.blockStyle.leftMargin;
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules);
+		return blk;
+	}
+	if( parseListLine(line, indent, parsedText) ) {
+		resetOrdered();
+		static const RichListMarker kBullets[3] = {
+			RichListMarker::Disc,
+			RichListMarker::Circle,
+			RichListMarker::Square,
+		};
+		blk.blockStyle.listMarker = kBullets[indent % 3];
+		blk.blockStyle.listIndent = indent;
+		blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep;
+		blk.blockStyle.bottomMargin = 2.0;
+		activeListIndent = indent;
+		activeListLeftMargin = blk.blockStyle.leftMargin;
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules);
+		return blk;
+	}
+	int parsedNum = 1;
+	if( parseNumListLine(line, indent, parsedNum, parsedText) ) {
+		const int lv = qBound(0, indent, 7);
+		if( orderedNums[lv] == 0 )
+			orderedNums[lv] = qMax(1, parsedNum);
+		else
+			++orderedNums[lv];
+		for( int k = lv + 1; k < 8; ++k )
+			orderedNums[k] = 0;
+		blk.blockStyle.listMarker = RichListMarker::Ordered;
+		blk.blockStyle.listIndent = indent;
+		blk.blockStyle.listMarkerText = QStringLiteral("%1.").arg(orderedNums[lv]);
+		blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 6.0;
+		blk.blockStyle.bottomMargin = 2.0;
+		activeListIndent = indent;
+		activeListLeftMargin = blk.blockStyle.leftMargin;
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules);
+		return blk;
+	}
+
+	QString imgAlt, imgSrc, imgWSpec, imgHSpec;
+	if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
+		activeListIndent = -1;
+		blk.blockStyle.alignment = defaultAlign;
+		blk.blockStyle.topMargin = 2.0;
+		blk.blockStyle.bottomMargin = 4.0;
+		QUrl url(imgSrc);
+		if( url.isRelative() && baseUrl.isValid() )
+			url = baseUrl.resolved(url);
+		const QString localPath = url.isLocalFile() ? url.toLocalFile() : imgSrc;
+		QImage img(localPath);
+		if( !img.isNull() ) {
+			blk.image = std::move(img);
+			blk.imageWidthSpec = imgWSpec;
+			blk.imageHeightSpec = imgHSpec;
+		} else {
+			blk.displayText = imgAlt.isEmpty() ? imgSrc : QStringLiteral("[%1]").arg(imgAlt);
+			blk.baseCharStyle.foreground = QColor(0x88, 0x88, 0x88);
+		}
+		return blk;
+	}
+
+	const QString trimmed = line.trimmed();
+	blk.blockStyle.bottomMargin = 2.0;
+	if( trimmed.isEmpty() ) {
+		activeListIndent = -1;
+		resetOrdered();
+	} else if( activeListIndent >= 0 && !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t')) ) {
+		blk.blockStyle.leftMargin = activeListLeftMargin;
+		parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules);
+		return blk;
+	} else {
+		activeListIndent = -1;
+		blk.blockStyle.alignment = defaultAlign;
+	}
+	parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules);
+	return blk;
+}
+
+RichBlock buildRichBoxBlock(
+	const ProtoBoxNode &node,
+	qreal basePt,
+	const QColor &inheritedColor,
+	const QUrl &baseUrl,
+	const QVector<ProtoCssRule> *cssRules,
+	int (&orderedNums)[8],
+	int depth)
+{
+	RichBlock blk;
+	blk.srcStartLine = node.srcLine;
+	blk.srcEndLine = node.srcLine;
+	blk.blockStyle.topMargin = (depth == 0) ? 6.0 : 4.0;
+	blk.blockStyle.bottomMargin = (depth == 0) ? 6.0 : 4.0;
+
+	auto box = std::make_shared<RichBoxData>();
+	box->horizontal = node.opt.horizontal;
+	box->arrow = node.opt.arrow;
+	box->biArrow = node.opt.biArrow;
+	box->rounded = node.opt.rounded;
+	box->alignment = node.opt.align;
+	box->bgColor = node.opt.bgColor;
+	const QColor activeColor = node.opt.textColor.isValid() ? node.opt.textColor : inheritedColor;
+	box->textColor = activeColor;
+
+	int localListIndent = -1;
+	qreal localListLeftM = 0.0;
+	if( !node.title.isEmpty() || node.children.isEmpty() ) {
+		box->headerBlocks.push_back(parseBoxInnerLine(
+			node.title, node.srcLine, basePt, activeColor, node.opt.align, baseUrl, cssRules,
+			orderedNums, localListIndent, localListLeftM));
+	}
+
+	const int stripBase = (node.contentBaseIndent >= 0) ? node.contentBaseIndent : (node.indent + 2);
+	if( node.opt.horizontal && !node.children.isEmpty() ) {
+		for( const ProtoBoxChild &ch : node.children ) {
+			if( ch.isBox && ch.box ) {
+				std::vector<RichBlock> col;
+				col.push_back(buildRichBoxBlock(*ch.box, basePt, activeColor, baseUrl, cssRules, orderedNums, depth + 1));
+				box->children.push_back(std::move(col));
+			} else if( ch.rawLine.trimmed().isEmpty() ) {
+				continue;
+			} else {
+				if( box->children.empty() || (!box->children.back().empty() && box->children.back().front().box != nullptr) )
+					box->children.emplace_back();
+				const QString innerLine = stripBoxIndent(ch.rawLine, stripBase);
+				box->children.back().push_back(parseBoxInnerLine(
+					innerLine, ch.srcLine, basePt, activeColor, node.opt.align, baseUrl, cssRules,
+					orderedNums, localListIndent, localListLeftM));
+			}
+		}
+	} else {
+		for( const ProtoBoxChild &ch : node.children ) {
+			if( ch.isBox && ch.box ) {
+				std::vector<RichBlock> item;
+				item.push_back(buildRichBoxBlock(*ch.box, basePt, activeColor, baseUrl, cssRules, orderedNums, depth + 1));
+				box->children.push_back(std::move(item));
+			} else {
+				const QString innerLine = ch.rawLine.trimmed().isEmpty() ? QString() : stripBoxIndent(ch.rawLine, stripBase);
+				std::vector<RichBlock> item;
+				item.push_back(parseBoxInnerLine(
+					innerLine, ch.srcLine, basePt, activeColor, node.opt.align, baseUrl, cssRules,
+					orderedNums, localListIndent, localListLeftM));
+				box->children.push_back(std::move(item));
+			}
+		}
+	}
+
+	blk.box = std::move(box);
+	return blk;
+}
 } // namespace
 
 MarkdownPreviewProto::MarkdownPreviewProto(QWidget *parent)
@@ -1715,6 +2022,88 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules);
 			blocks.push_back(std::move(blk));
+			continue;
+		}
+
+		//	BOX 記法（[]{options} text / [] text とインデントされた子要素・入れ子 BOX）
+		int rootBoxIndent = 0;
+		ProtoBoxOptions rootBoxOpt;
+		QString rootBoxTitle;
+		if( parseProtoBoxLine(line, rootBoxIndent, rootBoxOpt, rootBoxTitle) ) {
+			activeListIndent = -1;
+			auto root = std::make_shared<ProtoBoxNode>();
+			root->indent = rootBoxIndent;
+			root->opt = rootBoxOpt;
+			root->title = rootBoxTitle;
+			root->srcLine = static_cast<int>(ln);
+
+			QVector<ProtoBoxNode *> stack;
+			stack.append(root.get());
+			qsizetype lastConsumedLn = ln;
+			qsizetype probeLn = ln + 1;
+			bool afterBlank = false;
+			while( probeLn < lines.size() ) {
+				if( lines[probeLn].trimmed().isEmpty() ) {
+					qsizetype nextNonBlank = probeLn + 1;
+					while( nextNonBlank < lines.size() && lines[nextNonBlank].trimmed().isEmpty() )
+						++nextNonBlank;
+					if( nextNonBlank >= lines.size() || measureBoxIndent(lines[nextNonBlank]) <= rootBoxIndent )
+						break;
+					for( qsizetype k = probeLn; k < nextNonBlank; ++k ) {
+						ProtoBoxChild c;
+						c.isBox = false;
+						c.rawLine.clear();
+						c.srcLine = static_cast<int>(k);
+						stack.back()->children.append(c);
+						lastConsumedLn = k;
+					}
+					probeLn = nextNonBlank;
+					afterBlank = true;
+					continue;
+				}
+				const int ind = measureBoxIndent(lines[probeLn]);
+				int childInd = 0;
+				ProtoBoxOptions childOpt;
+				QString childTitle;
+				const bool isBox = parseProtoBoxLine(lines[probeLn], childInd, childOpt, childTitle);
+				if( isBox ) {
+					if( ind <= rootBoxIndent )
+						break;
+					while( stack.size() > 1 && ind <= stack.back()->indent )
+						stack.pop_back();
+					auto childBox = std::make_shared<ProtoBoxNode>();
+					childBox->indent = childInd;
+					childBox->opt = childOpt;
+					childBox->title = childTitle;
+					childBox->srcLine = static_cast<int>(probeLn);
+					ProtoBoxChild c;
+					c.isBox = true;
+					c.box = childBox;
+					stack.back()->children.append(c);
+					stack.append(childBox.get());
+				} else {
+					if( afterBlank ) {
+						if( ind <= rootBoxIndent )
+							break;
+						while( stack.size() > 1 && ind <= stack.back()->indent )
+							stack.pop_back();
+					}
+					if( stack.back()->contentBaseIndent < 0 && ind > stack.back()->indent )
+						stack.back()->contentBaseIndent = ind;
+					ProtoBoxChild c;
+					c.isBox = false;
+					c.rawLine = lines[probeLn];
+					c.srcLine = static_cast<int>(probeLn);
+					stack.back()->children.append(c);
+				}
+				afterBlank = false;
+				lastConsumedLn = probeLn;
+				++probeLn;
+			}
+			RichBlock boxBlk = buildRichBoxBlock(*root, basePt, QColor(), baseUrl(), &cssRules, orderedNums, 0);
+			boxBlk.srcEndLine = static_cast<int>(lastConsumedLn);
+			blocks.push_back(std::move(boxBlk));
+			ln = lastConsumedLn;
 			continue;
 		}
 

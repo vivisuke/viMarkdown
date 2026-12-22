@@ -99,6 +99,8 @@ struct RichTableData {
 	QRectF tableRect;
 };
 
+struct RichBoxData;
+
 struct RichBlock {
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
@@ -115,6 +117,9 @@ struct RichBlock {
 	//	テーブルブロック用（table != nullptr のときテーブルとしてレイアウト・描画）
 	std::shared_ptr<RichTableData> table;
 
+	//	BOX ブロック用（box != nullptr のときネイティブ枠＋子ブロック群としてレイアウト・描画）
+	std::shared_ptr<RichBoxData> box;
+
 	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
 	std::unique_ptr<QTextLayout> layout;
 	qreal minY = 0.0;
@@ -124,6 +129,32 @@ struct RichBlock {
 	QRectF startColumnRect;
 	QRectF markerRect;
 	QRectF imageRect;
+};
+
+struct RichBoxData {
+	bool horizontal = false;
+	bool arrow = false;
+	bool biArrow = false;
+	bool rounded = false;
+	Qt::Alignment alignment = Qt::AlignLeft;
+	QColor bgColor;
+	QColor textColor;
+	QColor borderColor = QColor(0x66, 0x77, 0x88);
+	qreal padding = 8.0;
+	qreal borderWidth = 1.5;
+	qreal cornerRadius = 8.0;
+
+	std::vector<RichBlock> headerBlocks;
+	std::vector<std::vector<RichBlock>> children;
+
+	//	レイアウト結果キャッシュ
+	QRectF boxRect;
+	struct ArrowDraw {
+		QRectF rect;
+		QString text;
+		QColor color;
+	};
+	QVector<ArrowDraw> arrows;
 };
 
 class RichTextEdit : public QAbstractScrollArea

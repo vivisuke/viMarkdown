@@ -130,6 +130,452 @@ QSizeF computeImageTargetSize(const QSizeF &origSz, qreal maxW, const QString &w
 	}
 	return QSizeF(qMax(1.0, targetW), qMax(1.0, targetH));
 }
+
+QFont makeBlockFont(const RichCharStyle &cs, const QFont &baseFont)
+{
+	QFont f = baseFont;
+	if( cs.monospace ) {
+		f = resolveMonospaceFont(cs.fontPointSize > 0.0 ? cs.fontPointSize : baseFont.pointSizeF());
+	} else {
+		if( !cs.fontFamily.isEmpty() )
+			f.setFamily(cs.fontFamily);
+		if( cs.fontPointSize > 0.0 )
+			f.setPointSizeF(cs.fontPointSize);
+	}
+	if( cs.bold ) f.setBold(true);
+	if( cs.italic ) f.setItalic(true);
+	if( cs.strikeOut ) f.setStrikeOut(true);
+	if( cs.underline ) f.setUnderline(true);
+	return f;
+}
+
+void shiftRichBlockY(RichBlock &blk, qreal dy)
+{
+	if( qAbs(dy) < 1e-6 )
+		return;
+	blk.minY += dy;
+	blk.maxY += dy;
+	blk.firstLineY += dy;
+	blk.startColumnRect.translate(0.0, dy);
+	if( blk.markerRect.isValid() )
+		blk.markerRect.translate(0.0, dy);
+	if( blk.imageRect.isValid() )
+		blk.imageRect.translate(0.0, dy);
+	if( blk.layout ) {
+		for( int i = 0; i < blk.layout->lineCount(); ++i ) {
+			QTextLine ln = blk.layout->lineAt(i);
+			ln.setPosition(ln.position() + QPointF(0.0, dy));
+		}
+	}
+	if( blk.table ) {
+		blk.table->tableRect.translate(0.0, dy);
+		for( RichTableCell &cell : blk.table->cells ) {
+			if( cell.cellRect.isValid() )
+				cell.cellRect.translate(0.0, dy);
+			cell.textPos += QPointF(0.0, dy);
+		}
+	}
+	if( blk.box ) {
+		if( blk.box->boxRect.isValid() )
+			blk.box->boxRect.translate(0.0, dy);
+		for( auto &a : blk.box->arrows )
+			a.rect.translate(0.0, dy);
+		for( RichBlock &hb : blk.box->headerBlocks )
+			shiftRichBlockY(hb, dy);
+		for( auto &col : blk.box->children ) {
+			for( RichBlock &cb : col )
+				shiftRichBlockY(cb, dy);
+		}
+	}
+}
+
+qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const QFont &baseFont, bool isDark)
+{
+	const QRectF colRect(x, y, qMax(10.0, availW), 0.0);
+	blk.startColumnRect = colRect;
+	blk.markerRect = QRectF();
+	blk.imageRect = QRectF();
+
+	if( blk.box ) {
+		blk.layout.reset();
+		RichBoxData &box = *blk.box;
+		box.arrows.clear();
+		const qreal pad = box.padding;
+		const qreal bw = box.borderWidth;
+		const qreal inset = pad + bw;
+		const qreal innerX = x + inset;
+		const qreal innerW = qMax(16.0, availW - inset * 2.0);
+		qreal curY = y + inset;
+		bool hasContent = false;
+
+		for( size_t i = 0; i < box.headerBlocks.size(); ++i ) {
+			RichBlock &hb = box.headerBlocks[i];
+			if( hasContent && hb.blockStyle.topMargin > 0.0 )
+				curY += hb.blockStyle.topMargin;
+			const qreal h = layoutBlockInsideBox(hb, innerX, curY, innerW, baseFont, isDark);
+			curY += h;
+			if( i + 1 < box.headerBlocks.size() || !box.children.empty() )
+				curY += hb.blockStyle.bottomMargin;
+			hasContent = true;
+		}
+
+		if( !box.children.empty() ) {
+			if( hasContent )
+				curY += 4.0;
+			if( box.horizontal ) {
+				const int nCols = static_cast<int>(box.children.size());
+				const bool withArrows = box.arrow && nCols >= 2;
+				qreal gap = withArrows ? 4.0 : 8.0;
+				qreal arrowW = withArrows ? (box.biArrow ? 32.0 : 22.0) : 0.0;
+				const qreal totalArrowSpace = withArrows ? (nCols - 1) * (arrowW + gap * 2.0) : (nCols - 1) * gap;
+				if( withArrows && totalArrowSpace > innerW * 0.45 && nCols > 1 ) {
+					const qreal scaleA = (innerW * 0.45) / totalArrowSpace;
+					arrowW = qMax(12.0, arrowW * scaleA);
+					gap = qMax(2.0, gap * scaleA);
+				}
+				const qreal sepStep = withArrows ? (arrowW + gap * 2.0) : gap;
+				const qreal colW = qMax(16.0, (innerW - (nCols - 1) * sepStep) / qMax(1, nCols));
+				const qreal rowTopY = curY;
+				QVector<qreal> colH(nCols, 0.0);
+				qreal maxColH = 0.0;
+
+				for( int c = 0; c < nCols; ++c ) {
+					const qreal colX = innerX + c * (colW + sepStep);
+					qreal cy = rowTopY;
+					auto &colBlocks = box.children[static_cast<size_t>(c)];
+					for( size_t bi = 0; bi < colBlocks.size(); ++bi ) {
+						RichBlock &cb = colBlocks[bi];
+						if( bi > 0 && cb.blockStyle.topMargin > 0.0 )
+							cy += cb.blockStyle.topMargin;
+						const qreal h = layoutBlockInsideBox(cb, colX, cy, colW, baseFont, isDark);
+						cy += h;
+						if( bi + 1 < colBlocks.size() )
+							cy += cb.blockStyle.bottomMargin;
+					}
+					colH[c] = cy - rowTopY;
+					maxColH = qMax(maxColH, colH[c]);
+				}
+
+				if( withArrows ) {
+					const QColor arrowCol = box.textColor.isValid()
+						? box.textColor
+						: (isDark ? QColor(0x9A, 0xB0, 0xC8) : QColor(0x55, 0x66, 0x77));
+					const QString arrowText = box.biArrow ? QStringLiteral("\u2190\u2192") : QStringLiteral("\u2192");
+					for( int c = 0; c < nCols; ++c ) {
+						if( colH[c] < maxColH ) {
+							const qreal dy = (maxColH - colH[c]) * 0.5;
+							for( RichBlock &cb : box.children[static_cast<size_t>(c)] )
+								shiftRichBlockY(cb, dy);
+						}
+						if( c + 1 < nCols ) {
+							const qreal ax = innerX + c * (colW + sepStep) + colW + gap;
+							box.arrows.append({QRectF(ax, rowTopY, arrowW, qMax(16.0, maxColH)), arrowText, arrowCol});
+						}
+					}
+				}
+				curY = rowTopY + maxColH;
+				hasContent = true;
+			} else {
+				for( size_t gi = 0; gi < box.children.size(); ++gi ) {
+					auto &group = box.children[gi];
+					for( size_t bi = 0; bi < group.size(); ++bi ) {
+						RichBlock &cb = group[bi];
+						if( (gi > 0 || bi > 0) && cb.blockStyle.topMargin > 0.0 )
+							curY += cb.blockStyle.topMargin;
+						const qreal h = layoutBlockInsideBox(cb, innerX, curY, innerW, baseFont, isDark);
+						curY += h;
+						const bool isLast = (gi + 1 == box.children.size() && bi + 1 == group.size());
+						if( !isLast )
+							curY += cb.blockStyle.bottomMargin;
+					}
+				}
+				hasContent = true;
+			}
+		}
+
+		if( !hasContent )
+			curY += qMax(12.0, QFontMetricsF(baseFont).lineSpacing());
+
+		const qreal totalH = (curY + inset) - y;
+		box.boxRect = QRectF(x + bw * 0.5, y + bw * 0.5, qMax(4.0, availW - bw), qMax(4.0, totalH - bw));
+		blk.minY = y;
+		blk.maxY = y + totalH;
+		blk.firstLineY = y;
+		blk.firstLineH = totalH;
+		return totalH;
+	}
+
+	if( !blk.image.isNull() ) {
+		blk.layout.reset();
+		const qreal leftM = blk.blockStyle.leftMargin;
+		const qreal rightM = blk.blockStyle.rightMargin;
+		const qreal effW = qMax(10.0, availW - leftM - rightM);
+		const QSizeF targetSz = computeImageTargetSize(blk.image.deviceIndependentSize(), effW, blk.imageWidthSpec, blk.imageHeightSpec);
+		qreal imgX = x + leftM;
+		if( (blk.blockStyle.alignment & Qt::AlignHCenter) != 0 )
+			imgX += qMax(0.0, (effW - targetSz.width()) * 0.5);
+		else if( (blk.blockStyle.alignment & Qt::AlignRight) != 0 )
+			imgX += qMax(0.0, effW - targetSz.width());
+		blk.imageRect = QRectF(imgX, y, targetSz.width(), targetSz.height());
+		blk.minY = y;
+		blk.maxY = y + targetSz.height();
+		blk.firstLineY = y;
+		blk.firstLineH = targetSz.height();
+		return targetSz.height();
+	}
+
+	const QFont blkFont = makeBlockFont(blk.baseCharStyle, baseFont);
+	const QFontMetricsF fm(blkFont);
+	const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
+
+	qreal leftM = blk.blockStyle.leftMargin;
+	if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
+		const qreal numW = fm.horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
+		leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
+		blk.blockStyle.leftMargin = leftM;
+	}
+	const qreal rightM = blk.blockStyle.rightMargin;
+	const qreal effW = qMax(10.0, availW - leftM - rightM);
+
+	blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
+	QTextOption opt;
+	opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+	opt.setAlignment(blk.blockStyle.alignment);
+	blk.layout->setTextOption(opt);
+	if( !blk.spans.empty() ) {
+		QList<QTextLayout::FormatRange> formats;
+		formats.reserve(static_cast<qsizetype>(blk.spans.size()));
+		for( const RichInlineSpan &sp : blk.spans ) {
+			if( sp.length <= 0 ) continue;
+			QTextLayout::FormatRange fr;
+			fr.start = sp.start;
+			fr.length = sp.length;
+			fr.format = toTextCharFormat(sp.style, blkFont, isDark);
+			formats.append(fr);
+		}
+		if( !formats.isEmpty() )
+			blk.layout->setFormats(formats);
+	}
+
+	qreal curY = y;
+	blk.firstLineY = y;
+	blk.firstLineH = emptyLineH;
+	blk.layout->beginLayout();
+	if( blk.displayText.isEmpty() ) {
+		QTextLine line = blk.layout->createLine();
+		if( line.isValid() ) {
+			line.setLineWidth(effW);
+			line.setPosition(QPointF(x + leftM, curY));
+			const qreal lh = qMax(emptyLineH, line.height());
+			blk.firstLineH = lh;
+			curY += lh;
+		} else {
+			curY += emptyLineH;
+		}
+	} else {
+		bool first = true;
+		for( ;; ) {
+			QTextLine line = blk.layout->createLine();
+			if( !line.isValid() ) break;
+			line.setLineWidth(effW);
+			line.setPosition(QPointF(x + leftM, curY));
+			const qreal lh = line.height();
+			if( first ) {
+				blk.firstLineY = curY;
+				blk.firstLineH = lh;
+				first = false;
+			}
+			curY += lh;
+		}
+	}
+	blk.layout->endLayout();
+
+	if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
+		|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
+	{
+		const qreal boxSz = qBound(10.0, blk.firstLineH * 0.65, 16.0);
+		const qreal bx = x + leftM - boxSz - 6.0;
+		const qreal by = blk.firstLineY + (blk.firstLineH - boxSz) * 0.5;
+		blk.markerRect = QRectF(bx, by, boxSz, boxSz);
+	}
+	blk.minY = y;
+	blk.maxY = curY;
+	return curY - y;
+}
+
+void drawRichBlock(
+	QPainter &p,
+	const RichBlock &blk,
+	const QColor &textCol,
+	const QColor &sepCol,
+	const QColor &baseBg,
+	bool isDark,
+	qreal visTop,
+	qreal visBottom,
+	const QFont &baseFont)
+{
+	if( !blk.layout && blk.image.isNull() && !blk.table && !blk.box )
+		return;
+	if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
+		return;
+
+	if( blk.box ) {
+		const RichBoxData &box = *blk.box;
+		if( box.boxRect.isValid() ) {
+			p.save();
+			p.setRenderHint(QPainter::Antialiasing, box.rounded);
+			const QColor borderCol = isDark ? QColor(0x7A, 0x8A, 0x9C) : box.borderColor;
+			p.setPen(QPen(borderCol, box.borderWidth));
+			p.setBrush(box.bgColor.isValid() ? QBrush(box.bgColor) : QBrush(Qt::NoBrush));
+			if( box.rounded ) {
+				const qreal rad = qMin(box.cornerRadius, qMin(box.boxRect.width(), box.boxRect.height()) * 0.5);
+				p.drawRoundedRect(box.boxRect, rad, rad);
+			} else {
+				p.drawRect(box.boxRect);
+			}
+			p.restore();
+		}
+		for( const RichBlock &hb : box.headerBlocks )
+			drawRichBlock(p, hb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+		for( const auto &col : box.children ) {
+			for( const RichBlock &cb : col )
+				drawRichBlock(p, cb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+		}
+		if( !box.arrows.isEmpty() ) {
+			p.save();
+			QFont af = baseFont;
+			af.setBold(true);
+			if( af.pointSizeF() > 0.0 )
+				af.setPointSizeF(af.pointSizeF() * 1.15);
+			p.setFont(af);
+			for( const auto &a : box.arrows ) {
+				p.setPen(a.color);
+				p.drawText(a.rect, Qt::AlignCenter, a.text);
+			}
+			p.restore();
+		}
+		return;
+	}
+
+	if( !blk.image.isNull() && blk.imageRect.isValid() ) {
+		p.save();
+		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		p.drawImage(blk.imageRect, blk.image);
+		p.restore();
+		return;
+	}
+
+	if( blk.table ) {
+		const RichTableData &tbl = *blk.table;
+		const QColor bCol = isDark ? QColor(0x52, 0x58, 0x66) : tbl.borderColor;
+		for( const RichTableCell &cell : tbl.cells ) {
+			if( !cell.cellRect.isValid() )
+				continue;
+			if( cell.cellRect.bottom() + 2.0 < visTop || cell.cellRect.top() - 2.0 > visBottom )
+				continue;
+			if( cell.background.isValid() )
+				p.fillRect(cell.cellRect, cell.background);
+			p.setPen(QPen(bCol, 1.0));
+			p.setBrush(Qt::NoBrush);
+			p.drawRect(cell.cellRect);
+			if( cell.layout ) {
+				p.save();
+				p.setClipRect(cell.cellRect);
+				const QColor cPen = cell.baseCharStyle.foreground.isValid() ? cell.baseCharStyle.foreground : textCol;
+				p.setPen(cPen);
+				cell.layout->draw(&p, cell.textPos);
+				p.restore();
+			}
+		}
+		return;
+	}
+
+	if( blk.blockStyle.headingBarWidth > 0 && blk.blockStyle.headingBarColor.isValid() && blk.maxY > blk.minY ) {
+		const QRectF barR(blk.startColumnRect.left(),
+		                  blk.minY + 1.0,
+		                  static_cast<qreal>(blk.blockStyle.headingBarWidth),
+		                  qMax(4.0, blk.maxY - blk.minY - 2.0));
+		p.fillRect(barR, blk.blockStyle.headingBarColor);
+	}
+
+	const QColor blkPenCol = blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol;
+	if( blk.blockStyle.listMarker != RichListMarker::None ) {
+		p.save();
+		p.setRenderHint(QPainter::Antialiasing, true);
+		const qreal markerRight = blk.startColumnRect.left() + blk.blockStyle.leftMargin - 6.0;
+		const qreal cy = blk.firstLineY + blk.firstLineH * 0.5;
+		switch( blk.blockStyle.listMarker ) {
+		case RichListMarker::Disc: {
+			const qreal r = qBound(2.2, blk.firstLineH * 0.14, 3.6);
+			p.setPen(Qt::NoPen);
+			p.setBrush(blkPenCol);
+			p.drawEllipse(QPointF(markerRight - r - 2.0, cy), r, r);
+			break;
+		}
+		case RichListMarker::Circle: {
+			const qreal r = qBound(2.2, blk.firstLineH * 0.14, 3.6);
+			p.setPen(QPen(blkPenCol, 1.2));
+			p.setBrush(Qt::NoBrush);
+			p.drawEllipse(QPointF(markerRight - r - 2.0, cy), r, r);
+			break;
+		}
+		case RichListMarker::Square: {
+			const qreal s = qBound(4.2, blk.firstLineH * 0.26, 6.4);
+			p.setPen(Qt::NoPen);
+			p.setBrush(blkPenCol);
+			p.drawRect(QRectF(markerRight - s - 2.0, cy - s * 0.5, s, s));
+			break;
+		}
+		case RichListMarker::Ordered: {
+			p.setFont(blk.layout ? blk.layout->font() : baseFont);
+			p.setPen(blkPenCol);
+			const QRectF numR(blk.startColumnRect.left(), blk.firstLineY,
+			                  qMax(10.0, blk.blockStyle.leftMargin - 6.0), blk.firstLineH);
+			p.drawText(numR, Qt::AlignRight | Qt::AlignVCenter, blk.blockStyle.listMarkerText);
+			break;
+		}
+		case RichListMarker::CheckboxUnchecked:
+		case RichListMarker::CheckboxChecked: {
+			const QRectF box = blk.markerRect.isValid()
+				? blk.markerRect
+				: QRectF(markerRight - 12.0, cy - 6.0, 12.0, 12.0);
+			const bool checked = (blk.blockStyle.listMarker == RichListMarker::CheckboxChecked);
+			if( checked ) {
+				const QColor accent = isDark ? QColor(0x60, 0xA5, 0xFA) : QColor(0x25, 0x63, 0xEB);
+				p.setPen(QPen(accent, 1.2));
+				p.setBrush(accent);
+				p.drawRoundedRect(box, 2.0, 2.0);
+				QPen chkPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+				p.setPen(chkPen);
+				p.drawLine(QPointF(box.left() + box.width() * 0.22, box.top() + box.height() * 0.52),
+				           QPointF(box.left() + box.width() * 0.44, box.top() + box.height() * 0.74));
+				p.drawLine(QPointF(box.left() + box.width() * 0.44, box.top() + box.height() * 0.74),
+				           QPointF(box.left() + box.width() * 0.80, box.top() + box.height() * 0.28));
+			} else {
+				p.setPen(QPen(isDark ? QColor(0x9A, 0xA0, 0xA8) : QColor(0x66, 0x70, 0x80), 1.2));
+				p.setBrush(baseBg);
+				p.drawRoundedRect(box, 2.0, 2.0);
+			}
+			break;
+		}
+		case RichListMarker::None:
+			break;
+		}
+		p.restore();
+	}
+
+	if( blk.layout ) {
+		p.setPen(blkPenCol);
+		blk.layout->draw(&p, QPointF(0.0, 0.0));
+	}
+
+	if( blk.blockStyle.headingSeparator && blk.maxY > blk.minY ) {
+		const qreal sepY = blk.maxY + 2.0;
+		p.setPen(QPen(sepCol, 1.0));
+		p.drawLine(QPointF(blk.startColumnRect.left(), sepY),
+		           QPointF(blk.startColumnRect.right(), sepY));
+	}
+}
 } // namespace
 
 RichTextEdit::RichTextEdit(QWidget *parent)
@@ -294,7 +740,8 @@ void RichTextEdit::relayout()
 		const bool isSpanAll = (m_pageColumnsEnabled && m_columnCount > 1 && blk.blockStyle.spanAllColumns);
 		const bool isImageBlock = !blk.image.isNull();
 		const bool isTableBlock = (blk.table != nullptr && blk.table->rowCount > 0 && blk.table->colCount > 0);
-		const bool hasVisibleContent = isImageBlock || isTableBlock || !blk.displayText.isEmpty() || blk.blockStyle.listMarker != RichListMarker::None;
+		const bool isBoxBlock = (blk.box != nullptr);
+		const bool hasVisibleContent = isImageBlock || isTableBlock || isBoxBlock || !blk.displayText.isEmpty() || blk.blockStyle.listMarker != RichListMarker::None;
 
 		if( m_pageColumnsEnabled ) {
 			if( isSpanAll ) {
@@ -430,6 +877,33 @@ void RichTextEdit::relayout()
 			maxBottom = qMax(maxBottom, blk.maxY);
 			curY += targetSz.height() + blk.blockStyle.bottomMargin;
 
+			if( m_pageColumnsEnabled ) {
+				if( isSpanAll ) {
+					sectionTopY = curY;
+					sectionMaxY = curY;
+					curColIdx = 0;
+					hasColumnContentInSection = false;
+				} else {
+					hasColumnContentInSection = true;
+					sectionMaxY = qMax(sectionMaxY, curY);
+				}
+			}
+			continue;
+		}
+
+		if( isBoxBlock ) {
+			const qreal leftM = blk.blockStyle.leftMargin;
+			const qreal rightM = blk.blockStyle.rightMargin;
+			qreal availW = qMax(20.0, curRect.width() - leftM - rightM);
+			qreal boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark);
+			if( advanceRectIfNeeded(boxH) ) {
+				availW = qMax(20.0, curRect.width() - leftM - rightM);
+				boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark);
+			}
+			blk.startColumnRect = curRect;
+			maxRight = qMax(maxRight, curRect.left() + leftM + availW);
+			maxBottom = qMax(maxBottom, blk.maxY);
+			curY += boxH + blk.blockStyle.bottomMargin;
 			if( m_pageColumnsEnabled ) {
 				if( isSpanAll ) {
 					sectionTopY = curY;
@@ -968,129 +1442,10 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 	if( !m_blocks.empty() ) {
 		const QColor textCol = palette().color(QPalette::Text);
 		const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
-		for( const RichBlock &blk : m_blocks ) {
-			if( !blk.layout && blk.image.isNull() && !blk.table )
-				continue;
-			if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
-				continue;
-
-			if( !blk.image.isNull() && blk.imageRect.isValid() ) {
-				p.save();
-				p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-				p.drawImage(blk.imageRect, blk.image);
-				p.restore();
-				continue;
-			}
-
-			if( blk.table ) {
-				const RichTableData &tbl = *blk.table;
-				const QColor bCol = isDark ? QColor(0x52, 0x58, 0x66) : tbl.borderColor;
-				for( const RichTableCell &cell : tbl.cells ) {
-					if( !cell.cellRect.isValid() )
-						continue;
-					if( cell.cellRect.bottom() + 2.0 < visTop || cell.cellRect.top() - 2.0 > visBottom )
-						continue;
-					if( cell.background.isValid() )
-						p.fillRect(cell.cellRect, cell.background);
-					p.setPen(QPen(bCol, 1.0));
-					p.setBrush(Qt::NoBrush);
-					p.drawRect(cell.cellRect);
-					if( cell.layout ) {
-						p.save();
-						p.setClipRect(cell.cellRect);
-						const QColor cPen = cell.baseCharStyle.foreground.isValid() ? cell.baseCharStyle.foreground : textCol;
-						p.setPen(cPen);
-						cell.layout->draw(&p, cell.textPos);
-						p.restore();
-					}
-				}
-				continue;
-			}
-
-			if( blk.blockStyle.headingBarWidth > 0 && blk.blockStyle.headingBarColor.isValid() && blk.maxY > blk.minY ) {
-				const QRectF barR(blk.startColumnRect.left(),
-				                  blk.minY + 1.0,
-				                  static_cast<qreal>(blk.blockStyle.headingBarWidth),
-				                  qMax(4.0, blk.maxY - blk.minY - 2.0));
-				p.fillRect(barR, blk.blockStyle.headingBarColor);
-			}
-
-			const QColor blkPenCol = blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol;
-			if( blk.blockStyle.listMarker != RichListMarker::None ) {
-				p.save();
-				p.setRenderHint(QPainter::Antialiasing, true);
-				const qreal markerRight = blk.startColumnRect.left() + blk.blockStyle.leftMargin - 6.0;
-				const qreal cy = blk.firstLineY + blk.firstLineH * 0.5;
-				switch( blk.blockStyle.listMarker ) {
-				case RichListMarker::Disc: {
-					const qreal r = qBound(2.2, blk.firstLineH * 0.14, 3.6);
-					p.setPen(Qt::NoPen);
-					p.setBrush(blkPenCol);
-					p.drawEllipse(QPointF(markerRight - r - 2.0, cy), r, r);
-					break;
-				}
-				case RichListMarker::Circle: {
-					const qreal r = qBound(2.2, blk.firstLineH * 0.14, 3.6);
-					p.setPen(QPen(blkPenCol, 1.2));
-					p.setBrush(Qt::NoBrush);
-					p.drawEllipse(QPointF(markerRight - r - 2.0, cy), r, r);
-					break;
-				}
-				case RichListMarker::Square: {
-					const qreal s = qBound(4.2, blk.firstLineH * 0.26, 6.4);
-					p.setPen(Qt::NoPen);
-					p.setBrush(blkPenCol);
-					p.drawRect(QRectF(markerRight - s - 2.0, cy - s * 0.5, s, s));
-					break;
-				}
-				case RichListMarker::Ordered: {
-					p.setFont(blk.layout->font());
-					p.setPen(blkPenCol);
-					const QRectF numR(blk.startColumnRect.left(), blk.firstLineY,
-					                  qMax(10.0, blk.blockStyle.leftMargin - 6.0), blk.firstLineH);
-					p.drawText(numR, Qt::AlignRight | Qt::AlignVCenter, blk.blockStyle.listMarkerText);
-					break;
-				}
-				case RichListMarker::CheckboxUnchecked:
-				case RichListMarker::CheckboxChecked: {
-					const QRectF box = blk.markerRect.isValid()
-						? blk.markerRect
-						: QRectF(markerRight - 12.0, cy - 6.0, 12.0, 12.0);
-					const bool checked = (blk.blockStyle.listMarker == RichListMarker::CheckboxChecked);
-					if( checked ) {
-						const QColor accent = isDark ? QColor(0x60, 0xA5, 0xFA) : QColor(0x25, 0x63, 0xEB);
-						p.setPen(QPen(accent, 1.2));
-						p.setBrush(accent);
-						p.drawRoundedRect(box, 2.0, 2.0);
-						QPen chkPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-						p.setPen(chkPen);
-						p.drawLine(QPointF(box.left() + box.width() * 0.22, box.top() + box.height() * 0.52),
-						           QPointF(box.left() + box.width() * 0.44, box.top() + box.height() * 0.74));
-						p.drawLine(QPointF(box.left() + box.width() * 0.44, box.top() + box.height() * 0.74),
-						           QPointF(box.left() + box.width() * 0.80, box.top() + box.height() * 0.28));
-					} else {
-						p.setPen(QPen(isDark ? QColor(0x9A, 0xA0, 0xA8) : QColor(0x66, 0x70, 0x80), 1.2));
-						p.setBrush(palette().base());
-						p.drawRoundedRect(box, 2.0, 2.0);
-					}
-					break;
-				}
-				case RichListMarker::None:
-					break;
-				}
-				p.restore();
-			}
-
-			p.setPen(blkPenCol);
-			blk.layout->draw(&p, QPointF(0.0, 0.0));
-
-			if( blk.blockStyle.headingSeparator && blk.maxY > blk.minY ) {
-				const qreal sepY = blk.maxY + 2.0;
-				p.setPen(QPen(sepCol, 1.0));
-				p.drawLine(QPointF(blk.startColumnRect.left(), sepY),
-				           QPointF(blk.startColumnRect.right(), sepY));
-			}
-		}
+		const QColor baseBg = palette().color(QPalette::Base);
+		const QFont baseFont = font();
+		for( const RichBlock &blk : m_blocks )
+			drawRichBlock(p, blk, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
 	}
 	p.restore();
 }
