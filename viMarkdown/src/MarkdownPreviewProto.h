@@ -39,8 +39,6 @@ public:
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
 
-	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
-	void setZoomChangeCallback(std::function<void(int)> cb) { m_onZoomChange = std::move(cb); }
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
@@ -69,8 +67,6 @@ private:
 	bool m_printLandscape = false;
 	MarkdownPreview::PrintHeaderFooter m_printHF;
 
-	std::function<void(int)> m_onFontSizeChange;
-	std::function<void(int)> m_onZoomChange;
 	std::function<void(int, bool)> m_onCheckboxToggled;
 	std::function<void(int, int, const QString &)> m_onEdit;
 	std::function<void(bool)> m_onUndoRedo;

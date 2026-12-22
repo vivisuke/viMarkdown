@@ -527,7 +527,7 @@ SPR# 状 P Open Close ver     Type  概要
 0523 ● C 12/22            │問題│:br: は何らかの強調表示を行なった方がよい
 0524 ◎ C 12/22 12/22 04010│ToDo│QTextEdit とインタフェース互換性がある RichTextEdit クラス追加
 0525 ◎ C 12/22 12/22 04010│ToDo│Other > Test > &RichTextEdit トグルメニューを追加
-0526 ● C 12/22            │ToDo│
+0526 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：Ctrl + ホイールで拡大縮小
 0527 ● C 12/22            │ToDo│
 0528 ● C 12/22            │ToDo│
 0529 ● C 12/22            │ToDo│

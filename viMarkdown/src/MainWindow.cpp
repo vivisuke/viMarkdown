@@ -1003,6 +1003,10 @@ MainWindow::MainWindow(QWidget *parent)
                         if (ed && ed->markdownHighlight() && !ed->isDiffMode())
                             pv->setMarkdown(ed->document());
                     }
+                    if (sp->count() >= 6) {
+                        if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(sp->widget(5)))
+                            proto->setPageLayoutMode(m_pageLayoutMode);
+                    }
                 }
             }
         }
@@ -1769,6 +1773,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             edit->setFocus();
     });
     auto *previewProto = new MarkdownPreviewProto(splitter);
+    previewProto->setFont(preview->font());
+    previewProto->setZoomPercent(m_previewZoomPercent);
+    previewProto->setPageLayoutMode(m_pageLayoutMode);
     splitter->addWidget(edit);
     splitter->addWidget(preview);
     splitter->addWidget(miniMap);
@@ -1894,6 +1901,25 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
     preview->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
         recordJump(splitter, fromPos, splitter, toPos);
     });
+    if (splitter->count() >= 6) {
+        if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5))) {
+            proto->setFontSizeChangeCallback([this](int delta) {
+                const int newSize = qBound(3, m_previewFontSize + delta, 64);
+                if (newSize != m_previewFontSize) {
+                    applyPreviewFont(m_previewFontFamily, newSize);
+                    QSettings settings;
+                    settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
+                }
+                statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
+            });
+            proto->setZoomChangeCallback([this](int deltaPercent) {
+                const int newZoom = (deltaPercent == 0) ? 100 : qBound(10, m_previewZoomPercent + deltaPercent, 300);
+                if (newZoom != m_previewZoomPercent)
+                    applyPreviewZoom(newZoom);
+                statusBar()->showMessage(tr("Preview Zoom: %1%").arg(m_previewZoomPercent), 5000);
+            });
+        }
+    }
 
     auto syncingCursor = std::make_shared<bool>(false);
     edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
@@ -1910,6 +1936,10 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                     : edit->document()->lineMgr().lineAtPos(tc.position());
                 headingsChanged = true;
                 preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
+                if (m_useRichTextEditPreview && splitter->count() >= 6) {
+                    if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                        proto->updateMarkdown(edit->document(), hintLine);
+                }
                 if (!*syncingCursor) {
                     *syncingCursor = true;
                     preview->setCursorFromSrcPos(
@@ -2462,6 +2492,10 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
         splitter->setSizes({w, 0, 0, 0, 0, 0});
     } else if (m_useRichTextEditPreview) {
         preview->hide();
+        previewProto->setFont(preview->font());
+        previewProto->setZoomPercent(m_previewZoomPercent);
+        previewProto->setPageLayoutMode(m_pageLayoutMode);
+        previewProto->setMarkdown(edit->document());
         previewProto->show();
         splitter->setSizes({w / 2, 0, 0, 0, 0, w - w / 2});
     } else {
@@ -3090,6 +3124,10 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
             preview->document()->setDefaultFont(f);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
+            if (splitter && splitter->count() >= 6) {
+                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                    proto->setFont(f);
+            }
         }
     }
 }
@@ -3103,6 +3141,10 @@ void MainWindow::applyPreviewZoom(int percent)
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
             if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
                 preview->setZoomPercent(m_previewZoomPercent);
+            if (splitter->count() >= 6) {
+                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                    proto->setZoomPercent(m_previewZoomPercent);
+            }
         }
     }
 }
@@ -4651,28 +4693,24 @@ bool MainWindow::openFile(const QString &filePath)
     if (MarkdownPreview *preview = currentPreviewEdit()) {
         auto *splitter = qobject_cast<QSplitter *>(activeTab);
         if (isMarkdown) {
-            preview->show();
-            if (splitter) {
-                const int w = qMax(200, splitter->width());
-                if (splitter->count() >= 5)
-                    splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
-                else
-                    splitter->setSizes({w / 2, w - w / 2, 0, 0});
-            }
             preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
             preview->setMarkdown(edit->document());
+            if (splitter && splitter->count() >= 6) {
+                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                    proto->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
+            }
+            if (splitter)
+                syncPreviewPaneVisibility(splitter);
             edit->updateSearchMarkers();
             edit->viewport()->update();
         } else {
             preview->clear();
-            preview->hide();
-            if (splitter) {
-                const int w = qMax(200, splitter->width());
-                if (splitter->count() >= 5)
-                    splitter->setSizes({w, 0, 0, 0, 0});
-                else
-                    splitter->setSizes({w, 0, 0, 0});
+            if (splitter && splitter->count() >= 6) {
+                if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                    proto->clear();
             }
+            if (splitter)
+                syncPreviewPaneVisibility(splitter);
         }
     }
     setWindowTitle(fi.fileName() + QStringLiteral(" - viMarkdown ") + VER_STR);

@@ -1,8 +1,17 @@
 #include "RichTextEdit.h"
 
+#include <QEvent>
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPen>
 #include <QResizeEvent>
+#include <QScrollBar>
+#include <QTextLayout>
+#include <QTextOption>
+#include <QWheelEvent>
+#include <cmath>
+#include <limits>
 
 RichTextEdit::RichTextEdit(QWidget *parent)
 	: QAbstractScrollArea(parent)
@@ -20,9 +29,231 @@ void RichTextEdit::setReadOnly(bool ro)
 	m_readOnly = ro;
 }
 
+void RichTextEdit::setPlainText(const QString &text)
+{
+	QString normalized = text;
+	normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	normalized.replace(QChar('\r'), QChar('\n'));
+	m_plainText = std::move(normalized);
+
+	m_blocks.clear();
+	const QStringList lines = m_plainText.split(QChar('\n'));
+	m_blocks.reserve(static_cast<size_t>(lines.size()));
+	for( const QString &ln : lines ) {
+		ParagraphBlock blk;
+		blk.text = ln;
+		m_blocks.push_back(std::move(blk));
+	}
+	relayout();
+}
+
+void RichTextEdit::setLayoutRects(const QVector<QRectF> &rects)
+{
+	m_pageColumnsEnabled = false;
+	m_pageRects.clear();
+	m_layoutRects = rects;
+	relayout();
+}
+
+void RichTextEdit::clearLayoutRects()
+{
+	if( m_layoutRects.isEmpty() )
+		return;
+	m_layoutRects.clear();
+	relayout();
+}
+
+void RichTextEdit::setPageColumnsLayout(const QSizeF &pageSize, const QMarginsF &margins, int columns, qreal columnGap, qreal pageGap)
+{
+	m_pageColumnsEnabled = true;
+	m_pageSize = QSizeF(qMax(120.0, pageSize.width()), qMax(120.0, pageSize.height()));
+	m_pageMargins = margins;
+	m_columnCount = qBound(1, columns, 8);
+	m_columnGap = qMax(0.0, columnGap);
+	m_pageGap = qMax(8.0, pageGap);
+	m_layoutRects.clear();
+	relayout();
+}
+
+void RichTextEdit::clearPageColumnsLayout()
+{
+	if( !m_pageColumnsEnabled )
+		return;
+	m_pageColumnsEnabled = false;
+	m_pageRects.clear();
+	relayout();
+}
+
+void RichTextEdit::relayout()
+{
+	const qreal scale = zoomScale();
+	const qreal vpW = viewport() ? static_cast<qreal>(viewport()->width()) : 600.0;
+
+	m_pageRects.clear();
+	QVector<QRectF> activeRects;
+
+	qreal pageX = m_margin;
+	auto appendPage = [&]() {
+		const int pageIdx = static_cast<int>(m_pageRects.size());
+		const qreal pageTop = m_pageGap + pageIdx * (m_pageSize.height() + m_pageGap);
+		const QRectF pageR(pageX, pageTop, m_pageSize.width(), m_pageSize.height());
+		m_pageRects.append(pageR);
+
+		const qreal contentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+		const qreal contentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
+		const qreal colW = qMax(20.0, (contentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+		for( int c = 0; c < m_columnCount; ++c ) {
+			const qreal colX = pageX + m_pageMargins.left() + c * (colW + m_columnGap);
+			activeRects.append(QRectF(colX, pageTop + m_pageMargins.top(), colW, contentH));
+		}
+	};
+
+	if( m_pageColumnsEnabled ) {
+		pageX = qMax(m_pageGap, (vpW / scale - m_pageSize.width()) * 0.5);
+		appendPage();
+	} else if( !m_layoutRects.isEmpty() ) {
+		activeRects = m_layoutRects;
+	} else {
+		const qreal availW = qMax(40.0, vpW / scale - m_margin * 2.0);
+		activeRects.append(QRectF(m_margin, m_margin, availW, 0.0));
+	}
+
+	const QFont f = font();
+	const QFontMetricsF fm(f);
+	const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
+	QTextOption opt;
+	opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+
+	int rectIdx = 0;
+	QRectF curRect = activeRects[0];
+	qreal curY = curRect.top();
+	qreal maxRight = 0.0;
+	qreal maxBottom = 0.0;
+
+	auto advanceRectIfNeeded = [&](qreal itemH) -> bool {
+		if( curRect.height() > 0.0
+			&& curY + itemH > curRect.bottom()
+			&& curY > curRect.top() )
+		{
+			if( rectIdx + 1 >= activeRects.size() && m_pageColumnsEnabled )
+				appendPage();
+			if( rectIdx + 1 < activeRects.size() ) {
+				++rectIdx;
+				curRect = activeRects[rectIdx];
+				curY = curRect.top();
+				return true;
+			}
+		}
+		return false;
+	};
+
+	for( ParagraphBlock &blk : m_blocks ) {
+		blk.layout = std::make_unique<QTextLayout>(blk.text, f);
+		blk.layout->setTextOption(opt);
+		blk.minY = std::numeric_limits<qreal>::max();
+		blk.maxY = std::numeric_limits<qreal>::lowest();
+
+		blk.layout->beginLayout();
+		if( blk.text.isEmpty() ) {
+			advanceRectIfNeeded(emptyLineH);
+			QTextLine line = blk.layout->createLine();
+			if( line.isValid() ) {
+				line.setLineWidth(qMax(1.0, curRect.width()));
+				line.setPosition(QPointF(curRect.left(), curY));
+				const qreal lh = qMax(emptyLineH, line.height());
+				blk.minY = curY;
+				blk.maxY = curY + lh;
+				curY += lh;
+			} else {
+				blk.minY = curY;
+				blk.maxY = curY + emptyLineH;
+				curY += emptyLineH;
+			}
+		} else {
+			for( ;; ) {
+				QTextLine line = blk.layout->createLine();
+				if( !line.isValid() )
+					break;
+				line.setLineWidth(qMax(1.0, curRect.width()));
+				if( advanceRectIfNeeded(line.height()) )
+					line.setLineWidth(qMax(1.0, curRect.width()));
+				line.setPosition(QPointF(curRect.left(), curY));
+				const qreal lh = line.height();
+				blk.minY = qMin(blk.minY, curY);
+				blk.maxY = qMax(blk.maxY, curY + lh);
+				maxRight = qMax(maxRight, curRect.left() + line.naturalTextWidth());
+				curY += lh;
+			}
+		}
+		blk.layout->endLayout();
+
+		if( blk.maxY > blk.minY )
+			maxBottom = qMax(maxBottom, blk.maxY);
+		else
+			blk.minY = blk.maxY = curY;
+		curY += m_paragraphSpacing;
+	}
+
+	if( m_pageColumnsEnabled ) {
+		for( const QRectF &pr : m_pageRects ) {
+			maxRight = qMax(maxRight, pr.right());
+			maxBottom = qMax(maxBottom, pr.bottom());
+		}
+		m_contentWidth = maxRight + m_pageGap;
+		m_contentHeight = maxBottom + m_pageGap;
+	} else {
+		for( const QRectF &r : activeRects ) {
+			maxRight = qMax(maxRight, r.right());
+			if( r.height() > 0.0 )
+				maxBottom = qMax(maxBottom, r.bottom());
+		}
+		m_contentWidth = maxRight + m_margin;
+		m_contentHeight = maxBottom + m_margin;
+	}
+	updateScrollBars();
+	if( viewport() )
+		viewport()->update();
+}
+
+void RichTextEdit::updateScrollBars()
+{
+	if( !viewport() )
+		return;
+	const qreal scale = zoomScale();
+	const int vpH = qMax(1, viewport()->height());
+	const int vpW = qMax(1, viewport()->width());
+	const int totalH = static_cast<int>(std::ceil(m_contentHeight * scale));
+	const int totalW = static_cast<int>(std::ceil(m_contentWidth * scale));
+
+	if( QScrollBar *vsb = verticalScrollBar() ) {
+		const int maxV = qMax(0, totalH - vpH);
+		vsb->setRange(0, maxV);
+		vsb->setPageStep(vpH);
+		vsb->setSingleStep(qMax(16, static_cast<int>(std::ceil(QFontMetricsF(font()).lineSpacing() * scale))));
+	}
+	if( QScrollBar *hsb = horizontalScrollBar() ) {
+		const bool allowHoriz = m_pageColumnsEnabled || !m_layoutRects.isEmpty();
+		const int maxH = allowHoriz ? qMax(0, totalW - vpW) : 0;
+		hsb->setRange(0, maxH);
+		hsb->setPageStep(vpW);
+		hsb->setSingleStep(20);
+	}
+}
+
 void RichTextEdit::clear()
 {
-	viewport()->update();
+	m_plainText.clear();
+	m_blocks.clear();
+	m_pageRects.clear();
+	m_contentWidth = 0.0;
+	m_contentHeight = 0.0;
+	if( m_pageColumnsEnabled )
+		relayout();
+	else {
+		updateScrollBars();
+		if( viewport() )
+			viewport()->update();
+	}
 }
 
 void RichTextEdit::copy()
@@ -35,21 +266,123 @@ void RichTextEdit::selectAll()
 
 void RichTextEdit::setZoomPercent(int percent)
 {
-	const int clamped = qBound(50, percent, 300);
+	const int clamped = qBound(10, percent, 300);
 	if( m_zoomPercent == clamped )
 		return;
+	const qreal oldScale = zoomScale();
+	const qreal oldLogicalY = (verticalScrollBar() && oldScale > 0.0)
+		? (static_cast<qreal>(verticalScrollBar()->value()) / oldScale)
+		: 0.0;
 	m_zoomPercent = clamped;
-	viewport()->update();
+	relayout();
+	if( QScrollBar *vsb = verticalScrollBar() )
+		vsb->setValue(qBound(vsb->minimum(), qRound(oldLogicalY * zoomScale()), vsb->maximum()));
 }
 
 void RichTextEdit::paintEvent(QPaintEvent *event)
 {
 	QPainter p(viewport());
-	p.fillRect(event->rect(), palette().base());
+	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+	if( m_pageColumnsEnabled ) {
+		p.fillRect(event->rect(), isDark ? QColor(0x1E, 0x1E, 0x22) : QColor(0xE8, 0xEC, 0xEF));
+	} else {
+		p.fillRect(event->rect(), palette().base());
+	}
+
+	const qreal scale = zoomScale();
+	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	const qreal visTop = (scrollY + event->rect().top()) / scale;
+	const qreal visBottom = (scrollY + event->rect().bottom()) / scale;
+
+	p.save();
+	p.translate(-scrollX, -scrollY);
+	if( scale != 1.0 )
+		p.scale(scale, scale);
+
+	if( m_pageColumnsEnabled ) {
+		const QColor borderCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xC0, 0xC8, 0xD0);
+		const QColor guideCol = isDark ? QColor(0x3A, 0x3A, 0x42) : QColor(0xDC, 0xE2, 0xE8);
+		const int totalPages = static_cast<int>(m_pageRects.size());
+		QFont badgeFont = font();
+		badgeFont.setPointSizeF(9.0);
+		for( int pi = 0; pi < totalPages; ++pi ) {
+			const QRectF &pr = m_pageRects[pi];
+			if( pr.bottom() < visTop || pr.top() > visBottom )
+				continue;
+			p.fillRect(pr, palette().base());
+			p.setPen(QPen(borderCol, 1.0));
+			p.drawRect(pr);
+
+			if( m_columnCount > 1 ) {
+				const qreal contentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+				const qreal colW = qMax(20.0, (contentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+				p.setPen(QPen(guideCol, 1.0, Qt::DashLine));
+				for( int c = 1; c < m_columnCount; ++c ) {
+					const qreal midX = pr.left() + m_pageMargins.left() + c * colW + (c - 0.5) * m_columnGap;
+					p.drawLine(QPointF(midX, pr.top() + m_pageMargins.top()),
+					           QPointF(midX, pr.bottom() - m_pageMargins.bottom()));
+				}
+			}
+
+			p.setFont(badgeFont);
+			p.setPen(isDark ? QColor(0x9A, 0xA0, 0xA8) : QColor(0x66, 0x77, 0x88));
+			const QRectF footerR(pr.left() + m_pageMargins.left(),
+			                     pr.bottom() - m_pageMargins.bottom() + 4.0,
+			                     pr.width() - m_pageMargins.left() - m_pageMargins.right(),
+			                     qMax(16.0, m_pageMargins.bottom() - 8.0));
+			p.drawText(footerR, Qt::AlignCenter, QStringLiteral("- %1 / %2 -").arg(pi + 1).arg(totalPages));
+		}
+	}
+
+	if( !m_blocks.empty() ) {
+		p.setPen(palette().color(QPalette::Text));
+		for( const ParagraphBlock &blk : m_blocks ) {
+			if( !blk.layout )
+				continue;
+			if( blk.maxY < visTop || blk.minY > visBottom )
+				continue;
+			blk.layout->draw(&p, QPointF(0.0, 0.0));
+		}
+	}
+	p.restore();
 }
 
 void RichTextEdit::resizeEvent(QResizeEvent *event)
 {
 	QAbstractScrollArea::resizeEvent(event);
-	viewport()->update();
+	if( m_layoutRects.isEmpty() || m_pageColumnsEnabled )
+		relayout();
+	else
+		updateScrollBars();
+}
+
+void RichTextEdit::wheelEvent(QWheelEvent *event)
+{
+	const Qt::KeyboardModifiers mods = event->modifiers();
+	if( (mods & Qt::ControlModifier) != 0 ) {
+		const int delta = (event->angleDelta().y() != 0) ? event->angleDelta().y() : event->angleDelta().x();
+		if( delta != 0 ) {
+			if( (mods & Qt::ShiftModifier) != 0 ) {
+				if( m_onFontSizeChange )
+					m_onFontSizeChange(delta > 0 ? 1 : -1);
+			} else {
+				const int step = delta > 0 ? 10 : -10;
+				if( m_onZoomChange )
+					m_onZoomChange(step);
+				else
+					setZoomPercent(m_zoomPercent + step);
+			}
+		}
+		event->accept();
+		return;
+	}
+	QAbstractScrollArea::wheelEvent(event);
+}
+
+void RichTextEdit::changeEvent(QEvent *event)
+{
+	QAbstractScrollArea::changeEvent(event);
+	if( event->type() == QEvent::FontChange )
+		relayout();
 }

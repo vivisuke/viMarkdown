@@ -13,14 +13,16 @@ MarkdownPreviewProto::~MarkdownPreviewProto() = default;
 
 void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 {
-	Q_UNUSED(markdown);
-	viewport()->update();
+	setPlainText(markdown);
 }
 
 void MarkdownPreviewProto::setMarkdown(TextDocument *srcDoc)
 {
-	Q_UNUSED(srcDoc);
-	viewport()->update();
+	if( !srcDoc ) {
+		clear();
+		return;
+	}
+	setMarkdown(srcDoc->toPlainText());
 }
 
 void MarkdownPreviewProto::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool *outHeadingsChanged)
@@ -58,7 +60,12 @@ void MarkdownPreviewProto::setPageLayoutMode(bool enabled)
 	if( m_pageLayoutMode == enabled )
 		return;
 	m_pageLayoutMode = enabled;
-	viewport()->update();
+	if( m_pageLayoutMode ) {
+		//	多段組テスト用：A4 相当（96dpi: 794x1123）の 2 段組ページレイアウト
+		setPageColumnsLayout(QSizeF(794.0, 1123.0), QMarginsF(48.0, 48.0, 48.0, 48.0), 2, 28.0, 24.0);
+	} else {
+		clearPageColumnsLayout();
+	}
 }
 
 void MarkdownPreviewProto::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm)
