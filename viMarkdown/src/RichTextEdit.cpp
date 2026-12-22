@@ -1187,6 +1187,7 @@ void RichTextEdit::relayout()
 	qreal sectionTopY = 0.0;
 	qreal sectionMaxY = 0.0;
 	bool hasColumnContentInSection = false;
+	bool prevWasSpanAll = false;
 	auto flushGuideSpan = [&](qreal endY) {
 		if( !m_pageColumnsEnabled || m_columnCount <= 1 || !hasColumnContentInSection )
 			return;
@@ -1220,6 +1221,7 @@ void RichTextEdit::relayout()
 	}
 
 	const QFont baseFont = font();
+	const qreal bodyLineSpacing = qMax(1.0, QFontMetricsF(baseFont).lineSpacing());
 	qreal maxRight = 0.0;
 	qreal maxBottom = 0.0;
 
@@ -1245,6 +1247,12 @@ void RichTextEdit::relayout()
 				}
 				curRect = pageFullRect(curPageIdx, sectionTopY);
 			} else {
+				if( prevWasSpanAll && curY > pageContentTop(curPageIdx) ) {
+					curY += bodyLineSpacing;
+					sectionTopY = curY;
+					sectionMaxY = curY;
+				}
+				prevWasSpanAll = false;
 				curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
 			}
 		}
@@ -2003,6 +2011,7 @@ void RichTextEdit::relayout()
 				sectionMaxY = curY;
 				curColIdx = 0;
 				hasColumnContentInSection = false;
+				prevWasSpanAll = true;
 			} else if( hasVisibleContent ) {
 				hasColumnContentInSection = true;
 				sectionMaxY = qMax(sectionMaxY, curY);

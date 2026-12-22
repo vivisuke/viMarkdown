@@ -1,7 +1,6 @@
 # viMarkdown エディタのために:br:TextEdit を自前実装してみた
 ::subtitle -- visual Markdown Editor --
 ::author vivisuke@[Visual Software Laboratory], Neon@[Google Gemini4]
-
 <!--
 ## 目次
 ::toc depth=3

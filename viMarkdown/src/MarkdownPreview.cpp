@@ -287,6 +287,70 @@ bool isCodeFenceLine(const QString &line)
 	return rest.startsWith(u"```") || rest.startsWith(u"~~~");
 }
 
+//	HTML コメント（<!-- ... -->、複数行またぎ対応）を除去する。インラインコード内の `<!--` は保持する。
+QString stripHtmlComments(const QString &line, bool &inComment, bool &outCommentOnly)
+{
+	outCommentOnly = false;
+	const qsizetype len = line.size();
+	QString out;
+	out.reserve(len);
+	bool hadComment = false;
+	qsizetype i = 0;
+
+	while( i < len ) {
+		if( inComment ) {
+			hadComment = true;
+			const qsizetype endPos = line.indexOf(QStringLiteral("-->"), i);
+			if( endPos < 0 ) {
+				outCommentOnly = out.trimmed().isEmpty();
+				return out;
+			}
+			inComment = false;
+			i = endPos + 3;
+			continue;
+		}
+		if( line[i] == QChar('`') ) {
+			qsizetype ticks = 0;
+			while( i + ticks < len && line[i + ticks] == QChar('`') )
+				++ticks;
+			qsizetype closePos = -1;
+			for( qsizetype pos = i + ticks; pos < len; ) {
+				if( line[pos] == QChar('`') ) {
+					qsizetype run = 0;
+					while( pos + run < len && line[pos + run] == QChar('`') )
+						++run;
+					if( run == ticks ) {
+						closePos = pos + ticks;
+						break;
+					}
+					pos += run;
+				} else {
+					++pos;
+				}
+			}
+			const qsizetype spanEnd = (closePos >= 0) ? closePos : (i + ticks);
+			out.append(QStringView(line).mid(i, spanEnd - i));
+			i = spanEnd;
+			continue;
+		}
+		if( i + 4 <= len && QStringView(line).mid(i, 4) == u"<!--" ) {
+			hadComment = true;
+			const qsizetype endPos = line.indexOf(QStringLiteral("-->"), i + 4);
+			if( endPos < 0 ) {
+				inComment = true;
+				break;
+			}
+			i = endPos + 3;
+			continue;
+		}
+		out.append(line[i]);
+		++i;
+	}
+	if( hadComment && out.trimmed().isEmpty() )
+		outCommentOnly = true;
+	return out;
+}
+
 int parseHeadingLine(const QString &line, QString &outText)
 {
 	qsizetype lead = 0;
@@ -2028,6 +2092,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	blocks.reserve(static_cast<size_t>(lines.size()));
 
 	bool inCodeBlock = false;
+	bool inHtmlComment = false;
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
 	QString styleBuf;
@@ -2044,32 +2109,36 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	constexpr qreal kListIndentStep = 20.0;
 
 	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
-		const QString &line = lines[ln];
+		const QString &rawLine = lines[ln];
 		if( inStyleBlock ) {
 			if( styleIsFence ) {
-				if( isStyleFenceClose(line) ) {
+				if( isStyleFenceClose(rawLine) ) {
 					parseProtoCssRules(styleBuf, cssRules);
 					styleBuf.clear();
 					inStyleBlock = false;
 					styleIsFence = false;
 				} else {
-					styleBuf.append(line);
+					styleBuf.append(rawLine);
 					styleBuf.append(QChar('\n'));
 				}
 			} else {
-				const qsizetype closeIdx = line.indexOf(QStringLiteral("</style>"), 0, Qt::CaseInsensitive);
+				const qsizetype closeIdx = rawLine.indexOf(QStringLiteral("</style>"), 0, Qt::CaseInsensitive);
 				if( closeIdx >= 0 ) {
-					styleBuf.append(line.left(closeIdx));
+					styleBuf.append(rawLine.left(closeIdx));
 					parseProtoCssRules(styleBuf, cssRules);
 					styleBuf.clear();
 					inStyleBlock = false;
 				} else {
-					styleBuf.append(line);
+					styleBuf.append(rawLine);
 					styleBuf.append(QChar('\n'));
 				}
 			}
 			continue;
 		}
+		bool commentOnly = false;
+		const QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
+		if( commentOnly )
+			continue;
 		//	表キャプション（Table: ...）が直後の表（CSV / GFM）に先行する場合
 		if( !inCodeBlock && ln + 1 < lines.size() ) {
 			QString capText;
@@ -2101,12 +2170,15 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			const int startLn = static_cast<int>(ln);
 			QList<QStringList> rows;
 			bool inQuotes = false;
+			bool csvInComment = false;
 			QStringList curFields;
 			QString curField;
 			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {
-				if( !inQuotes && lines[ln].trimmed().isEmpty() )
+				bool csvCommentOnly = false;
+				const QString cleaned = inQuotes ? lines[ln] : stripHtmlComments(lines[ln], csvInComment, csvCommentOnly);
+				if( !inQuotes && (csvCommentOnly || cleaned.trimmed().isEmpty()) )
 					continue;
-				if( parseCsvRowLine(lines[ln], inQuotes, curFields, curField) )
+				if( parseCsvRowLine(cleaned, inQuotes, curFields, curField) )
 					rows.append(curFields);
 			}
 			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
@@ -2284,6 +2356,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			resetOrderedNums();
 			const int minLevel = (tocDepth <= 1) ? 1 : 2;
 			bool scanCode = false;
+			bool scanComment = false;
 			bool scanStyle = false;
 			bool scanStyleFence = false;
 			int tocHBase = 0;
@@ -2295,33 +2368,39 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			};
 			QVector<TocItem> tocItems;
 			for( qsizetype k = 0; k < lines.size(); ++k ) {
-				const QString &sl = lines[k];
+				const QString &rawSl = lines[k];
 				if( scanStyle ) {
 					if( scanStyleFence ) {
-						if( isStyleFenceClose(sl) ) { scanStyle = false; scanStyleFence = false; }
-					} else if( sl.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+						if( isStyleFenceClose(rawSl) ) { scanStyle = false; scanStyleFence = false; }
+					} else if( rawSl.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
 						scanStyle = false;
 					}
 					continue;
 				}
-				if( !scanCode ) {
-					if( isStyleFenceOpen(sl) ) { scanStyle = true; scanStyleFence = true; continue; }
-					const QString sts = sl.trimmed();
-					if( sts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
-						&& sts.size() >= 7 && (sts[6] == QChar('>') || sts[6].isSpace()) )
-					{
-						if( !sts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
-							scanStyle = true;
-							scanStyleFence = false;
-						}
-						continue;
-					}
-				}
-				if( isCodeFenceLine(sl) ) {
-					scanCode = !scanCode;
+				if( scanCode ) {
+					if( isCodeFenceLine(rawSl) )
+						scanCode = false;
 					continue;
 				}
-				if( scanCode ) continue;
+				bool tocCommentOnly = false;
+				const QString sl = stripHtmlComments(rawSl, scanComment, tocCommentOnly);
+				if( tocCommentOnly )
+					continue;
+				if( isStyleFenceOpen(sl) ) { scanStyle = true; scanStyleFence = true; continue; }
+				const QString sts = sl.trimmed();
+				if( sts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
+					&& sts.size() >= 7 && (sts[6] == QChar('>') || sts[6].isSpace()) )
+				{
+					if( !sts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+						scanStyle = true;
+						scanStyleFence = false;
+					}
+					continue;
+				}
+				if( isCodeFenceLine(sl) ) {
+					scanCode = true;
+					continue;
+				}
 				QString hText;
 				const int lv = parseHeadingLine(sl, hText);
 				if( lv > 0 ) {
@@ -2574,7 +2653,18 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.leftBarColor = QColor(0x90, 0xB8, 0xDC);
 			blk.blockStyle.leftBarWidth = 3.0;
 			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
-			while( ln + 1 < lines.size() && parseQuoteLine(lines[ln + 1], quoteText) ) {
+			while( ln + 1 < lines.size() ) {
+				bool qInCmt = inHtmlComment;
+				bool qCmtOnly = false;
+				const QString nextClean = stripHtmlComments(lines[ln + 1], qInCmt, qCmtOnly);
+				if( qCmtOnly ) {
+					inHtmlComment = qInCmt;
+					++ln;
+					continue;
+				}
+				if( !parseQuoteLine(nextClean, quoteText) )
+					break;
+				inHtmlComment = qInCmt;
 				++ln;
 				blk.displayText.append(QChar::LineSeparator);
 				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
@@ -2601,8 +2691,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			qsizetype lastConsumedLn = ln;
 			qsizetype probeLn = ln + 1;
 			bool afterBlank = false;
+			bool boxInComment = false;
 			while( probeLn < lines.size() ) {
-				if( lines[probeLn].trimmed().isEmpty() ) {
+				bool boxCmtOnly = false;
+				const QString probeClean = stripHtmlComments(lines[probeLn], boxInComment, boxCmtOnly);
+				if( boxCmtOnly ) {
+					lastConsumedLn = probeLn;
+					++probeLn;
+					continue;
+				}
+				if( probeClean.trimmed().isEmpty() ) {
 					qsizetype nextNonBlank = probeLn + 1;
 					while( nextNonBlank < lines.size() && lines[nextNonBlank].trimmed().isEmpty() )
 						++nextNonBlank;
@@ -2620,11 +2718,11 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					afterBlank = true;
 					continue;
 				}
-				const int ind = measureBoxIndent(lines[probeLn]);
+				const int ind = measureBoxIndent(probeClean);
 				int childInd = 0;
 				ProtoBoxOptions childOpt;
 				QString childTitle;
-				const bool isBox = parseProtoBoxLine(lines[probeLn], childInd, childOpt, childTitle);
+				const bool isBox = parseProtoBoxLine(probeClean, childInd, childOpt, childTitle);
 				if( isBox ) {
 					if( ind <= rootBoxIndent )
 						break;
@@ -2651,7 +2749,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 						stack.back()->contentBaseIndent = ind;
 					ProtoBoxChild c;
 					c.isBox = false;
-					c.rawLine = lines[probeLn];
+					c.rawLine = probeClean;
 					c.srcLine = static_cast<int>(probeLn);
 					stack.back()->children.append(c);
 				}
@@ -2682,9 +2780,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					rows.append(hCells);
 				}
 				ln = sepLn;
+				bool tblComment = false;
 				while( ln + 1 < lines.size() ) {
+					bool tblCmtOnly = false;
+					const QString cleaned = stripHtmlComments(lines[ln + 1], tblComment, tblCmtOnly);
+					if( tblCmtOnly ) {
+						++ln;
+						continue;
+					}
 					QStringList rowCells;
-					if( !parseGfmRow(lines[ln + 1], rowCells) )
+					if( !parseGfmRow(cleaned, rowCells) )
 						break;
 					++ln;
 					rows.append(rowCells);
