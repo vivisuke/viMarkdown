@@ -154,6 +154,110 @@ bool isHangingPunctuation(QChar c)
 		|| u == 0xFF0E;	//	．
 }
 
+bool isJapaneseScriptChar(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 0x3040 && u <= 0x309F)	//	ひらがな
+		|| (u >= 0x30A0 && u <= 0x30FF)	//	カタカナ
+		|| (u >= 0x31F0 && u <= 0x31FF)	//	カタカナ拡張
+		|| (u >= 0x3400 && u <= 0x4DBF)	//	CJK 統合漢字拡張 A
+		|| (u >= 0x4E00 && u <= 0x9FFF)	//	CJK 統合漢字
+		|| (u >= 0xF900 && u <= 0xFAFF);	//	CJK 互換漢字
+}
+
+bool isWesternScriptChar(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 'A' && u <= 'Z')
+		|| (u >= 'a' && u <= 'z')
+		|| (u >= '0' && u <= '9')
+		|| (u >= 0x00C0 && u <= 0x024F);
+}
+
+//	和文・欧文間の四分アキ（半角空白の半分）を各文字の letterSpacing 配列へ算出
+//	・和文⇔欧文が直接隣接: 左側文字に +halfSpace
+//	・和文⇔半角空白⇔欧文: 半角空白に -halfSpace（実効幅を spaceW/2 へ統一）
+bool computeJaEnQuarterSpacing(
+	const QString &text,
+	const std::vector<RichInlineSpan> &spans,
+	const QFont &blkFont,
+	QVector<qreal> &outSpacing)
+{
+	const int len = static_cast<int>(text.size());
+	outSpacing.assign(len, 0.0);
+	if( len < 2 )
+		return false;
+
+	const qreal spaceW = QFontMetricsF(blkFont).horizontalAdvance(QChar(' '));
+	if( spaceW <= 0.5 )
+		return false;
+	const qreal halfSpace = spaceW * 0.5;
+
+	QVector<bool> isMono(len, false);
+	for( const RichInlineSpan &sp : spans ) {
+		if( !sp.style.monospace || sp.length <= 0 )
+			continue;
+		const int s = qBound(0, sp.start, len);
+		const int e = qBound(s, sp.start + sp.length, len);
+		for( int k = s; k < e; ++k )
+			isMono[k] = true;
+	}
+
+	bool any = false;
+	for( int k = 0; k < len - 1; ++k ) {
+		const QChar a = text[k];
+		const QChar b = text[k + 1];
+		//	パターン B: 和文 + 半角空白 + 欧文 / 欧文 + 半角空白 + 和文
+		if( b == QChar(' ') && k + 2 < len ) {
+			const QChar c = text[k + 2];
+			if( !(isMono[k] && isMono[k + 1] && isMono[k + 2])
+				&& ((isJapaneseScriptChar(a) && isWesternScriptChar(c))
+					|| (isWesternScriptChar(a) && isJapaneseScriptChar(c))) )
+			{
+				outSpacing[k + 1] = -halfSpace;
+				any = true;
+				++k;	//	空白を処理済みとしてスキップ
+				continue;
+			}
+		}
+		//	パターン A: 和文 + 欧文 / 欧文 + 和文（直接隣接）
+		if( isMono[k] && isMono[k + 1] )
+			continue;
+		if( (isJapaneseScriptChar(a) && isWesternScriptChar(b))
+			|| (isWesternScriptChar(a) && isJapaneseScriptChar(b)) )
+		{
+			outSpacing[k] = halfSpace;
+			any = true;
+		}
+	}
+	return any;
+}
+
+void appendSpacingFormatRanges(const QVector<qreal> &spacings, QList<QTextLayout::FormatRange> &outFormats)
+{
+	const int len = static_cast<int>(spacings.size());
+	int k = 0;
+	while( k < len ) {
+		const qreal val = spacings[k];
+		if( qAbs(val) < 1e-4 ) {
+			++k;
+			continue;
+		}
+		int end = k + 1;
+		while( end < len && qAbs(spacings[end] - val) < 1e-4 )
+			++end;
+		QTextCharFormat fmt;
+		fmt.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+		fmt.setFontLetterSpacing(val);
+		QTextLayout::FormatRange fr;
+		fr.start = k;
+		fr.length = end - k;
+		fr.format = fmt;
+		outFormats.append(fr);
+		k = end;
+	}
+}
+
 struct JustifyLineSnapshot {
 	int start = 0;
 	int length = 0;
@@ -164,23 +268,27 @@ struct JustifyLineSnapshot {
 };
 
 //	スペース文字を特別扱いせず、スペースと日本語文字間（CJK間・和欧境界）に余白を均等配分する
+//	baseSpacing（和欧間四分アキ等）がある場合は加算合成して上書きを防ぐ
 void applyUniformJustify(
 	QTextLayout &layout,
 	const QString &text,
-	const QList<QTextLayout::FormatRange> &baseFormats,
+	const QList<QTextLayout::FormatRange> &spanFormats,
+	const QVector<qreal> &baseSpacing,
 	const QVector<JustifyLineSnapshot> &lines)
 {
 	const int nLines = static_cast<int>(lines.size());
 	if( nLines <= 1 )
 		return;
 
-	QList<QTextLayout::FormatRange> extraRanges;
+	const int textLen = static_cast<int>(text.size());
+	QVector<qreal> totalSpacing = (baseSpacing.size() == textLen) ? baseSpacing : QVector<qreal>(textLen, 0.0);
+	bool anyJustified = false;
 	for( int li = 0; li + 1 < nLines; ++li ) {
 		const JustifyLineSnapshot &sn = lines[li];
 		if( sn.length <= 1 || sn.width <= 0.0 )
 			continue;
 		const int lineStart = sn.start;
-		const int lineEnd = qMin(static_cast<int>(text.size()), sn.start + sn.length);
+		const int lineEnd = qMin(textLen, sn.start + sn.length);
 		if( lineEnd <= lineStart )
 			continue;
 		//	強制改行（:br: / LineSeparator）で終わる行は段落末と同様に左揃えのまま
@@ -218,38 +326,16 @@ void applyUniformJustify(
 			continue;
 
 		const qreal delta = extra / static_cast<qreal>(gapPositions.size());
-		QTextCharFormat jFmt;
-		jFmt.setFontLetterSpacingType(QFont::AbsoluteSpacing);
-		jFmt.setFontLetterSpacing(delta);
-
-		//	連続する文字インデックスを 1 つの FormatRange にまとめて追加
-		int runStart = gapPositions[0];
-		int runEnd = runStart + 1;
-		for( int gi = 1; gi < gapPositions.size(); ++gi ) {
-			if( gapPositions[gi] == runEnd ) {
-				++runEnd;
-			} else {
-				QTextLayout::FormatRange fr;
-				fr.start = runStart;
-				fr.length = runEnd - runStart;
-				fr.format = jFmt;
-				extraRanges.append(fr);
-				runStart = gapPositions[gi];
-				runEnd = runStart + 1;
-			}
-		}
-		QTextLayout::FormatRange fr;
-		fr.start = runStart;
-		fr.length = runEnd - runStart;
-		fr.format = jFmt;
-		extraRanges.append(fr);
+		for( int idx : gapPositions )
+			totalSpacing[idx] += delta;
+		anyJustified = true;
 	}
 
-	if( extraRanges.isEmpty() )
+	if( !anyJustified )
 		return;
 
-	QList<QTextLayout::FormatRange> merged = baseFormats;
-	merged.append(extraRanges);
+	QList<QTextLayout::FormatRange> merged = spanFormats;
+	appendSpacingFormatRanges(totalSpacing, merged);
 	layout.setFormats(merged);
 
 	layout.beginLayout();
@@ -1316,9 +1402,9 @@ void RichTextEdit::relayout()
 		opt.setAlignment(wantUniformJustify ? Qt::AlignLeft : blk.blockStyle.alignment);
 		blk.layout->setTextOption(opt);
 
-		QList<QTextLayout::FormatRange> baseFormats;
+		QList<QTextLayout::FormatRange> spanFormats;
 		if( !blk.spans.empty() ) {
-			baseFormats.reserve(static_cast<qsizetype>(blk.spans.size()));
+			spanFormats.reserve(static_cast<qsizetype>(blk.spans.size()));
 			for( const RichInlineSpan &sp : blk.spans ) {
 				if( sp.length <= 0 )
 					continue;
@@ -1326,10 +1412,17 @@ void RichTextEdit::relayout()
 				fr.start = sp.start;
 				fr.length = sp.length;
 				fr.format = toTextCharFormat(sp.style, blkFont, isDark);
-				baseFormats.append(fr);
+				spanFormats.append(fr);
 			}
-			if( !baseFormats.isEmpty() )
-				blk.layout->setFormats(baseFormats);
+		}
+		QVector<qreal> baseSpacing;
+		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blkFont, baseSpacing);
+		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
+			QList<QTextLayout::FormatRange> initFormats = spanFormats;
+			if( hasJaEnSpacing )
+				appendSpacingFormatRanges(baseSpacing, initFormats);
+			blk.layout->setFormats(initFormats);
 		}
 
 		bool recordedStartRect = false;
@@ -1433,7 +1526,7 @@ void RichTextEdit::relayout()
 		}
 		blk.layout->endLayout();
 		if( wantUniformJustify && justifySnapshots.size() > 1 )
-			applyUniformJustify(*blk.layout, blk.displayText, baseFormats, justifySnapshots);
+			applyUniformJustify(*blk.layout, blk.displayText, spanFormats, baseSpacing, justifySnapshots);
 
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )

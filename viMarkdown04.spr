@@ -537,7 +537,7 @@ SPR# 状 P Open Close ver     Type  概要
 0533 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：BOX記法対応
 0534 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：とりあえず本文を左右揃えに
 0535 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：句読点は次行に送らず、領域を超えて右にレイアウト（ぶら下げ処理）
-0536 ● C 12/22            │ToDo│
+0536 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：和欧間四分
 0537 ● C 12/22            │ToDo│
 0538 ● C 12/22            │ToDo│
 0539 ● C 12/22            │ToDo│
