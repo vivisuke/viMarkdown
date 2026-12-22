@@ -39,6 +39,15 @@ struct RichInlineSpan {
 	RichCharStyle style;
 };
 
+struct RichInlineObject {
+	int charIndex = 0;
+	QImage image;
+	qreal logicalWidth = 0.0;
+	qreal logicalHeight = 0.0;
+	qreal depthPx = 0.0;
+	QRectF drawRect;
+};
+
 enum class RichListMarker : uint8_t {
 	None = 0,
 	Disc,
@@ -76,6 +85,7 @@ struct RichTableCell {
 	QColor background;
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
+	std::vector<RichInlineObject> inlineObjects;
 	RichCharStyle baseCharStyle;
 
 	//	レイアウト結果キャッシュ
@@ -104,6 +114,7 @@ struct RichBoxData;
 struct RichBlock {
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
+	std::vector<RichInlineObject> inlineObjects;
 	RichBlockStyle blockStyle;
 	RichCharStyle baseCharStyle;
 	int srcStartLine = -1;
@@ -122,6 +133,15 @@ struct RichBlock {
 
 	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
 	std::unique_ptr<QTextLayout> layout;
+	std::vector<std::unique_ptr<QTextLayout>> lineLayouts;	//	均等ジャスティファイ時など行単位レイアウトを使用する場合
+	struct LineHyphen {
+		QPointF baselinePos;
+		QRectF bgRect;
+		QFont font;
+		QColor color;
+		QColor bgColor;
+	};
+	QVector<LineHyphen> lineHyphens;
 	qreal minY = 0.0;
 	qreal maxY = 0.0;
 	qreal firstLineY = 0.0;

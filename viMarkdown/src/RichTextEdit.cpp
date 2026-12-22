@@ -264,23 +264,92 @@ struct JustifyLineSnapshot {
 	QPointF pos;
 	qreal width = 0.0;
 	qreal naturalWidth = 0.0;
+	qreal ascent = 0.0;
+	qreal height = 0.0;
 	int hungChars = 0;
+	bool hasHyphen = false;
+	qreal hyphenWidth = 0.0;
+	QFont hyphenFont;
+	QColor hyphenColor;
+	QColor hyphenBgColor;
 };
 
+bool setExactLineLength(QTextLine &line, int targetLen)
+{
+	if( targetLen <= 0 )
+		return false;
+	line.setNumColumns(targetLen);
+	if( line.textLength() == targetLen )
+		return true;
+	int arg = targetLen;
+	for( int tries = 0; tries < 4; ++tries ) {
+		const int diff = targetLen - line.textLength();
+		if( diff == 0 )
+			return true;
+		arg += diff;
+		if( arg <= 0 )
+			break;
+		line.setNumColumns(arg);
+	}
+	return line.textLength() == targetLen;
+}
+
+bool isIdentChar(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 'A' && u <= 'Z')
+		|| (u >= 'a' && u <= 'z')
+		|| (u >= '0' && u <= '9')
+		|| u == '_';
+}
+
+struct WordSplitCandidate {
+	int offset = 0;
+	bool addHyphen = false;
+};
+
+//	CamelCase（大文字の手前、ハイフンあり）および snake_case（'_' の直後、ハイフンなし）の分割候補を返す
+//	※前後ともに最低 2 文字以上残る位置のみ候補とする
+QVector<WordSplitCandidate> findIdentifierSplitCandidates(const QString &text, int wordStart, int wordEnd)
+{
+	QVector<WordSplitCandidate> out;
+	const int wordLen = wordEnd - wordStart;
+	if( wordLen < 4 )
+		return out;
+	for( int k = 2; k <= wordLen - 2; ++k ) {
+		const QChar prev = text[wordStart + k - 1];
+		const QChar cur = text[wordStart + k];
+		if( prev == QChar('_') && cur != QChar('_') ) {
+			out.append({k, false});
+		} else if( prev.isLower() && cur.isUpper() ) {
+			out.append({k, true});
+		} else if( prev.isUpper() && cur.isUpper()
+			&& (k + 1 < wordLen) && text[wordStart + k + 1].isLower() )
+		{
+			out.append({k, true});
+		}
+	}
+	return out;
+}
+
 //	スペース文字を特別扱いせず、スペースと日本語文字間（CJK間・和欧境界）に余白を均等配分する
-//	baseSpacing（和欧間四分アキ等）がある場合は加算合成して上書きを防ぐ
-void applyUniformJustify(
-	QTextLayout &layout,
-	const QString &text,
+//	各行を独立した QTextLayout に切り出して構築するため、次行文字の吸い込みや折り返しズレが構造上起きない
+void buildUniformJustifiedLineLayouts(
+	RichBlock &blk,
+	const QFont &blkFont,
 	const QList<QTextLayout::FormatRange> &spanFormats,
 	const QVector<qreal> &baseSpacing,
 	const QVector<JustifyLineSnapshot> &lines)
 {
 	const int nLines = static_cast<int>(lines.size());
-	if( nLines <= 1 )
+	const QString &text = blk.displayText;
+	const int textLen = static_cast<int>(text.size());
+
+	blk.lineLayouts.clear();
+	blk.lineHyphens.clear();
+	if( nLines == 0 )
 		return;
 
-	const int textLen = static_cast<int>(text.size());
 	QVector<qreal> totalSpacing = (baseSpacing.size() == textLen) ? baseSpacing : QVector<qreal>(textLen, 0.0);
 	bool anyJustified = false;
 	for( int li = 0; li + 1 < nLines; ++li ) {
@@ -291,7 +360,6 @@ void applyUniformJustify(
 		const int lineEnd = qMin(textLen, sn.start + sn.length);
 		if( lineEnd <= lineStart )
 			continue;
-		//	強制改行（:br: / LineSeparator）で終わる行は段落末と同様に左揃えのまま
 		if( text[lineEnd - 1] == QChar::LineSeparator )
 			continue;
 		const qreal extra = sn.width - sn.naturalWidth;
@@ -331,22 +399,84 @@ void applyUniformJustify(
 		anyJustified = true;
 	}
 
-	if( !anyJustified )
+	if( !anyJustified ) {
+		//	均等配分が不要な場合は既存 layout をそのまま使い、ハイフン位置だけ確定する
+		for( const JustifyLineSnapshot &sn : lines ) {
+			if( !sn.hasHyphen )
+				continue;
+			const qreal textEndX = sn.pos.x() + (sn.naturalWidth - sn.hyphenWidth);
+			RichBlock::LineHyphen lh;
+			lh.baselinePos = QPointF(textEndX, sn.pos.y() + sn.ascent);
+			lh.bgRect = QRectF(textEndX, sn.pos.y(), sn.hyphenWidth + 1.0, sn.height);
+			lh.font = sn.hyphenFont;
+			lh.color = sn.hyphenColor;
+			lh.bgColor = sn.hyphenBgColor;
+			blk.lineHyphens.append(lh);
+		}
 		return;
-
-	QList<QTextLayout::FormatRange> merged = spanFormats;
-	appendSpacingFormatRanges(totalSpacing, merged);
-	layout.setFormats(merged);
-
-	layout.beginLayout();
-	for( const JustifyLineSnapshot &sn : lines ) {
-		QTextLine ln = layout.createLine();
-		if( !ln.isValid() )
-			break;
-		ln.setNumColumns(sn.length);
-		ln.setPosition(sn.pos);
 	}
-	layout.endLayout();
+
+	blk.lineLayouts.reserve(static_cast<size_t>(nLines));
+	for( int li = 0; li < nLines; ++li ) {
+		const JustifyLineSnapshot &sn = lines[li];
+		const int lineStart = sn.start;
+		int lineEnd = qMin(textLen, sn.start + sn.length);
+		if( lineEnd > lineStart && text[lineEnd - 1] == QChar::LineSeparator )
+			--lineEnd;
+		const int lineLen = qMax(0, lineEnd - lineStart);
+		const QString lineText = text.mid(lineStart, lineLen);
+
+		auto ll = std::make_unique<QTextLayout>(lineText, blkFont);
+		QTextOption lopt;
+		lopt.setWrapMode(QTextOption::NoWrap);
+		lopt.setAlignment(Qt::AlignLeft);
+		ll->setTextOption(lopt);
+
+		QList<QTextLayout::FormatRange> lineFmts;
+		for( const QTextLayout::FormatRange &fr : spanFormats ) {
+			const int s = qMax(lineStart, fr.start);
+			const int e = qMin(lineEnd, fr.start + fr.length);
+			if( e <= s )
+				continue;
+			QTextLayout::FormatRange lfr;
+			lfr.start = s - lineStart;
+			lfr.length = e - s;
+			lfr.format = fr.format;
+			lineFmts.append(lfr);
+		}
+		QVector<qreal> lineSpacings(lineLen, 0.0);
+		for( int k = 0; k < lineLen; ++k )
+			lineSpacings[k] = totalSpacing[lineStart + k];
+		appendSpacingFormatRanges(lineSpacings, lineFmts);
+		if( !lineFmts.isEmpty() )
+			ll->setFormats(lineFmts);
+
+		ll->beginLayout();
+		QTextLine ln = ll->createLine();
+		qreal drawnW = 0.0;
+		qreal lnAscent = sn.ascent;
+		qreal lnHeight = sn.height;
+		if( ln.isValid() ) {
+			ln.setLineWidth(1e6);
+			ln.setPosition(sn.pos);
+			drawnW = ln.naturalTextWidth();
+			if( ln.ascent() > 0.0 ) lnAscent = ln.ascent();
+			if( ln.height() > 0.0 ) lnHeight = ln.height();
+		}
+		ll->endLayout();
+
+		if( sn.hasHyphen ) {
+			const qreal textEndX = sn.pos.x() + drawnW;
+			RichBlock::LineHyphen lh;
+			lh.baselinePos = QPointF(textEndX, sn.pos.y() + lnAscent);
+			lh.bgRect = QRectF(textEndX, sn.pos.y(), sn.hyphenWidth + 1.0, lnHeight);
+			lh.font = sn.hyphenFont;
+			lh.color = sn.hyphenColor;
+			lh.bgColor = sn.hyphenBgColor;
+			blk.lineHyphens.append(lh);
+		}
+		blk.lineLayouts.push_back(std::move(ll));
+	}
 }
 
 QFont makeBlockFont(const RichCharStyle &cs, const QFont &baseFont)
@@ -384,6 +514,18 @@ void shiftRichBlockY(RichBlock &blk, qreal dy)
 			QTextLine ln = blk.layout->lineAt(i);
 			ln.setPosition(ln.position() + QPointF(0.0, dy));
 		}
+	}
+	for( auto &ll : blk.lineLayouts ) {
+		if( !ll ) continue;
+		for( int i = 0; i < ll->lineCount(); ++i ) {
+			QTextLine ln = ll->lineAt(i);
+			ln.setPosition(ln.position() + QPointF(0.0, dy));
+		}
+	}
+	for( auto &lh : blk.lineHyphens ) {
+		lh.baselinePos += QPointF(0.0, dy);
+		if( lh.bgRect.isValid() )
+			lh.bgRect.translate(0.0, dy);
 	}
 	if( blk.table ) {
 		blk.table->tableRect.translate(0.0, dy);
@@ -782,9 +924,27 @@ void drawRichBlock(
 		p.restore();
 	}
 
-	if( blk.layout ) {
+	if( !blk.lineLayouts.empty() ) {
+		p.setPen(blkPenCol);
+		for( const auto &ll : blk.lineLayouts ) {
+			if( ll )
+				ll->draw(&p, QPointF(0.0, 0.0));
+		}
+	} else if( blk.layout ) {
 		p.setPen(blkPenCol);
 		blk.layout->draw(&p, QPointF(0.0, 0.0));
+	}
+
+	if( !blk.lineHyphens.isEmpty() ) {
+		p.save();
+		for( const auto &lh : blk.lineHyphens ) {
+			if( lh.bgColor.isValid() && lh.bgRect.isValid() )
+				p.fillRect(lh.bgRect, lh.bgColor);
+			p.setFont(lh.font);
+			p.setPen(lh.color.isValid() ? lh.color : blkPenCol);
+			p.drawText(lh.baselinePos, QStringLiteral("-"));
+		}
+		p.restore();
 	}
 
 	if( blk.blockStyle.headingSeparator && blk.maxY > blk.minY ) {
@@ -1397,6 +1557,8 @@ void RichTextEdit::relayout()
 
 		const bool wantUniformJustify = ((blk.blockStyle.alignment & Qt::AlignJustify) != 0);
 		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
+		blk.lineLayouts.clear();
+		blk.lineHyphens.clear();
 		QTextOption opt;
 		opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 		opt.setAlignment(wantUniformJustify ? Qt::AlignLeft : blk.blockStyle.alignment);
@@ -1463,6 +1625,28 @@ void RichTextEdit::relayout()
 		} else {
 			const bool allowHangingPunct = (blk.blockStyle.headingLevel == 0 && !blk.baseCharStyle.monospace);
 			const int textLen = static_cast<int>(blk.displayText.size());
+			auto resolveCharStyleAt = [&](int charIdx, QFont &outF, QColor &outFg, QColor &outBg) {
+				outF = blkFont;
+				outFg = blk.baseCharStyle.foreground;
+				outBg = QColor();
+				for( const RichInlineSpan &sp : blk.spans ) {
+					if( charIdx >= sp.start && charIdx < sp.start + sp.length ) {
+						const QTextCharFormat cf = toTextCharFormat(sp.style, blkFont, isDark);
+						if( sp.style.monospace )
+							outF = resolveMonospaceFont(sp.style.fontPointSize > 0.0 ? sp.style.fontPointSize : blkFont.pointSizeF());
+						else {
+							if( !sp.style.fontFamily.isEmpty() ) outF.setFamily(sp.style.fontFamily);
+							if( sp.style.fontPointSize > 0.0 ) outF.setPointSizeF(sp.style.fontPointSize);
+						}
+						if( sp.style.bold ) outF.setBold(true);
+						if( sp.style.italic ) outF.setItalic(true);
+						if( cf.foreground().style() != Qt::NoBrush )
+							outFg = cf.foreground().color();
+						if( cf.background().style() != Qt::NoBrush )
+							outBg = cf.background().color();
+					}
+				}
+			};
 			for( ;; ) {
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
@@ -1476,28 +1660,68 @@ void RichTextEdit::relayout()
 
 				int hungChars = 0;
 				qreal bodyNatW = line.naturalTextWidth();
+				bool hasHyphen = false;
+				qreal hyphenW = 0.0;
+				QFont hyphenFont = blkFont;
+				QColor hyphenColor = blk.baseCharStyle.foreground;
+				QColor hyphenBg;
+
 				if( allowHangingPunct ) {
 					const int origLen = line.textLength();
 					const int nextIdx = line.textStart() + origLen;
 					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
+						//	1) 句読点ぶら下げ（、。，．）
 						if( isHangingPunctuation(blk.displayText[nextIdx]) ) {
-							//	次行先頭の句読点を現在行末へぶら下げ
-							line.setNumColumns(origLen + 1);
-							hungChars = 1;
+							if( setExactLineLength(line, origLen + 1) )
+								hungChars = 1;
+							else
+								line.setLineWidth(lineW);
 						} else if( nextIdx + 1 < textLen
 							&& !blk.displayText[nextIdx].isHighSurrogate()
 							&& blk.displayText[nextIdx] != QChar::LineSeparator
 							&& isHangingPunctuation(blk.displayText[nextIdx + 1]) )
 						{
-							//	行頭禁則で直前1文字ごと次行へ追い出された場合、直前文字が行内に収まるなら2文字とも引き戻して句読点だけぶら下げ
-							line.setNumColumns(origLen + 1);
-							const qreal withPrevW = line.naturalTextWidth();
-							if( withPrevW <= lineW + 0.5 ) {
-								bodyNatW = withPrevW;
-								line.setNumColumns(origLen + 2);
-								hungChars = 1;
+							if( setExactLineLength(line, origLen + 1) ) {
+								const qreal withPrevW = line.naturalTextWidth();
+								if( withPrevW <= lineW + 0.5 && setExactLineLength(line, origLen + 2) ) {
+									bodyNatW = withPrevW;
+									hungChars = 1;
+								} else {
+									line.setLineWidth(lineW);
+								}
 							} else {
 								line.setLineWidth(lineW);
+							}
+						} else if( isIdentChar(blk.displayText[nextIdx]) ) {
+							//	2) CamelCase（大文字手前＋'-'）および snake_case（'_' 直後、ハイフンなし）の自動分割
+							int wordEnd = nextIdx;
+							while( wordEnd < textLen && isIdentChar(blk.displayText[wordEnd]) )
+								++wordEnd;
+							const QVector<WordSplitCandidate> cands = findIdentifierSplitCandidates(blk.displayText, nextIdx, wordEnd);
+							if( !cands.isEmpty() ) {
+								bool splitApplied = false;
+								for( int ci = static_cast<int>(cands.size()) - 1; ci >= 0; --ci ) {
+									const WordSplitCandidate &cand = cands[ci];
+									QFont wf;
+									QColor wfg, wbg;
+									resolveCharStyleAt(nextIdx + cand.offset - 1, wf, wfg, wbg);
+									const qreal hw = cand.addHyphen ? QFontMetricsF(wf).horizontalAdvance(QChar('-')) : 0.0;
+									if( setExactLineLength(line, origLen + cand.offset) ) {
+										const qreal candW = line.naturalTextWidth();
+										if( candW + hw <= lineW + 0.5 ) {
+											bodyNatW = candW + hw;
+											hasHyphen = cand.addHyphen;
+											hyphenW = hw;
+											hyphenFont = wf;
+											hyphenColor = wfg;
+											hyphenBg = wbg;
+											splitApplied = true;
+											break;
+										}
+									}
+								}
+								if( !splitApplied )
+									line.setLineWidth(lineW);
 							}
 						}
 					}
@@ -1511,8 +1735,13 @@ void RichTextEdit::relayout()
 				}
 				const QPointF linePos(curRect.left() + leftM, curY);
 				line.setPosition(linePos);
-				if( wantUniformJustify )
-					justifySnapshots.append({line.textStart(), line.textLength(), linePos, lineW, bodyNatW, hungChars});
+				if( wantUniformJustify || hasHyphen ) {
+					justifySnapshots.append({
+						line.textStart(), line.textLength(), linePos, lineW, bodyNatW,
+						line.ascent(), line.height(), hungChars,
+						hasHyphen, hyphenW, hyphenFont, hyphenColor, hyphenBg
+					});
+				}
 				const qreal lh = line.height();
 				blk.minY = qMin(blk.minY, curY);
 				blk.maxY = qMax(blk.maxY, curY + lh);
@@ -1525,8 +1754,22 @@ void RichTextEdit::relayout()
 			}
 		}
 		blk.layout->endLayout();
-		if( wantUniformJustify && justifySnapshots.size() > 1 )
-			applyUniformJustify(*blk.layout, blk.displayText, spanFormats, baseSpacing, justifySnapshots);
+		if( wantUniformJustify && justifySnapshots.size() > 1 ) {
+			buildUniformJustifiedLineLayouts(blk, blkFont, spanFormats, baseSpacing, justifySnapshots);
+		} else if( !justifySnapshots.isEmpty() ) {
+			for( const JustifyLineSnapshot &sn : justifySnapshots ) {
+				if( !sn.hasHyphen )
+					continue;
+				const qreal textEndX = sn.pos.x() + (sn.naturalWidth - sn.hyphenWidth);
+				RichBlock::LineHyphen lh;
+				lh.baselinePos = QPointF(textEndX, sn.pos.y() + sn.ascent);
+				lh.bgRect = QRectF(textEndX, sn.pos.y(), sn.hyphenWidth + 1.0, sn.height);
+				lh.font = sn.hyphenFont;
+				lh.color = sn.hyphenColor;
+				lh.bgColor = sn.hyphenBgColor;
+				blk.lineHyphens.append(lh);
+			}
+		}
 
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
