@@ -72,6 +72,7 @@ private:
     TextEdit *currentDiffEdit() const;
     TextEdit *activeTextEdit() const;
     MarkdownPreviewQ *currentPreviewEdit() const;
+    MarkdownPreview *currentRichPreview() const;
     MindMapView *currentMindMapView() const;
     void onToggleMindMapMode(bool checked);
     void onToggleRichTextEditPreview(bool checked);

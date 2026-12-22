@@ -86,6 +86,8 @@ protected:
 	void paintEvent(QPaintEvent *event) override;
 
 private:
+	void applyPageLayout();
+
 	QString m_lastMarkdown;
 	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);

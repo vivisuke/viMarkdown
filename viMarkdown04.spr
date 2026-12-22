@@ -544,7 +544,7 @@ SPR# 状 P Open Close ver     Type  概要
 0540 ● C 12/23            │ToDo│``` 直後で Ctrl + Space：補完ポップアップ表示
 0541 ◎ C 12/23 12/23 04010│ToDo│従来の MarkdownPreview → MarkdownPreviewQ 、MarkdownPreviewProto → MarkdownPreview にリネーム
 0542 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：<!-- --> によるコメントアウトに対応
-0543 ● C 12/23            │ToDo│
+0543 ◎ C 12/23 12/23 04010│ToDo│印刷・印刷プレビュー：RichTextEdit 対応
 0544 ● C 12/23            │ToDo│
 0545 ● C 12/23            │ToDo│
 0546 ● C 12/23            │ToDo│

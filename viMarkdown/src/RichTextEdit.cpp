@@ -833,6 +833,16 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 	return curY - y;
 }
 
+QFont toLogicalPixelFont(const QFont &src, qreal screenDpiY)
+{
+	QFont f = src;
+	if( f.pointSizeF() > 0.0 ) {
+		const qreal dpi = (screenDpiY > 0.0) ? screenDpiY : 96.0;
+		f.setPixelSize(qMax(1, qRound(f.pointSizeF() * dpi / 72.0)));
+	}
+	return f;
+}
+
 void drawRichBlock(
 	QPainter &p,
 	const RichBlock &blk,
@@ -842,7 +852,9 @@ void drawRichBlock(
 	bool isDark,
 	qreal visTop,
 	qreal visBottom,
-	const QFont &baseFont)
+	const QFont &baseFont,
+	bool forPrint = false,
+	qreal screenDpiY = 96.0)
 {
 	if( !blk.layout && blk.image.isNull() && !blk.table && !blk.box )
 		return;
@@ -866,10 +878,10 @@ void drawRichBlock(
 			p.restore();
 		}
 		for( const RichBlock &hb : box.headerBlocks )
-			drawRichBlock(p, hb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+			drawRichBlock(p, hb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont, forPrint, screenDpiY);
 		for( const auto &col : box.children ) {
 			for( const RichBlock &cb : col )
-				drawRichBlock(p, cb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+				drawRichBlock(p, cb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont, forPrint, screenDpiY);
 		}
 		if( !box.arrows.isEmpty() ) {
 			p.save();
@@ -877,7 +889,7 @@ void drawRichBlock(
 			af.setBold(true);
 			if( af.pointSizeF() > 0.0 )
 				af.setPointSizeF(af.pointSizeF() * 1.15);
-			p.setFont(af);
+			p.setFont(forPrint ? toLogicalPixelFont(af, screenDpiY) : af);
 			for( const auto &a : box.arrows ) {
 				p.setPen(a.color);
 				p.drawText(a.rect, Qt::AlignCenter, a.text);
@@ -986,7 +998,8 @@ void drawRichBlock(
 			break;
 		}
 		case RichListMarker::Ordered: {
-			p.setFont(blk.layout ? blk.layout->font() : baseFont);
+			const QFont ordF = blk.layout ? blk.layout->font() : baseFont;
+			p.setFont(forPrint ? toLogicalPixelFont(ordF, screenDpiY) : ordF);
 			p.setPen(blkPenCol);
 			const QRectF numR(blk.startColumnRect.left(), blk.firstLineY,
 			                  qMax(10.0, blk.blockStyle.leftMargin - 6.0), blk.firstLineH);
@@ -1049,7 +1062,7 @@ void drawRichBlock(
 		for( const auto &lh : blk.lineHyphens ) {
 			if( lh.bgColor.isValid() && lh.bgRect.isValid() )
 				p.fillRect(lh.bgRect, lh.bgColor);
-			p.setFont(lh.font);
+			p.setFont(forPrint ? toLogicalPixelFont(lh.font, screenDpiY) : lh.font);
 			p.setPen(lh.color.isValid() ? lh.color : blkPenCol);
 			p.drawText(lh.baselinePos, QStringLiteral("-"));
 		}
@@ -2104,6 +2117,35 @@ void RichTextEdit::setZoomPercent(int percent)
 	relayout();
 	if( QScrollBar *vsb = verticalScrollBar() )
 		vsb->setValue(qBound(vsb->minimum(), qRound(oldLogicalY * zoomScale()), vsb->maximum()));
+}
+
+void RichTextEdit::paintPage(QPainter &painter, int pageIndex, bool forPrint, qreal screenDpiY) const
+{
+	if( !m_pageColumnsEnabled || pageIndex < 0 || pageIndex >= m_pageRects.size() )
+		return;
+	const QRectF &pr = m_pageRects[pageIndex];
+	const QRectF contentClip(
+		m_pageMargins.left(),
+		m_pageMargins.top(),
+		qMax(1.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right()),
+		qMax(1.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom()));
+
+	painter.save();
+	painter.setClipRect(contentClip);
+	painter.translate(-pr.left(), -pr.top());
+
+	const bool isDark = forPrint ? false : (palette().color(QPalette::Base).lightness() < 128);
+	const QColor textCol = forPrint ? QColor(Qt::black) : palette().color(QPalette::Text);
+	const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
+	const QColor baseBg = forPrint ? QColor(Qt::white) : palette().color(QPalette::Base);
+	const QFont baseFont = font();
+	const qreal visTop = pr.top() + m_pageMargins.top();
+	const qreal visBottom = pr.bottom() - m_pageMargins.bottom();
+
+	for( const RichBlock &blk : m_blocks )
+		drawRichBlock(painter, blk, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont, forPrint, screenDpiY);
+
+	painter.restore();
 }
 
 void RichTextEdit::paintEvent(QPaintEvent *event)

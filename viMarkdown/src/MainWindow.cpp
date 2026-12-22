@@ -1774,10 +1774,14 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     auto *previewProto = new MarkdownPreview(splitter);
     previewProto->setFont(preview->font());
+    previewProto->setBaseUrl(preview->document()->baseUrl());
     previewProto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
     previewProto->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
     previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
     previewProto->setZoomPercent(m_previewZoomPercent);
+    previewProto->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+    previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+    previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     splitter->addWidget(edit);
     splitter->addWidget(preview);
@@ -2238,6 +2242,14 @@ MarkdownPreviewQ *MainWindow::currentPreviewEdit() const
     return splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
 }
 
+MarkdownPreview *MainWindow::currentRichPreview() const
+{
+    if (!m_tabWidget)
+        return nullptr;
+    auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
+    return (splitter && splitter->count() >= 6) ? dynamic_cast<MarkdownPreview *>(splitter->widget(5)) : nullptr;
+}
+
 MindMapView *MainWindow::currentMindMapView() const
 {
     if (!m_tabWidget)
@@ -2496,8 +2508,12 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
     } else if (m_useRichTextEditPreview) {
         preview->hide();
         previewProto->setFont(preview->font());
+        previewProto->setBaseUrl(preview->document()->baseUrl());
         previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
         previewProto->setZoomPercent(m_previewZoomPercent);
+        previewProto->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+        previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+        previewProto->setPrintHeaderFooter(m_printHF);
         previewProto->setPageLayoutMode(m_pageLayoutMode);
         previewProto->setMarkdown(edit->document());
         previewProto->show();
@@ -3176,6 +3192,10 @@ void MainWindow::applyPrintHeaderFooter()
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
             if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
                 preview->setPrintHeaderFooter(m_printHF);
+            if (splitter->count() >= 6) {
+                if (auto *rich = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
+                    rich->setPrintHeaderFooter(m_printHF);
+            }
         }
     }
 }
@@ -4033,6 +4053,12 @@ void MainWindow::onSettings(int initialTab)
                     if (auto *pv = dynamic_cast<MarkdownPreviewQ *>(sp->widget(1))) {
                         pv->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
                         pv->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+                    }
+                    if (sp->count() >= 6) {
+                        if (auto *rich = dynamic_cast<MarkdownPreview *>(sp->widget(5))) {
+                            rich->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+                            rich->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+                        }
                     }
                 }
             }
@@ -5076,8 +5102,9 @@ void MainWindow::configureDefaultPrinter(QPrinter &printer) const
 
 void MainWindow::onExportPDF()
 {
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (!preview)
+    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
+    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
+    if (!richPreview && !preview)
         return;
 
     QString defaultPath;
@@ -5108,7 +5135,10 @@ void MainWindow::onExportPDF()
     printer.setOutputFormat(QPrinter::PdfFormat);
     configureDefaultPrinter(printer);
     printer.setOutputFileName(fileName);
-    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    if (richPreview)
+        richPreview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    else
+        preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("PDF exported: %1").arg(fileName), 5000);
 }
 
@@ -5231,8 +5261,9 @@ void MainWindow::onExportODT()
 
 void MainWindow::onPrint()
 {
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (!preview)
+    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
+    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
+    if (!richPreview && !preview)
         return;
 
     QPrinter printer(QPrinter::HighResolution);
@@ -5249,14 +5280,18 @@ void MainWindow::onPrint()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    if (richPreview)
+        richPreview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    else
+        preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("Print completed."), 5000);
 }
 
 void MainWindow::onPrintPreview()
 {
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (!preview)
+    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
+    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
+    if (!richPreview && !preview)
         return;
 
     QPrinter printer(QPrinter::HighResolution);
@@ -5317,8 +5352,11 @@ void MainWindow::onPrintPreview()
         });
     }
 
-    connect(&dialog, &QPrintPreviewDialog::paintRequested, this, [preview, &previewPrintPt, docFileName](QPrinter *p) {
-        preview->print(p, previewPrintPt, docFileName);
+    connect(&dialog, &QPrintPreviewDialog::paintRequested, this, [richPreview, preview, &previewPrintPt, docFileName](QPrinter *p) {
+        if (richPreview)
+            richPreview->print(p, previewPrintPt, docFileName);
+        else
+            preview->print(p, previewPrintPt, docFileName);
     });
     dialog.exec();
 }

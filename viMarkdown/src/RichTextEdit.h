@@ -210,6 +210,10 @@ public:
 	void setPageColumnsLayout(const QSizeF &pageSize, const QMarginsF &margins, int columns, qreal columnGap = 24.0, qreal pageGap = 24.0);
 	void clearPageColumnsLayout();
 	bool isPageColumnsLayout() const { return m_pageColumnsEnabled; }
+	int pageCount() const { return static_cast<int>(m_pageRects.size()); }
+	int columnCount() const { return m_columnCount; }
+	qreal columnGap() const { return m_columnGap; }
+	void paintPage(QPainter &painter, int pageIndex, bool forPrint = true, qreal screenDpiY = 96.0) const;
 
 	void relayout();
 
