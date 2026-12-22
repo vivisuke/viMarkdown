@@ -66,6 +66,39 @@ struct RichBlockStyle {
 	QString listMarkerText;
 };
 
+struct RichTableCell {
+	int row = 0;
+	int col = 0;
+	int rowSpan = 1;
+	int colSpan = 1;
+	bool isHeader = false;
+	Qt::Alignment alignment = Qt::AlignLeft;
+	QColor background;
+	QString displayText;
+	std::vector<RichInlineSpan> spans;
+	RichCharStyle baseCharStyle;
+
+	//	レイアウト結果キャッシュ
+	std::unique_ptr<QTextLayout> layout;
+	QRectF cellRect;
+	QPointF textPos;
+};
+
+struct RichTableData {
+	int rowCount = 0;
+	int colCount = 0;
+	int headerRows = 1;
+	QString widthSpec;
+	qreal cellPadding = 5.0;
+	QColor borderColor = QColor(0xB8, 0xC4, 0xD0);
+	std::vector<RichTableCell> cells;
+
+	//	レイアウト結果キャッシュ
+	QVector<qreal> colWidths;
+	QVector<qreal> rowHeights;
+	QRectF tableRect;
+};
+
 struct RichBlock {
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
@@ -78,6 +111,9 @@ struct RichBlock {
 	QImage image;
 	QString imageWidthSpec;
 	QString imageHeightSpec;
+
+	//	テーブルブロック用（table != nullptr のときテーブルとしてレイアウト・描画）
+	std::shared_ptr<RichTableData> table;
 
 	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
 	std::unique_ptr<QTextLayout> layout;

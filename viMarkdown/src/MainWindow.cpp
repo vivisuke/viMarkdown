@@ -1774,6 +1774,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     });
     auto *previewProto = new MarkdownPreviewProto(splitter);
     previewProto->setFont(preview->font());
+    previewProto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
+    previewProto->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
     previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
     previewProto->setZoomPercent(m_previewZoomPercent);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
@@ -3046,6 +3048,10 @@ void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, co
             preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
+        }
+        if (splitter && splitter->count() >= 6) {
+            if (auto *proto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)))
+                proto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
         }
     }
 }

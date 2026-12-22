@@ -965,6 +965,303 @@ bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &out
 	outHeightSpec = heightSpec;
 	return !outSrc.isEmpty();
 }
+
+bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *outWidthSpec = nullptr)
+{
+	if( outHeaderRows ) *outHeaderRows = 1;
+	if( outWidthSpec ) outWidthSpec->clear();
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	const QStringView rest = QStringView(line).mid(i);
+	if( !rest.startsWith(u"```") )
+		return false;
+	const QStringView lang = rest.mid(3).trimmed();
+	if( lang.compare(u"csv", Qt::CaseInsensitive) == 0 )
+		return true;
+	if( !lang.startsWith(u"csv", Qt::CaseInsensitive) )
+		return false;
+	const QStringView after = lang.mid(3).trimmed();
+	if( after.size() < 2 || after.front() != QChar('{') || after.back() != QChar('}') )
+		return false;
+	const QStringView body = after.mid(1, after.size() - 2);
+	int headerRows = 1;
+	QString widthSpec;
+	qsizetype p = 0;
+	const qsizetype blen = body.size();
+	while( p < blen ) {
+		while( p < blen && (body[p].isSpace() || body[p] == QChar(',') || body[p] == QChar(';')) )
+			++p;
+		if( p >= blen ) break;
+		const qsizetype kStart = p;
+		while( p < blen && !body[p].isSpace() && body[p] != QChar('=') && body[p] != QChar(',') && body[p] != QChar(';') )
+			++p;
+		const QString key = body.mid(kStart, p - kStart).toString().toLower();
+		while( p < blen && body[p].isSpace() ) ++p;
+		if( p < blen && body[p] == QChar('=') ) {
+			++p;
+			while( p < blen && body[p].isSpace() ) ++p;
+			QString val;
+			if( p < blen && (body[p] == QChar('"') || body[p] == QChar('\'')) ) {
+				const QChar q = body[p++];
+				const qsizetype vStart = p;
+				while( p < blen && body[p] != q ) ++p;
+				val = body.mid(vStart, p - vStart).toString();
+				if( p < blen && body[p] == q ) ++p;
+			} else {
+				const qsizetype vStart = p;
+				while( p < blen && !body[p].isSpace() && body[p] != QChar(',') && body[p] != QChar(';') ) ++p;
+				val = body.mid(vStart, p - vStart).toString();
+			}
+			if( key == QStringLiteral("header") ) {
+				bool ok = false;
+				const int n = val.trimmed().toInt(&ok);
+				if( ok && n >= 0 ) headerRows = n;
+			} else if( key == QStringLiteral("width") ) {
+				widthSpec = val.trimmed();
+			}
+		}
+	}
+	if( outHeaderRows ) *outHeaderRows = headerRows;
+	if( outWidthSpec ) *outWidthSpec = widthSpec;
+	return true;
+}
+
+bool parseCsvRowLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField)
+{
+	if( !inQuotes ) {
+		curFields.clear();
+		curField.clear();
+	}
+	const qsizetype len = line.size();
+	for( qsizetype i = 0; i < len; ++i ) {
+		const QChar ch = line[i];
+		if( inQuotes ) {
+			if( ch == QChar('"') ) {
+				if( i + 1 < len && line[i + 1] == QChar('"') ) {
+					curField.append(QChar('"'));
+					++i;
+				} else {
+					inQuotes = false;
+				}
+			} else {
+				curField.append(ch);
+			}
+		} else {
+			if( ch == QChar('"') && curField.trimmed().isEmpty() ) {
+				curField.clear();
+				inQuotes = true;
+			} else if( ch == QChar(',') ) {
+				curFields.append(curField.trimmed());
+				curField.clear();
+			} else {
+				curField.append(ch);
+			}
+		}
+	}
+	if( inQuotes ) {
+		curField.append(QChar('\n'));
+		return false;
+	}
+	curFields.append(curField.trimmed());
+	return true;
+}
+
+bool parseGfmRow(const QString &line, QStringList &outCells)
+{
+	outCells.clear();
+	qsizetype leadWs = 0;
+	while( leadWs < line.size() && line[leadWs].isSpace() ) ++leadWs;
+	qsizetype end = line.size();
+	while( end > leadWs && line[end - 1].isSpace() ) --end;
+	if( leadWs >= end ) return false;
+
+	bool hasPipe = false;
+	for( qsizetype i = leadWs; i < end; ++i ) {
+		if( line[i] == QChar('\\') ) { ++i; continue; }
+		if( line[i] == QChar('|') ) { hasPipe = true; break; }
+	}
+	if( !hasPipe ) return false;
+
+	qsizetype start = leadWs;
+	if( start < end && line[start] == QChar('|') ) ++start;
+	if( end > start && line[end - 1] == QChar('|') ) {
+		qsizetype bs = 0;
+		for( qsizetype k = end - 2; k >= start && line[k] == QChar('\\'); --k ) ++bs;
+		if( (bs % 2) == 0 ) --end;
+	}
+	QString cell;
+	for( qsizetype i = start; i < end; ++i ) {
+		if( line[i] == QChar('\\') && i + 1 < end && line[i + 1] == QChar('|') ) {
+			cell.append(QChar('|'));
+			++i;
+		} else if( line[i] == QChar('|') ) {
+			outCells.append(cell.trimmed());
+			cell.clear();
+		} else {
+			cell.append(line[i]);
+		}
+	}
+	outCells.append(cell.trimmed());
+	return !outCells.isEmpty();
+}
+
+bool parseGfmSeparator(const QString &line, QVector<Qt::Alignment> &outAligns)
+{
+	outAligns.clear();
+	QStringList cells;
+	if( !parseGfmRow(line, cells) )
+		return false;
+	for( const QString &c : cells ) {
+		if( c.isEmpty() ) return false;
+		qsizetype s = 0;
+		qsizetype e = c.size();
+		const bool leftC = (c[s] == QChar(':'));
+		if( leftC ) ++s;
+		const bool rightC = (e > s && c[e - 1] == QChar(':'));
+		if( rightC ) --e;
+		if( e <= s ) return false;
+		for( qsizetype k = s; k < e; ++k ) {
+			if( c[k] != QChar('-') ) return false;
+		}
+		if( leftC && rightC ) outAligns.append(Qt::AlignCenter);
+		else if( rightC ) outAligns.append(Qt::AlignRight);
+		else outAligns.append(Qt::AlignLeft);
+	}
+	return !outAligns.isEmpty();
+}
+
+int findGfmSepLine(const QStringList &lines, int startLn, QVector<Qt::Alignment> *outAligns = nullptr)
+{
+	const int nLines = static_cast<int>(lines.size());
+	if( startLn < 0 || startLn + 1 >= nLines ) return -1;
+	QStringList dummy;
+	if( !parseGfmRow(lines[startLn], dummy) ) return -1;
+	QVector<Qt::Alignment> aligns;
+	if( parseGfmSeparator(lines[startLn], aligns) ) return -1;
+	const int maxScan = qMin(nLines - 1, startLn + 10);
+	for( int ln = startLn + 1; ln <= maxScan; ++ln ) {
+		if( parseGfmSeparator(lines[ln], aligns) ) {
+			if( outAligns ) *outAligns = std::move(aligns);
+			return ln;
+		}
+		if( !parseGfmRow(lines[ln], dummy) ) return -1;
+	}
+	return -1;
+}
+
+bool parseTableCaption(const QString &line, QString &outText)
+{
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') ) ++i;
+	const QStringView rest = QStringView(line).mid(i);
+	if( !rest.startsWith(u"Table:", Qt::CaseInsensitive) )
+		return false;
+	outText = rest.mid(6).trimmed().toString();
+	return !outText.isEmpty();
+}
+
+RichBlock buildRichTableBlock(
+	const QList<QStringList> &rows,
+	const QVector<Qt::Alignment> &aligns,
+	int headerRows,
+	const QString &widthSpec,
+	int srcStartLine,
+	int srcEndLine,
+	qreal basePt,
+	const QColor &headerBg,
+	const QColor &zebraBg1,
+	const QColor &zebraBg2,
+	const QVector<ProtoCssRule> *cssRules,
+	bool hasTopCaption,
+	bool hasBottomFooter)
+{
+	RichBlock blk;
+	blk.srcStartLine = srcStartLine;
+	blk.srcEndLine = srcEndLine;
+	blk.blockStyle.topMargin = hasTopCaption ? 2.0 : 6.0;
+	blk.blockStyle.bottomMargin = hasBottomFooter ? 2.0 : 6.0;
+	if( rows.isEmpty() )
+		return blk;
+	int maxCols = 0;
+	for( const QStringList &r : rows )
+		maxCols = qMax(maxCols, static_cast<int>(r.size()));
+	if( maxCols <= 0 )
+		return blk;
+
+	const int nRows = static_cast<int>(rows.size());
+	auto cellTextAt = [&](int r, int c) -> QString {
+		return (r >= 0 && r < nRows && c >= 0 && c < rows[r].size()) ? rows[r][c] : QString();
+	};
+
+	auto tbl = std::make_shared<RichTableData>();
+	tbl->rowCount = nRows;
+	tbl->colCount = maxCols;
+	tbl->headerRows = headerRows;
+	tbl->widthSpec = widthSpec;
+
+	static const QRegularExpression kNumberRe(QStringLiteral(R"(^[+-]?(\d+\.\d*|\d+|\.\d+)%?$)"));
+	QVector<QVector<bool>> consumed(nRows, QVector<bool>(maxCols, false));
+	for( int r = 0; r < nRows; ++r ) {
+		for( int c = 0; c < maxCols; ++c ) {
+			if( consumed[r][c] )
+				continue;
+			int colSpan = 1;
+			while( c + colSpan < maxCols
+				&& !consumed[r][c + colSpan]
+				&& cellTextAt(r, c + colSpan) == QStringLiteral("<") )
+				++colSpan;
+			int rowSpan = 1;
+			while( r + rowSpan < nRows ) {
+				const int r2 = r + rowSpan;
+				if( consumed[r2][c] || cellTextAt(r2, c) != QStringLiteral("^") )
+					break;
+				bool rowOk = true;
+				for( int k = 1; k < colSpan; ++k ) {
+					const QString t = cellTextAt(r2, c + k);
+					if( consumed[r2][c + k] || (t != QStringLiteral("^") && t != QStringLiteral("<")) ) {
+						rowOk = false;
+						break;
+					}
+				}
+				if( !rowOk ) break;
+				++rowSpan;
+			}
+			for( int dr = 0; dr < rowSpan; ++dr ) {
+				for( int dc = 0; dc < colSpan; ++dc )
+					consumed[r + dr][c + dc] = true;
+			}
+
+			RichTableCell cell;
+			cell.row = r;
+			cell.col = c;
+			cell.rowSpan = rowSpan;
+			cell.colSpan = colSpan;
+			cell.isHeader = (r < headerRows);
+			const int bodyRowIdx = r - headerRows;
+			if( cell.isHeader ) {
+				cell.background = headerBg;
+				cell.baseCharStyle.bold = true;
+				cell.alignment = (c < aligns.size()) ? aligns[c] : Qt::AlignCenter;
+			} else {
+				cell.background = ((bodyRowIdx % 2) == 0) ? zebraBg1 : zebraBg2;
+				const QString rawText = cellTextAt(r, c);
+				if( c < aligns.size() )
+					cell.alignment = aligns[c];
+				else if( kNumberRe.match(rawText).hasMatch() )
+					cell.alignment = Qt::AlignRight;
+				else
+					cell.alignment = Qt::AlignLeft;
+			}
+			QString rawText = cellTextAt(r, c);
+			rawText.replace(QChar('\n'), QStringLiteral(":br:"));
+			parseInlineFormatted(rawText, cell.baseCharStyle, false, cell.displayText, cell.spans, basePt, cssRules);
+			tbl->cells.push_back(std::move(cell));
+		}
+	}
+	blk.table = std::move(tbl);
+	return blk;
+}
 } // namespace
 
 MarkdownPreviewProto::MarkdownPreviewProto(QWidget *parent)
@@ -996,6 +1293,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 	int orderedNums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 	int activeListIndent = -1;
 	qreal activeListLeftMargin = 0.0;
+	bool pendingTableCaption = false;
 	auto resetOrderedNums = [&]() {
 		for( int &n : orderedNums ) n = 0;
 	};
@@ -1025,6 +1323,74 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 					styleBuf.append(line);
 					styleBuf.append(QChar('\n'));
 				}
+			}
+			continue;
+		}
+		//	表キャプション（Table: ...）が直後の表（CSV / GFM）に先行する場合
+		if( !inCodeBlock && ln + 1 < lines.size() ) {
+			QString capText;
+			if( parseTableCaption(line, capText)
+				&& (isCsvFenceLine(lines[ln + 1]) || findGfmSepLine(lines, static_cast<int>(ln + 1)) > static_cast<int>(ln + 1)) )
+			{
+				activeListIndent = -1;
+				resetOrderedNums();
+				RichBlock capBlk;
+				capBlk.srcStartLine = static_cast<int>(ln);
+				capBlk.srcEndLine = static_cast<int>(ln);
+				capBlk.blockStyle.topMargin = 6.0;
+				capBlk.blockStyle.bottomMargin = 2.0;
+				capBlk.blockStyle.keepWithNext = true;
+				capBlk.baseCharStyle.bold = true;
+				capBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
+				parseInlineFormatted(capText, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans, capBlk.baseCharStyle.fontPointSize, &cssRules);
+				blocks.push_back(std::move(capBlk));
+				pendingTableCaption = true;
+				continue;
+			}
+		}
+		//	CSV フェンス表（```csv / ```csv{header=N width=...}）
+		int csvHeaderRows = 1;
+		QString csvWidthSpec;
+		if( !inCodeBlock && isCsvFenceLine(line, &csvHeaderRows, &csvWidthSpec) ) {
+			activeListIndent = -1;
+			resetOrderedNums();
+			const int startLn = static_cast<int>(ln);
+			QList<QStringList> rows;
+			bool inQuotes = false;
+			QStringList curFields;
+			QString curField;
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {
+				if( !inQuotes && lines[ln].trimmed().isEmpty() )
+					continue;
+				if( parseCsvRowLine(lines[ln], inQuotes, curFields, curField) )
+					rows.append(curFields);
+			}
+			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
+				curFields.append(curField.trimmed());
+				rows.append(curFields);
+			}
+			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
+			const bool hasTopCap = pendingTableCaption;
+			pendingTableCaption = false;
+			QString footText;
+			const bool hasFooter = (ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footText));
+			if( !rows.isEmpty() ) {
+				blocks.push_back(buildRichTableBlock(
+					rows, {}, csvHeaderRows, csvWidthSpec, startLn, endLn, basePt,
+					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
+					hasTopCap, hasFooter));
+			}
+			if( hasFooter ) {
+				++ln;
+				RichBlock fBlk;
+				fBlk.srcStartLine = static_cast<int>(ln);
+				fBlk.srcEndLine = static_cast<int>(ln);
+				fBlk.blockStyle.topMargin = 2.0;
+				fBlk.blockStyle.bottomMargin = 6.0;
+				fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.88);
+				fBlk.baseCharStyle.foreground = QColor(0x70, 0x70, 0x70);
+				parseInlineFormatted(footText, fBlk.baseCharStyle, false, fBlk.displayText, fBlk.spans, fBlk.baseCharStyle.fontPointSize, &cssRules);
+				blocks.push_back(std::move(fBlk));
 			}
 			continue;
 		}
@@ -1352,6 +1718,54 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			continue;
 		}
 
+		//	GFM 表（複数行ヘッダ・列揃え・< / ^ 結合対応）
+		if( ln + 1 < lines.size() ) {
+			QVector<Qt::Alignment> aligns;
+			const int sepLn = findGfmSepLine(lines, static_cast<int>(ln), &aligns);
+			if( sepLn > static_cast<int>(ln) ) {
+				activeListIndent = -1;
+				resetOrderedNums();
+				const int startLn = static_cast<int>(ln);
+				const int gfmHeaderRows = sepLn - startLn;
+				QList<QStringList> rows;
+				for( int hln = startLn; hln < sepLn; ++hln ) {
+					QStringList hCells;
+					parseGfmRow(lines[hln], hCells);
+					rows.append(hCells);
+				}
+				ln = sepLn;
+				while( ln + 1 < lines.size() ) {
+					QStringList rowCells;
+					if( !parseGfmRow(lines[ln + 1], rowCells) )
+						break;
+					++ln;
+					rows.append(rowCells);
+				}
+				const int endLn = static_cast<int>(ln);
+				const bool hasTopCap = pendingTableCaption;
+				pendingTableCaption = false;
+				QString footText;
+				const bool hasFooter = (ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footText));
+				blocks.push_back(buildRichTableBlock(
+					rows, aligns, gfmHeaderRows, QString(), startLn, endLn, basePt,
+					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
+					hasTopCap, hasFooter));
+				if( hasFooter ) {
+					++ln;
+					RichBlock fBlk;
+					fBlk.srcStartLine = static_cast<int>(ln);
+					fBlk.srcEndLine = static_cast<int>(ln);
+					fBlk.blockStyle.topMargin = 2.0;
+					fBlk.blockStyle.bottomMargin = 6.0;
+					fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.88);
+					fBlk.baseCharStyle.foreground = QColor(0x70, 0x70, 0x70);
+					parseInlineFormatted(footText, fBlk.baseCharStyle, false, fBlk.displayText, fBlk.spans, fBlk.baseCharStyle.fontPointSize, &cssRules);
+					blocks.push_back(std::move(fBlk));
+				}
+				continue;
+			}
+		}
+
 		//	単独画像行（![alt](src){width=... height=...}）
 		QString imgAlt, imgSrc, imgWSpec, imgHSpec;
 		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
@@ -1428,7 +1842,10 @@ void MarkdownPreviewProto::setTableColors(const QColor &header, const QColor &ze
 	m_tableHeaderColor = header;
 	m_tableZebraColor1 = zebra1;
 	m_tableZebraColor2 = zebra2;
-	viewport()->update();
+	if( !m_lastMarkdown.isEmpty() )
+		setMarkdown(m_lastMarkdown);
+	else if( viewport() )
+		viewport()->update();
 }
 
 void MarkdownPreviewProto::setBlockBgColors(const QColor &codeBg, const QColor &quoteBg)

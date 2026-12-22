@@ -9,7 +9,8 @@
 
 <!--<img width="700" alt="image" src="./screen.png" />-->
 
-<!-- align:center -->![image](screen.png){width=80%}
+<!-- align:center -->
+![image](screen.png){width=80%}
 
 ## 主な特徴
 - **リアルタイム同期プレビュー**

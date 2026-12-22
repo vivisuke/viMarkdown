@@ -293,7 +293,8 @@ void RichTextEdit::relayout()
 	for( RichBlock &blk : m_blocks ) {
 		const bool isSpanAll = (m_pageColumnsEnabled && m_columnCount > 1 && blk.blockStyle.spanAllColumns);
 		const bool isImageBlock = !blk.image.isNull();
-		const bool hasVisibleContent = isImageBlock || !blk.displayText.isEmpty() || blk.blockStyle.listMarker != RichListMarker::None;
+		const bool isTableBlock = (blk.table != nullptr && blk.table->rowCount > 0 && blk.table->colCount > 0);
+		const bool hasVisibleContent = isImageBlock || isTableBlock || !blk.displayText.isEmpty() || blk.blockStyle.listMarker != RichListMarker::None;
 
 		if( m_pageColumnsEnabled ) {
 			if( isSpanAll ) {
@@ -428,6 +429,265 @@ void RichTextEdit::relayout()
 			maxRight = qMax(maxRight, blk.imageRect.right());
 			maxBottom = qMax(maxBottom, blk.maxY);
 			curY += targetSz.height() + blk.blockStyle.bottomMargin;
+
+			if( m_pageColumnsEnabled ) {
+				if( isSpanAll ) {
+					sectionTopY = curY;
+					sectionMaxY = curY;
+					curColIdx = 0;
+					hasColumnContentInSection = false;
+				} else {
+					hasColumnContentInSection = true;
+					sectionMaxY = qMax(sectionMaxY, curY);
+				}
+			}
+			continue;
+		}
+
+		if( isTableBlock ) {
+			blk.layout.reset();
+			RichTableData &tbl = *blk.table;
+			const int nRows = tbl.rowCount;
+			const int nCols = tbl.colCount;
+			const qreal pad = tbl.cellPadding;
+			const qreal leftM = blk.blockStyle.leftMargin;
+			const qreal rightM = blk.blockStyle.rightMargin;
+
+			auto makeCellFont = [&](const RichCharStyle &cs) -> QFont {
+				QFont cf = baseFont;
+				if( cs.monospace ) {
+					cf = resolveMonospaceFont(cs.fontPointSize > 0.0 ? cs.fontPointSize : baseFont.pointSizeF());
+				} else {
+					if( !cs.fontFamily.isEmpty() )
+						cf.setFamily(cs.fontFamily);
+					if( cs.fontPointSize > 0.0 )
+						cf.setPointSizeF(cs.fontPointSize);
+				}
+				if( cs.bold ) cf.setBold(true);
+				if( cs.italic ) cf.setItalic(true);
+				if( cs.strikeOut ) cf.setStrikeOut(true);
+				if( cs.underline ) cf.setUnderline(true);
+				return cf;
+			};
+
+			auto layoutTableCellsForWidth = [&](qreal availW, QVector<qreal> &colWidths, QVector<qreal> &rowHeights) -> qreal {
+				colWidths.assign(nCols, 24.0);
+				//	1) 各セルの自然幅を計測（colSpan == 1 を先に計算）
+				QVector<qreal> prefW(static_cast<qsizetype>(tbl.cells.size()), 0.0);
+				for( size_t ci = 0; ci < tbl.cells.size(); ++ci ) {
+					RichTableCell &cell = tbl.cells[ci];
+					const QFont cf = makeCellFont(cell.baseCharStyle);
+					QTextLayout probe(cell.displayText, cf);
+					if( !cell.spans.empty() ) {
+						QList<QTextLayout::FormatRange> fmts;
+						fmts.reserve(static_cast<qsizetype>(cell.spans.size()));
+						for( const RichInlineSpan &sp : cell.spans ) {
+							if( sp.length <= 0 ) continue;
+							QTextLayout::FormatRange fr;
+							fr.start = sp.start;
+							fr.length = sp.length;
+							fr.format = toTextCharFormat(sp.style, cf, isDark);
+							fmts.append(fr);
+						}
+						if( !fmts.isEmpty() )
+							probe.setFormats(fmts);
+					}
+					qreal maxLineW = 0.0;
+					probe.beginLayout();
+					for( ;; ) {
+						QTextLine ln = probe.createLine();
+						if( !ln.isValid() ) break;
+						ln.setLineWidth(1e6);
+						maxLineW = qMax(maxLineW, ln.naturalTextWidth());
+					}
+					probe.endLayout();
+					const qreal needW = maxLineW + pad * 2.0 + 4.0;
+					prefW[static_cast<qsizetype>(ci)] = needW;
+					if( cell.colSpan == 1 && cell.col >= 0 && cell.col < nCols )
+						colWidths[cell.col] = qMax(colWidths[cell.col], needW);
+				}
+				//	colSpan > 1 のセルが収まるよう担当列へ不足分を配分
+				for( size_t ci = 0; ci < tbl.cells.size(); ++ci ) {
+					const RichTableCell &cell = tbl.cells[ci];
+					if( cell.colSpan <= 1 || cell.col < 0 ) continue;
+					const int cEnd = qMin(nCols, cell.col + cell.colSpan);
+					const int spanCnt = cEnd - cell.col;
+					if( spanCnt <= 0 ) continue;
+					qreal sumW = 0.0;
+					for( int c = cell.col; c < cEnd; ++c ) sumW += colWidths[c];
+					const qreal needW = prefW[static_cast<qsizetype>(ci)];
+					if( needW > sumW ) {
+						const qreal extra = (needW - sumW) / spanCnt;
+						for( int c = cell.col; c < cEnd; ++c ) colWidths[c] += extra;
+					}
+				}
+
+				qreal sumColW = 0.0;
+				for( qreal w : colWidths ) sumColW += w;
+
+				//	widthSpec（% / px / pt / 単位なし）指定があれば目標幅へスケーリング
+				qreal targetW = 0.0;
+				if( !tbl.widthSpec.isEmpty() ) {
+					qreal parsedW = 0.0;
+					if( parseImgDimSpec(tbl.widthSpec, availW, availW, parsedW) )
+						targetW = qBound(24.0 * nCols, qMin(availW, parsedW), availW);
+				}
+				const qreal limitW = (targetW > 0.0) ? targetW : availW;
+				if( sumColW > limitW && sumColW > 0.0 ) {
+					const qreal minColW = qMin(20.0, limitW / qMax(1, nCols));
+					const qreal sc = limitW / sumColW;
+					for( qreal &w : colWidths )
+						w = qMax(minColW, w * sc);
+					qreal newSum = 0.0;
+					for( qreal w : colWidths ) newSum += w;
+					if( newSum > limitW && newSum > 0.0 ) {
+						const qreal sc2 = limitW / newSum;
+						for( qreal &w : colWidths ) w *= sc2;
+					}
+				} else if( targetW > 0.0 && sumColW < targetW && sumColW > 0.0 ) {
+					const qreal sc = targetW / sumColW;
+					for( qreal &w : colWidths ) w *= sc;
+				}
+
+				//	2) 確定した列幅で各セルの QTextLayout を折り返し、行高さを算出
+				rowHeights.assign(nRows, emptyLineH + pad * 2.0);
+				for( RichTableCell &cell : tbl.cells ) {
+					const int cEnd = qMin(nCols, cell.col + cell.colSpan);
+					qreal spanW = 0.0;
+					for( int c = cell.col; c < cEnd; ++c ) spanW += colWidths[c];
+					const qreal textW = qMax(6.0, spanW - pad * 2.0);
+					const QFont cf = makeCellFont(cell.baseCharStyle);
+					const QFontMetricsF cfm(cf);
+					const qreal cellMinH = qMax(1.0, cfm.lineSpacing());
+
+					cell.layout = std::make_unique<QTextLayout>(cell.displayText, cf);
+					QTextOption copt;
+					copt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+					copt.setAlignment(cell.alignment);
+					cell.layout->setTextOption(copt);
+					if( !cell.spans.empty() ) {
+						QList<QTextLayout::FormatRange> fmts;
+						fmts.reserve(static_cast<qsizetype>(cell.spans.size()));
+						for( const RichInlineSpan &sp : cell.spans ) {
+							if( sp.length <= 0 ) continue;
+							QTextLayout::FormatRange fr;
+							fr.start = sp.start;
+							fr.length = sp.length;
+							fr.format = toTextCharFormat(sp.style, cf, isDark);
+							fmts.append(fr);
+						}
+						if( !fmts.isEmpty() )
+							cell.layout->setFormats(fmts);
+					}
+					qreal yOff = 0.0;
+					cell.layout->beginLayout();
+					if( cell.displayText.isEmpty() ) {
+						yOff = cellMinH;
+					} else {
+						for( ;; ) {
+							QTextLine ln = cell.layout->createLine();
+							if( !ln.isValid() ) break;
+							ln.setLineWidth(textW);
+							ln.setPosition(QPointF(0.0, yOff));
+							yOff += ln.height();
+						}
+						if( yOff <= 0.0 ) yOff = cellMinH;
+					}
+					cell.layout->endLayout();
+					const qreal needH = yOff + pad * 2.0;
+					if( cell.rowSpan == 1 && cell.row >= 0 && cell.row < nRows )
+						rowHeights[cell.row] = qMax(rowHeights[cell.row], needH);
+				}
+				//	rowSpan > 1 のセルの高さ不足を最下行に加算
+				for( const RichTableCell &cell : tbl.cells ) {
+					if( cell.rowSpan <= 1 || cell.row < 0 || !cell.layout ) continue;
+					const int rEnd = qMin(nRows, cell.row + cell.rowSpan);
+					if( rEnd <= cell.row ) continue;
+					qreal sumH = 0.0;
+					for( int r = cell.row; r < rEnd; ++r ) sumH += rowHeights[r];
+					const qreal needH = cell.layout->boundingRect().height() + pad * 2.0;
+					if( needH > sumH )
+						rowHeights[rEnd - 1] += (needH - sumH);
+				}
+				qreal totalH = 0.0;
+				for( qreal h : rowHeights ) totalH += h;
+				return totalH;
+			};
+
+			const qreal initAvailW = qMax(40.0, curRect.width() - leftM - rightM);
+			qreal totalTableH = layoutTableCellsForWidth(initAvailW, tbl.colWidths, tbl.rowHeights);
+
+			//	テーブル全体が次段／次ページに丸ごと収まるなら先に送る
+			if( m_pageColumnsEnabled && totalTableH <= pageContentH ) {
+				if( advanceRectIfNeeded(totalTableH) ) {
+					const qreal newAvailW = qMax(40.0, curRect.width() - leftM - rightM);
+					if( qAbs(newAvailW - initAvailW) > 1.0 )
+						totalTableH = layoutTableCellsForWidth(newAvailW, tbl.colWidths, tbl.rowHeights);
+				}
+			}
+
+			//	行ごとに Y 座標と割付矩形を割り当てる（巨大テーブルは行単位で段送り・改ページ）
+			QVector<qreal> rowY(nRows, curY);
+			QVector<QRectF> rowColRect(nRows, curRect);
+			QVector<bool> rowCoveredBySpan(nRows, false);
+			for( const RichTableCell &cell : tbl.cells ) {
+				if( cell.rowSpan > 1 ) {
+					for( int r = cell.row + 1; r < qMin(nRows, cell.row + cell.rowSpan); ++r )
+						rowCoveredBySpan[r] = true;
+				}
+			}
+			for( int r = 0; r < nRows; ++r ) {
+				if( !rowCoveredBySpan[r] )
+					advanceRectIfNeeded(tbl.rowHeights[r]);
+				rowY[r] = curY;
+				rowColRect[r] = curRect;
+				curY += tbl.rowHeights[r];
+				if( m_pageColumnsEnabled && !isSpanAll ) {
+					hasColumnContentInSection = true;
+					sectionMaxY = qMax(sectionMaxY, curY);
+				}
+			}
+
+			//	各列の X オフセットを算出し、全セルの cellRect / textPos を確定
+			QVector<qreal> colX(nCols, 0.0);
+			qreal accX = 0.0;
+			for( int c = 0; c < nCols; ++c ) {
+				colX[c] = accX;
+				accX += tbl.colWidths[c];
+			}
+			const qreal totalTableW = accX;
+
+			blk.startColumnRect = rowColRect[0];
+			blk.firstLineY = rowY[0];
+			blk.firstLineH = tbl.rowHeights[0];
+			for( RichTableCell &cell : tbl.cells ) {
+				if( cell.row < 0 || cell.row >= nRows || cell.col < 0 || cell.col >= nCols )
+					continue;
+				const QRectF &rRect = rowColRect[cell.row];
+				const qreal baseX = rRect.left() + leftM;
+				const qreal cx = baseX + colX[cell.col];
+				const qreal cy = rowY[cell.row];
+				qreal cw = 0.0;
+				for( int c = cell.col; c < qMin(nCols, cell.col + cell.colSpan); ++c )
+					cw += tbl.colWidths[c];
+				qreal ch = 0.0;
+				for( int r = cell.row; r < qMin(nRows, cell.row + cell.rowSpan); ++r )
+					ch += tbl.rowHeights[r];
+				cell.cellRect = QRectF(cx, cy, cw, ch);
+				const qreal textH = cell.layout ? cell.layout->boundingRect().height() : emptyLineH;
+				const qreal ty = cy + qMax(pad, (ch - textH) * 0.5);
+				cell.textPos = QPointF(cx + pad, ty);
+				blk.minY = qMin(blk.minY, cy);
+				blk.maxY = qMax(blk.maxY, cy + ch);
+				maxRight = qMax(maxRight, cx + cw);
+			}
+			tbl.tableRect = QRectF(rowColRect[0].left() + leftM, rowY[0], totalTableW,
+			                       (blk.maxY > blk.minY) ? (blk.maxY - blk.minY) : totalTableH);
+			if( blk.maxY > blk.minY )
+				maxBottom = qMax(maxBottom, blk.maxY);
+			else
+				blk.minY = blk.maxY = curY;
+			curY += blk.blockStyle.bottomMargin;
 
 			if( m_pageColumnsEnabled ) {
 				if( isSpanAll ) {
@@ -709,7 +969,7 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		const QColor textCol = palette().color(QPalette::Text);
 		const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
 		for( const RichBlock &blk : m_blocks ) {
-			if( !blk.layout && blk.image.isNull() )
+			if( !blk.layout && blk.image.isNull() && !blk.table )
 				continue;
 			if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
 				continue;
@@ -719,6 +979,31 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 				p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 				p.drawImage(blk.imageRect, blk.image);
 				p.restore();
+				continue;
+			}
+
+			if( blk.table ) {
+				const RichTableData &tbl = *blk.table;
+				const QColor bCol = isDark ? QColor(0x52, 0x58, 0x66) : tbl.borderColor;
+				for( const RichTableCell &cell : tbl.cells ) {
+					if( !cell.cellRect.isValid() )
+						continue;
+					if( cell.cellRect.bottom() + 2.0 < visTop || cell.cellRect.top() - 2.0 > visBottom )
+						continue;
+					if( cell.background.isValid() )
+						p.fillRect(cell.cellRect, cell.background);
+					p.setPen(QPen(bCol, 1.0));
+					p.setBrush(Qt::NoBrush);
+					p.drawRect(cell.cellRect);
+					if( cell.layout ) {
+						p.save();
+						p.setClipRect(cell.cellRect);
+						const QColor cPen = cell.baseCharStyle.foreground.isValid() ? cell.baseCharStyle.foreground : textCol;
+						p.setPen(cPen);
+						cell.layout->draw(&p, cell.textPos);
+						p.restore();
+					}
+				}
 				continue;
 			}
 

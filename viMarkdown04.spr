@@ -533,7 +533,7 @@ SPR# 状 P Open Close ver     Type  概要
 0529 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：:br:, ::toc, :::style のパース・変換
 0530 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：２段組でも、タイトル・サブタイトル・著者一覧（所属）は段抜き（２段分）に
 0531 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：![image](screen.png){width=80%} サポート
-0532 ● C 12/22            │ToDo│
+0532 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：CSV, GFM表 サポート
 0533 ● C 12/22            │ToDo│
 0534 ● C 12/22            │ToDo│
 0535 ● C 12/22            │ToDo│
