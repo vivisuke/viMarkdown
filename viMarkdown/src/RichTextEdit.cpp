@@ -131,6 +131,128 @@ QSizeF computeImageTargetSize(const QSizeF &origSz, qreal maxW, const QString &w
 	return QSizeF(qMax(1.0, targetW), qMax(1.0, targetH));
 }
 
+bool isCjkJustifyChar(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 0x3000 && u <= 0x303F)
+		|| (u >= 0x3040 && u <= 0x309F)
+		|| (u >= 0x30A0 && u <= 0x30FF)
+		|| (u >= 0x31F0 && u <= 0x31FF)
+		|| (u >= 0x3400 && u <= 0x4DBF)
+		|| (u >= 0x4E00 && u <= 0x9FFF)
+		|| (u >= 0xF900 && u <= 0xFAFF)
+		|| (u >= 0xFF01 && u <= 0xFF60)
+		|| (u >= 0xFFE0 && u <= 0xFFE6);
+}
+
+struct JustifyLineSnapshot {
+	int start = 0;
+	int length = 0;
+	QPointF pos;
+	qreal width = 0.0;
+	qreal naturalWidth = 0.0;
+};
+
+//	スペース文字を特別扱いせず、スペースと日本語文字間（CJK間・和欧境界）に余白を均等配分する
+void applyUniformJustify(
+	QTextLayout &layout,
+	const QString &text,
+	const QList<QTextLayout::FormatRange> &baseFormats,
+	const QVector<JustifyLineSnapshot> &lines)
+{
+	const int nLines = static_cast<int>(lines.size());
+	if( nLines <= 1 )
+		return;
+
+	QList<QTextLayout::FormatRange> extraRanges;
+	for( int li = 0; li + 1 < nLines; ++li ) {
+		const JustifyLineSnapshot &sn = lines[li];
+		if( sn.length <= 1 || sn.width <= 0.0 )
+			continue;
+		const int lineStart = sn.start;
+		const int lineEnd = qMin(static_cast<int>(text.size()), sn.start + sn.length);
+		if( lineEnd <= lineStart )
+			continue;
+		//	強制改行（:br: / LineSeparator）で終わる行は段落末と同様に左揃えのまま
+		if( text[lineEnd - 1] == QChar::LineSeparator )
+			continue;
+		const qreal extra = sn.width - sn.naturalWidth;
+		if( extra <= 0.5 || extra >= sn.width * 0.45 )
+			continue;
+
+		int trimmedEnd = lineEnd;
+		while( trimmedEnd > lineStart && text[trimmedEnd - 1].isSpace() )
+			--trimmedEnd;
+		if( trimmedEnd - lineStart <= 1 )
+			continue;
+
+		QVector<int> gapPositions;
+		gapPositions.reserve(trimmedEnd - lineStart);
+		for( int k = lineStart; k < trimmedEnd - 1; ++k ) {
+			const QChar a = text[k];
+			const QChar b = text[k + 1];
+			if( a.isHighSurrogate() )
+				continue;
+			const auto bCat = b.category();
+			if( bCat == QChar::Mark_NonSpacing || bCat == QChar::Mark_SpacingCombining )
+				continue;
+			if( a.isSpace() ) {
+				gapPositions.append(k);
+			} else if( b.isSpace() ) {
+				continue;
+			} else if( isCjkJustifyChar(a) || isCjkJustifyChar(b) ) {
+				gapPositions.append(k);
+			}
+		}
+		if( gapPositions.isEmpty() )
+			continue;
+
+		const qreal delta = extra / static_cast<qreal>(gapPositions.size());
+		QTextCharFormat jFmt;
+		jFmt.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+		jFmt.setFontLetterSpacing(delta);
+
+		//	連続する文字インデックスを 1 つの FormatRange にまとめて追加
+		int runStart = gapPositions[0];
+		int runEnd = runStart + 1;
+		for( int gi = 1; gi < gapPositions.size(); ++gi ) {
+			if( gapPositions[gi] == runEnd ) {
+				++runEnd;
+			} else {
+				QTextLayout::FormatRange fr;
+				fr.start = runStart;
+				fr.length = runEnd - runStart;
+				fr.format = jFmt;
+				extraRanges.append(fr);
+				runStart = gapPositions[gi];
+				runEnd = runStart + 1;
+			}
+		}
+		QTextLayout::FormatRange fr;
+		fr.start = runStart;
+		fr.length = runEnd - runStart;
+		fr.format = jFmt;
+		extraRanges.append(fr);
+	}
+
+	if( extraRanges.isEmpty() )
+		return;
+
+	QList<QTextLayout::FormatRange> merged = baseFormats;
+	merged.append(extraRanges);
+	layout.setFormats(merged);
+
+	layout.beginLayout();
+	for( const JustifyLineSnapshot &sn : lines ) {
+		QTextLine ln = layout.createLine();
+		if( !ln.isValid() )
+			break;
+		ln.setNumColumns(sn.length);
+		ln.setPosition(sn.pos);
+	}
+	layout.endLayout();
+}
+
 QFont makeBlockFont(const RichCharStyle &cs, const QFont &baseFont)
 {
 	QFont f = baseFont;
@@ -1177,15 +1299,16 @@ void RichTextEdit::relayout()
 			continue;
 		}
 
+		const bool wantUniformJustify = ((blk.blockStyle.alignment & Qt::AlignJustify) != 0);
 		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
 		QTextOption opt;
 		opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-		opt.setAlignment(blk.blockStyle.alignment);
+		opt.setAlignment(wantUniformJustify ? Qt::AlignLeft : blk.blockStyle.alignment);
 		blk.layout->setTextOption(opt);
 
+		QList<QTextLayout::FormatRange> baseFormats;
 		if( !blk.spans.empty() ) {
-			QList<QTextLayout::FormatRange> formats;
-			formats.reserve(static_cast<qsizetype>(blk.spans.size()));
+			baseFormats.reserve(static_cast<qsizetype>(blk.spans.size()));
 			for( const RichInlineSpan &sp : blk.spans ) {
 				if( sp.length <= 0 )
 					continue;
@@ -1193,10 +1316,10 @@ void RichTextEdit::relayout()
 				fr.start = sp.start;
 				fr.length = sp.length;
 				fr.format = toTextCharFormat(sp.style, blkFont, isDark);
-				formats.append(fr);
+				baseFormats.append(fr);
 			}
-			if( !formats.isEmpty() )
-				blk.layout->setFormats(formats);
+			if( !baseFormats.isEmpty() )
+				blk.layout->setFormats(baseFormats);
 		}
 
 		bool recordedStartRect = false;
@@ -1212,6 +1335,7 @@ void RichTextEdit::relayout()
 			return qMax(10.0, curRect.width() - leftM - rightM);
 		};
 
+		QVector<JustifyLineSnapshot> justifySnapshots;
 		blk.layout->beginLayout();
 		if( blk.displayText.isEmpty() ) {
 			advanceRectIfNeeded(emptyLineH);
@@ -1238,16 +1362,22 @@ void RichTextEdit::relayout()
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
 					break;
-				line.setLineWidth(effWidth());
-				if( advanceRectIfNeeded(line.height()) )
-					line.setLineWidth(effWidth());
+				qreal lineW = effWidth();
+				line.setLineWidth(lineW);
+				if( advanceRectIfNeeded(line.height()) ) {
+					lineW = effWidth();
+					line.setLineWidth(lineW);
+				}
 				if( !recordedStartRect ) {
 					blk.startColumnRect = curRect;
 					blk.firstLineY = curY;
 					blk.firstLineH = line.height();
 					recordedStartRect = true;
 				}
-				line.setPosition(QPointF(curRect.left() + leftM, curY));
+				const QPointF linePos(curRect.left() + leftM, curY);
+				line.setPosition(linePos);
+				if( wantUniformJustify )
+					justifySnapshots.append({line.textStart(), line.textLength(), linePos, lineW, line.naturalTextWidth()});
 				const qreal lh = line.height();
 				blk.minY = qMin(blk.minY, curY);
 				blk.maxY = qMax(blk.maxY, curY + lh);
@@ -1260,6 +1390,8 @@ void RichTextEdit::relayout()
 			}
 		}
 		blk.layout->endLayout();
+		if( wantUniformJustify && justifySnapshots.size() > 1 )
+			applyUniformJustify(*blk.layout, blk.displayText, baseFormats, justifySnapshots);
 
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )

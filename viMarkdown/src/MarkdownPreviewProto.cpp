@@ -1962,6 +1962,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			continue;
 		}
 
+		const Qt::Alignment bodyAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
 		int indent = 0;
 		bool checked = false;
 		if( parseCheckboxLine(line, indent, checked, parsedText) ) {
@@ -1969,6 +1970,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			RichBlock blk;
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.alignment = bodyAlign;
 			blk.blockStyle.listMarker = checked ? RichListMarker::CheckboxChecked : RichListMarker::CheckboxUnchecked;
 			blk.blockStyle.listIndent = indent;
 			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 4.0;
@@ -1990,6 +1992,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			RichBlock blk;
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.alignment = bodyAlign;
 			blk.blockStyle.listMarker = kBullets[indent % 3];
 			blk.blockStyle.listIndent = indent;
 			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep;
@@ -2013,6 +2016,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			RichBlock blk;
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.alignment = bodyAlign;
 			blk.blockStyle.listMarker = RichListMarker::Ordered;
 			blk.blockStyle.listIndent = indent;
 			blk.blockStyle.listMarkerText = QStringLiteral("%1.").arg(orderedNums[lv]);
@@ -2186,6 +2190,7 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 		RichBlock blk;
 		blk.srcStartLine = static_cast<int>(ln);
 		blk.srcEndLine = static_cast<int>(ln);
+		blk.blockStyle.alignment = bodyAlign;
 		blk.blockStyle.bottomMargin = 4.0;
 		const QString trimmed = line.trimmed();
 		if( trimmed.isEmpty() ) {
@@ -2265,6 +2270,15 @@ void MarkdownPreviewProto::setPageLayoutMode(bool enabled)
 	} else {
 		clearPageColumnsLayout();
 	}
+}
+
+void MarkdownPreviewProto::setJustifyBody(bool enabled)
+{
+	if( m_justifyBody == enabled )
+		return;
+	m_justifyBody = enabled;
+	if( !m_lastMarkdown.isEmpty() )
+		setMarkdown(m_lastMarkdown);
 }
 
 void MarkdownPreviewProto::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm)

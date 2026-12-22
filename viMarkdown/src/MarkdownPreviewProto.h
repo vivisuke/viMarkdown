@@ -29,6 +29,9 @@ public:
 	void setPageLayoutMode(bool enabled);
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
 
+	void setJustifyBody(bool enabled);
+	bool isJustifyBody() const { return m_justifyBody; }
+
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void setPrintPageFormat(int pageSizeId, bool landscape);
 	void setPrintHeaderFooter(const MarkdownPreview::PrintHeaderFooter &hf);
@@ -60,6 +63,7 @@ private:
 	MarkdownPreview::HeadingStyle m_headingStyle = MarkdownPreview::HeadingStyle::defaults();
 	bool m_headingDarkMode = false;
 	bool m_pageLayoutMode = false;
+	bool m_justifyBody = true;
 	int m_printMarginLeftMm = 10;
 	int m_printMarginRightMm = 10;
 	int m_printMarginTopMm = 10;

@@ -535,7 +535,7 @@ SPR# 状 P Open Close ver     Type  概要
 0531 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：![image](screen.png){width=80%} サポート
 0532 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：CSV, GFM表 サポート
 0533 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：BOX記法対応
-0534 ● C 12/22            │ToDo│
+0534 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit: とりあえず本文を左右揃えに
 0535 ● C 12/22            │ToDo│
 0536 ● C 12/22            │ToDo│
 0537 ● C 12/22            │ToDo│
