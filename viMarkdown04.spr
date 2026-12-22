@@ -529,7 +529,7 @@ SPR# 状 P Open Close ver     Type  概要
 0525 ◎ C 12/22 12/22 04010│ToDo│Other > Test > &RichTextEdit トグルメニューを追加
 0526 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：Ctrl + ホイールで拡大縮小
 0527 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：見出し・インライン装飾 のパース・変換
-0528 ● C 12/22            │ToDo│
+0528 ◎ C 12/22 12/22 04010│ToDo│RichTextEdit：リスト・チェックボックス・連番 のパース・変換
 0529 ● C 12/22            │ToDo│
 0530 ● C 12/22            │ToDo│
 9999 ● C 12/22            │ToDo│

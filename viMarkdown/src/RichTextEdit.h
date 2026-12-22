@@ -38,6 +38,16 @@ struct RichInlineSpan {
 	RichCharStyle style;
 };
 
+enum class RichListMarker : uint8_t {
+	None = 0,
+	Disc,
+	Circle,
+	Square,
+	Ordered,
+	CheckboxUnchecked,
+	CheckboxChecked,
+};
+
 struct RichBlockStyle {
 	Qt::Alignment alignment = Qt::AlignLeft;
 	qreal topMargin = 0.0;
@@ -49,6 +59,9 @@ struct RichBlockStyle {
 	QColor headingBarColor;
 	bool headingSeparator = false;
 	bool keepWithNext = false;
+	RichListMarker listMarker = RichListMarker::None;
+	int listIndent = 0;
+	QString listMarkerText;
 };
 
 struct RichBlock {
@@ -63,7 +76,10 @@ struct RichBlock {
 	std::unique_ptr<QTextLayout> layout;
 	qreal minY = 0.0;
 	qreal maxY = 0.0;
+	qreal firstLineY = 0.0;
+	qreal firstLineH = 0.0;
 	QRectF startColumnRect;
+	QRectF markerRect;
 };
 
 class RichTextEdit : public QAbstractScrollArea

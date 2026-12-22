@@ -67,6 +67,80 @@ int parseHeadingLine(const QString &line, QString &outText)
 	return static_cast<int>(level);
 }
 
+bool parseCheckboxLine(const QString &line, int &outIndent, bool &outChecked, QString &outText)
+{
+	qsizetype i = 0;
+	int spaces = 0;
+	while( i < line.size() ) {
+		if( line[i] == QChar(' ') ) { ++spaces; ++i; }
+		else if( line[i] == QChar('\t') ) { spaces += 2; ++i; }
+		else break;
+	}
+	if( i + 6 > line.size() )
+		return false;
+	const QChar marker = line[i];
+	if( marker != QChar('-') && marker != QChar('*') && marker != QChar('+') )
+		return false;
+	if( line[i + 1] != QChar(' ') && line[i + 1] != QChar('\t') )
+		return false;
+	if( line[i + 2] != QChar('[') || line[i + 4] != QChar(']') )
+		return false;
+	const QChar chk = line[i + 3];
+	if( chk != QChar(' ') && chk != QChar('x') && chk != QChar('X') )
+		return false;
+	if( line[i + 5] != QChar(' ') && line[i + 5] != QChar('\t') )
+		return false;
+	outIndent = spaces / 2;
+	outChecked = (chk == QChar('x') || chk == QChar('X'));
+	outText = line.mid(i + 6);
+	return true;
+}
+
+bool parseListLine(const QString &line, int &outIndent, QString &outText)
+{
+	qsizetype i = 0;
+	int spaces = 0;
+	while( i < line.size() ) {
+		if( line[i] == QChar(' ') ) { ++spaces; ++i; }
+		else if( line[i] == QChar('\t') ) { spaces += 2; ++i; }
+		else break;
+	}
+	if( i + 1 >= line.size() )
+		return false;
+	const QChar marker = line[i];
+	if( marker != QChar('-') && marker != QChar('*') && marker != QChar('+') )
+		return false;
+	if( line[i + 1] != QChar(' ') && line[i + 1] != QChar('\t') )
+		return false;
+	outIndent = spaces / 2;
+	outText = line.mid(i + 2);
+	return true;
+}
+
+bool parseNumListLine(const QString &line, int &outIndent, int &outNum, QString &outText)
+{
+	qsizetype i = 0;
+	int spaces = 0;
+	while( i < line.size() ) {
+		if( line[i] == QChar(' ') ) { ++spaces; ++i; }
+		else if( line[i] == QChar('\t') ) { spaces += 2; ++i; }
+		else break;
+	}
+	qsizetype d = i;
+	while( d < line.size() && line[d] >= QChar('0') && line[d] <= QChar('9') )
+		++d;
+	if( d == i || d + 1 >= line.size() )
+		return false;
+	if( line[d] != QChar('.') )
+		return false;
+	if( line[d + 1] != QChar(' ') && line[d + 1] != QChar('\t') )
+		return false;
+	outIndent = spaces / 2;
+	outNum = line.mid(i, d - i).toInt();
+	outText = line.mid(d + 2);
+	return true;
+}
+
 bool stripAutoHeadingPrefix(const QString &headingText, QString &outRest)
 {
 	if( headingText.size() < 2 || headingText[0] != QChar('1') || headingText[1] != QChar('.') )
@@ -474,11 +548,20 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 	bool inCodeBlock = false;
 	int headingNumBase = 0;
 	int headingNums[6] = {0, 0, 0, 0, 0, 0};
+	int orderedNums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+	int activeListIndent = -1;
+	qreal activeListLeftMargin = 0.0;
+	auto resetOrderedNums = [&]() {
+		for( int &n : orderedNums ) n = 0;
+	};
+	constexpr qreal kListIndentStep = 20.0;
 
 	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
 		const QString &line = lines[ln];
 		if( isCodeFenceLine(line) ) {
 			inCodeBlock = !inCodeBlock;
+			activeListIndent = -1;
+			resetOrderedNums();
 			continue;
 		}
 		if( inCodeBlock ) {
@@ -495,6 +578,8 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 
 		QString parsedText;
 		if( const int level = parseHeadingLine(line, parsedText); level > 0 ) {
+			activeListIndent = -1;
+			resetOrderedNums();
 			RichBlock blk;
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
@@ -535,6 +620,8 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 		}
 
 		if( const int metaKind = parseTitleMetaDirective(line, parsedText); metaKind > 0 ) {
+			activeListIndent = -1;
+			resetOrderedNums();
 			RichBlock blk;
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
@@ -602,11 +689,88 @@ void MarkdownPreviewProto::setMarkdown(const QString &markdown)
 			continue;
 		}
 
-		//	通常段落（インライン装飾のみパース）
+		int indent = 0;
+		bool checked = false;
+		if( parseCheckboxLine(line, indent, checked, parsedText) ) {
+			resetOrderedNums();
+			RichBlock blk;
+			blk.srcStartLine = static_cast<int>(ln);
+			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.listMarker = checked ? RichListMarker::CheckboxChecked : RichListMarker::CheckboxUnchecked;
+			blk.blockStyle.listIndent = indent;
+			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 4.0;
+			blk.blockStyle.bottomMargin = 2.0;
+			activeListIndent = indent;
+			activeListLeftMargin = blk.blockStyle.leftMargin;
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans);
+			blocks.push_back(std::move(blk));
+			continue;
+		}
+
+		if( parseListLine(line, indent, parsedText) ) {
+			resetOrderedNums();
+			static const RichListMarker kBullets[3] = {
+				RichListMarker::Disc,
+				RichListMarker::Circle,
+				RichListMarker::Square,
+			};
+			RichBlock blk;
+			blk.srcStartLine = static_cast<int>(ln);
+			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.listMarker = kBullets[indent % 3];
+			blk.blockStyle.listIndent = indent;
+			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep;
+			blk.blockStyle.bottomMargin = 2.0;
+			activeListIndent = indent;
+			activeListLeftMargin = blk.blockStyle.leftMargin;
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans);
+			blocks.push_back(std::move(blk));
+			continue;
+		}
+
+		int parsedNum = 1;
+		if( parseNumListLine(line, indent, parsedNum, parsedText) ) {
+			const int lv = qBound(0, indent, 7);
+			if( orderedNums[lv] == 0 )
+				orderedNums[lv] = qMax(1, parsedNum);
+			else
+				++orderedNums[lv];
+			for( int k = lv + 1; k < 8; ++k )
+				orderedNums[k] = 0;
+			RichBlock blk;
+			blk.srcStartLine = static_cast<int>(ln);
+			blk.srcEndLine = static_cast<int>(ln);
+			blk.blockStyle.listMarker = RichListMarker::Ordered;
+			blk.blockStyle.listIndent = indent;
+			blk.blockStyle.listMarkerText = QStringLiteral("%1.").arg(orderedNums[lv]);
+			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 6.0;
+			blk.blockStyle.bottomMargin = 2.0;
+			activeListIndent = indent;
+			activeListLeftMargin = blk.blockStyle.leftMargin;
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans);
+			blocks.push_back(std::move(blk));
+			continue;
+		}
+
+		//	通常段落（リスト直後のインデント継続行は左余白を引き継ぐ）
 		RichBlock blk;
 		blk.srcStartLine = static_cast<int>(ln);
 		blk.srcEndLine = static_cast<int>(ln);
 		blk.blockStyle.bottomMargin = 4.0;
+		const QString trimmed = line.trimmed();
+		if( trimmed.isEmpty() ) {
+			activeListIndent = -1;
+			resetOrderedNums();
+		} else if( activeListIndent >= 0 && !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t')) ) {
+			blk.blockStyle.leftMargin = activeListLeftMargin;
+			blk.blockStyle.bottomMargin = 2.0;
+			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans);
+			blocks.push_back(std::move(blk));
+			continue;
+		} else {
+			activeListIndent = -1;
+			resetOrderedNums();
+		}
 		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans);
 		blocks.push_back(std::move(blk));
 	}

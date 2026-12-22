@@ -263,10 +263,18 @@ void RichTextEdit::relayout()
 
 		blk.minY = std::numeric_limits<qreal>::max();
 		blk.maxY = std::numeric_limits<qreal>::lowest();
+		blk.firstLineY = curY;
+		blk.firstLineH = emptyLineH;
 		blk.startColumnRect = curRect;
+		blk.markerRect = QRectF();
 		bool recordedStartRect = false;
 
-		const qreal leftM = blk.blockStyle.leftMargin;
+		qreal leftM = blk.blockStyle.leftMargin;
+		if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
+			const qreal numW = fm.horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
+			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
+			blk.blockStyle.leftMargin = leftM;
+		}
 		const qreal rightM = blk.blockStyle.rightMargin;
 		auto effWidth = [&]() -> qreal {
 			return qMax(10.0, curRect.width() - leftM - rightM);
@@ -283,10 +291,14 @@ void RichTextEdit::relayout()
 				const qreal lh = qMax(emptyLineH, line.height());
 				blk.minY = curY;
 				blk.maxY = curY + lh;
+				blk.firstLineY = curY;
+				blk.firstLineH = lh;
 				curY += lh;
 			} else {
 				blk.minY = curY;
 				blk.maxY = curY + emptyLineH;
+				blk.firstLineY = curY;
+				blk.firstLineH = emptyLineH;
 				curY += emptyLineH;
 			}
 		} else {
@@ -299,6 +311,8 @@ void RichTextEdit::relayout()
 					line.setLineWidth(effWidth());
 				if( !recordedStartRect ) {
 					blk.startColumnRect = curRect;
+					blk.firstLineY = curY;
+					blk.firstLineH = line.height();
 					recordedStartRect = true;
 				}
 				line.setPosition(QPointF(curRect.left() + leftM, curY));
@@ -310,6 +324,15 @@ void RichTextEdit::relayout()
 			}
 		}
 		blk.layout->endLayout();
+
+		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
+			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
+		{
+			const qreal boxSz = qBound(10.0, blk.firstLineH * 0.65, 16.0);
+			const qreal bx = blk.startColumnRect.left() + leftM - boxSz - 6.0;
+			const qreal by = blk.firstLineY + (blk.firstLineH - boxSz) * 0.5;
+			blk.markerRect = QRectF(bx, by, boxSz, boxSz);
+		}
 
 		if( blk.maxY > blk.minY )
 			maxBottom = qMax(maxBottom, blk.maxY);
@@ -476,7 +499,73 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 				p.fillRect(barR, blk.blockStyle.headingBarColor);
 			}
 
-			p.setPen(blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol);
+			const QColor blkPenCol = blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol;
+			if( blk.blockStyle.listMarker != RichListMarker::None ) {
+				p.save();
+				p.setRenderHint(QPainter::Antialiasing, true);
+				const qreal markerRight = blk.startColumnRect.left() + blk.blockStyle.leftMargin - 6.0;
+				const qreal cy = blk.firstLineY + blk.firstLineH * 0.5;
+				switch( blk.blockStyle.listMarker ) {
+				case RichListMarker::Disc: {
+					const qreal r = qBound(2.2, blk.firstLineH * 0.14, 3.6);
+					p.setPen(Qt::NoPen);
+					p.setBrush(blkPenCol);
+					p.drawEllipse(QPointF(markerRight - r - 2.0, cy), r, r);
+					break;
+				}
+				case RichListMarker::Circle: {
+					const qreal r = qBound(2.2, blk.firstLineH * 0.14, 3.6);
+					p.setPen(QPen(blkPenCol, 1.2));
+					p.setBrush(Qt::NoBrush);
+					p.drawEllipse(QPointF(markerRight - r - 2.0, cy), r, r);
+					break;
+				}
+				case RichListMarker::Square: {
+					const qreal s = qBound(4.2, blk.firstLineH * 0.26, 6.4);
+					p.setPen(Qt::NoPen);
+					p.setBrush(blkPenCol);
+					p.drawRect(QRectF(markerRight - s - 2.0, cy - s * 0.5, s, s));
+					break;
+				}
+				case RichListMarker::Ordered: {
+					p.setFont(blk.layout->font());
+					p.setPen(blkPenCol);
+					const QRectF numR(blk.startColumnRect.left(), blk.firstLineY,
+					                  qMax(10.0, blk.blockStyle.leftMargin - 6.0), blk.firstLineH);
+					p.drawText(numR, Qt::AlignRight | Qt::AlignVCenter, blk.blockStyle.listMarkerText);
+					break;
+				}
+				case RichListMarker::CheckboxUnchecked:
+				case RichListMarker::CheckboxChecked: {
+					const QRectF box = blk.markerRect.isValid()
+						? blk.markerRect
+						: QRectF(markerRight - 12.0, cy - 6.0, 12.0, 12.0);
+					const bool checked = (blk.blockStyle.listMarker == RichListMarker::CheckboxChecked);
+					if( checked ) {
+						const QColor accent = isDark ? QColor(0x60, 0xA5, 0xFA) : QColor(0x25, 0x63, 0xEB);
+						p.setPen(QPen(accent, 1.2));
+						p.setBrush(accent);
+						p.drawRoundedRect(box, 2.0, 2.0);
+						QPen chkPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+						p.setPen(chkPen);
+						p.drawLine(QPointF(box.left() + box.width() * 0.22, box.top() + box.height() * 0.52),
+						           QPointF(box.left() + box.width() * 0.44, box.top() + box.height() * 0.74));
+						p.drawLine(QPointF(box.left() + box.width() * 0.44, box.top() + box.height() * 0.74),
+						           QPointF(box.left() + box.width() * 0.80, box.top() + box.height() * 0.28));
+					} else {
+						p.setPen(QPen(isDark ? QColor(0x9A, 0xA0, 0xA8) : QColor(0x66, 0x70, 0x80), 1.2));
+						p.setBrush(palette().base());
+						p.drawRoundedRect(box, 2.0, 2.0);
+					}
+					break;
+				}
+				case RichListMarker::None:
+					break;
+				}
+				p.restore();
+			}
+
+			p.setPen(blkPenCol);
 			blk.layout->draw(&p, QPointF(0.0, 0.0));
 
 			if( blk.blockStyle.headingSeparator && blk.maxY > blk.minY ) {
