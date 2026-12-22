@@ -1896,6 +1896,46 @@ int parseHeading(const QString &line, QString &outText)
 	return static_cast<int>(level);
 }
 
+//	見出し本文が自動連番トリガー（"1. " / "1.\t" / 単独の "1."）で始まるかを判定
+bool stripAutoHeadingPrefix(const QString &headingText, QString &outRest, int *outPrefixLen)
+{
+	if( headingText.size() < 2 || headingText[0] != QChar('1') || headingText[1] != QChar('.') )
+		return false;
+	if( headingText.size() == 2 ) {
+		outRest.clear();
+		if( outPrefixLen ) *outPrefixLen = 2;
+		return true;
+	}
+	if( headingText[2] != QChar(' ') && headingText[2] != QChar('\t') )
+		return false;
+	qsizetype p = 2;
+	while( p < headingText.size() && (headingText[p] == QChar(' ') || headingText[p] == QChar('\t')) )
+		++p;
+	outRest = headingText.mid(p);
+	if( outPrefixLen ) *outPrefixLen = static_cast<int>(p);
+	return true;
+}
+
+//	自動連番見出しの番号文字列（第1階層: "1. "、第2階層以降: "1.1 " / "1.1.1 "）を生成してカウンタを進める
+static QString advanceHeadingNumber(int level, int &baseLevel, int (&nums)[6])
+{
+	if( baseLevel == 0 )
+		baseLevel = level;
+	const int rel = qBound(0, level - baseLevel, 5);
+	++nums[rel];
+	for( int k = rel + 1; k < 6; ++k )
+		nums[k] = 0;
+	if( rel == 0 )
+		return QStringLiteral("%1. ").arg(nums[0]);
+	QString s = QString::number(nums[0]);
+	for( int k = 1; k <= rel; ++k ) {
+		s.append(QChar('.'));
+		s.append(QString::number(nums[k]));
+	}
+	s.append(QChar(' '));
+	return s;
+}
+
 //	チェックボックス行（[空白]* (-|*|+ ) \[[ xX]\]  テキスト）を判定し、インデント階層・チェック状態・本文を返す
 bool parseCheckbox(const QString &line, int &outIndent, bool &outChecked, QString &outText)
 {
@@ -2945,7 +2985,21 @@ LineMgr::LineType parseAndAppendLine(
 		applyAlignIfNeeded();
 		cursor.block().setUserState(kBlockNormal);
 		const int srcBase = (strippedLineStart >= 0) ? (strippedLineStart + static_cast<int>(line.size() - parsedText.size())) : -1;
-		emitInlineWithAnchor(parsedText, cf, srcBase);
+		QString numRest;
+		int numPrefLen = 0;
+		if( stripAutoHeadingPrefix(parsedText, numRest, &numPrefLen) ) {
+			st.sawHeadingNum = true;
+			const QString numStr = advanceHeadingNumber(level, st.headingNumBaseLevel, st.headingNums);
+			const int prvBeforeNum = cursor.position();
+			cursor.insertText(numStr, cf);
+			if( spans && srcBase >= 0 ) {
+				spans->push_back({srcBase, prvBeforeNum, 0});
+				spans->push_back({srcBase + numPrefLen, cursor.position(), 0});
+			}
+			emitInlineWithAnchor(numRest, cf, (srcBase >= 0) ? (srcBase + numPrefLen) : -1);
+		} else {
+			emitInlineWithAnchor(parsedText, cf, srcBase);
+		}
 		return LineMgr::LT_HEADING;
 	}
 
@@ -3517,7 +3571,9 @@ void insertTocBlock(
 	bool inComment = false;
 	bool inStyle = false;
 	bool inMath = false;
-	for( int k = tocLn + 1; k < nLines; ++k ) {
+	int tocHeadingBase = 0;
+	int tocHeadingNums[6] = {0, 0, 0, 0, 0, 0};
+	for( int k = 0; k < nLines; ++k ) {
 		const QString &l = lines[k];
 		if( inStyle ) {
 			if( l.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) )
@@ -3559,9 +3615,17 @@ void insertTocBlock(
 			continue;
 		QString hText;
 		const int lv = parseHeading(cleaned, hText);
-		if( lv >= minLevel && lv <= maxDepth ) {
-			const QString anchor = plainHeadingTextForAnchor(hText);
-			items.append({lv, hText.trimmed(), anchor.isEmpty() ? hText.trimmed() : anchor});
+		if( lv > 0 ) {
+			QString numRest;
+			QString displayText = hText.trimmed();
+			if( stripAutoHeadingPrefix(hText, numRest) ) {
+				const QString numStr = advanceHeadingNumber(lv, tocHeadingBase, tocHeadingNums);
+				displayText = (numStr + numRest).trimmed();
+			}
+			if( k > tocLn && lv >= minLevel && lv <= maxDepth ) {
+				const QString anchor = plainHeadingTextForAnchor(displayText);
+				items.append({lv, displayText, anchor.isEmpty() ? displayText : anchor});
+			}
 		}
 	}
 

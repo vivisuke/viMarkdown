@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "LangDialog.h"
 #include "MarkdownPreview.h"
+#include "MarkdownPreviewProto.h"
 #include "MindMapView.h"
 #include "SlideShow.h"
 #include "TextEdit.h"
@@ -1568,6 +1569,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(ui->action_TestDiff, &QAction::triggered, this, &MainWindow::onAction_TestDiff);
     connect(ui->action_TestCursorSync, &QAction::triggered, this, &MainWindow::onAction_TestCursorSync);
+    connect(ui->action_TestRichTextEdit, &QAction::toggled, this, &MainWindow::onToggleRichTextEditPreview);
     connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, [this]() { onBenchmarkPushFront(4); });
     connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, [this]() { onBenchmarkPushBack(4); });
     connect(ui->action_BenchmarkPushFront1000, &QAction::triggered, this, [this]() { onBenchmarkPushFront(40); });
@@ -1766,11 +1768,13 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (focusEditor)
             edit->setFocus();
     });
+    auto *previewProto = new MarkdownPreviewProto(splitter);
     splitter->addWidget(edit);
     splitter->addWidget(preview);
     splitter->addWidget(miniMap);
     splitter->addWidget(diffEdit);
     splitter->addWidget(mindMap);
+    splitter->addWidget(previewProto);
     miniMap->hide();
     diffEdit->hide();
     mindMap->hide();
@@ -1780,7 +1784,15 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     splitter->setStretchFactor(2, 0);
     splitter->setStretchFactor(3, 1);
     splitter->setStretchFactor(4, 1);
-    splitter->setSizes({1000, 1000, 0, 0, 0});
+    splitter->setStretchFactor(5, 1);
+    if (m_useRichTextEditPreview) {
+        preview->hide();
+        previewProto->show();
+        splitter->setSizes({1000, 0, 0, 0, 0, 1000});
+    } else {
+        previewProto->hide();
+        splitter->setSizes({1000, 1000, 0, 0, 0, 0});
+    }
     splitter->setProperty(PROP_FILE_PATH, filePath);
     splitter->setProperty(PROP_BASE_TITLE, title);
     splitter->setProperty(PROP_DIFF_MODE, false);
@@ -2398,6 +2410,7 @@ void MainWindow::onToggleMindMapMode(bool checked)
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
     auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
     auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4));
+    auto *previewProto = (splitter->count() >= 6) ? dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5)) : nullptr;
     if (!edit || !preview || !mm)
         return;
 
@@ -2418,20 +2431,54 @@ void MainWindow::onToggleMindMapMode(bool checked)
     splitter->setProperty(PROP_MINDMAP_MODE, checked);
     if (checked) {
         preview->hide();
+        if (previewProto) previewProto->hide();
         mm->show();
         updateMindMapForTab(splitter);
         mm->resetView();
         const int w = qMax(200, splitter->width());
-        splitter->setSizes({w / 2, 0, 0, 0, w - w / 2});
+        splitter->setSizes({w / 2, 0, 0, 0, w - w / 2, 0});
     } else {
         mm->hide();
-        if (edit->markdownHighlight()) {
-            preview->show();
-            const int w = qMax(200, splitter->width());
-            splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
-        } else {
-            splitter->setSizes({qMax(200, splitter->width()), 0, 0, 0, 0});
-        }
+        syncPreviewPaneVisibility(splitter);
+    }
+}
+
+void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
+{
+    if (!splitter || splitter->count() < 6)
+        return;
+    if (splitter->property(PROP_DIFF_MODE).toBool() || splitter->property(PROP_MINDMAP_MODE).toBool())
+        return;
+    auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
+    auto *previewProto = dynamic_cast<MarkdownPreviewProto *>(splitter->widget(5));
+    if (!edit || !preview || !previewProto)
+        return;
+
+    const int w = qMax(200, splitter->width());
+    if (!edit->markdownHighlight()) {
+        preview->hide();
+        previewProto->hide();
+        splitter->setSizes({w, 0, 0, 0, 0, 0});
+    } else if (m_useRichTextEditPreview) {
+        preview->hide();
+        previewProto->show();
+        splitter->setSizes({w / 2, 0, 0, 0, 0, w - w / 2});
+    } else {
+        previewProto->hide();
+        preview->show();
+        splitter->setSizes({w / 2, w - w / 2, 0, 0, 0, 0});
+    }
+}
+
+void MainWindow::onToggleRichTextEditPreview(bool checked)
+{
+    m_useRichTextEditPreview = checked;
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i)))
+            syncPreviewPaneVisibility(splitter);
     }
 }
 
@@ -5868,6 +5915,8 @@ void MainWindow::updateOutlineForTab(QWidget *tabWidget)
 
     QVector<QPair<int, QTreeWidgetItem *>> stack;
     stack.push_back({0, top});
+    int headingNumBase = 0;
+    int headingNums[6] = {0, 0, 0, 0, 0, 0};
     for (int ln = 0; ln < nLines; ++ln) {
         if (mgr.lineType(ln) != LineMgr::LT_HEADING)
             continue;
@@ -5883,7 +5932,32 @@ void MainWindow::updateOutlineForTab(QWidget *tabWidget)
         qsizetype pos = level;
         while (pos < line.size() && (line[pos] == QChar(' ') || line[pos] == QChar('\t')))
             ++pos;
-        const QString headingText = line.mid(pos);
+        QString headingText = line.mid(pos);
+        if (headingText.size() >= 2 && headingText[0] == QChar('1') && headingText[1] == QChar('.')
+            && (headingText.size() == 2 || headingText[2] == QChar(' ') || headingText[2] == QChar('\t')))
+        {
+            qsizetype rp = 2;
+            while (rp < headingText.size() && (headingText[rp] == QChar(' ') || headingText[rp] == QChar('\t')))
+                ++rp;
+            if (headingNumBase == 0)
+                headingNumBase = level;
+            const int rel = qBound(0, level - headingNumBase, 5);
+            ++headingNums[rel];
+            for (int k = rel + 1; k < 6; ++k)
+                headingNums[k] = 0;
+            QString numStr;
+            if (rel == 0) {
+                numStr = QStringLiteral("%1. ").arg(headingNums[0]);
+            } else {
+                numStr = QString::number(headingNums[0]);
+                for (int k = 1; k <= rel; ++k) {
+                    numStr.append(QChar('.'));
+                    numStr.append(QString::number(headingNums[k]));
+                }
+                numStr.append(QChar(' '));
+            }
+            headingText = numStr + headingText.mid(rp);
+        }
 
         while (stack.size() > 1 && stack.back().first >= level)
             stack.pop_back();

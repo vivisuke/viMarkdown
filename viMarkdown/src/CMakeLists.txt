@@ -21,10 +21,14 @@ set(PROJECT_SOURCES
     MarkdownPreview.h
     MarkdownPreviewInternal.h
     MarkdownPreviewParser.cpp
+    MarkdownPreviewProto.cpp
+    MarkdownPreviewProto.h
     MathRenderer.cpp
     MathRenderer.h
     MindMapView.cpp
     MindMapView.h
+    RichTextEdit.cpp
+    RichTextEdit.h
     SlideShow.cpp
     SlideShow.h
     TextDocument.cpp

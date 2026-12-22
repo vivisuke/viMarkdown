@@ -121,6 +121,9 @@ struct ParseState {
 	bool sawDiv = false;
 	bool sawMath = false;
 	bool sawToc = false;
+	int headingNumBaseLevel = 0;
+	int headingNums[6] = {0, 0, 0, 0, 0, 0};
+	bool sawHeadingNum = false;
 	bool hasEmittedBlock = false;
 	bool lastLineEmitted = false;
 	bool pendingTableCaption = false;
@@ -167,6 +170,7 @@ void insertInlineFormatted(
 	const QColor &defaultTextColor = QColor(Qt::black));
 
 int parseHeading(const QString &line, QString &outText);
+bool stripAutoHeadingPrefix(const QString &headingText, QString &outRest, int *outPrefixLen = nullptr);
 bool parseCheckbox(const QString &line, int &outIndent, bool &outChecked, QString &outText);
 bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QString &outText, int *outTextCol = nullptr);
 

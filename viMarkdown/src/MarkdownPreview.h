@@ -216,6 +216,7 @@ private:
 	int m_diffMergeCount = 0;
 	bool m_hasImages = false;
 	bool m_hasToc = false;
+	bool m_hasHeadingNum = false;
 	int m_lastImageMaxWidth = -1;
 	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);

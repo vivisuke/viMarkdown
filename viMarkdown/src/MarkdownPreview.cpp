@@ -3040,6 +3040,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment || st.inStyleBlock || st.sawStyle || st.sawDiv || !st.divStack.isEmpty();
 	m_hasImages = st.hasImages;
 	m_hasToc = st.sawToc;
+	m_hasHeadingNum = st.sawHeadingNum;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
 	if( m_zoomPercent != 100 )
@@ -3096,6 +3097,7 @@ void MarkdownPreview::processAsyncChunk()
 	m_prevHasMultiLineState = a.st.inCodeBlock || a.st.inHtmlComment || a.st.inQuote || a.st.sawHtmlComment || a.st.inStyleBlock || a.st.sawStyle || a.st.sawDiv || !a.st.divStack.isEmpty();
 	m_hasImages = a.st.hasImages;
 	m_hasToc = a.st.sawToc;
+	m_hasHeadingNum = a.st.sawHeadingNum;
 	m_lastImageMaxWidth = a.maxWInt;
 	syncPageScrollBar();
 	if( m_zoomPercent != 100 )
@@ -3130,6 +3132,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		clearDynamicResources();
 		m_hasImages = false;
 		m_hasToc = false;
+		m_hasHeadingNum = false;
 		m_lastImageMaxWidth = -1;
 		clear();
 		return;
@@ -3220,6 +3223,7 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 	m_prevHasMultiLineState = st.inCodeBlock || st.inHtmlComment || st.inQuote || st.sawHtmlComment || st.inStyleBlock || st.sawStyle || st.sawDiv || !st.divStack.isEmpty();
 	m_hasImages = st.hasImages;
 	m_hasToc = st.sawToc;
+	m_hasHeadingNum = st.sawHeadingNum;
 	m_lastImageMaxWidth = maxWInt;
 	syncPageScrollBar();
 	if( m_zoomPercent != 100 )
@@ -3312,6 +3316,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		m_prevSrcCharCount = 0;
 		m_prevHasMultiLineState = false;
 		m_hasToc = false;
+		m_hasHeadingNum = false;
 		return;
 	}
 
@@ -3405,8 +3410,12 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 				if( line.endsWith(QChar('\n')) ) line.chop(1);
 				if( line.endsWith(QChar('\r')) ) line.chop(1);
 				QString dummyHeading;
-				const bool safeHeadingForFootnotes = (m_footnoteSrcLines.isEmpty() && !m_hasToc)
-					|| (mgr.lineType(hintSrcLine) != LineMgr::LT_HEADING && parseHeading(line, dummyHeading) == 0);
+				QString dummyNumRest;
+				const int parsedHLv = parseHeading(line, dummyHeading);
+				const bool isAutoNumH = (parsedHLv > 0 && stripAutoHeadingPrefix(dummyHeading, dummyNumRest));
+				const bool safeHeadingForFootnotes = !isAutoNumH
+					&& ((m_footnoteSrcLines.isEmpty() && !m_hasToc && !m_hasHeadingNum)
+						|| (mgr.lineType(hintSrcLine) != LineMgr::LT_HEADING && parsedHLv == 0));
 				if( safeHeadingForFootnotes && isSimpleSingleLine(line) ) {
 					const QSignalBlocker blocker(verticalScrollBar());
 					const QSignalBlocker selfBlocker(this);
@@ -3516,8 +3525,14 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 					if( line1.endsWith(QChar('\n')) ) line1.chop(1);
 					if( line1.endsWith(QChar('\r')) ) line1.chop(1);
 					QString dummyHeading;
-					const bool safeHeadingForFootnotes = (m_footnoteSrcLines.isEmpty() && !m_hasToc)
-						|| (oldType0 != LineMgr::LT_HEADING && parseHeading(line0, dummyHeading) == 0 && parseHeading(line1, dummyHeading) == 0);
+					QString dummyNumRest;
+					const int lv0 = parseHeading(line0, dummyHeading);
+					const bool autoNum0 = (lv0 > 0 && stripAutoHeadingPrefix(dummyHeading, dummyNumRest));
+					const int lv1 = parseHeading(line1, dummyHeading);
+					const bool autoNum1 = (lv1 > 0 && stripAutoHeadingPrefix(dummyHeading, dummyNumRest));
+					const bool safeHeadingForFootnotes = !autoNum0 && !autoNum1
+						&& ((m_footnoteSrcLines.isEmpty() && !m_hasToc && !m_hasHeadingNum)
+							|| (oldType0 != LineMgr::LT_HEADING && lv0 == 0 && lv1 == 0));
 					if( safeHeadingForFootnotes && isSimpleSingleLine(line0) && isSimpleSingleLine(line1) ) {
 						const QSignalBlocker blocker(verticalScrollBar());
 						const QSignalBlocker selfBlocker(this);
@@ -3657,8 +3672,12 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 						if( line0.endsWith(QChar('\n')) ) line0.chop(1);
 						if( line0.endsWith(QChar('\r')) ) line0.chop(1);
 						QString dummyHeading;
-						const bool safeHeadingForFootnotes = (m_footnoteSrcLines.isEmpty() && !m_hasToc)
-							|| (oldType0 != LineMgr::LT_HEADING && parseHeading(line0, dummyHeading) == 0);
+						QString dummyNumRest;
+						const int lv0 = parseHeading(line0, dummyHeading);
+						const bool autoNum0 = (lv0 > 0 && stripAutoHeadingPrefix(dummyHeading, dummyNumRest));
+						const bool safeHeadingForFootnotes = !autoNum0
+							&& ((m_footnoteSrcLines.isEmpty() && !m_hasToc && !m_hasHeadingNum)
+								|| (oldType0 != LineMgr::LT_HEADING && lv0 == 0));
 						if( safeHeadingForFootnotes && isSimpleSingleLine(line0) ) {
 							const QSignalBlocker blocker(verticalScrollBar());
 							const QSignalBlocker selfBlocker(this);
@@ -3765,7 +3784,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 	//	Fast Path S: 脚注等を含む単一行編集を、該当 # / ## セクション単位で部分再構築
 	//	※脚注は文書通し連番のため、脚注が存在する文書または脚注編集時は全文再構築へフォールバック
 	if( !m_async && !m_prevHasMultiLineState
-		&& m_footnoteSrcLines.isEmpty() && !m_hasToc
+		&& m_footnoteSrcLines.isEmpty() && !m_hasToc && !m_hasHeadingNum
 		&& nLines == m_prevSrcLineCount
 		&& hintSrcLine >= 0 && hintSrcLine < nLines
 		&& !srcDoc->findBlockByNumber(hintSrcLine).text().contains(QStringLiteral("^["))

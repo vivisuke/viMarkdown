@@ -35,6 +35,7 @@ class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class MarkdownPreview;
+class MarkdownPreviewProto;
 class MindMapView;
 class TextEdit;
 
@@ -73,6 +74,8 @@ private:
     MarkdownPreview *currentPreviewEdit() const;
     MindMapView *currentMindMapView() const;
     void onToggleMindMapMode(bool checked);
+    void onToggleRichTextEditPreview(bool checked);
+    void syncPreviewPaneVisibility(QSplitter *splitter);
     void onFullScreenMindMapMode();
     void bindMindMapEditCallbacks(MindMapView *mm, TextEdit *edit);
     void updateMindMapForTab(QWidget *tab);
@@ -240,6 +243,7 @@ private:
     int m_printPageSizeId = -1;
     bool m_printLandscape = false;
     bool m_pageLayoutMode = false;
+    bool m_useRichTextEditPreview = false;
     QAction *m_actPageLayoutMode = nullptr;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;

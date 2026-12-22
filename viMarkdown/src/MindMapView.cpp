@@ -574,6 +574,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	bool inCodeBlock = false;
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
+	int headingNumBase = 0;
+	int headingNums[6] = {0, 0, 0, 0, 0, 0};
 	QChar codeFenceChar;
 	int codeFenceLen = 0;
 	int codeStartLine = -1;
@@ -726,7 +728,33 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			while( !headingStack.isEmpty() && headingStack.back().level >= hLevel )
 				headingStack.pop_back();
 			auto n = std::make_shared<Node>();
-			n->text = cleanInlineMarkdown(parsed);
+			QString displayParsed = parsed;
+			if( parsed.size() >= 2 && parsed[0] == QChar('1') && parsed[1] == QChar('.')
+				&& (parsed.size() == 2 || parsed[2] == QChar(' ') || parsed[2] == QChar('\t')) )
+			{
+				qsizetype rp = 2;
+				while( rp < parsed.size() && (parsed[rp] == QChar(' ') || parsed[rp] == QChar('\t')) )
+					++rp;
+				if( headingNumBase == 0 )
+					headingNumBase = hLevel;
+				const int rel = qBound(0, hLevel - headingNumBase, 5);
+				++headingNums[rel];
+				for( int k = rel + 1; k < 6; ++k )
+					headingNums[k] = 0;
+				QString numStr;
+				if( rel == 0 ) {
+					numStr = QStringLiteral("%1. ").arg(headingNums[0]);
+				} else {
+					numStr = QString::number(headingNums[0]);
+					for( int k = 1; k <= rel; ++k ) {
+						numStr.append(QChar('.'));
+						numStr.append(QString::number(headingNums[k]));
+					}
+					numStr.append(QChar(' '));
+				}
+				displayParsed = numStr + parsed.mid(rp);
+			}
+			n->text = cleanInlineMarkdown(displayParsed);
 			if( n->text.isEmpty() ) n->text = QStringLiteral("(Heading)");
 			n->rawPrefix = rawPref;
 			n->rawContent = parsed;

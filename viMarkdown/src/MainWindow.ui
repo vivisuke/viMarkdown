@@ -204,6 +204,8 @@
      <addaction name="action_TestVi"/>
      <addaction name="action_TestDiff"/>
      <addaction name="action_TestCursorSync"/>
+     <addaction name="separator"/>
+     <addaction name="action_TestRichTextEdit"/>
     </widget>
     <widget class="QMenu" name="menu_Benchmark">
      <property name="title">
@@ -1138,6 +1140,14 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Space</string>
+   </property>
+  </action>
+  <action name="action_TestRichTextEdit">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>&amp;RichTextEdit</string>
    </property>
   </action>
  </widget>
