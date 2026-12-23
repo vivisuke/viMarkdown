@@ -3031,11 +3031,61 @@ void RichTextEdit::changeEvent(QEvent *event)
 		relayout();
 }
 
+namespace {
+bool hitTestCheckboxInBlock(const RichBlock &blk, const QPointF &logPt, int &outSrcLine, bool &outChecked)
+{
+	if( blk.box ) {
+		for( const RichBlock &hb : blk.box->headerBlocks ) {
+			if( hitTestCheckboxInBlock(hb, logPt, outSrcLine, outChecked) )
+				return true;
+		}
+		for( const auto &col : blk.box->children ) {
+			for( const RichBlock &cb : col ) {
+				if( hitTestCheckboxInBlock(cb, logPt, outSrcLine, outChecked) )
+					return true;
+			}
+		}
+		return false;
+	}
+	if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
+		|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
+	{
+		if( blk.srcStartLine >= 0 && blk.markerRect.isValid()
+			&& blk.markerRect.adjusted(-4.0, -4.0, 4.0, 4.0).contains(logPt) )
+		{
+			outSrcLine = blk.srcStartLine;
+			outChecked = (blk.blockStyle.listMarker == RichListMarker::CheckboxChecked);
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
+bool RichTextEdit::hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const
+{
+	for( const RichBlock &blk : m_blocks ) {
+		if( hitTestCheckboxInBlock(blk, logPt, outSrcLine, outChecked) )
+			return true;
+	}
+	return false;
+}
+
 void RichTextEdit::mousePressEvent(QMouseEvent *event)
 {
+	m_pressedCheckboxLine = -1;
 	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
 		setFocus(Qt::MouseFocusReason);
 		const QPointF logPt = viewportToLogical(event->position());
+		int cbLine = -1;
+		bool cbChecked = false;
+		if( hitTestCheckboxAt(logPt, cbLine, cbChecked) ) {
+			m_pressedCheckboxLine = cbLine;
+			m_pressedCheckboxChecked = cbChecked;
+			m_draggingSelection = false;
+			event->accept();
+			return;
+		}
 		const RichCursorPos hit = hitTestLogicalPos(logPt);
 		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
 		setRichCursor(hit, keepAnc, false);
@@ -3055,11 +3105,31 @@ void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 		event->accept();
 		return;
 	}
+	if( !m_blocks.empty() && viewport() ) {
+		const QPointF logPt = viewportToLogical(event->position());
+		int cbLine = -1;
+		bool cbChecked = false;
+		viewport()->setCursor(hitTestCheckboxAt(logPt, cbLine, cbChecked) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+	}
 	QAbstractScrollArea::mouseMoveEvent(event);
 }
 
 void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
 {
+	if( event->button() == Qt::LeftButton && m_pressedCheckboxLine >= 0 ) {
+		const int pressedLine = m_pressedCheckboxLine;
+		const bool pressedChecked = m_pressedCheckboxChecked;
+		m_pressedCheckboxLine = -1;
+		const QPointF logPt = viewportToLogical(event->position());
+		int relLine = -1;
+		bool relChecked = false;
+		if( hitTestCheckboxAt(logPt, relLine, relChecked) && relLine == pressedLine ) {
+			if( m_onCheckboxToggled )
+				m_onCheckboxToggled(pressedLine, !pressedChecked);
+		}
+		event->accept();
+		return;
+	}
 	if( event->button() == Qt::LeftButton && m_draggingSelection ) {
 		m_draggingSelection = false;
 		event->accept();

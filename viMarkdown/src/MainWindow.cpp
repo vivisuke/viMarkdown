@@ -1428,8 +1428,12 @@ MainWindow::MainWindow(QWidget *parent)
         QWidget *fw = QApplication::focusWidget();
         if (mindMap && fw && (fw == mindMap || mindMap->isAncestorOf(fw)))
             return;
+        MarkdownPreview *richPreview = currentRichPreview();
         MarkdownPreviewQ *preview = currentPreviewEdit();
-        if (preview && fw && (fw == preview || preview->isAncestorOf(fw))) {
+        if (richPreview && fw && (fw == richPreview || richPreview->isAncestorOf(fw))) {
+            const int ln = edit->document()->lineMgr().lineAtPos(richPreview->currentSrcPos());
+            edit->toggleCheckboxAtLine(ln);
+        } else if (preview && fw && (fw == preview || preview->isAncestorOf(fw))) {
             const int srcPos = preview->prvToSrcPos(preview->textCursor().position());
             const int ln = edit->document()->lineMgr().lineAtPos(srcPos);
             edit->toggleCheckboxAtLine(ln);
@@ -1786,6 +1790,9 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
+    previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
+        edit->toggleCheckboxAtLine(line, checked);
+    });
     connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, previewProto, [edit, previewProto, syncingScroll](int val) {
         if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())
             return;

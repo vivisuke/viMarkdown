@@ -78,7 +78,6 @@ public:
 	int richCursorToSrcPos(const RichCursorPos &pos) const;
 	RichCursorPos srcPosToRichCursor(int srcPos) const;
 
-	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
 	void setLinkHoveredCallback(std::function<void(const QString &)> cb) { m_onLinkHovered = std::move(cb); }
@@ -115,7 +114,6 @@ private:
 	bool m_printLandscape = false;
 	PrintHeaderFooter m_printHF;
 
-	std::function<void(int, bool)> m_onCheckboxToggled;
 	std::function<void(int, int, const QString &)> m_onEdit;
 	std::function<void(bool)> m_onUndoRedo;
 	std::function<void(const QString &)> m_onLinkHovered;

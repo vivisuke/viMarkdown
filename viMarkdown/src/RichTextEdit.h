@@ -279,6 +279,7 @@ public:
 
 	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
 	void setZoomChangeCallback(std::function<void(int)> cb) { m_onZoomChange = std::move(cb); }
+	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
 
 signals:
 	void cursorPositionChanged();
@@ -300,6 +301,7 @@ protected:
 	void updateScrollBars();
 	QPointF viewportToLogical(const QPointF &vpPos) const;
 	RichCursorPos clampCursorPos(RichCursorPos pos) const;
+	bool hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const;
 
 	bool m_readOnly = false;
 	QUrl m_baseUrl;
@@ -307,6 +309,8 @@ protected:
 	RichCursorPos m_cursor;
 	RichCursorPos m_anchor;
 	bool m_draggingSelection = false;
+	int m_pressedCheckboxLine = -1;
+	bool m_pressedCheckboxChecked = false;
 	bool m_caretVisible = true;
 	QTimer *m_caretTimer = nullptr;
 	QString m_plainText;
@@ -340,4 +344,5 @@ protected:
 	qreal m_margin = 16.0;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void(int)> m_onZoomChange;
+	std::function<void(int, bool)> m_onCheckboxToggled;
 };
