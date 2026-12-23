@@ -561,5 +561,15 @@ SPR# 状 P Open Close ver     Type  概要
 0557 ◎ C 12/24 12/24 04011│問題│RichTextEdit：上下左右、Home, End キー等でカーソル移動した場合、カーソルが表示されるよう自動スクロールしない
 0558 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字挿入対応
 0559 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字削除（Delete, BackSpace）対応
-0560 ● C 12/24            │ToDo│
+0560 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Ctrl + ←・→ で単語単位カーソル移動
+0561 ● C 12/24            │ToDo│
+0562 ● C 12/24            │ToDo│
+0563 ● C 12/24            │ToDo│
+0564 ● C 12/24            │ToDo│
+0565 ● C 12/24            │ToDo│
+0566 ● C 12/24            │ToDo│
+0567 ● C 12/24            │ToDo│
+0568 ● C 12/24            │ToDo│
+0569 ● C 12/24            │ToDo│
+0570 ● C 12/24            │ToDo│
 9999 ● C 12/24            │ToDo│

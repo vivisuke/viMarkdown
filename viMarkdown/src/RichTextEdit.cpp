@@ -3285,6 +3285,97 @@ void RichTextEdit::leaveEvent(QEvent *event)
 	QAbstractScrollArea::leaveEvent(event);
 }
 
+namespace {
+int prevCodePointPos(const QString &s, int pos)
+{
+	if( pos <= 0 )
+		return 0;
+	--pos;
+	if( pos > 0 && s.at(pos).isLowSurrogate() && s.at(pos - 1).isHighSurrogate() )
+		--pos;
+	return pos;
+}
+
+int nextCodePointPos(const QString &s, int pos)
+{
+	const int len = static_cast<int>(s.size());
+	if( pos >= len )
+		return len;
+	if( pos + 1 < len && s.at(pos).isHighSurrogate() && s.at(pos + 1).isLowSurrogate() )
+		return pos + 2;
+	return pos + 1;
+}
+
+uint codePointAt(const QString &s, int pos)
+{
+	const int len = static_cast<int>(s.size());
+	if( pos < 0 || pos >= len )
+		return 0;
+	const QChar ch = s.at(pos);
+	if( ch.isHighSurrogate() && pos + 1 < len && s.at(pos + 1).isLowSurrogate() )
+		return QChar::surrogateToUcs4(ch, s.at(pos + 1));
+	return ch.unicode();
+}
+
+int richWordClass(uint cp)
+{
+	if( cp == 0x3000 || QChar::isSpace(cp) )
+		return 0;	//	Whitespace
+	if( (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || cp == '_'
+		|| (cp >= 0xFF10 && cp <= 0xFF19) || (cp >= 0xFF21 && cp <= 0xFF3A) || (cp >= 0xFF41 && cp <= 0xFF5A) )
+		return 1;	//	Alphanumeric / underscore
+	if( cp >= 0x3041 && cp <= 0x309F )
+		return 2;	//	Hiragana
+	if( (cp >= 0x30A0 && cp <= 0x30FF) || (cp >= 0x31F0 && cp <= 0x31FF) || (cp >= 0xFF66 && cp <= 0xFF9F) )
+		return 3;	//	Katakana
+	if( (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF)
+		|| (cp >= 0xF900 && cp <= 0xFAFF) || cp == 0x3005 )
+		return 4;	//	Kanji
+	if( QChar::isLetterOrNumber(cp) )
+		return 1;
+	return 5;		//	Symbols / punctuation
+}
+
+int findWordLeftPos(const QString &s, int pos)
+{
+	int i = qBound(0, pos, static_cast<int>(s.size()));
+	//	直前の空白をスキップ
+	while( i > 0 ) {
+		const int p = prevCodePointPos(s, i);
+		if( richWordClass(codePointAt(s, p)) != 0 )
+			break;
+		i = p;
+	}
+	if( i <= 0 )
+		return 0;
+	const int cls = richWordClass(codePointAt(s, prevCodePointPos(s, i)));
+	while( i > 0 ) {
+		const int p = prevCodePointPos(s, i);
+		if( richWordClass(codePointAt(s, p)) != cls )
+			break;
+		i = p;
+	}
+	return i;
+}
+
+int findWordRightPos(const QString &s, int pos)
+{
+	const int len = static_cast<int>(s.size());
+	int i = qBound(0, pos, len);
+	if( i >= len )
+		return len;
+	const int cls = richWordClass(codePointAt(s, i));
+	if( cls != 0 ) {
+		while( i < len && richWordClass(codePointAt(s, i)) == cls )
+			i = nextCodePointPos(s, i);
+	}
+	//	後続の空白をスキップして次の単語先頭へ
+	while( i < len && richWordClass(codePointAt(s, i)) == 0 )
+		i = nextCodePointPos(s, i);
+	return i;
+}
+}	//	namespace
+
 void RichTextEdit::keyPressEvent(QKeyEvent *event)
 {
 	if( event->matches(QKeySequence::Copy) ) {
@@ -3303,12 +3394,14 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 	}
 
 	const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
+	const bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
 	RichCursorPos cur = m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0};
 
 	switch( event->key() ) {
 	case Qt::Key_Left: {
+		const QString &txt = m_blocks[static_cast<size_t>(cur.blockIndex)].displayText;
 		if( cur.charIndex > 0 ) {
-			--cur.charIndex;
+			cur.charIndex = ctrl ? findWordLeftPos(txt, cur.charIndex) : prevCodePointPos(txt, cur.charIndex);
 		} else if( cur.blockIndex > 0 ) {
 			--cur.blockIndex;
 			cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
@@ -3318,9 +3411,10 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 		return;
 	}
 	case Qt::Key_Right: {
-		const int len = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		const QString &txt = m_blocks[static_cast<size_t>(cur.blockIndex)].displayText;
+		const int len = static_cast<int>(txt.size());
 		if( cur.charIndex < len ) {
-			++cur.charIndex;
+			cur.charIndex = ctrl ? findWordRightPos(txt, cur.charIndex) : nextCodePointPos(txt, cur.charIndex);
 		} else if( cur.blockIndex + 1 < static_cast<int>(m_blocks.size()) ) {
 			++cur.blockIndex;
 			cur.charIndex = 0;
@@ -3366,13 +3460,23 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 		return;
 	}
 	case Qt::Key_Home: {
-		cur.charIndex = 0;
+		if( ctrl ) {
+			cur.blockIndex = 0;
+			cur.charIndex = 0;
+		} else {
+			cur.charIndex = 0;
+		}
 		setRichCursor(cur, shift, true);
 		event->accept();
 		return;
 	}
 	case Qt::Key_End: {
-		cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		if( ctrl ) {
+			cur.blockIndex = static_cast<int>(m_blocks.size()) - 1;
+			cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		} else {
+			cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		}
 		setRichCursor(cur, shift, true);
 		event->accept();
 		return;
