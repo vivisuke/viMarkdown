@@ -3,25 +3,32 @@
 #include "MathRenderer.h"
 #include "TextDocument.h"
 
+#include <QApplication>
 #include <QBuffer>
+#include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLocale>
 #include <QMarginsF>
+#include <QMenu>
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPagedPaintDevice>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPalette>
+#include <QPointer>
 #include <QPrinter>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QTextDocument>
 #include <QTextDocumentWriter>
 #include <QUrl>
@@ -2542,6 +2549,8 @@ MarkdownPreview::~MarkdownPreview() = default;
 
 void MarkdownPreview::setMarkdown(const QString &markdown)
 {
+	const QSignalBlocker sbV(verticalScrollBar());
+	const QSignalBlocker sbH(horizontalScrollBar());
 	QString normalized = markdown;
 	normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 	normalized.replace(QChar('\r'), QChar('\n'));
@@ -4011,7 +4020,7 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 	return {bestBi, qBound(0, charIdx, dispLen)};
 }
 
-int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos) const
+int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos, bool preferInner) const
 {
 	const auto &blks = blocks();
 	if( !pos.isValid() || blks.empty() || m_srcLineStarts.isEmpty() )
@@ -4024,16 +4033,18 @@ int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos) const
 	const int dispLen = static_cast<int>(blk.displayText.size());
 	const int ci = qBound(0, pos.charIndex, dispLen);
 
-	//	文字単位 SourceMap（syncSpans）がある場合は depth 最大（装飾内側）優先で逆変換
+	//	文字単位 SourceMap（syncSpans）がある場合は preferInner に応じて depth 最大/最小で逆変換
 	if( !blk.syncSpans.empty() ) {
 		const auto &sp = blk.syncSpans;
 		bool found = false;
-		int bestDepth = -1;
+		int bestDepth = 0;
 		int bestSrc = 0;
 		for( const RichSyncSpan &cur : sp ) {
 			if( ci >= cur.dispPos && ci <= cur.dispPos + cur.len ) {
 				const int candSrc = cur.srcPos + (ci - cur.dispPos);
-				if( !found || cur.depth > bestDepth ) {
+				if( !found
+					|| (preferInner ? (cur.depth > bestDepth) : (cur.depth < bestDepth)) )
+				{
 					found = true;
 					bestDepth = cur.depth;
 					bestSrc = candSrc;
@@ -4096,6 +4107,338 @@ int MarkdownPreview::currentSrcPos() const
 int MarkdownPreview::currentSrcAnchor() const
 {
 	return hasSelection() ? richCursorToSrcPos(richAnchor()) : -1;
+}
+
+void MarkdownPreview::cutToSource()
+{
+	if( isReadOnly() || !m_onEdit || !hasSelection() )
+		return;
+	const QString sel = selectedText();
+	if( !sel.isEmpty() ) {
+		if( QClipboard *cb = QApplication::clipboard() )
+			cb->setText(sel);
+	}
+	RichCursorPos a = richAnchor();
+	RichCursorPos b = richCursor();
+	if( b < a )
+		std::swap(a, b);
+	int srcStart = richCursorToSrcPos(a, false);
+	int srcEnd = richCursorToSrcPos(b, true);
+	if( srcEnd < srcStart )
+		std::swap(srcStart, srcEnd);
+	if( srcStart < srcEnd )
+		m_onEdit(srcStart, srcEnd, QString());
+}
+
+void MarkdownPreview::pasteToSource()
+{
+	if( isReadOnly() || !m_onEdit )
+		return;
+	QClipboard *cb = QApplication::clipboard();
+	QString text = cb ? cb->text() : QString();
+	if( text.isEmpty() )
+		return;
+	text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	text.replace(QChar('\r'), QChar('\n'));
+	int srcStart = 0;
+	int srcEnd = 0;
+	if( hasSelection() ) {
+		RichCursorPos a = richAnchor();
+		RichCursorPos b = richCursor();
+		if( b < a )
+			std::swap(a, b);
+		srcStart = richCursorToSrcPos(a, false);
+		srcEnd = richCursorToSrcPos(b, true);
+		if( srcEnd < srcStart )
+			std::swap(srcStart, srcEnd);
+	} else {
+		srcStart = richCursor().isValid() ? richCursorToSrcPos(richCursor(), true) : 0;
+		srcEnd = srcStart;
+	}
+	m_onEdit(srcStart, srcEnd, text);
+}
+
+void MarkdownPreview::contextMenuEvent(QContextMenuEvent *event)
+{
+	const QPoint vpPos = viewport() ? viewport()->mapFromGlobal(event->globalPos()) : event->pos();
+	const QPointF logPt = viewportToLogical(QPointF(vpPos));
+	const QString linkHref = linkHrefAtLogicalPos(logPt);
+
+	QPointer<MarkdownPreview> self(this);
+	QPointer<QMenu> menu(new QMenu(this));
+
+	QAction *actOpenLink = nullptr;
+	QAction *actCopyLink = nullptr;
+	if( !linkHref.isEmpty() ) {
+		actOpenLink = menu->addAction(tr("Open &Link"));
+		actCopyLink = menu->addAction(tr("Copy Link &Address"));
+		menu->addSeparator();
+	}
+
+	QAction *actUndo = menu->addAction(tr("&Undo"));
+	actUndo->setShortcut(QKeySequence::Undo);
+	actUndo->setEnabled(!isReadOnly() && static_cast<bool>(m_onUndoRedo));
+
+	QAction *actRedo = menu->addAction(tr("&Redo"));
+	actRedo->setShortcut(QKeySequence::Redo);
+	actRedo->setEnabled(!isReadOnly() && static_cast<bool>(m_onUndoRedo));
+
+	menu->addSeparator();
+
+	const bool canEdit = !isReadOnly() && static_cast<bool>(m_onEdit);
+	const bool hasSel = hasSelection();
+	const bool canPaste = canEdit && QApplication::clipboard() && !QApplication::clipboard()->text().isEmpty();
+
+	QAction *actCut = menu->addAction(tr("Cu&t"));
+	actCut->setShortcut(QKeySequence::Cut);
+	actCut->setEnabled(canEdit && hasSel);
+
+	QAction *actCopy = menu->addAction(tr("&Copy"));
+	actCopy->setShortcut(QKeySequence::Copy);
+	actCopy->setEnabled(hasSel);
+
+	QAction *actPaste = menu->addAction(tr("&Paste"));
+	actPaste->setShortcut(QKeySequence::Paste);
+	actPaste->setEnabled(canPaste);
+
+	QAction *actDelete = menu->addAction(tr("&Delete"));
+	actDelete->setEnabled(canEdit && hasSel);
+
+	menu->addSeparator();
+
+	QAction *actSelectAll = menu->addAction(tr("Select &All"));
+	actSelectAll->setShortcut(QKeySequence::SelectAll);
+	actSelectAll->setEnabled(!blocks().empty());
+
+	QAction *chosen = menu->exec(event->globalPos());
+	if( menu )
+		delete menu;
+	if( !self || !chosen )
+		return;
+
+	if( chosen == actOpenLink ) {
+		self->onLinkClicked(linkHref);
+	} else if( chosen == actCopyLink ) {
+		if( QClipboard *cb = QApplication::clipboard() )
+			cb->setText(linkHref);
+	} else if( chosen == actUndo ) {
+		if( self->m_onUndoRedo )
+			self->m_onUndoRedo(false);
+	} else if( chosen == actRedo ) {
+		if( self->m_onUndoRedo )
+			self->m_onUndoRedo(true);
+	} else if( chosen == actCut ) {
+		self->cutToSource();
+	} else if( chosen == actCopy ) {
+		self->copy();
+	} else if( chosen == actPaste ) {
+		self->pasteToSource();
+	} else if( chosen == actDelete ) {
+		if( self->hasSelection() && self->m_onEdit ) {
+			RichCursorPos a = self->richAnchor();
+			RichCursorPos b = self->richCursor();
+			if( b < a )
+				std::swap(a, b);
+			int s = self->richCursorToSrcPos(a, false);
+			int e = self->richCursorToSrcPos(b, true);
+			if( e < s )
+				std::swap(s, e);
+			if( s < e )
+				self->m_onEdit(s, e, QString());
+		}
+	} else if( chosen == actSelectAll ) {
+		self->selectAll();
+	}
+}
+
+void MarkdownPreview::keyPressEvent(QKeyEvent *event)
+{
+	const Qt::KeyboardModifiers mods = event->modifiers();
+	const bool ctrl = (mods & Qt::ControlModifier) != 0;
+	const bool alt = (mods & Qt::AltModifier) != 0;
+	const bool shift = (mods & Qt::ShiftModifier) != 0;
+
+	if( ctrl && !alt && !shift && event->key() == Qt::Key_0 && m_onZoomChange ) {
+		m_onZoomChange(0);
+		event->accept();
+		return;
+	}
+
+	if( !isReadOnly() && m_onUndoRedo ) {
+		if( event->matches(QKeySequence::Undo) ) {
+			m_onUndoRedo(false);
+			event->accept();
+			return;
+		}
+		if( event->matches(QKeySequence::Redo) ) {
+			m_onUndoRedo(true);
+			event->accept();
+			return;
+		}
+	}
+
+	if( !isReadOnly() && m_onEdit ) {
+		if( event->matches(QKeySequence::Cut)
+			|| (ctrl && !alt && event->key() == Qt::Key_X)
+			|| (shift && !ctrl && !alt && event->key() == Qt::Key_Delete) )
+		{
+			cutToSource();
+			event->accept();
+			return;
+		}
+		if( event->matches(QKeySequence::Paste)
+			|| (ctrl && !alt && event->key() == Qt::Key_V)
+			|| (shift && !ctrl && !alt && event->key() == Qt::Key_Insert) )
+		{
+			pasteToSource();
+			event->accept();
+			return;
+		}
+		const auto &blks = blocks();
+
+		auto prevCharInBlock = [](const QString &s, int pos) -> int {
+			if( pos <= 0 )
+				return 0;
+			--pos;
+			if( pos > 0 && s.at(pos).isLowSurrogate() && s.at(pos - 1).isHighSurrogate() )
+				--pos;
+			return pos;
+		};
+		auto nextCharInBlock = [](const QString &s, int pos) -> int {
+			const int len = static_cast<int>(s.size());
+			if( pos >= len )
+				return len;
+			if( pos + 1 < len && s.at(pos).isHighSurrogate() && s.at(pos + 1).isLowSurrogate() )
+				return pos + 2;
+			return pos + 1;
+		};
+		auto expectedEntityLen = [](QChar ch) -> int {
+			switch( ch.unicode() ) {
+			case 0x00A0: return 6;	//	&nbsp;
+			case '&':    return 5;	//	&amp;
+			case '"':    return 6;	//	&quot;
+			case '\'':   return 6;	//	&apos;
+			case '<':    return 4;	//	&lt;
+			case '>':    return 4;	//	&gt;
+			default:     return 0;
+			}
+		};
+		auto selectionSrcRange = [&](int &outStart, int &outEnd) -> bool {
+			if( !hasSelection() )
+				return false;
+			RichCursorPos a = richAnchor();
+			RichCursorPos b = richCursor();
+			if( b < a )
+				std::swap(a, b);
+			outStart = richCursorToSrcPos(a, false);
+			outEnd = richCursorToSrcPos(b, true);
+			if( outEnd < outStart )
+				std::swap(outStart, outEnd);
+			return true;
+		};
+
+		if( event->key() == Qt::Key_Backspace ) {
+			int selStart = 0, selEnd = 0;
+			if( selectionSrcRange(selStart, selEnd) ) {
+				if( selStart < selEnd )
+					m_onEdit(selStart, selEnd, QString());
+			} else if( !blks.empty() && richCursor().isValid() ) {
+				const RichCursorPos cur = richCursor();
+				if( cur.charIndex > 0 ) {
+					const QString &disp = blks[static_cast<size_t>(cur.blockIndex)].displayText;
+					const int prevCi = prevCharInBlock(disp, cur.charIndex);
+					const RichCursorPos prevPos{cur.blockIndex, prevCi};
+					const int srcEnd = richCursorToSrcPos(cur, true);
+					const int prevSrc = richCursorToSrcPos(prevPos, false);
+					const QChar prevCh = (prevCi < disp.size()) ? disp.at(prevCi) : QChar();
+					const int entLen = expectedEntityLen(prevCh);
+					const bool isEntity = (entLen > 0 && srcEnd >= entLen && (srcEnd - prevSrc) >= entLen);
+					int srcStart = isEntity ? (srcEnd - entLen) : prevSrc;
+					if( srcStart >= srcEnd && srcEnd > 0 )
+						srcStart = srcEnd - (cur.charIndex - prevCi);
+					if( srcStart < 0 )
+						srcStart = 0;
+					//	1文字削除でリンクURLや画像記法等の構文を広範囲に跨ぐ誤削除を防止（HTML実体参照は許可）
+					if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isEntity) )
+						m_onEdit(srcStart, srcEnd, QString());
+				} else if( cur.blockIndex > 0 ) {
+					const int prevBi = cur.blockIndex - 1;
+					const int prevLen = static_cast<int>(blks[static_cast<size_t>(prevBi)].displayText.size());
+					const RichCursorPos prevPos{prevBi, prevLen};
+					const int srcEnd = richCursorToSrcPos(cur, true);
+					int srcStart = richCursorToSrcPos(prevPos, false);
+					if( srcStart >= srcEnd && srcEnd > 0 )
+						srcStart = srcEnd - 1;
+					if( srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
+						m_onEdit(srcStart, srcEnd, QString());
+				}
+			}
+			event->accept();
+			return;
+		}
+
+		if( event->key() == Qt::Key_Delete ) {
+			int selStart = 0, selEnd = 0;
+			if( selectionSrcRange(selStart, selEnd) ) {
+				if( selStart < selEnd )
+					m_onEdit(selStart, selEnd, QString());
+			} else if( !blks.empty() && richCursor().isValid() ) {
+				const RichCursorPos cur = richCursor();
+				const QString &disp = blks[static_cast<size_t>(cur.blockIndex)].displayText;
+				const int dispLen = static_cast<int>(disp.size());
+				if( cur.charIndex < dispLen ) {
+					const int nextCi = nextCharInBlock(disp, cur.charIndex);
+					const RichCursorPos nextPos{cur.blockIndex, nextCi};
+					const int srcStart = richCursorToSrcPos(cur, false);
+					int srcEnd = richCursorToSrcPos(nextPos, true);
+					const QChar curCh = disp.at(cur.charIndex);
+					const int entLen = expectedEntityLen(curCh);
+					const bool isEntity = (entLen > 0 && (srcEnd - srcStart) >= entLen);
+					if( isEntity )
+						srcEnd = srcStart + entLen;
+					if( srcEnd <= srcStart && srcStart < m_srcTotalChars )
+						srcEnd = qMin(m_srcTotalChars, srcStart + (nextCi - cur.charIndex));
+					if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isEntity) )
+						m_onEdit(srcStart, srcEnd, QString());
+				} else if( cur.blockIndex + 1 < static_cast<int>(blks.size()) ) {
+					const RichCursorPos nextPos{cur.blockIndex + 1, 0};
+					const int srcStart = richCursorToSrcPos(cur, false);
+					int srcEnd = richCursorToSrcPos(nextPos, true);
+					if( srcEnd <= srcStart && srcStart < m_srcTotalChars )
+						srcEnd = srcStart + 1;
+					if( srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
+						m_onEdit(srcStart, srcEnd, QString());
+				}
+			}
+			event->accept();
+			return;
+		}
+
+		if( !ctrl && !alt && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) ) {
+			int srcStart = 0, srcEnd = 0;
+			if( !selectionSrcRange(srcStart, srcEnd) ) {
+				srcStart = richCursor().isValid() ? richCursorToSrcPos(richCursor(), true) : 0;
+				srcEnd = srcStart;
+			}
+			m_onEdit(srcStart, srcEnd, QStringLiteral("\n"));
+			event->accept();
+			return;
+		}
+
+		const QString txt = event->text();
+		if( !ctrl && !alt && !txt.isEmpty() && txt[0] >= QChar(0x20) && txt[0] != QChar(0x7f) ) {
+			int srcStart = 0, srcEnd = 0;
+			if( !selectionSrcRange(srcStart, srcEnd) ) {
+				srcStart = richCursor().isValid() ? richCursorToSrcPos(richCursor(), true) : 0;
+				srcEnd = srcStart;
+			}
+			m_onEdit(srcStart, srcEnd, txt);
+			event->accept();
+			return;
+		}
+	}
+
+	RichTextEdit::keyPressEvent(event);
 }
 
 void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const QString &docFileName) const

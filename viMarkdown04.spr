@@ -559,17 +559,27 @@ SPR# 状 P Open Close ver     Type  概要
 0555 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：目次操作：::toc や見出しアンカーへのジャンプ（jumpToHeadingAnchor()）
 0556 ◎ C 12/24 12/24 04011│問題│RichTextEdit：エディタで単に URL を書いた場合、それが自動的にリンクにならない
 0557 ◎ C 12/24 12/24 04011│問題│RichTextEdit：上下左右、Home, End キー等でカーソル移動した場合、カーソルが表示されるよう自動スクロールしない
-0558 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字挿入対応
-0559 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字削除（Delete, BackSpace）対応
+0558 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：プレビュー側での文字挿入対応
+0559 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：プレビュー側での文字削除（Delete, BackSpace）対応
 0560 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Ctrl + ←・→ で単語単位カーソル移動
 0561 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：マウスダブルクリックで単語単位選択
 0562 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：テキスト選択状態で Esc 押下で選択解除してほしい
-0563 ● C 12/24            │ToDo│
-0564 ● C 12/24            │ToDo│
-0565 ● C 12/24            │ToDo│
-0566 ● C 12/24            │ToDo│
-0567 ● C 12/24            │ToDo│
-0568 ● C 12/24            │ToDo│
-0569 ● C 12/24            │ToDo│
-0570 ● C 12/24            │ToDo│
+0563 ● B 12/24            │ToDo│RichTextEdit：日本語 IME 入力（inputMethodEvent / inputMethodQuery）対応
+0564 ◎ B 12/24 12/24 04011│ToDo│RichTextEdit：カット (Ctrl+X)・ペースト (Ctrl+V)・右クリックコンテキストメニュー
+0565 ● B 12/24            │ToDo│RichTextEdit：テーブルセル内・BOX 内のカーソル表示・選択・直接編集
+0566 ● B 12/24            │ToDo│RichTextEdit：画像・SVG・MicroTeX の描画キャッシュ
+0567 ● B 12/24            │ToDo│RichTextEdit：ドラッグ＆ドロップ対応
+0568 ● B 12/24            │ToDo│RichTextEdit：ブロック単位の差分更新（updateMarkdown() 高速化）
+0569 ● B 12/24            │ToDo│RichTextEdit：空ドキュメント時のプレースホルダ表示
+0570 ● C 12/24            │ToDo│RichTextEdit：設定ダイアログでのオプション化：多段組の段数（1〜N 段）・本文左右揃え ON/OFF・和欧間四分 ON/OFF など
+0571 ● C 12/24            │ToDo│RichTextEdit：Keisen ブロック内の直接カーソル編集
+0572 ● C 12/24            │ToDo│RichTextEdit：差分更新の Differential Test（差分更新を入れたタイミングで）
+0573 ● C 12/24            │ToDo│RichTextEdit：Tab でインデント、Shift + Tab で逆インデント
+0574 ● C 12/24            │問題│RichTextEdit：著者所属名の††間が空きすぎている
+0575 ● C 12/24            │ToDo│
+0576 ● C 12/24            │ToDo│
+0577 ● C 12/24            │ToDo│
+0578 ● C 12/24            │ToDo│
+0579 ● C 12/24            │ToDo│
+0580 ● C 12/24            │ToDo│
 9999 ● C 12/24            │ToDo│

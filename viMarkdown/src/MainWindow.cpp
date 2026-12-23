@@ -1251,9 +1251,15 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
     connect(ui->action_Undo, &QAction::triggered, this, &MainWindow::onUndo);
     connect(ui->action_Redo, &QAction::triggered, this, &MainWindow::onRedo);
-    connect(ui->action_Cut, &QAction::triggered, this, [this]() {
+    auto focusedRichPreview = [](QWidget *fw) -> MarkdownPreview * {
+        if (!fw) return nullptr;
+        if (auto *rp = dynamic_cast<MarkdownPreview *>(fw)) return rp;
+        return dynamic_cast<MarkdownPreview *>(fw->parentWidget());
+    };
+    connect(ui->action_Cut, &QAction::triggered, this, [this, focusedRichPreview]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->cut(); return; }
+            if (auto *rp = focusedRichPreview(fw)) { rp->cutToSource(); return; }
             if (auto *prev = dynamic_cast<MarkdownPreviewQ *>(fw)) { prev->cutToSource(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->cut(); return; }
             if (qobject_cast<QPlainTextEdit *>(fw)) return;
@@ -1261,18 +1267,20 @@ MainWindow::MainWindow(QWidget *parent)
         if (TextEdit *edit = activeTextEdit())
             edit->cut();
     });
-    connect(ui->action_Copy, &QAction::triggered, this, [this]() {
+    connect(ui->action_Copy, &QAction::triggered, this, [this, focusedRichPreview]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->copy(); return; }
+            if (auto *rp = focusedRichPreview(fw)) { rp->copy(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->copy(); return; }
             if (auto *pte = qobject_cast<QPlainTextEdit *>(fw)) { pte->copy(); return; }
         }
         if (TextEdit *edit = activeTextEdit())
             edit->copy();
     });
-    connect(ui->action_Paste, &QAction::triggered, this, [this]() {
+    connect(ui->action_Paste, &QAction::triggered, this, [this, focusedRichPreview]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->paste(); return; }
+            if (auto *rp = focusedRichPreview(fw)) { rp->pasteToSource(); return; }
             if (auto *prev = dynamic_cast<MarkdownPreviewQ *>(fw)) { prev->pasteToSource(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->paste(); return; }
             if (qobject_cast<QPlainTextEdit *>(fw)) return;
@@ -1282,9 +1290,10 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(ui->action_ClipboardHist, &QAction::triggered, this, &MainWindow::onClipboardHistory);
 
-    connect(ui->action_SelectAll, &QAction::triggered, this, [this]() {
+    connect(ui->action_SelectAll, &QAction::triggered, this, [this, focusedRichPreview]() {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->selectAll(); return; }
+            if (auto *rp = focusedRichPreview(fw)) { rp->selectAll(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->selectAll(); return; }
             if (auto *pte = qobject_cast<QPlainTextEdit *>(fw)) { pte->selectAll(); return; }
         }
@@ -1792,6 +1801,15 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
         edit->toggleCheckboxAtLine(line, checked);
+    });
+    previewProto->setEditCallback([edit](int srcStart, int srcEnd, const QString &text) {
+        edit->applyPreviewEdit(srcStart, srcEnd, text);
+    });
+    previewProto->setUndoRedoCallback([edit](bool isRedo) {
+        if (isRedo)
+            edit->redo();
+        else
+            edit->undo();
     });
     connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, previewProto, [edit, previewProto, syncingScroll](int val) {
         if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())

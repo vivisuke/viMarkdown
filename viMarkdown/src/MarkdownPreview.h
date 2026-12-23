@@ -6,6 +6,7 @@
 #include <QString>
 #include <functional>
 
+class QContextMenuEvent;
 class QPagedPaintDevice;
 class TextDocument;
 
@@ -75,12 +76,15 @@ public:
 	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
 	int currentSrcPos() const;
 	int currentSrcAnchor() const;
-	int richCursorToSrcPos(const RichCursorPos &pos) const;
+	int richCursorToSrcPos(const RichCursorPos &pos, bool preferInner = true) const;
 	RichCursorPos srcPosToRichCursor(int srcPos) const;
 
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
 	void setAnchorJumpedCallback(std::function<void(int, int)> cb) { m_onAnchorJumped = std::move(cb); }
+
+	void cutToSource();
+	void pasteToSource();
 
 	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
 	QString toHtml(const QString &docTitle = QString()) const;
@@ -88,6 +92,8 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
 	void onLinkClicked(const QString &href) override;
 
 private:
