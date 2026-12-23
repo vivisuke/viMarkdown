@@ -1367,7 +1367,8 @@ void RichTextEdit::relayout()
 			curY = curRect.top();
 		}
 
-	for( RichBlock &blk : m_blocks ) {
+	for( size_t blkIdx = 0; blkIdx < m_blocks.size(); ++blkIdx ) {
+		RichBlock &blk = m_blocks[blkIdx];
 		if( blk.blockStyle.horizontalRule ) {
 			blk.layout.reset();
 			blk.lineLayouts.clear();
@@ -1532,7 +1533,86 @@ void RichTextEdit::relayout()
 		const QFontMetricsF fm(blkFont);
 		const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
 
-		const qreal topAnchor = m_pageColumnsEnabled ? (isSpanAll ? pageContentTop(curPageIdx) : sectionTopY) : curRect.top();
+		qreal topAnchor = m_pageColumnsEnabled ? (isSpanAll ? pageContentTop(curPageIdx) : sectionTopY) : curRect.top();
+		if( m_pageColumnsEnabled && blk.blockStyle.keepWithNext && !isImageBlock && !isTableBlock && !isBoxBlock && curY > topAnchor ) {
+			auto resolveBlkFont = [&](const RichBlock &b) -> QFont {
+				QFont f = baseFont;
+				if( b.baseCharStyle.monospace )
+					f = resolveMonospaceFont(b.baseCharStyle.fontPointSize > 0.0 ? b.baseCharStyle.fontPointSize : baseFont.pointSizeF());
+				else {
+					if( !b.baseCharStyle.fontFamily.isEmpty() )
+						f.setFamily(b.baseCharStyle.fontFamily);
+					if( b.baseCharStyle.fontPointSize > 0.0 )
+						f.setPointSizeF(b.baseCharStyle.fontPointSize);
+				}
+				if( b.baseCharStyle.bold ) f.setBold(true);
+				if( b.baseCharStyle.italic ) f.setItalic(true);
+				return f;
+			};
+			auto estimateBlkH = [&](const RichBlock &b, qreal availW, bool fullBlock) -> qreal {
+				if( !b.image.isNull() ) {
+					const qreal ew = qMax(10.0, availW - b.blockStyle.leftMargin - b.blockStyle.rightMargin);
+					const QSizeF sz = computeImageTargetSize(b.image.deviceIndependentSize(), ew, b.imageWidthSpec, b.imageHeightSpec);
+					return qMin(sz.height(), pageContentH * 0.5);
+				}
+				const QFont f = resolveBlkFont(b);
+				const qreal ls = qMax(1.0, QFontMetricsF(f).lineSpacing());
+				if( b.table )
+					return qMax(24.0, ls + 12.0);
+				if( b.box )
+					return qMax(32.0, ls + 16.0);
+				if( !fullBlock )
+					return ls + b.blockStyle.padTop;
+				if( b.displayText.isEmpty() )
+					return ls;
+				QTextLayout tmpLayout(b.displayText, f);
+				QTextOption tmpOpt;
+				tmpOpt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+				tmpLayout.setTextOption(tmpOpt);
+				const qreal ew = qMax(20.0, availW - b.blockStyle.leftMargin - b.blockStyle.rightMargin);
+				tmpLayout.beginLayout();
+				qreal h = 0.0;
+				for( ;; ) {
+					QTextLine tl = tmpLayout.createLine();
+					if( !tl.isValid() )
+						break;
+					tl.setLineWidth(ew);
+					h += tl.height();
+				}
+				tmpLayout.endLayout();
+				return (h > 0.0 ? h : ls) + b.blockStyle.padTop + b.blockStyle.padBottom;
+			};
+
+			qreal needH = blk.blockStyle.topMargin
+				+ estimateBlkH(blk, curRect.width(), true)
+				+ blk.blockStyle.bottomMargin;
+			int chained = 0;
+			for( size_t ni = blkIdx + 1; ni < m_blocks.size() && chained < 3; ++ni ) {
+				const RichBlock &nb = m_blocks[ni];
+				if( nb.blockStyle.horizontalRule )
+					break;
+				const bool nbHasContent = !nb.image.isNull()
+					|| (nb.table != nullptr && nb.table->rowCount > 0 && nb.table->colCount > 0)
+					|| (nb.box != nullptr)
+					|| !nb.displayText.trimmed().isEmpty()
+					|| nb.blockStyle.listMarker != RichListMarker::None;
+				if( !nbHasContent )
+					continue;
+				const qreal nbAvailW = (m_columnCount > 1 && nb.blockStyle.spanAllColumns) ? pageContentW : curRect.width();
+				needH += nb.blockStyle.topMargin;
+				if( nb.blockStyle.keepWithNext ) {
+					needH += estimateBlkH(nb, nbAvailW, true) + nb.blockStyle.bottomMargin;
+					++chained;
+				} else {
+					needH += estimateBlkH(nb, nbAvailW, false);
+					break;
+				}
+			}
+			if( curY + needH > pageContentBottom(curPageIdx) ) {
+				if( advanceRectIfNeeded(needH) )
+					topAnchor = isSpanAll ? pageContentTop(curPageIdx) : sectionTopY;
+			}
+		}
 		if( curY > topAnchor && blk.blockStyle.topMargin > 0.0 )
 			curY += blk.blockStyle.topMargin;
 

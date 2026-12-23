@@ -35,6 +35,28 @@ struct ProtoCssRule {
 	QString declarations;
 };
 
+struct ProtoCssAncestor {
+	QString tag;
+	QString id;
+	QStringList classes;
+};
+
+struct ProtoDivStyle {
+	QString id;
+	QStringList classes;
+	RichCharStyle charStyle;
+	bool hasBold = false;
+	bool hasItalic = false;
+	bool hasUnderline = false;
+	bool hasStrikeOut = false;
+	bool hasAlign = false;
+	Qt::Alignment align = Qt::AlignLeft;
+	QColor blockBgColor;
+	QColor blockBorderColor;
+	qreal marginLeft = 0.0;
+	qreal padding = 0.0;
+};
+
 void parseProtoCssRules(const QString &cssText, QVector<ProtoCssRule> &outRules)
 {
 	QString s = cssText;
@@ -60,8 +82,9 @@ void parseProtoCssRules(const QString &cssText, QVector<ProtoCssRule> &outRules)
 	}
 }
 
-void applyProtoCssDeclarations(const QString &decls, RichCharStyle &st, qreal basePt)
+void applyProtoCssDeclarations(const QString &decls, RichCharStyle &st, qreal basePt, qreal parentPt = 0.0)
 {
+	const qreal relPt = (parentPt > 0.0) ? parentPt : ((st.fontPointSize > 0.0) ? st.fontPointSize : basePt);
 	const QStringList parts = decls.split(QChar(';'), Qt::SkipEmptyParts);
 	for( const QString &part : parts ) {
 		const qsizetype colon = part.indexOf(QChar(':'));
@@ -110,13 +133,13 @@ void applyProtoCssDeclarations(const QString &decls, RichCharStyle &st, qreal ba
 				if( ok ) pt = px * 0.75;
 			} else if( lv.endsWith(QChar('%')) ) {
 				const qreal pct = lv.left(lv.size() - 1).trimmed().toDouble(&ok);
-				if( ok ) pt = basePt * (pct / 100.0);
+				if( ok ) pt = relPt * (pct / 100.0);
 			} else if( lv.endsWith(QStringLiteral("rem")) ) {
 				const qreal em = lv.left(lv.size() - 3).trimmed().toDouble(&ok);
 				if( ok ) pt = basePt * em;
 			} else if( lv.endsWith(QStringLiteral("em")) ) {
 				const qreal em = lv.left(lv.size() - 2).trimmed().toDouble(&ok);
-				if( ok ) pt = basePt * em;
+				if( ok ) pt = relPt * em;
 			}
 			if( ok && pt > 0.0 )
 				st.fontPointSize = qBound(4.0, pt, 128.0);
@@ -124,7 +147,61 @@ void applyProtoCssDeclarations(const QString &decls, RichCharStyle &st, qreal ba
 	}
 }
 
-bool protoSelectorMatches(const QString &selector, const QString &tag, const QString &id, const QStringList &classes)
+void applyProtoDivCssDeclarations(const QString &decls, ProtoDivStyle &ds, qreal basePt, qreal parentPt = 0.0)
+{
+	applyProtoCssDeclarations(decls, ds.charStyle, basePt, parentPt);
+	const QStringList parts = decls.split(QChar(';'), Qt::SkipEmptyParts);
+	for( const QString &part : parts ) {
+		const qsizetype colon = part.indexOf(QChar(':'));
+		if( colon <= 0 ) continue;
+		const QString key = part.left(colon).trimmed().toLower();
+		const QString val = part.mid(colon + 1).trimmed();
+		if( val.isEmpty() ) continue;
+		if( key == QStringLiteral("font-weight") ) {
+			ds.hasBold = true;
+		} else if( key == QStringLiteral("font-style") ) {
+			ds.hasItalic = true;
+		} else if( key == QStringLiteral("text-decoration") ) {
+			const QString lv = val.toLower();
+			if( lv.contains(QStringLiteral("underline")) || lv == QStringLiteral("none") ) ds.hasUnderline = true;
+			if( lv.contains(QStringLiteral("line-through")) || lv == QStringLiteral("none") ) ds.hasStrikeOut = true;
+		} else if( key == QStringLiteral("text-align") ) {
+			const QString lv = val.toLower();
+			if( lv == QStringLiteral("center") ) { ds.hasAlign = true; ds.align = Qt::AlignHCenter; }
+			else if( lv == QStringLiteral("right") ) { ds.hasAlign = true; ds.align = Qt::AlignRight; }
+			else if( lv == QStringLiteral("left") ) { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+			else if( lv == QStringLiteral("justify") ) { ds.hasAlign = true; ds.align = Qt::AlignJustify; }
+		} else if( key == QStringLiteral("background-color") || key == QStringLiteral("background") ) {
+			const QColor c = QColor::fromString(val);
+			if( c.isValid() ) {
+				ds.blockBgColor = c;
+				ds.charStyle.background = QColor();
+			}
+		} else if( key == QStringLiteral("border-color") ) {
+			const QColor c = QColor::fromString(val);
+			if( c.isValid() ) ds.blockBorderColor = c;
+		} else if( key == QStringLiteral("border") ) {
+			for( const QString &tok : val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts) ) {
+				const QColor c = QColor::fromString(tok);
+				if( c.isValid() ) { ds.blockBorderColor = c; break; }
+			}
+		} else if( key == QStringLiteral("margin-left") || key == QStringLiteral("padding-left") ) {
+			QString lv = val.toLower();
+			if( lv.endsWith(QStringLiteral("px")) ) lv.chop(2);
+			bool ok = false;
+			const qreal px = lv.trimmed().toDouble(&ok);
+			if( ok && px >= 0.0 ) ds.marginLeft = qMax(ds.marginLeft, qBound(0.0, px, 200.0));
+		} else if( key == QStringLiteral("padding") ) {
+			QString lv = val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts).value(0).toLower();
+			if( lv.endsWith(QStringLiteral("px")) ) lv.chop(2);
+			bool ok = false;
+			const qreal px = lv.trimmed().toDouble(&ok);
+			if( ok && px >= 0.0 ) ds.padding = qBound(0.0, px, 40.0);
+		}
+	}
+}
+
+bool protoSimpleSelectorMatches(const QString &selector, const QString &tag, const QString &id, const QStringList &classes)
 {
 	QString s = selector.trimmed();
 	if( s.isEmpty() ) return false;
@@ -156,12 +233,143 @@ bool protoSelectorMatches(const QString &selector, const QString &tag, const QSt
 	return !reqTag.isEmpty() || !reqId.isEmpty() || !reqClasses.isEmpty();
 }
 
-void applyMatchingProtoCssRules(const QVector<ProtoCssRule> *rules, const QString &tag, const QString &id, const QStringList &classes, RichCharStyle &st, qreal basePt)
+bool protoSelectorMatches(
+	const QString &selector,
+	const QString &tag,
+	const QString &id,
+	const QStringList &classes,
+	const QVector<ProtoCssAncestor> *ancestors = nullptr)
+{
+	QString norm = selector;
+	norm.replace(QChar('>'), QChar(' '));
+	const QStringList parts = norm.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+	if( parts.isEmpty() )
+		return false;
+	if( !protoSimpleSelectorMatches(parts.last(), tag, id, classes) )
+		return false;
+	if( parts.size() == 1 )
+		return true;
+	if( !ancestors || ancestors->isEmpty() )
+		return false;
+	qsizetype ai = ancestors->size() - 1;
+	for( qsizetype pi = parts.size() - 2; pi >= 0; --pi ) {
+		bool matched = false;
+		while( ai >= 0 ) {
+			const ProtoCssAncestor &anc = (*ancestors)[ai];
+			--ai;
+			if( protoSimpleSelectorMatches(parts[pi], anc.tag, anc.id, anc.classes) ) {
+				matched = true;
+				break;
+			}
+		}
+		if( !matched )
+			return false;
+	}
+	return true;
+}
+
+void applyMatchingProtoCssRules(
+	const QVector<ProtoCssRule> *rules,
+	const QString &tag,
+	const QString &id,
+	const QStringList &classes,
+	RichCharStyle &st,
+	qreal basePt,
+	const QVector<ProtoCssAncestor> *ancestors = nullptr,
+	qreal parentPt = 0.0)
 {
 	if( !rules || rules->isEmpty() ) return;
 	for( const ProtoCssRule &r : *rules ) {
-		if( protoSelectorMatches(r.selector, tag, id, classes) )
-			applyProtoCssDeclarations(r.declarations, st, basePt);
+		if( protoSelectorMatches(r.selector, tag, id, classes, ancestors) )
+			applyProtoCssDeclarations(r.declarations, st, basePt, parentPt);
+	}
+}
+
+ProtoDivStyle parseProtoDivAttributes(
+	const QString &attrStr,
+	qreal basePt,
+	qreal parentPt,
+	const QVector<ProtoCssRule> *cssRules,
+	const QVector<ProtoCssAncestor> *ancestors)
+{
+	ProtoDivStyle ds;
+	QString inlineStyle;
+	qsizetype p = 0;
+	const qsizetype len = attrStr.size();
+	while( p < len ) {
+		while( p < len && attrStr[p].isSpace() ) ++p;
+		if( p >= len ) break;
+		const qsizetype kStart = p;
+		while( p < len && !attrStr[p].isSpace() && attrStr[p] != QChar('=') ) ++p;
+		const QString key = attrStr.mid(kStart, p - kStart).toLower();
+		while( p < len && attrStr[p].isSpace() ) ++p;
+		if( p < len && attrStr[p] == QChar('=') ) {
+			++p;
+			while( p < len && attrStr[p].isSpace() ) ++p;
+			QString val;
+			if( p < len && (attrStr[p] == QChar('"') || attrStr[p] == QChar('\'')) ) {
+				const QChar q = attrStr[p++];
+				const qsizetype vStart = p;
+				while( p < len && attrStr[p] != q ) ++p;
+				val = attrStr.mid(vStart, p - vStart);
+				if( p < len && attrStr[p] == q ) ++p;
+			} else {
+				const qsizetype vStart = p;
+				while( p < len && !attrStr[p].isSpace() ) ++p;
+				val = attrStr.mid(vStart, p - vStart);
+			}
+			if( key == QStringLiteral("id") ) ds.id = val.trimmed();
+			else if( key == QStringLiteral("class") ) {
+				for( const QString &c : val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts) )
+					ds.classes.append(c);
+			} else if( key == QStringLiteral("style") ) {
+				inlineStyle = val;
+			} else if( key == QStringLiteral("align") ) {
+				const QString lv = val.trimmed().toLower();
+				if( lv == QStringLiteral("center") ) { ds.hasAlign = true; ds.align = Qt::AlignHCenter; }
+				else if( lv == QStringLiteral("right") ) { ds.hasAlign = true; ds.align = Qt::AlignRight; }
+				else if( lv == QStringLiteral("left") ) { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+			}
+		}
+	}
+	if( cssRules ) {
+		for( const ProtoCssRule &r : *cssRules ) {
+			if( protoSelectorMatches(r.selector, QStringLiteral("div"), ds.id, ds.classes, ancestors) )
+				applyProtoDivCssDeclarations(r.declarations, ds, basePt, parentPt);
+		}
+	}
+	if( !inlineStyle.isEmpty() )
+		applyProtoDivCssDeclarations(inlineStyle, ds, basePt, parentPt);
+	return ds;
+}
+
+void applyDivStackToBlock(RichBlock &blk, const QVector<ProtoDivStyle> &divStack)
+{
+	if( divStack.isEmpty() )
+		return;
+	for( const ProtoDivStyle &ds : divStack ) {
+		if( ds.charStyle.foreground.isValid() && !blk.baseCharStyle.foreground.isValid() )
+			blk.baseCharStyle.foreground = ds.charStyle.foreground;
+		if( !ds.charStyle.fontFamily.isEmpty() && blk.baseCharStyle.fontFamily.isEmpty() )
+			blk.baseCharStyle.fontFamily = ds.charStyle.fontFamily;
+		if( ds.charStyle.fontPointSize > 0.0 && blk.baseCharStyle.fontPointSize <= 0.0 )
+			blk.baseCharStyle.fontPointSize = ds.charStyle.fontPointSize;
+		if( ds.hasBold ) blk.baseCharStyle.bold = ds.charStyle.bold;
+		if( ds.hasItalic ) blk.baseCharStyle.italic = ds.charStyle.italic;
+		if( ds.hasUnderline ) blk.baseCharStyle.underline = ds.charStyle.underline;
+		if( ds.hasStrikeOut ) blk.baseCharStyle.strikeOut = ds.charStyle.strikeOut;
+		if( ds.hasAlign && blk.blockStyle.headingLevel == 0 )
+			blk.blockStyle.alignment = ds.align;
+		if( ds.marginLeft > 0.0 )
+			blk.blockStyle.leftMargin += ds.marginLeft;
+		if( ds.blockBgColor.isValid() && !blk.blockStyle.bgColor.isValid() ) {
+			blk.blockStyle.bgColor = ds.blockBgColor;
+			const qreal pad = ds.padding > 0.0 ? ds.padding : 4.0;
+			blk.blockStyle.padTop = qMax(blk.blockStyle.padTop, pad);
+			blk.blockStyle.padBottom = qMax(blk.blockStyle.padBottom, pad);
+		}
+		if( ds.blockBorderColor.isValid() && !blk.blockStyle.borderColor.isValid() )
+			blk.blockStyle.borderColor = ds.blockBorderColor;
 	}
 }
 
@@ -557,7 +765,8 @@ void parseInlineFormatted(
 	qreal dpr = 1.0,
 	const QColor &defaultFg = QColor(Qt::black),
 	std::vector<RichFootnoteRef> *outFnRefs = nullptr,
-	ProtoFootnoteCollector *fnCollector = nullptr)
+	ProtoFootnoteCollector *fnCollector = nullptr,
+	const QVector<ProtoCssAncestor> *cssAncestors = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
 		appendStyledText(outText, outSpans, text, curStyle, hasCustomStyle);
@@ -810,7 +1019,7 @@ void parseInlineFormatted(
 					RichCharStyle st = curStyle;
 					st.underline = true;
 					st.linkHref = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
-					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
 					i = closeParen + 1;
 					continue;
 				}
@@ -873,19 +1082,112 @@ void parseInlineFormatted(
 							else if( key == QStringLiteral("class") ) {
 								for( const QString &c : val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts) )
 									spanClasses.append(c);
+							} else if( key == QStringLiteral("color") || key == QStringLiteral("background") || key == QStringLiteral("background-color") ) {
+								if( !inlineStyle.isEmpty() && !inlineStyle.endsWith(QChar(';')) )
+									inlineStyle += QChar(';');
+								inlineStyle += key + QChar(':') + val + QChar(';');
 							}
 						}
 					}
 					if( !spanId.isEmpty() || !spanClasses.isEmpty() || !inlineStyle.isEmpty() ) {
 						flushPlain();
 						RichCharStyle st = curStyle;
-						applyMatchingProtoCssRules(cssRules, QStringLiteral("span"), spanId, spanClasses, st, basePt);
+						const qreal parentPt = (curStyle.fontPointSize > 0.0) ? curStyle.fontPointSize : basePt;
+						applyMatchingProtoCssRules(cssRules, QStringLiteral("span"), spanId, spanClasses, st, basePt, cssAncestors, parentPt);
 						if( !inlineStyle.isEmpty() )
-							applyProtoCssDeclarations(inlineStyle, st, basePt);
-						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+							applyProtoCssDeclarations(inlineStyle, st, basePt, parentPt);
+						QVector<ProtoCssAncestor> nextAnc = cssAncestors ? *cssAncestors : QVector<ProtoCssAncestor>();
+						nextAnc.append({QStringLiteral("span"), spanId, spanClasses});
+						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc);
 						i = closeBrace + 1;
 						continue;
 					}
+				}
+			}
+		}
+
+		//	HTML <span ...>...</span> インライン CSS 継承
+		if( ch == QChar('<') && QStringView(text).mid(i).startsWith(u"<span", Qt::CaseInsensitive)
+			&& i + 5 < len && (text[i + 5] == QChar('>') || text[i + 5].isSpace()) )
+		{
+			qsizetype openGt = -1;
+			QChar inQuote = QChar();
+			for( qsizetype pos = i + 5; pos < len; ++pos ) {
+				const QChar qc = text[pos];
+				if( !inQuote.isNull() ) {
+					if( qc == inQuote ) inQuote = QChar();
+				} else if( qc == QChar('"') || qc == QChar('\'') ) {
+					inQuote = qc;
+				} else if( qc == QChar('>') ) {
+					openGt = pos;
+					break;
+				}
+			}
+			if( openGt >= i + 5 ) {
+				int sdepth = 1;
+				qsizetype closeTag = -1;
+				for( qsizetype pos = openGt + 1; pos < len; ++pos ) {
+					if( text[pos] == QChar('<') ) {
+						const QStringView sv = QStringView(text).mid(pos);
+						if( sv.startsWith(u"<span", Qt::CaseInsensitive) && pos + 5 < len && (text[pos + 5] == QChar('>') || text[pos + 5].isSpace()) ) {
+							++sdepth;
+							pos += 4;
+						} else if( sv.startsWith(u"</span>", Qt::CaseInsensitive) ) {
+							if( --sdepth == 0 ) {
+								closeTag = pos;
+								break;
+							}
+							pos += 6;
+						}
+					}
+				}
+				if( closeTag >= openGt + 1 ) {
+					const QString attrStr = text.mid(i + 5, openGt - (i + 5));
+					QString spanId, inlineStyle;
+					QStringList spanClasses;
+					qsizetype p = 0;
+					const qsizetype alen = attrStr.size();
+					while( p < alen ) {
+						while( p < alen && attrStr[p].isSpace() ) ++p;
+						if( p >= alen ) break;
+						const qsizetype kStart = p;
+						while( p < alen && !attrStr[p].isSpace() && attrStr[p] != QChar('=') ) ++p;
+						const QString key = attrStr.mid(kStart, p - kStart).toLower();
+						while( p < alen && attrStr[p].isSpace() ) ++p;
+						if( p < alen && attrStr[p] == QChar('=') ) {
+							++p;
+							while( p < alen && attrStr[p].isSpace() ) ++p;
+							QString val;
+							if( p < alen && (attrStr[p] == QChar('"') || attrStr[p] == QChar('\'')) ) {
+								const QChar q = attrStr[p++];
+								const qsizetype vStart = p;
+								while( p < alen && attrStr[p] != q ) ++p;
+								val = attrStr.mid(vStart, p - vStart);
+								if( p < alen && attrStr[p] == q ) ++p;
+							} else {
+								const qsizetype vStart = p;
+								while( p < alen && !attrStr[p].isSpace() ) ++p;
+								val = attrStr.mid(vStart, p - vStart);
+							}
+							if( key == QStringLiteral("style") ) inlineStyle = val;
+							else if( key == QStringLiteral("id") ) spanId = val.trimmed();
+							else if( key == QStringLiteral("class") ) {
+								for( const QString &c : val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts) )
+									spanClasses.append(c);
+							}
+						}
+					}
+					flushPlain();
+					RichCharStyle st = curStyle;
+					const qreal parentPt = (curStyle.fontPointSize > 0.0) ? curStyle.fontPointSize : basePt;
+					applyMatchingProtoCssRules(cssRules, QStringLiteral("span"), spanId, spanClasses, st, basePt, cssAncestors, parentPt);
+					if( !inlineStyle.isEmpty() )
+						applyProtoCssDeclarations(inlineStyle, st, basePt, parentPt);
+					QVector<ProtoCssAncestor> nextAnc = cssAncestors ? *cssAncestors : QVector<ProtoCssAncestor>();
+					nextAnc.append({QStringLiteral("span"), spanId, spanClasses});
+					parseInlineFormatted(text.mid(openGt + 1, closeTag - (openGt + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc);
+					i = closeTag + 7;
+					continue;
 				}
 			}
 		}
@@ -900,7 +1202,7 @@ void parseInlineFormatted(
 				RichCharStyle st = curStyle;
 				st.bold = true;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
 				i = closePos + 3;
 				continue;
 			}
@@ -915,7 +1217,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.bold = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
 				i = closePos + 2;
 				continue;
 			}
@@ -930,7 +1232,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.strikeOut = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
 				i = closePos + 2;
 				continue;
 			}
@@ -956,7 +1258,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
 				i = closePos + 1;
 				continue;
 			}
@@ -978,7 +1280,7 @@ void parseInlineFormatted(
 					flushPlain();
 					RichCharStyle st = curStyle;
 					st.verticalAlign = +1;
-					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
+					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -2171,6 +2473,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	bool styleIsFence = false;
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
+	QVector<ProtoDivStyle> divStack;
+	QVector<ProtoCssAncestor> divAncestors;
 	ProtoFootnoteCollector fnCollector;
 	int headingNumBase = 0;
 	int headingNums[6] = {0, 0, 0, 0, 0, 0};
@@ -2211,7 +2515,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			continue;
 		}
 		bool commentOnly = false;
-		const QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
+		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
 		//	表キャプション（Table: ...）が直後の表（CSV / GFM）に先行する場合
@@ -2448,6 +2752,82 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 		}
 
+		//	HTML <div ...> ... </div> ブロック（単一行・複数行・入れ子対応、CSS 継承）
+		int popDivAfterLine = 0;
+		{
+			const QString tv = line.trimmed();
+			if( tv.compare(QStringLiteral("</div>"), Qt::CaseInsensitive) == 0 ) {
+				activeListIndent = -1;
+				resetOrderedNums();
+				if( !divStack.isEmpty() ) divStack.pop_back();
+				if( !divAncestors.isEmpty() ) divAncestors.pop_back();
+				continue;
+			}
+			if( tv.startsWith(QStringLiteral("<div"), Qt::CaseInsensitive)
+				&& tv.size() >= 5 && (tv[4] == QChar(' ') || tv[4] == QChar('\t') || tv[4] == QChar('>')) )
+			{
+				qsizetype openGt = -1;
+				QChar inQuote = QChar();
+				for( qsizetype p = 4; p < tv.size(); ++p ) {
+					const QChar qc = tv[p];
+					if( !inQuote.isNull() ) {
+						if( qc == inQuote ) inQuote = QChar();
+					} else if( qc == QChar('"') || qc == QChar('\'') ) {
+						inQuote = qc;
+					} else if( qc == QChar('>') ) {
+						openGt = p;
+						break;
+					}
+				}
+				if( openGt >= 4 ) {
+					const QString restAfterOpen = tv.mid(openGt + 1);
+					const bool hasCloseInRest = restAfterOpen.contains(QStringLiteral("</div>"), Qt::CaseInsensitive);
+					const bool closeOnlyAtEnd = restAfterOpen.endsWith(QStringLiteral("</div>"), Qt::CaseInsensitive)
+						&& !restAfterOpen.left(restAfterOpen.size() - 6).contains(QStringLiteral("</div>"), Qt::CaseInsensitive);
+					if( !hasCloseInRest || closeOnlyAtEnd ) {
+						qreal parentPt = basePt;
+						for( const ProtoDivStyle &pds : divStack ) {
+							if( pds.charStyle.fontPointSize > 0.0 )
+								parentPt = pds.charStyle.fontPointSize;
+						}
+						ProtoDivStyle ds = parseProtoDivAttributes(
+							tv.mid(4, openGt - 4), basePt, parentPt, &cssRules,
+							divAncestors.isEmpty() ? nullptr : &divAncestors);
+						divStack.push_back(ds);
+						divAncestors.push_back({QStringLiteral("div"), ds.id, ds.classes});
+						activeListIndent = -1;
+						resetOrderedNums();
+						if( restAfterOpen.trimmed().isEmpty() )
+							continue;
+						if( closeOnlyAtEnd ) {
+							line = restAfterOpen.left(restAfterOpen.size() - 6);
+							++popDivAfterLine;
+						} else {
+							line = restAfterOpen;
+						}
+					}
+				}
+			} else if( !divStack.isEmpty() && tv.endsWith(QStringLiteral("</div>"), Qt::CaseInsensitive) ) {
+				const QString inner = tv.left(tv.size() - 6);
+				if( !inner.contains(QStringLiteral("<div"), Qt::CaseInsensitive) ) {
+					line = inner;
+					++popDivAfterLine;
+				}
+			}
+		}
+		struct ProtoDivPopGuard {
+			QVector<ProtoDivStyle> &ds;
+			QVector<ProtoCssAncestor> &anc;
+			int count;
+			~ProtoDivPopGuard() {
+				for( int k = 0; k < count; ++k ) {
+					if( !ds.isEmpty() ) ds.pop_back();
+					if( !anc.isEmpty() ) anc.pop_back();
+				}
+			}
+		} divPopGuard{ divStack, divAncestors, popDivAfterLine };
+		const QVector<ProtoCssAncestor> *curAnc = divAncestors.isEmpty() ? nullptr : &divAncestors;
+
 		//	水平線（--- / *** / ___）※ページレイアウト ON 時は改段／改ページ、OFF 時は水平線描画
 		{
 			qsizetype hrPos = 0;
@@ -2615,13 +2995,14 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.blockStyle.headingSeparator = ls.separator;
 			}
 
+			applyDivStackToBlock(blk, divStack);
 			QString numRest;
 			if( stripAutoHeadingPrefix(parsedText, numRest) ) {
 				const QString numStr = advanceHeadingNumber(level, headingNumBase, headingNums);
 				blk.displayText.append(numStr);
-				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			} else {
-				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			}
 			blocks.push_back(std::move(blk));
 			continue;
@@ -2713,7 +3094,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bottomMargin = 2.0;
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+			applyDivStackToBlock(blk, divStack);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -2735,7 +3117,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bottomMargin = 2.0;
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+			applyDivStackToBlock(blk, divStack);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -2760,7 +3143,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bottomMargin = 2.0;
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+			applyDivStackToBlock(blk, divStack);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -2783,7 +3167,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bgColor = m_quoteBgColor;
 			blk.blockStyle.leftBarColor = QColor(0x90, 0xB8, 0xDC);
 			blk.blockStyle.leftBarWidth = 3.0;
-			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+			applyDivStackToBlock(blk, divStack);
+			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			while( ln + 1 < lines.size() ) {
 				bool qInCmt = inHtmlComment;
 				bool qCmtOnly = false;
@@ -2798,7 +3183,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				inHtmlComment = qInCmt;
 				++ln;
 				blk.displayText.append(QChar::LineSeparator);
-				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			}
 			blk.srcEndLine = static_cast<int>(ln);
 			blocks.push_back(std::move(blk));
@@ -2990,14 +3375,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		} else if( activeListIndent >= 0 && !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t')) ) {
 			blk.blockStyle.leftMargin = activeListLeftMargin;
 			blk.blockStyle.bottomMargin = 2.0;
-			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+			applyDivStackToBlock(blk, divStack);
+			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 			blocks.push_back(std::move(blk));
 			continue;
 		} else {
 			activeListIndent = -1;
 			resetOrderedNums();
 		}
-		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
+		applyDivStackToBlock(blk, divStack);
+		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
 		blocks.push_back(std::move(blk));
 	}
 

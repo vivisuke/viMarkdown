@@ -292,6 +292,7 @@ const QStringView KEY_CLIPBOARD_HISTORY(u"edit/clipboardHistory");
 const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
 const QStringView KEY_WINDOW_STATE(u"window/state");
 const QStringView KEY_SETTINGS_LAST_TAB(u"settings/lastTab");
+const QStringView KEY_USE_RICHTEXTEDIT_PREVIEW(u"preview/useRichTextEdit");
 const QStringView KEY_USER_TYPE(u"userType");
 const QStringView KEY_AUTH_PASSWORD(u"authPassword");
 const QStringView KEY_AUTH_PASSWORD_LEN(u"authPasswordLen");
@@ -787,6 +788,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_printHF.skipFirstPage = settings.value(KEY_PRINT_HF_SKIP_FIRST, m_printHF.skipFirstPage).toBool();
         m_headingStyle = loadHeadingStyle(settings);
         m_pageLayoutMode = settings.value(KEY_PAGE_LAYOUT_MODE, false).toBool();
+        m_useRichTextEditPreview = settings.value(KEY_USE_RICHTEXTEDIT_PREVIEW, false).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
@@ -1573,6 +1575,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(ui->action_TestDiff, &QAction::triggered, this, &MainWindow::onAction_TestDiff);
     connect(ui->action_TestCursorSync, &QAction::triggered, this, &MainWindow::onAction_TestCursorSync);
+    ui->action_TestRichTextEdit->setChecked(m_useRichTextEditPreview);
     connect(ui->action_TestRichTextEdit, &QAction::toggled, this, &MainWindow::onToggleRichTextEditPreview);
     connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, [this]() { onBenchmarkPushFront(4); });
     connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, [this]() { onBenchmarkPushBack(4); });
@@ -2528,6 +2531,7 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
 void MainWindow::onToggleRichTextEditPreview(bool checked)
 {
     m_useRichTextEditPreview = checked;
+    QSettings().setValue(KEY_USE_RICHTEXTEDIT_PREVIEW, m_useRichTextEditPreview);
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
