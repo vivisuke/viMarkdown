@@ -574,7 +574,7 @@ SPR# 状 P Open Close ver     Type  概要
 0570 ● C 12/24            │ToDo│RichTextEdit：設定ダイアログでのオプション化：多段組の段数（1〜N 段）・本文左右揃え ON/OFF・和欧間四分 ON/OFF など
 0571 ● C 12/24            │ToDo│RichTextEdit：Keisen ブロック内の直接カーソル編集
 0572 ● C 12/24            │ToDo│RichTextEdit：差分更新の Differential Test（差分更新を入れたタイミングで）
-0573 ● C 12/24            │ToDo│RichTextEdit：Tab でインデント、Shift + Tab で逆インデント
+0573 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Tab でインデント、Shift + Tab で逆インデント
 0574 ◎ C 12/24 12/24 04011│問題│RichTextEdit：著者所属名の††間が空きすぎている
 0575 ● D 12/24            │問題│RichTextEdit：】等の閉じ括弧が行末に配置される場合は、２分（半分はみ出す）にした方がよい？
 0576 ◎ C 12/24 12/24 04011│問題│RichTextEdit：文章が空のとき、プレビューをクリックしてもカーソルが設定されない

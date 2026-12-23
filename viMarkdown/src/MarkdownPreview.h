@@ -81,6 +81,7 @@ public:
 
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
+	void setIndentCallback(std::function<void(bool)> cb) { m_onIndent = std::move(cb); }
 	void setAnchorJumpedCallback(std::function<void(int, int)> cb) { m_onAnchorJumped = std::move(cb); }
 
 	void cutToSource();
@@ -93,6 +94,7 @@ public:
 protected:
 	void paintEvent(QPaintEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
+	bool focusNextPrevChild(bool next) override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void onLinkClicked(const QString &href) override;
 	bool canDropText() const override;
@@ -126,5 +128,6 @@ private:
 
 	std::function<void(int, int, const QString &)> m_onEdit;
 	std::function<void(bool)> m_onUndoRedo;
+	std::function<void(bool)> m_onIndent;
 	std::function<void(int, int)> m_onAnchorJumped;
 };

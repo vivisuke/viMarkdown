@@ -4312,6 +4312,13 @@ void MarkdownPreview::contextMenuEvent(QContextMenuEvent *event)
 	}
 }
 
+bool MarkdownPreview::focusNextPrevChild(bool next)
+{
+	if( !isReadOnly() && m_onIndent )
+		return false;
+	return RichTextEdit::focusNextPrevChild(next);
+}
+
 void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 {
 	const Qt::KeyboardModifiers mods = event->modifiers();
@@ -4323,6 +4330,19 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 		m_onZoomChange(0);
 		event->accept();
 		return;
+	}
+
+	if( !isReadOnly() && m_onIndent && !ctrl && !alt ) {
+		if( event->key() == Qt::Key_Tab ) {
+			m_onIndent(shift);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Backtab ) {
+			m_onIndent(true);
+			event->accept();
+			return;
+		}
 	}
 
 	if( !isReadOnly() && m_onUndoRedo ) {

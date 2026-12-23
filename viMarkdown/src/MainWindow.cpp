@@ -1812,6 +1812,12 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         else
             edit->undo();
     });
+    previewProto->setIndentCallback([edit](bool unindent) {
+        if (unindent)
+            edit->unindent();
+        else
+            edit->indent();
+    });
     connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, previewProto, [edit, previewProto, syncingScroll](int val) {
         if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())
             return;

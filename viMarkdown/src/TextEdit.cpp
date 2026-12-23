@@ -2163,13 +2163,25 @@ void TextEdit::setLineAlignment(Qt::Alignment align)
 
 void TextEdit::indent()
 {
-	if( indentSelection(false) )
+	const bool reopenBlock = m_doc.undoMgr().isBlockOpened();
+	if( reopenBlock )
+		m_doc.undoMgr().closeBlock();
+	const bool changed = indentSelection(false);
+	if( reopenBlock )
+		m_doc.undoMgr().openBlock();
+	if( changed )
 		afterChange(true);
 }
 
 void TextEdit::unindent()
 {
-	if( indentSelection(true) )
+	const bool reopenBlock = m_doc.undoMgr().isBlockOpened();
+	if( reopenBlock )
+		m_doc.undoMgr().closeBlock();
+	const bool changed = indentSelection(true);
+	if( reopenBlock )
+		m_doc.undoMgr().openBlock();
+	if( changed )
 		afterChange(true);
 }
 
@@ -5973,6 +5985,7 @@ bool TextEdit::indentSelection(bool unindent)
 
 	bool changed = false;
 	int singleLineDelta = 0;
+	m_doc.undoMgr().prohibitMergeUndo();
 	m_doc.undoMgr().openBlock();
 	for( int ln = startLine; ln <= endLine; ++ln ) {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
@@ -6002,6 +6015,7 @@ bool TextEdit::indentSelection(bool unindent)
 		}
 	}
 	m_doc.undoMgr().closeBlock();
+	m_doc.undoMgr().prohibitMergeUndo();
 
 	if( changed ) {
 		const TextDocument::pos_t maxPos = m_doc.characterCount();
