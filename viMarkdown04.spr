@@ -558,8 +558,8 @@ SPR# 状 P Open Close ver     Type  概要
 0554 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：リンク：外部リンククリック・ホバー表示
 0555 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：目次操作：::toc や見出しアンカーへのジャンプ（jumpToHeadingAnchor()）
 0556 ◎ C 12/24 12/24 04011│問題│RichTextEdit：エディタで単に URL を書いた場合、それが自動的にリンクにならない
-0557 ● C 12/24            │ToDo│
-0558 ● C 12/24            │ToDo│
-0559 ● C 12/24            │ToDo│
+0557 ◎ C 12/24 12/24 04011│問題│RichTextEdit：上下左右、Home, End キー等でカーソル移動した場合、カーソルが表示されるよう自動スクロールしない
+0558 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字挿入対応
+0559 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字削除（Delete, BackSpace）対応
 0560 ● C 12/24            │ToDo│
 9999 ● C 12/24            │ToDo│

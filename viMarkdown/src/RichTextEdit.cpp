@@ -2749,16 +2749,26 @@ void RichTextEdit::ensureCursorVisible()
 	if( !cr.isValid() )
 		return;
 	const qreal scale = zoomScale();
+	const int vpW = viewport()->width();
 	const int vpH = viewport()->height();
+	const int cLeft = qRound(cr.left() * scale);
+	const int cRight = qRound(cr.right() * scale);
 	const int cTop = qRound(cr.top() * scale);
 	const int cBot = qRound(cr.bottom() * scale);
+	const int marginPx = 24;
 	if( QScrollBar *vsb = verticalScrollBar() ) {
 		const int curVal = vsb->value();
-		const int marginPx = 24;
 		if( cTop < curVal + marginPx )
 			vsb->setValue(qMax(vsb->minimum(), cTop - marginPx));
 		else if( cBot > curVal + vpH - marginPx )
 			vsb->setValue(qMin(vsb->maximum(), cBot - vpH + marginPx));
+	}
+	if( QScrollBar *hsb = horizontalScrollBar(); hsb && hsb->maximum() > 0 ) {
+		const int curVal = hsb->value();
+		if( cLeft < curVal + marginPx )
+			hsb->setValue(qMax(hsb->minimum(), cLeft - marginPx));
+		else if( cRight > curVal + vpW - marginPx )
+			hsb->setValue(qMin(hsb->maximum(), cRight - vpW + marginPx));
 	}
 }
 
@@ -3364,6 +3374,19 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 	case Qt::Key_End: {
 		cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
 		setRichCursor(cur, shift, true);
+		event->accept();
+		return;
+	}
+	case Qt::Key_PageUp:
+	case Qt::Key_PageDown: {
+		const QRectF cr = cursorLogicalRect(cur);
+		const qreal stepY = viewport() ? (static_cast<qreal>(viewport()->height()) / zoomScale() * 0.85) : 300.0;
+		const qreal dir = (event->key() == Qt::Key_PageDown) ? 1.0 : -1.0;
+		const QPointF targetPt = cr.isValid()
+			? QPointF(cr.left() + 1.0, cr.center().y() + dir * stepY)
+			: QPointF(m_margin, (dir > 0.0) ? m_contentHeight : 0.0);
+		const RichCursorPos next = hitTestLogicalPos(targetPt);
+		setRichCursor(next, shift, true);
 		event->accept();
 		return;
 	}

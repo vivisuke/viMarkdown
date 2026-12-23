@@ -2099,7 +2099,10 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                 *syncingCursor = true;
                 const int srcPos = proto->currentSrcPos();
                 const int srcAnchor = proto->hasSelection() ? proto->currentSrcAnchor() : -1;
-                edit->setCursorPosition(srcPos, srcAnchor);
+                {
+                    const QSignalBlocker sb(edit->verticalScrollBar());
+                    edit->setCursorPosition(srcPos, srcAnchor);
+                }
                 *syncingCursor = false;
             });
         }
