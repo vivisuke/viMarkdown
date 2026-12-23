@@ -538,6 +538,11 @@ void appendStyledText(QString &outText, std::vector<RichInlineSpan> &outSpans, c
 	}
 }
 
+struct ProtoFootnoteCollector {
+	int counter = 0;
+	QVector<QPair<int, QString>> entries;
+};
+
 void parseInlineFormatted(
 	const QString &text,
 	const RichCharStyle &curStyle,
@@ -549,7 +554,9 @@ void parseInlineFormatted(
 	int depth = 0,
 	std::vector<RichInlineObject> *outObjects = nullptr,
 	qreal dpr = 1.0,
-	const QColor &defaultFg = QColor(Qt::black))
+	const QColor &defaultFg = QColor(Qt::black),
+	std::vector<RichFootnoteRef> *outFnRefs = nullptr,
+	ProtoFootnoteCollector *fnCollector = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
 		appendStyledText(outText, outSpans, text, curStyle, hasCustomStyle);
@@ -723,6 +730,59 @@ void parseInlineFormatted(
 			}
 		}
 
+		//	インライン脚注（^[脚注テキスト]）※リンク・上付きより優先評価、中身空・脚注内ネスト時は無視
+		if( fnCollector && ch == QChar('^') && i + 1 < len && text[i + 1] == QChar('[') ) {
+			int bdepth = 1;
+			qsizetype closeBracket = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
+				if( text[pos] == QChar('`') ) {
+					qsizetype ticks = 0;
+					while( pos + ticks < len && text[pos + ticks] == QChar('`') )
+						++ticks;
+					qsizetype closeTick = -1;
+					for( qsizetype q = pos + ticks; q < len; ) {
+						if( text[q] == QChar('`') ) {
+							qsizetype run = 0;
+							while( q + run < len && text[q + run] == QChar('`') )
+								++run;
+							if( run == ticks ) {
+								closeTick = q;
+								break;
+							}
+							q += run;
+						} else {
+							++q;
+						}
+					}
+					if( closeTick >= 0 ) {
+						pos = closeTick + ticks - 1;
+						continue;
+					}
+					pos += ticks - 1;
+					continue;
+				}
+				if( text[pos] == QChar('[') ) ++bdepth;
+				else if( text[pos] == QChar(']') ) {
+					if( --bdepth == 0 ) { closeBracket = pos; break; }
+				}
+			}
+			if( closeBracket > i + 2 ) {
+				flushPlain();
+				const QString fnText = text.mid(i + 2, closeBracket - (i + 2));
+				const int num = ++fnCollector->counter;
+				fnCollector->entries.append({num, fnText});
+				RichCharStyle st = curStyle;
+				st.verticalAlign = +1;
+				const int refPos = static_cast<int>(outText.size());
+				appendStyledText(outText, outSpans, QStringLiteral("*%1").arg(num), st, true);
+				if( outFnRefs )
+					outFnRefs->push_back({refPos, num});
+				i = closeBracket + 1;
+				continue;
+			}
+		}
+
 		//	リンク（[text](url)）および Pandoc ブラケットスパン（[text]{style="..." .class #id}）
 		if( ch == QChar('[') ) {
 			int bdepth = 1;
@@ -749,7 +809,7 @@ void parseInlineFormatted(
 					RichCharStyle st = curStyle;
 					st.underline = true;
 					st.linkHref = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
-					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 					i = closeParen + 1;
 					continue;
 				}
@@ -821,7 +881,7 @@ void parseInlineFormatted(
 						applyMatchingProtoCssRules(cssRules, QStringLiteral("span"), spanId, spanClasses, st, basePt);
 						if( !inlineStyle.isEmpty() )
 							applyProtoCssDeclarations(inlineStyle, st, basePt);
-						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 						i = closeBrace + 1;
 						continue;
 					}
@@ -839,7 +899,7 @@ void parseInlineFormatted(
 				RichCharStyle st = curStyle;
 				st.bold = true;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 				i = closePos + 3;
 				continue;
 			}
@@ -854,7 +914,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.bold = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 				i = closePos + 2;
 				continue;
 			}
@@ -869,7 +929,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.strikeOut = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 				i = closePos + 2;
 				continue;
 			}
@@ -895,7 +955,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 				i = closePos + 1;
 				continue;
 			}
@@ -917,7 +977,7 @@ void parseInlineFormatted(
 					flushPlain();
 					RichCharStyle st = curStyle;
 					st.verticalAlign = +1;
-					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
+					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -1666,7 +1726,8 @@ RichBlock buildRichTableBlock(
 	bool hasTopCaption,
 	bool hasBottomFooter,
 	qreal dpr,
-	const QColor &defaultFg)
+	const QColor &defaultFg,
+	ProtoFootnoteCollector *fnCollector = nullptr)
 {
 	RichBlock blk;
 	blk.srcStartLine = srcStartLine;
@@ -1747,7 +1808,7 @@ RichBlock buildRichTableBlock(
 			}
 			QString rawText = cellTextAt(r, c);
 			rawText.replace(QChar('\n'), QStringLiteral(":br:"));
-			parseInlineFormatted(rawText, cell.baseCharStyle, false, cell.displayText, cell.spans, basePt, cssRules, 0, &cell.inlineObjects, dpr, defaultFg);
+			parseInlineFormatted(rawText, cell.baseCharStyle, false, cell.displayText, cell.spans, basePt, cssRules, 0, &cell.inlineObjects, dpr, defaultFg, &cell.footnoteRefs, fnCollector);
 			tbl->cells.push_back(std::move(cell));
 		}
 	}
@@ -2109,6 +2170,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	bool styleIsFence = false;
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
+	ProtoFootnoteCollector fnCollector;
 	int headingNumBase = 0;
 	int headingNums[6] = {0, 0, 0, 0, 0, 0};
 	int orderedNums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -2206,7 +2268,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blocks.push_back(buildRichTableBlock(
 					rows, {}, csvHeaderRows, csvWidthSpec, startLn, endLn, basePt,
 					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
-					hasTopCap, hasFooter, dpr, defaultFg));
+					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector));
 			}
 			if( hasFooter ) {
 				++ln;
@@ -2500,9 +2562,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			if( stripAutoHeadingPrefix(parsedText, numRest) ) {
 				const QString numStr = advanceHeadingNumber(level, headingNumBase, headingNums);
 				blk.displayText.append(numStr);
-				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			} else {
-				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			}
 			blocks.push_back(std::move(blk));
 			continue;
@@ -2594,7 +2656,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bottomMargin = 2.0;
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -2616,7 +2678,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bottomMargin = 2.0;
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -2641,7 +2703,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bottomMargin = 2.0;
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -2664,7 +2726,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.bgColor = m_quoteBgColor;
 			blk.blockStyle.leftBarColor = QColor(0x90, 0xB8, 0xDC);
 			blk.blockStyle.leftBarWidth = 3.0;
-			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			while( ln + 1 < lines.size() ) {
 				bool qInCmt = inHtmlComment;
 				bool qCmtOnly = false;
@@ -2679,7 +2741,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				inHtmlComment = qInCmt;
 				++ln;
 				blk.displayText.append(QChar::LineSeparator);
-				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			}
 			blk.srcEndLine = static_cast<int>(ln);
 			blocks.push_back(std::move(blk));
@@ -2814,7 +2876,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blocks.push_back(buildRichTableBlock(
 					rows, aligns, gfmHeaderRows, QString(), startLn, endLn, basePt,
 					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
-					hasTopCap, hasFooter, dpr, defaultFg));
+					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector));
 				if( hasFooter ) {
 					++ln;
 					RichBlock fBlk;
@@ -2871,17 +2933,40 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		} else if( activeListIndent >= 0 && !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t')) ) {
 			blk.blockStyle.leftMargin = activeListLeftMargin;
 			blk.blockStyle.bottomMargin = 2.0;
-			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 			blocks.push_back(std::move(blk));
 			continue;
 		} else {
 			activeListIndent = -1;
 			resetOrderedNums();
 		}
-		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector);
 		blocks.push_back(std::move(blk));
 	}
 
+	//	収集した脚注（^[...]）から脚注ブロック列を構築して RichTextEdit へ設定
+	std::vector<RichFootnoteEntry> fnEntries;
+	if( !fnCollector.entries.isEmpty() ) {
+		const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+		const qreal fnPt = qMax(7.5, basePt * 0.85);
+		const QColor fnFg = isDark ? QColor(0xB8, 0xC0, 0xCC) : QColor(0x44, 0x44, 0x44);
+		fnEntries.reserve(static_cast<size_t>(fnCollector.entries.size()));
+		for( const auto &pair : fnCollector.entries ) {
+			RichFootnoteEntry entry;
+			entry.number = pair.first;
+			RichBlock &fb = entry.block;
+			fb.blockStyle.leftMargin = 6.0;
+			fb.blockStyle.bottomMargin = 1.0;
+			fb.baseCharStyle.fontPointSize = fnPt;
+			fb.baseCharStyle.foreground = fnFg;
+			RichCharStyle numSt = fb.baseCharStyle;
+			numSt.bold = true;
+			appendStyledText(fb.displayText, fb.spans, QStringLiteral("*%1 ").arg(pair.first), numSt, true);
+			parseInlineFormatted(pair.second, fb.baseCharStyle, false, fb.displayText, fb.spans, fnPt, &cssRules, 0, &fb.inlineObjects, dpr, fnFg);
+			fnEntries.push_back(std::move(entry));
+		}
+	}
+	setFootnotes(std::move(fnEntries), false);
 	setBlocks(std::move(blocks));
 }
 
@@ -2893,6 +2978,46 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		return;
 	}
 	setMarkdown(srcDoc->toPlainText());
+
+	//	エディタ側（LineMgr）の各行へ Markdown 行種別を反映（折り畳み・リスト自動継続等で使用）
+	ViewLineMgr &mgr = srcDoc->lineMgr();
+	const int nLines = mgr.lineCount();
+	for( int ln = 0; ln < nLines; ++ln )
+		mgr.setLineType(ln, LineMgr::LT_BODY);
+
+	for( const RichBlock &blk : blocks() ) {
+		if( blk.srcStartLine < 0 )
+			continue;
+		const int sLn = qBound(0, blk.srcStartLine, nLines - 1);
+		const int eLn = qBound(sLn, (blk.srcEndLine >= blk.srcStartLine) ? blk.srcEndLine : blk.srcStartLine, nLines - 1);
+		const RichBlockStyle &bs = blk.blockStyle;
+
+		if( bs.headingLevel >= 1 ) {
+			for( int ln = sLn; ln <= eLn; ++ln )
+				mgr.setLineType(ln, LineMgr::LT_HEADING);
+		} else if( bs.listMarker == RichListMarker::CheckboxUnchecked || bs.listMarker == RichListMarker::CheckboxChecked ) {
+			for( int ln = sLn; ln <= eLn; ++ln )
+				mgr.setLineType(ln, LineMgr::LT_CHECKBOX);
+		} else if( bs.listMarker == RichListMarker::Ordered ) {
+			for( int ln = sLn; ln <= eLn; ++ln )
+				mgr.setLineType(ln, LineMgr::LT_NUM_LIST);
+		} else if( bs.listMarker == RichListMarker::Disc || bs.listMarker == RichListMarker::Circle || bs.listMarker == RichListMarker::Square ) {
+			for( int ln = sLn; ln <= eLn; ++ln )
+				mgr.setLineType(ln, LineMgr::LT_LIST);
+		} else if( bs.leftBarWidth > 0.0 ) {
+			for( int ln = sLn; ln <= eLn; ++ln )
+				mgr.setLineType(ln, LineMgr::LT_QUOTE);
+		} else if( blk.table ) {
+			for( int ln = sLn; ln <= eLn; ++ln )
+				mgr.setLineType(ln, LineMgr::LT_TABLE);
+		} else if( blk.baseCharStyle.monospace && bs.bgColor.isValid() ) {
+			for( int ln = sLn; ln <= eLn; ++ln ) {
+				const QString raw = srcDoc->findBlockByNumber(ln).text().trimmed();
+				const bool isFence = raw.startsWith(QStringLiteral("```")) || raw.startsWith(QStringLiteral("~~~"));
+				mgr.setLineType(ln, isFence ? LineMgr::LT_CODE_FENCE : LineMgr::LT_CODE_BLOCK);
+			}
+		}
+	}
 }
 
 void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool *outHeadingsChanged)
@@ -3733,7 +3858,22 @@ QString MarkdownPreview::toHtml(const QString &docTitle) const
 		}
 	}
 
-	const QString bodyHtml = renderRichBlockListToHtml(exportView.blocks(), basePt, resolveBase64Img, false);
+	QString bodyHtml = renderRichBlockListToHtml(exportView.blocks(), basePt, resolveBase64Img, false);
+	if( !exportView.footnotes().empty() ) {
+		bodyHtml += QStringLiteral("<hr style=\"border:none;border-top:1px solid #999999;width:35%;margin:16px 0 8px 0;text-align:left;\"/>\n");
+		std::vector<RichBlock> fnCopy;
+		fnCopy.reserve(exportView.footnotes().size());
+		for( const RichFootnoteEntry &fe : exportView.footnotes() ) {
+			RichBlock b;
+			b.displayText = fe.block.displayText;
+			b.spans = fe.block.spans;
+			b.inlineObjects = fe.block.inlineObjects;
+			b.blockStyle = fe.block.blockStyle;
+			b.baseCharStyle = fe.block.baseCharStyle;
+			fnCopy.push_back(std::move(b));
+		}
+		bodyHtml += renderRichBlockListToHtml(fnCopy, basePt, resolveBase64Img, false);
+	}
 	const QString fontFam = font().family().isEmpty() ? QStringLiteral("sans-serif") : font().family().toHtmlEscaped();
 
 	QString html;
@@ -3793,7 +3933,22 @@ bool MarkdownPreview::exportOdt(const QString &fileName) const
 		return key;
 	};
 
-	const QString bodyHtml = renderRichBlockListToHtml(exportView.blocks(), basePt, resolveOdtImg, true);
+	QString bodyHtml = renderRichBlockListToHtml(exportView.blocks(), basePt, resolveOdtImg, true);
+	if( !exportView.footnotes().empty() ) {
+		bodyHtml += QStringLiteral("<hr/>\n");
+		std::vector<RichBlock> fnCopy;
+		fnCopy.reserve(exportView.footnotes().size());
+		for( const RichFootnoteEntry &fe : exportView.footnotes() ) {
+			RichBlock b;
+			b.displayText = fe.block.displayText;
+			b.spans = fe.block.spans;
+			b.inlineObjects = fe.block.inlineObjects;
+			b.blockStyle = fe.block.blockStyle;
+			b.baseCharStyle = fe.block.baseCharStyle;
+			fnCopy.push_back(std::move(b));
+		}
+		bodyHtml += renderRichBlockListToHtml(fnCopy, basePt, resolveOdtImg, true);
+	}
 	doc.setHtml(QStringLiteral("<html><body>") + bodyHtml + QStringLiteral("</body></html>"));
 
 	QTextDocumentWriter writer(fileName, "ODF");

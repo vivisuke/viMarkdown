@@ -48,6 +48,11 @@ struct RichInlineObject {
 	QRectF drawRect;
 };
 
+struct RichFootnoteRef {
+	int charIndex = 0;
+	int number = 0;
+};
+
 enum class RichListMarker : uint8_t {
 	None = 0,
 	Disc,
@@ -92,6 +97,7 @@ struct RichTableCell {
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
 	std::vector<RichInlineObject> inlineObjects;
+	std::vector<RichFootnoteRef> footnoteRefs;
 	RichCharStyle baseCharStyle;
 
 	//	レイアウト結果キャッシュ
@@ -121,6 +127,7 @@ struct RichBlock {
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
 	std::vector<RichInlineObject> inlineObjects;
+	std::vector<RichFootnoteRef> footnoteRefs;
 	RichBlockStyle blockStyle;
 	RichCharStyle baseCharStyle;
 	int srcStartLine = -1;
@@ -184,6 +191,11 @@ struct RichBoxData {
 	QVector<ArrowDraw> arrows;
 };
 
+struct RichFootnoteEntry {
+	int number = 0;
+	RichBlock block;
+};
+
 class RichTextEdit : public QAbstractScrollArea
 {
 	Q_OBJECT
@@ -199,6 +211,9 @@ public:
 
 	void setBlocks(std::vector<RichBlock> blocks);
 	const std::vector<RichBlock> &blocks() const { return m_blocks; }
+
+	void setFootnotes(std::vector<RichFootnoteEntry> footnotes, bool doRelayout = false);
+	const std::vector<RichFootnoteEntry> &footnotes() const { return m_footnotes; }
 
 	//	テキストを割り付ける矩形領域（論理座標・複数指定で多段組／複数フレームへ順に流し込む）
 	//	各矩形の height() <= 0 の場合は高さ無制限として扱う。空の場合はビューポート幅の単一矩形を使用。
@@ -263,6 +278,16 @@ protected:
 	QVector<QRectF> m_pageRects;
 	QVector<PageGuideSpan> m_pageGuideSpans;
 	std::vector<RichBlock> m_blocks;
+	std::vector<RichFootnoteEntry> m_footnotes;
+	struct PageFootnoteArea {
+		int pageIndex = -1;
+		QRectF areaRect;
+		qreal sepLineY = 0.0;
+		qreal sepLineX1 = 0.0;
+		qreal sepLineX2 = 0.0;
+		std::vector<RichBlock> blocks;
+	};
+	std::vector<PageFootnoteArea> m_pageFootnotes;
 	qreal m_contentWidth = 0.0;
 	qreal m_contentHeight = 0.0;
 	qreal m_margin = 16.0;

@@ -546,7 +546,7 @@ SPR# 状 P Open Close ver     Type  概要
 0542 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：<!-- --> によるコメントアウトに対応
 0543 ◎ C 12/23 12/23 04010│ToDo│印刷・印刷プレビュー：RichTextEdit 対応
 0544 ◎ C 12/23 12/23 04010│ToDo│PDF/HTML/ODT 出力：RichTextEdit 対応
-0545 ● C 12/23            │ToDo│
+0545 ◎ C 12/23 12/23 04011│ToDo│RichTextEdit：^[脚注テキスト] 対応
 0546 ● C 12/23            │ToDo│
 0547 ● C 12/23            │ToDo│
 0548 ● C 12/23            │ToDo│
