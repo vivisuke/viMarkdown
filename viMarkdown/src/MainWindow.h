@@ -244,7 +244,7 @@ private:
     int m_printPageSizeId = -1;
     bool m_printLandscape = false;
     bool m_pageLayoutMode = false;
-    bool m_useRichTextEditPreview = false;
+    bool m_useRichTextEditPreview = true;
     QAction *m_actPageLayoutMode = nullptr;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;

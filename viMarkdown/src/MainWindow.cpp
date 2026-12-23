@@ -788,7 +788,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_printHF.skipFirstPage = settings.value(KEY_PRINT_HF_SKIP_FIRST, m_printHF.skipFirstPage).toBool();
         m_headingStyle = loadHeadingStyle(settings);
         m_pageLayoutMode = settings.value(KEY_PAGE_LAYOUT_MODE, false).toBool();
-        m_useRichTextEditPreview = settings.value(KEY_USE_RICHTEXTEDIT_PREVIEW, false).toBool();
+        m_useRichTextEditPreview = settings.value(KEY_USE_RICHTEXTEDIT_PREVIEW, true).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
