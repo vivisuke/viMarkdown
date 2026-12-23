@@ -73,6 +73,7 @@ struct RichBlockStyle {
 	int headingBarWidth = 0;
 	QColor headingBarColor;
 	bool headingSeparator = false;
+	bool horizontalRule = false;
 	bool keepWithNext = false;
 	bool spanAllColumns = false;
 	RichListMarker listMarker = RichListMarker::None;

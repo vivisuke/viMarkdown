@@ -1,4 +1,5 @@
 #include "MarkdownPreview.h"
+#include "MarkdownPreviewInternal.h"
 #include "MathRenderer.h"
 #include "TextDocument.h"
 
@@ -2313,6 +2314,30 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blocks.push_back(std::move(blk));
 			continue;
 		}
+		//	罫線フェンスブロック（```keisen ... ```）
+		if( !inCodeBlock && mdpreview::isKeisenFence(line) ) {
+			activeListIndent = -1;
+			resetOrderedNums();
+			const int startLn = static_cast<int>(ln);
+			const QString fenceLine = line;
+			QStringList keisenLines;
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) )
+				keisenLines.append(lines[ln]);
+			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
+			int lineH = 16;
+			QImage img = mdpreview::renderKeisenBlockImage(fenceLine, keisenLines, basePt, &lineH);
+			if( !img.isNull() ) {
+				RichBlock blk;
+				blk.srcStartLine = startLn;
+				blk.srcEndLine = endLn;
+				blk.blockStyle.leftMargin = 8.0;
+				blk.blockStyle.topMargin = lineH * 0.5;
+				blk.blockStyle.bottomMargin = 6.0;
+				blk.image = std::move(img);
+				blocks.push_back(std::move(blk));
+			}
+			continue;
+		}
 		//	コードフェンスブロック（```[lang] ... ```：シンタックスハイライト・背景色・枠線）
 		if( isCodeFenceLine(line) ) {
 			activeListIndent = -1;
@@ -2418,6 +2443,38 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					}
 					activeListIndent = -1;
 					resetOrderedNums();
+					continue;
+				}
+			}
+		}
+
+		//	水平線（--- / *** / ___）※ページレイアウト ON 時は改段／改ページ、OFF 時は水平線描画
+		{
+			qsizetype hrPos = 0;
+			while( hrPos < line.size() && hrPos < 3 && line[hrPos] == QChar(' ') )
+				++hrPos;
+			if( hrPos < line.size() && (line[hrPos] == QChar('-') || line[hrPos] == QChar('*') || line[hrPos] == QChar('_')) ) {
+				const QChar ruleCh = line[hrPos];
+				int ruleCnt = 0;
+				bool ruleOk = true;
+				for( qsizetype k = hrPos; k < line.size(); ++k ) {
+					if( line[k] == ruleCh )
+						++ruleCnt;
+					else if( line[k] != QChar(' ') && line[k] != QChar('\t') ) {
+						ruleOk = false;
+						break;
+					}
+				}
+				if( ruleOk && ruleCnt >= 3 ) {
+					activeListIndent = -1;
+					resetOrderedNums();
+					RichBlock blk;
+					blk.srcStartLine = static_cast<int>(ln);
+					blk.srcEndLine = static_cast<int>(ln);
+					blk.blockStyle.horizontalRule = true;
+					blk.blockStyle.topMargin = 8.0;
+					blk.blockStyle.bottomMargin = 8.0;
+					blocks.push_back(std::move(blk));
 					continue;
 				}
 			}
@@ -3629,6 +3686,12 @@ QString renderRichBlockListToHtml(
 	QString out;
 	for( const RichBlock &blk : blocks ) {
 		const RichBlockStyle &bs = blk.blockStyle;
+
+		//	水平線
+		if( bs.horizontalRule ) {
+			out += QStringLiteral("<hr style=\"border:none;border-top:1px solid #cccccc;margin:10px 0;\"/>\n");
+			continue;
+		}
 
 		//	BOX ブロック
 		if( blk.box ) {

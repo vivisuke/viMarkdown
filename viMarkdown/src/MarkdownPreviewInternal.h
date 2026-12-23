@@ -4,6 +4,7 @@
 #include "LineMgr.h"
 
 #include <QColor>
+#include <QImage>
 #include <QPointF>
 #include <QRectF>
 #include <QSet>
@@ -173,6 +174,8 @@ int parseHeading(const QString &line, QString &outText);
 bool stripAutoHeadingPrefix(const QString &headingText, QString &outRest, int *outPrefixLen = nullptr);
 bool parseCheckbox(const QString &line, int &outIndent, bool &outChecked, QString &outText);
 bool parseBoxLine(const QString &line, int &outIndent, BoxOptions &outOpt, QString &outText, int *outTextCol = nullptr);
+bool isKeisenFence(const QString &line);
+QImage renderKeisenBlockImage(const QString &fenceLine, const QStringList &lines, qreal basePt, int *outLineHeight = nullptr);
 
 void finishBlockMarginIfNeeded(QTextCursor &cursor, int expectedState);
 void flushFootnotesIfNeeded(QTextCursor &cursor, ParseState &st);

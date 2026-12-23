@@ -3709,6 +3709,206 @@ void insertTocBlock(
 	}
 }
 
+//	```keisen ... ``` フェンスブロックを QImage に描画して返す（MarkdownPreview / RichTextEdit 共通）
+QImage renderKeisenBlockImage(const QString &fenceLine, const QStringList &lines, qreal basePt, int *outLineHeight)
+{
+	const int nLines = static_cast<int>(lines.size());
+	if( nLines <= 0 )
+		return QImage();
+
+	qsizetype fencePos = 0;
+	while( fencePos < fenceLine.size() && fencePos < 3 && fenceLine[fencePos] == QChar(' ') )
+		++fencePos;
+	QStringView buf = QStringView(fenceLine).mid(fencePos + QStringLiteral("```keisen").size());
+	QColor bgcolor(0xF5, 0xF5, 0xF5);
+	QColor color(Qt::black);
+	for( ;; ) {
+		while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);
+		if( buf.startsWith(u"background-color:", Qt::CaseInsensitive) ) {
+			buf = buf.mid(QStringLiteral("background-color:").size());
+			while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);
+			const qsizetype ix = buf.indexOf(u';');
+			if( ix < 0 ) break;
+			const QColor c(buf.left(ix).trimmed().toString());
+			if( c.isValid() ) bgcolor = c;
+			buf = buf.mid(ix + 1);
+		} else if( buf.startsWith(u"color:", Qt::CaseInsensitive) ) {
+			buf = buf.mid(QStringLiteral("color:").size());
+			while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);
+			const qsizetype ix = buf.indexOf(u';');
+			if( ix < 0 ) break;
+			const QColor c(buf.left(ix).trimmed().toString());
+			if( c.isValid() ) color = c;
+			buf = buf.mid(ix + 1);
+		} else {
+			break;
+		}
+	}
+
+	QFont font;
+	font.setFamilies({QStringLiteral("MS Gothic"), QStringLiteral("MS UI Gothic"),
+	                  QStringLiteral("Osaka-mono"), QStringLiteral("monospace")});
+	font.setFixedPitch(true);
+	font.setPointSizeF(basePt > 0.0 ? basePt * 1.2 : 12.0);
+	QFontMetrics fm(font);
+
+	QStringList expandedLines;
+	expandedLines.reserve(nLines);
+	for( const QString &rawLine : lines ) {
+		QString exp;
+		exp.reserve(rawLine.size());
+		int col = 0;
+		for( qsizetype k = 0; k < rawLine.size(); ++k ) {
+			if( rawLine[k] == QChar('\t') ) {
+				const int sp = 4 - (col % 4);
+				exp.append(QString(sp, QChar(' ')));
+				col += sp;
+			} else {
+				exp.append(rawLine[k]);
+				if( rawLine[k].isHighSurrogate() && k + 1 < rawLine.size() && rawLine[k + 1].isLowSurrogate() ) {
+					exp.append(rawLine[++k]);
+					col += 2;
+				} else {
+					col += (rawLine[k].unicode() >= 0x80) ? 2 : 1;
+				}
+			}
+		}
+		expandedLines.append(std::move(exp));
+	}
+
+	int width = 100;
+	for( const QString &lineText : expandedLines )
+		width = qMax(width, fm.horizontalAdvance(lineText) + 10);
+	const int lineHeight = qMax(1, fm.lineSpacing());
+	if( outLineHeight )
+		*outLineHeight = lineHeight;
+	width = qBound(1, width, 4096);
+	const int height = qBound(1, lineHeight * nLines, 4096);
+	const int halfW = qMax(1, fm.horizontalAdvance(u'A'));
+
+	QVector<QHash<int, ushort>> rowBits(nLines);
+	for( int i = 0; i < nLines; ++i ) {
+		const QString &line = expandedLines[i];
+		int adv = 0;
+		for( int j = 0; j < line.size(); ++j ) {
+			if( line[j].isHighSurrogate() && j + 1 < line.size() && line[j + 1].isLowSurrogate() ) {
+				const QChar pair[2] = { line[j], line[j + 1] };
+				adv += fm.horizontalAdvance(QString(pair, 2));
+				++j;
+				continue;
+			}
+			const ushort b = getKeisenConnectionBits(line[j]);
+			if( b != 0 ) {
+				const int vc = adv / halfW;
+				rowBits[i].insert(vc, b);
+			}
+			adv += fm.horizontalAdvance(line[j]);
+		}
+	}
+
+	constexpr ushort K_UP = 0x01, K_DN = 0x02, K_LT = 0x04, K_RT = 0x08;
+	constexpr int K_THICK = 4, K_DBL = 8;
+	auto armStyle = [](ushort b, ushort dir) -> int {
+		if( b & (dir << K_DBL) )   return 3;
+		if( b & (dir << K_THICK) ) return 2;
+		if( b & dir )              return 1;
+		return 0;
+	};
+
+	QImage img(width, height, QImage::Format_RGB32);
+	if( img.isNull() )
+		return QImage();
+	img.fill(bgcolor);
+	QPainter painter(&img);
+	painter.setFont(font);
+	const QPen textPen(color);
+	const QPen thinPen(color, 1, Qt::SolidLine, Qt::FlatCap);
+	const QPen thickPen(color, 3, Qt::SolidLine, Qt::FlatCap);
+
+	for( int i = 0; i < nLines; ++i ) {
+		const QString &line = expandedLines[i];
+		const int yTop = lineHeight * i;
+		if( yTop >= height ) break;
+		const int yBot = yTop + lineHeight;
+		const int cy = yTop + lineHeight / 2;
+		const int yBaseline = yTop + (lineHeight + fm.ascent() - fm.descent()) / 2;
+
+		int adv0 = 0;
+		for( int j = 0; j < line.size(); ++j ) {
+			const QChar ch = line[j];
+			if( ch.isHighSurrogate() && j + 1 < line.size() && line[j + 1].isLowSurrogate() ) {
+				const QChar pair[2] = { ch, line[j + 1] };
+				const QString s(pair, 2);
+				const int chW = fm.horizontalAdvance(s);
+				const int xL = 5 + adv0;
+				adv0 += chW;
+				++j;
+				painter.setRenderHint(QPainter::Antialiasing, true);
+				painter.setPen(textPen);
+				painter.drawText(xL, yBaseline, s);
+				continue;
+			}
+			const int chW = fm.horizontalAdvance(ch);
+			const int adv1 = adv0 + chW;
+			if( ch == u' ' ) {
+				adv0 = adv1;
+				continue;
+			}
+			const int xL = 5 + adv0;
+			const int xR = 5 + adv1;
+			const int cx = (xL + xR) / 2;
+			const int vc = adv0 / halfW;
+			adv0 = adv1;
+			const ushort bits = getKeisenConnectionBits(ch);
+
+			if( bits == 0 ) {
+				painter.setRenderHint(QPainter::Antialiasing, true);
+				painter.setPen(textPen);
+				painter.drawText(xL, yBaseline, QString(ch));
+				continue;
+			}
+
+			int u = armStyle(bits, K_UP);
+			int d = armStyle(bits, K_DN);
+			int l = armStyle(bits, K_LT);
+			int r = armStyle(bits, K_RT);
+
+			if( u == 2 && i > 0 && armStyle(rowBits[i - 1].value(vc, 0), K_DN) == 1 ) u = 1;
+			if( d == 2 && i + 1 < nLines && armStyle(rowBits[i + 1].value(vc, 0), K_UP) == 1 ) d = 1;
+			if( l == 2 && armStyle(rowBits[i].value(vc - 2, 0), K_RT) == 1 ) l = 1;
+			if( r == 2 && armStyle(rowBits[i].value(vc + 2, 0), K_LT) == 1 ) r = 1;
+
+			painter.setRenderHint(QPainter::Antialiasing, false);
+			auto drawArm = [&](int style, int x1, int y1, int x2, int y2, bool vert) {
+				if( style == 0 ) return;
+				if( style == 3 ) {
+					painter.setPen(thinPen);
+					if( vert ) {
+						painter.drawLine(x1 - 1, y1, x2 - 1, y2);
+						painter.drawLine(x1 + 1, y1, x2 + 1, y2);
+					} else {
+						painter.drawLine(x1, y1 - 1, x2, y2 - 1);
+						painter.drawLine(x1, y1 + 1, x2, y2 + 1);
+					}
+					return;
+				}
+				painter.setPen(style == 2 ? thickPen : thinPen);
+				painter.drawLine(x1, y1, x2, y2);
+			};
+			const int extU = (u == 2) ? 1 : 0;
+			const int extD = (d == 2) ? 1 : 0;
+			const int extL = (l == 2) ? 1 : 0;
+			const int extR = (r == 2) ? 1 : 0;
+			drawArm(u, cx, yTop, cx, cy + extU, true);
+			drawArm(d, cx, cy - extD, cx, yBot, true);
+			drawArm(l, xL, cy, cx + extL, cy, false);
+			drawArm(r, cx - extR, cy, xR, cy, false);
+		}
+	}
+	painter.end();
+	return img;
+}
+
 //	```keisen ... ``` フェンスブロックを QImage に描画して画像として挿入する（v0.3 do_keisen_block 移植）
 void insertKeisenBlock(
 	QTextCursor &cursor,

@@ -859,10 +859,22 @@ void drawRichBlock(
 	bool forPrint = false,
 	qreal screenDpiY = 96.0)
 {
-	if( !blk.layout && blk.image.isNull() && !blk.table && !blk.box )
+	if( !blk.layout && blk.image.isNull() && !blk.table && !blk.box && !blk.blockStyle.horizontalRule )
 		return;
 	if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
 		return;
+
+	if( blk.blockStyle.horizontalRule ) {
+		if( blk.maxY > blk.minY ) {
+			const qreal hrY = (blk.minY + blk.maxY) * 0.5;
+			p.save();
+			p.setPen(QPen(sepCol, 1.0));
+			p.drawLine(QPointF(blk.startColumnRect.left(), hrY),
+			           QPointF(blk.startColumnRect.right(), hrY));
+			p.restore();
+		}
+		return;
+	}
 
 	if( blk.box ) {
 		const RichBoxData &box = *blk.box;
@@ -1356,6 +1368,70 @@ void RichTextEdit::relayout()
 		}
 
 	for( RichBlock &blk : m_blocks ) {
+		if( blk.blockStyle.horizontalRule ) {
+			blk.layout.reset();
+			blk.lineLayouts.clear();
+			blk.lineHyphens.clear();
+			blk.bgRects.clear();
+			if( m_pageColumnsEnabled ) {
+				blk.startColumnRect = curRect;
+				blk.minY = blk.maxY = curY;
+				blk.firstLineY = curY;
+				blk.firstLineH = 0.0;
+				const qreal pageTop = pageContentTop(curPageIdx);
+				const qreal pageBot = pageContentBottom(curPageIdx);
+				if( prevWasSpanAll && curY > pageTop ) {
+					//	段抜きタイトル・著者直後の --- は表紙区切りとして次ページ先頭へ送る
+					flushGuideSpan(pageBot);
+					curPageIdx = appendPage();
+					curColIdx = 0;
+					sectionTopY = pageContentTop(curPageIdx);
+					sectionMaxY = sectionTopY;
+					hasColumnContentInSection = false;
+					prevWasSpanAll = false;
+					curRect = pageColRect(curPageIdx, 0, sectionTopY);
+					curY = sectionTopY;
+				} else if( m_columnCount > 1 && curY > sectionTopY ) {
+					//	多段組：左段なら右段先頭へ（改段）、最終段なら次ページ先頭へ（改ページ）
+					sectionMaxY = qMax(sectionMaxY, curY);
+					if( curColIdx + 1 < m_columnCount ) {
+						++curColIdx;
+						curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
+						curY = sectionTopY;
+					} else {
+						flushGuideSpan(pageBot);
+						curPageIdx = appendPage();
+						curColIdx = 0;
+						sectionTopY = pageContentTop(curPageIdx);
+						sectionMaxY = sectionTopY;
+						hasColumnContentInSection = false;
+						curRect = pageColRect(curPageIdx, 0, sectionTopY);
+						curY = sectionTopY;
+					}
+				} else if( m_columnCount <= 1 && curY > pageTop ) {
+					//	1 段組：次ページ先頭へ（改ページ）
+					curPageIdx = appendPage();
+					curColIdx = 0;
+					sectionTopY = pageContentTop(curPageIdx);
+					sectionMaxY = sectionTopY;
+					hasColumnContentInSection = false;
+					curRect = pageColRect(curPageIdx, 0, sectionTopY);
+					curY = sectionTopY;
+				}
+			} else {
+				curY += blk.blockStyle.topMargin;
+				blk.startColumnRect = curRect;
+				blk.minY = curY;
+				blk.maxY = curY + 2.0;
+				blk.firstLineY = curY;
+				blk.firstLineH = 2.0;
+				maxRight = qMax(maxRight, curRect.right());
+				maxBottom = qMax(maxBottom, blk.maxY);
+				curY += 2.0 + blk.blockStyle.bottomMargin;
+			}
+			continue;
+		}
+
 		const bool isSpanAll = (m_pageColumnsEnabled && m_columnCount > 1 && blk.blockStyle.spanAllColumns);
 		const bool isImageBlock = !blk.image.isNull();
 		const bool isTableBlock = (blk.table != nullptr && blk.table->rowCount > 0 && blk.table->colCount > 0);

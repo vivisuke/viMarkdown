@@ -518,7 +518,7 @@ SPR# 状 P Open Close ver     Type  概要
 0514 ◎ C 12/22 12/22 04010│ToDo│著者名を明示可能に
 0515 ◎ C 12/22 12/22 04010│ToDo│:br: でソフト改行
 0516 ◎ C 12/22 12/22 04010│問題│マインドマップモードで :br: を入力し、ノードを編集し、確定すると <br/> になってしまう
-0517 ● C 12/22            │ToDo│見出し連番機能
+0517 ◎ C 12/22 12/22 04010│ToDo│見出し連番機能
 0518 ◎ C 12/22 12/22 04010│ToDo│設定ダイアログ：現ページ保存・復帰
 0519 ◎ C 12/22 12/22 04010│ToDo│: 直後で Ctrl + Space で補完ポップアップ表示
 0520 ◎ C 12/22 12/22 04010│ToDo│::toc depth=2 に書式変更
@@ -547,9 +547,19 @@ SPR# 状 P Open Close ver     Type  概要
 0543 ◎ C 12/23 12/23 04010│ToDo│印刷・印刷プレビュー：RichTextEdit 対応
 0544 ◎ C 12/23 12/23 04010│ToDo│PDF/HTML/ODT 出力：RichTextEdit 対応
 0545 ◎ C 12/23 12/23 04011│ToDo│RichTextEdit：^[脚注テキスト] 対応
-0546 ● C 12/23            │ToDo│
-0547 ● C 12/23            │ToDo│
-0548 ● C 12/23            │ToDo│
-0549 ● C 12/23            │ToDo│
-0550 ● C 12/23            │ToDo│
-9999 ● C 12/23            │ToDo│
+0546 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：ページレイアウト ON 時の --- による改ページ（改段）
+0547 ● C 12/24            │ToDo│RichTextEdit：keepWithNext（見出しが段末・ページ末に孤立するのを防止）
+0548 ● C 12/24            │ToDo│RichTextEdit：Pandoc span（[text]{.class} 等）の CSS 継承
+0549 ● C 12/24            │ToDo│RichTextEdit：スクロール同期：scrollToSourceLine() / topSourceLine()（現在スタブ）
+0550 ● C 12/24            │ToDo│
+0551 ● C 12/24            │ToDo│
+0552 ● C 12/24            │ToDo│
+0553 ● C 12/24            │ToDo│
+0554 ● C 12/24            │ToDo│
+0555 ● C 12/24            │ToDo│
+0556 ● C 12/24            │ToDo│
+0557 ● C 12/24            │ToDo│
+0558 ● C 12/24            │ToDo│
+0559 ● C 12/24            │ToDo│
+0560 ● C 12/24            │ToDo│
+9999 ● C 12/24            │ToDo│
