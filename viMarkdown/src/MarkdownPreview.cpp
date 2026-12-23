@@ -3808,6 +3808,51 @@ void MarkdownPreview::onLinkClicked(const QString &href)
 		QDesktopServices::openUrl(url);
 }
 
+bool MarkdownPreview::canDropText() const
+{
+	return !isReadOnly() && static_cast<bool>(m_onEdit);
+}
+
+void MarkdownPreview::onTextDropped(const RichCursorPos &dropPos, const QString &text, bool isMoveFromSelf,
+                                    const RichCursorPos &dragStart, const RichCursorPos &dragEnd)
+{
+	if( isReadOnly() || !m_onEdit || text.isEmpty() )
+		return;
+	const int dropSrc = dropPos.isValid() ? richCursorToSrcPos(dropPos, true) : 0;
+	if( isMoveFromSelf ) {
+		int selS = richCursorToSrcPos(dragStart, false);
+		int selE = richCursorToSrcPos(dragEnd, true);
+		if( selE < selS )
+			std::swap(selS, selE);
+		if( dropSrc >= selS && dropSrc <= selE )
+			return;
+		QPointer<MarkdownPreview> self(this);
+		if( dropSrc > selE ) {
+			m_onEdit(dropSrc, dropSrc, text);
+			if( self && self->m_onEdit )
+				self->m_onEdit(selS, selE, QString());
+		} else {
+			m_onEdit(selS, selE, QString());
+			if( self && self->m_onEdit )
+				self->m_onEdit(dropSrc, dropSrc, text);
+		}
+		return;
+	}
+	m_onEdit(dropSrc, dropSrc, text);
+}
+
+void MarkdownPreview::onDraggedOutMove(const RichCursorPos &dragStart, const RichCursorPos &dragEnd)
+{
+	if( isReadOnly() || !m_onEdit )
+		return;
+	int selS = richCursorToSrcPos(dragStart, false);
+	int selE = richCursorToSrcPos(dragEnd, true);
+	if( selE < selS )
+		std::swap(selS, selE);
+	if( selS < selE )
+		m_onEdit(selS, selE, QString());
+}
+
 bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const
 {
 	outLine = 0;

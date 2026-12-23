@@ -95,6 +95,10 @@ protected:
 	void keyPressEvent(QKeyEvent *event) override;
 	void contextMenuEvent(QContextMenuEvent *event) override;
 	void onLinkClicked(const QString &href) override;
+	bool canDropText() const override;
+	void onTextDropped(const RichCursorPos &dropPos, const QString &text, bool isMoveFromSelf,
+	                   const RichCursorPos &dragStart, const RichCursorPos &dragEnd) override;
+	void onDraggedOutMove(const RichCursorPos &dragStart, const RichCursorPos &dragEnd) override;
 
 private:
 	void applyPageLayout();

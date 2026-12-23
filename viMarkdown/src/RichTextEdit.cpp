@@ -2,16 +2,23 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QEvent>
 #include <QFocusEvent>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMap>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPen>
+#include <QPointer>
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QSet>
@@ -1196,7 +1203,9 @@ RichTextEdit::RichTextEdit(QWidget *parent)
 {
 	setFocusPolicy(Qt::StrongFocus);
 	setAttribute(Qt::WA_InputMethodEnabled, true);
+	setAcceptDrops(true);
 	viewport()->setAttribute(Qt::WA_InputMethodEnabled, true);
+	viewport()->setAcceptDrops(true);
 	viewport()->setMouseTracking(true);
 	viewport()->setCursor(Qt::IBeamCursor);
 
@@ -1214,6 +1223,15 @@ RichTextEdit::~RichTextEdit() = default;
 void RichTextEdit::setReadOnly(bool ro)
 {
 	m_readOnly = ro;
+}
+
+void RichTextEdit::setPlaceholderText(const QString &text)
+{
+	if( m_placeholderText == text )
+		return;
+	m_placeholderText = text;
+	if( viewport() )
+		viewport()->update();
 }
 
 void RichTextEdit::setPlainText(const QString &text)
@@ -2909,6 +2927,44 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		}
 	}
 
+	if( !m_placeholderText.isEmpty() ) {
+		bool isDocEmpty = true;
+		for( const RichBlock &blk : m_blocks ) {
+			if( !blk.displayText.isEmpty() || !blk.image.isNull() || blk.table || blk.box
+				|| blk.blockStyle.horizontalRule || blk.blockStyle.listMarker != RichListMarker::None )
+			{
+				isDocEmpty = false;
+				break;
+			}
+		}
+		if( isDocEmpty ) {
+			const QColor textCol = palette().color(QPalette::Text);
+			QRectF phRect;
+			if( m_pageColumnsEnabled && !m_pageRects.isEmpty() ) {
+				const QRectF &pr = m_pageRects.first();
+				phRect = QRectF(
+					pr.left() + m_pageMargins.left(),
+					pr.top() + m_pageMargins.top(),
+					qMax(40.0, pr.width() - m_pageMargins.left() - m_pageMargins.right()),
+					qMax(40.0, pr.height() - m_pageMargins.top() - m_pageMargins.bottom()));
+			} else {
+				const qreal availW = qMax(40.0, static_cast<qreal>(viewport()->width()) / scale - m_margin * 2.0);
+				const qreal availH = qMax(40.0, static_cast<qreal>(viewport()->height()) / scale - m_margin * 2.0);
+				phRect = QRectF(m_margin, m_margin, availW, availH);
+			}
+			QColor phCol = palette().color(QPalette::PlaceholderText);
+			if( !phCol.isValid() || phCol == textCol ) {
+				phCol = textCol;
+				phCol.setAlpha(128);
+			}
+			p.save();
+			p.setFont(font());
+			p.setPen(phCol);
+			p.drawText(phRect, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, m_placeholderText);
+			p.restore();
+		}
+	}
+
 	if( !m_blocks.empty() ) {
 		//	選択範囲ハイライト描画（テキストの背面に描画）
 		if( hasSelection() ) {
@@ -2976,6 +3032,15 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 			p.restore();
 			for( const RichBlock &fb : fa.blocks )
 				drawRichBlock(p, fb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+		}
+
+		//	ドロップ位置インジケータ描画
+		if( m_dropIndicatorVisible && m_dropIndicatorPos.isValid() ) {
+			const QRectF dr = cursorLogicalRect(m_dropIndicatorPos);
+			if( dr.isValid() && dr.bottom() >= visTop && dr.top() <= visBottom ) {
+				const QColor dc = isDark ? QColor(0x60, 0xA5, 0xFA) : QColor(0x25, 0x63, 0xEB);
+				p.fillRect(QRectF(dr.left(), dr.top(), 2.0, qMax(8.0, dr.height())), dc);
+			}
 		}
 
 		//	テキストカーソル（キャレット）描画：フォーカス時は赤 2px 点滅、非フォーカス時は I ビーム常時表示
@@ -3182,6 +3247,52 @@ void RichTextEdit::onLinkClicked(const QString &href)
 	Q_UNUSED(href);
 }
 
+void RichTextEdit::onTextDropped(const RichCursorPos &dropPos, const QString &text, bool isMoveFromSelf,
+                                 const RichCursorPos &dragStart, const RichCursorPos &dragEnd)
+{
+	Q_UNUSED(dropPos);
+	Q_UNUSED(text);
+	Q_UNUSED(isMoveFromSelf);
+	Q_UNUSED(dragStart);
+	Q_UNUSED(dragEnd);
+}
+
+void RichTextEdit::onDraggedOutMove(const RichCursorPos &dragStart, const RichCursorPos &dragEnd)
+{
+	Q_UNUSED(dragStart);
+	Q_UNUSED(dragEnd);
+}
+
+bool RichTextEdit::isLogicalPosInSelection(const QPointF &logPt) const
+{
+	if( !hasSelection() || m_blocks.empty() )
+		return false;
+	RichCursorPos a = m_anchor;
+	RichCursorPos b = m_cursor;
+	if( b < a )
+		std::swap(a, b);
+	const RichCursorPos hit = hitTestLogicalPos(logPt);
+	if( !hit.isValid() || hit < a || !(hit < b) )
+		return false;
+	const QRectF hr = cursorLogicalRect(hit);
+	if( !hr.isValid() )
+		return false;
+	return logPt.y() >= hr.top() - 4.0 && logPt.y() <= hr.bottom() + 4.0;
+}
+
+namespace {
+bool richHasLocalFileUrls(const QMimeData *md)
+{
+	if( !md || !md->hasUrls() )
+		return false;
+	for( const QUrl &u : md->urls() ) {
+		if( u.isLocalFile() )
+			return true;
+	}
+	return false;
+}
+}	//	namespace
+
 namespace {
 int prevCodePointPos(const QString &s, int pos)
 {
@@ -3307,6 +3418,7 @@ void RichTextEdit::mousePressEvent(QMouseEvent *event)
 	m_pressedCheckboxLine = -1;
 	m_pressedLinkHref.clear();
 	m_wordDragging = false;
+	m_dragPending = false;
 	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
 		setFocus(Qt::MouseFocusReason);
 		const QPointF logPt = viewportToLogical(event->position());
@@ -3320,12 +3432,20 @@ void RichTextEdit::mousePressEvent(QMouseEvent *event)
 			return;
 		}
 		const QString href = linkHrefAtLogicalPos(logPt);
+		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
+		const RichCursorPos hit = hitTestLogicalPos(logPt);
+		if( !keepAnc && href.isEmpty() && isLogicalPosInSelection(logPt) ) {
+			m_dragPending = true;
+			m_dragStartVpPos = event->position();
+			m_dragClickPos = hit;
+			m_draggingSelection = false;
+			event->accept();
+			return;
+		}
 		if( !href.isEmpty() ) {
 			m_pressedLinkHref = href;
 			m_pressedLinkVpPos = event->position();
 		}
-		const RichCursorPos hit = hitTestLogicalPos(logPt);
-		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
 		setRichCursor(hit, keepAnc, false);
 		m_draggingSelection = true;
 		event->accept();
@@ -3368,6 +3488,46 @@ void RichTextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 
 void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 {
+	if( m_dragPending && (event->buttons() & Qt::LeftButton) != 0 ) {
+		if( (event->position() - m_dragStartVpPos).manhattanLength() >= QApplication::startDragDistance() ) {
+			m_dragPending = false;
+			const QString draggedText = selectedText();
+			if( !draggedText.isEmpty() ) {
+				RichCursorPos selS = m_anchor;
+				RichCursorPos selE = m_cursor;
+				if( selE < selS )
+					std::swap(selS, selE);
+				QPointer<RichTextEdit> guard(this);
+				auto *drag = new QDrag(this);
+				auto *mime = new QMimeData();
+				mime->setText(draggedText);
+				drag->setMimeData(mime);
+				m_dragOriginSelf = true;
+				m_dragHandledInSelf = false;
+				m_dragSrcStart = selS;
+				m_dragSrcEnd = selE;
+				const Qt::DropActions allowed = canDropText()
+					? (Qt::CopyAction | Qt::MoveAction)
+					: Qt::CopyAction;
+				const Qt::DropAction defaultAct = canDropText() ? Qt::MoveAction : Qt::CopyAction;
+				const Qt::DropAction action = drag->exec(allowed, defaultAct);
+				if( !guard )
+					return;
+				const bool handledInSelf = m_dragHandledInSelf;
+				m_dragOriginSelf = false;
+				m_dragHandledInSelf = false;
+				m_dropIndicatorVisible = false;
+				if( action == Qt::MoveAction && !handledInSelf )
+					onDraggedOutMove(selS, selE);
+				if( viewport() ) {
+					viewport()->setCursor(Qt::IBeamCursor);
+					viewport()->update();
+				}
+			}
+		}
+		event->accept();
+		return;
+	}
 	if( m_draggingSelection && (event->buttons() & Qt::LeftButton) != 0 && !m_blocks.empty() ) {
 		const QPointF logPt = viewportToLogical(event->position());
 		const RichCursorPos hit = hitTestLogicalPos(logPt);
@@ -3394,7 +3554,12 @@ void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 		bool cbChecked = false;
 		const bool onCb = hitTestCheckboxAt(logPt, cbLine, cbChecked);
 		const QString href = onCb ? QString() : linkHrefAtLogicalPos(logPt);
-		viewport()->setCursor((onCb || !href.isEmpty()) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+		if( onCb || !href.isEmpty() )
+			viewport()->setCursor(Qt::PointingHandCursor);
+		else if( isLogicalPosInSelection(logPt) )
+			viewport()->setCursor(Qt::ArrowCursor);
+		else
+			viewport()->setCursor(Qt::IBeamCursor);
 		if( href != m_hoveredLinkHref ) {
 			m_hoveredLinkHref = href;
 			if( m_onLinkHovered )
@@ -3406,6 +3571,12 @@ void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 
 void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
 {
+	if( event->button() == Qt::LeftButton && m_dragPending ) {
+		m_dragPending = false;
+		setRichCursor(m_dragClickPos, false, false);
+		event->accept();
+		return;
+	}
 	if( event->button() == Qt::LeftButton && m_pressedCheckboxLine >= 0 ) {
 		const int pressedLine = m_pressedCheckboxLine;
 		const bool pressedChecked = m_pressedCheckboxChecked;
@@ -3439,6 +3610,97 @@ void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
 	m_wordDragging = false;
 	m_pressedLinkHref.clear();
 	QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void RichTextEdit::dragEnterEvent(QDragEnterEvent *event)
+{
+	if( richHasLocalFileUrls(event->mimeData()) ) {
+		event->ignore();
+		return;
+	}
+	if( canDropText() && event->mimeData() && event->mimeData()->hasText() ) {
+		const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
+			|| (event->possibleActions() & Qt::MoveAction) == 0;
+		event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
+		event->accept();
+		m_dropIndicatorVisible = true;
+		m_dropIndicatorPos = hitTestLogicalPos(viewportToLogical(event->position()));
+		if( viewport() )
+			viewport()->update();
+		return;
+	}
+	event->ignore();
+}
+
+void RichTextEdit::dragMoveEvent(QDragMoveEvent *event)
+{
+	if( richHasLocalFileUrls(event->mimeData()) ) {
+		event->ignore();
+		return;
+	}
+	if( canDropText() && event->mimeData() && event->mimeData()->hasText() ) {
+		const QPointF vpPt = event->position();
+		const int margin = 20;
+		if( QScrollBar *vbar = verticalScrollBar(); vbar && viewport() ) {
+			const int step = qMax(12, vbar->singleStep());
+			if( vpPt.y() < margin && vbar->value() > vbar->minimum() )
+				vbar->setValue(qMax(vbar->minimum(), vbar->value() - step));
+			else if( vpPt.y() > viewport()->height() - margin && vbar->value() < vbar->maximum() )
+				vbar->setValue(qMin(vbar->maximum(), vbar->value() + step));
+		}
+		m_dropIndicatorVisible = true;
+		m_dropIndicatorPos = hitTestLogicalPos(viewportToLogical(vpPt));
+		const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
+			|| (event->possibleActions() & Qt::MoveAction) == 0;
+		event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
+		event->accept();
+		if( viewport() )
+			viewport()->update();
+		return;
+	}
+	event->ignore();
+}
+
+void RichTextEdit::dragLeaveEvent(QDragLeaveEvent *event)
+{
+	m_dropIndicatorVisible = false;
+	if( viewport() )
+		viewport()->update();
+	event->accept();
+}
+
+void RichTextEdit::dropEvent(QDropEvent *event)
+{
+	m_dropIndicatorVisible = false;
+	if( richHasLocalFileUrls(event->mimeData()) || !canDropText() || !event->mimeData() || !event->mimeData()->hasText() ) {
+		event->ignore();
+		if( viewport() )
+			viewport()->update();
+		return;
+	}
+	QString text = event->mimeData()->text();
+	text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	text.replace(QChar('\r'), QChar('\n'));
+	if( text.isEmpty() ) {
+		event->ignore();
+		if( viewport() )
+			viewport()->update();
+		return;
+	}
+
+	const RichCursorPos dropPos = hitTestLogicalPos(viewportToLogical(event->position()));
+	const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
+		|| (event->possibleActions() & Qt::MoveAction) == 0;
+	const bool isMoveFromSelf = m_dragOriginSelf && !wantCopy;
+	if( m_dragOriginSelf )
+		m_dragHandledInSelf = true;
+
+	event->setDropAction(wantCopy ? Qt::CopyAction : Qt::MoveAction);
+	event->accept();
+	if( viewport() )
+		viewport()->update();
+
+	onTextDropped(dropPos, text, isMoveFromSelf, m_dragSrcStart, m_dragSrcEnd);
 }
 
 void RichTextEdit::leaveEvent(QEvent *event)

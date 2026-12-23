@@ -1789,6 +1789,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             edit->setFocus();
     });
     auto *previewProto = new MarkdownPreview(splitter);
+    previewProto->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
     previewProto->setFont(preview->font());
     previewProto->setBaseUrl(preview->document()->baseUrl());
     previewProto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);

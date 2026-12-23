@@ -14,6 +14,10 @@
 #include <memory>
 #include <vector>
 
+class QDragEnterEvent;
+class QDragLeaveEvent;
+class QDragMoveEvent;
+class QDropEvent;
 class QEvent;
 class QFocusEvent;
 class QKeyEvent;
@@ -273,6 +277,9 @@ public:
 	void setBaseUrl(const QUrl &url) { m_baseUrl = url; }
 	QUrl baseUrl() const { return m_baseUrl; }
 
+	void setPlaceholderText(const QString &text);
+	QString placeholderText() const { return m_placeholderText; }
+
 	virtual void setZoomPercent(int percent);
 	int zoomPercent() const { return m_zoomPercent; }
 	qreal zoomScale() const { return m_zoomPercent / 100.0; }
@@ -296,15 +303,24 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
+	void dragEnterEvent(QDragEnterEvent *event) override;
+	void dragMoveEvent(QDragMoveEvent *event) override;
+	void dragLeaveEvent(QDragLeaveEvent *event) override;
+	void dropEvent(QDropEvent *event) override;
 	void leaveEvent(QEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
 	virtual void onLinkClicked(const QString &href);
+	virtual bool canDropText() const { return false; }
+	virtual void onTextDropped(const RichCursorPos &dropPos, const QString &text, bool isMoveFromSelf,
+	                           const RichCursorPos &dragStart, const RichCursorPos &dragEnd);
+	virtual void onDraggedOutMove(const RichCursorPos &dragStart, const RichCursorPos &dragEnd);
 
 	void updateScrollBars();
 	QPointF viewportToLogical(const QPointF &vpPos) const;
 	RichCursorPos clampCursorPos(RichCursorPos pos) const;
+	bool isLogicalPosInSelection(const QPointF &logPt) const;
 	bool hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const;
 	QString linkHrefAtLogicalPos(const QPointF &logPt) const;
 
@@ -317,6 +333,15 @@ protected:
 	bool m_wordDragging = false;
 	RichCursorPos m_wordAnchorStart;
 	RichCursorPos m_wordAnchorEnd;
+	bool m_dragPending = false;
+	bool m_dragOriginSelf = false;
+	bool m_dragHandledInSelf = false;
+	QPointF m_dragStartVpPos;
+	RichCursorPos m_dragClickPos;
+	RichCursorPos m_dragSrcStart;
+	RichCursorPos m_dragSrcEnd;
+	bool m_dropIndicatorVisible = false;
+	RichCursorPos m_dropIndicatorPos;
 	int m_pressedCheckboxLine = -1;
 	bool m_pressedCheckboxChecked = false;
 	QString m_pressedLinkHref;
@@ -325,6 +350,7 @@ protected:
 	bool m_caretVisible = true;
 	QTimer *m_caretTimer = nullptr;
 	QString m_plainText;
+	QString m_placeholderText;
 	QVector<QRectF> m_layoutRects;
 	bool m_pageColumnsEnabled = false;
 	QSizeF m_pageSize = QSizeF(794.0, 1123.0);
