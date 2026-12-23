@@ -3,6 +3,7 @@
 #include <QAbstractScrollArea>
 #include <QColor>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QMarginsF>
 #include <QRectF>
 #include <QSizeF>
@@ -310,6 +311,8 @@ protected:
 	void dropEvent(QDropEvent *event) override;
 	void leaveEvent(QEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
+	void inputMethodEvent(QInputMethodEvent *event) override;
+	QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
 	virtual void onLinkClicked(const QString &href);
@@ -317,8 +320,11 @@ protected:
 	virtual void onTextDropped(const RichCursorPos &dropPos, const QString &text, bool isMoveFromSelf,
 	                           const RichCursorPos &dragStart, const RichCursorPos &dragEnd);
 	virtual void onDraggedOutMove(const RichCursorPos &dragStart, const RichCursorPos &dragEnd);
+	virtual void onImeCommit(const QString &commit, int replacementStart, int replacementLength);
 
 	void updateScrollBars();
+	void updateImeCursor() const;
+	QFont cursorFontAt(const RichCursorPos &pos) const;
 	QPointF viewportToLogical(const QPointF &vpPos) const;
 	RichCursorPos clampCursorPos(RichCursorPos pos) const;
 	bool isLogicalPosInSelection(const QPointF &logPt) const;
@@ -343,6 +349,9 @@ protected:
 	RichCursorPos m_dragSrcEnd;
 	bool m_dropIndicatorVisible = false;
 	RichCursorPos m_dropIndicatorPos;
+	QString m_preedit;
+	int m_preeditCursor = 0;
+	QList<QInputMethodEvent::Attribute> m_preeditAttrs;
 	int m_pressedCheckboxLine = -1;
 	bool m_pressedCheckboxChecked = false;
 	QString m_pressedLinkHref;

@@ -3869,6 +3869,39 @@ void MarkdownPreview::onDraggedOutMove(const RichCursorPos &dragStart, const Ric
 		m_onEdit(selS, selE, QString());
 }
 
+void MarkdownPreview::onImeCommit(const QString &commit, int replacementStart, int replacementLength)
+{
+	if( isReadOnly() || !m_onEdit )
+		return;
+	const auto &blks = blocks();
+	int srcStart = 0;
+	int srcEnd = 0;
+	if( replacementLength > 0 && !blks.empty() && richCursor().isValid() ) {
+		const RichCursorPos cur = richCursor();
+		const int dispLen = static_cast<int>(blks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		const int pStart = qBound(0, cur.charIndex + replacementStart, dispLen);
+		const int pEnd = qBound(pStart, pStart + replacementLength, dispLen);
+		srcStart = richCursorToSrcPos({cur.blockIndex, pStart}, false);
+		srcEnd = richCursorToSrcPos({cur.blockIndex, pEnd}, true);
+		if( srcEnd < srcStart )
+			std::swap(srcStart, srcEnd);
+	} else if( hasSelection() ) {
+		RichCursorPos a = richAnchor();
+		RichCursorPos b = richCursor();
+		if( b < a )
+			std::swap(a, b);
+		srcStart = richCursorToSrcPos(a, false);
+		srcEnd = richCursorToSrcPos(b, true);
+		if( srcEnd < srcStart )
+			std::swap(srcStart, srcEnd);
+	} else {
+		srcStart = richCursor().isValid() ? richCursorToSrcPos(richCursor(), true) : 0;
+		srcEnd = srcStart;
+	}
+	if( !commit.isEmpty() || srcEnd > srcStart )
+		m_onEdit(srcStart, srcEnd, commit);
+}
+
 bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const
 {
 	outLine = 0;

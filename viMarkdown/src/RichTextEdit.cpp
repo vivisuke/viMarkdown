@@ -11,6 +11,8 @@
 #include <QFocusEvent>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QKeyEvent>
 #include <QMap>
 #include <QMimeData>
@@ -1237,6 +1239,18 @@ RichTextEdit::RichTextEdit(QWidget *parent)
 		if( viewport() )
 			viewport()->update();
 	});
+	if( QScrollBar *vsb = verticalScrollBar() ) {
+		connect(vsb, &QScrollBar::valueChanged, this, [this](int) {
+			if( hasFocus() )
+				updateImeCursor();
+		});
+	}
+	if( QScrollBar *hsb = horizontalScrollBar() ) {
+		connect(hsb, &QScrollBar::valueChanged, this, [this](int) {
+			if( hasFocus() )
+				updateImeCursor();
+		});
+	}
 }
 
 RichTextEdit::~RichTextEdit() = default;
@@ -2657,6 +2671,8 @@ void RichTextEdit::setRichCursor(RichCursorPos pos, bool keepAnchor, bool ensure
 			emit selectionChanged();
 		if( hadSel != nowSel )
 			emit copyAvailable(nowSel);
+		if( hasFocus() )
+			updateImeCursor();
 	}
 }
 
@@ -2689,6 +2705,8 @@ void RichTextEdit::setRichSelection(RichCursorPos anchor, RichCursorPos pos, boo
 			emit selectionChanged();
 		if( hadSel != nowSel )
 			emit copyAvailable(nowSel);
+		if( hasFocus() )
+			updateImeCursor();
 	}
 }
 
@@ -2997,7 +3015,7 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		}
 	}
 
-	if( !m_placeholderText.isEmpty() ) {
+	if( !m_placeholderText.isEmpty() && m_preedit.isEmpty() ) {
 		bool isDocEmpty = true;
 		for( const RichBlock &blk : m_blocks ) {
 			if( !blk.displayText.isEmpty() || !blk.image.isNull() || blk.table || blk.box
@@ -3114,14 +3132,68 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		}
 	}
 
-	//	テキストカーソル（キャレット）描画：フォーカス時は赤 2px 点滅、非フォーカス時は I ビーム常時表示
+	//	IME プリエディット描画 & テキストカーソル（キャレット）描画
 	if( m_cursor.isValid() || m_blocks.empty() ) {
-		const QRectF cr = cursorLogicalRect(m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0});
+		const RichCursorPos caretPos = m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0};
+		const QRectF cr = cursorLogicalRect(caretPos);
 		if( cr.isValid() && cr.bottom() >= visTop && cr.top() <= visBottom ) {
 			const qreal cx = cr.left();
 			const qreal cy = cr.top();
 			const qreal ch = qMax(8.0, cr.height());
-			if( hasFocus() ) {
+			if( !m_preedit.isEmpty() && hasFocus() ) {
+				const QFont preFont = cursorFontAt(caretPos);
+				const QFontMetricsF pfm(preFont);
+				const qreal preW = qMax(4.0, pfm.horizontalAdvance(m_preedit));
+				const qreal preH = qMax(ch, pfm.height());
+				const qreal baselineY = cy + pfm.ascent();
+				p.save();
+				p.setFont(preFont);
+				p.fillRect(QRectF(cx, cy, preW + 2.0, preH), palette().base());
+
+				//	まず全体をベース描画し、TextFormat 属性のある文節を上から強調描画（属性が部分的な IME でも文字欠けしない）
+				const QColor textCol = palette().color(QPalette::Text);
+				const QColor hlBg = palette().color(QPalette::Highlight);
+				const QColor hlFg = palette().color(QPalette::HighlightedText);
+				const qreal uly = cy + preH - 1.5;
+				p.setPen(textCol);
+				p.drawText(QPointF(cx, baselineY), m_preedit);
+				p.setPen(QPen(textCol, 1.0, Qt::DashLine));
+				p.drawLine(QPointF(cx, uly), QPointF(cx + preW, uly));
+
+				for( const QInputMethodEvent::Attribute &attr : m_preeditAttrs ) {
+					if( attr.type != QInputMethodEvent::TextFormat || attr.length <= 0 )
+						continue;
+					const int s = qBound(0, attr.start, static_cast<int>(m_preedit.size()));
+					const int e = qBound(s, attr.start + attr.length, static_cast<int>(m_preedit.size()));
+					if( e <= s )
+						continue;
+					const QTextCharFormat tf = attr.value.value<QTextCharFormat>();
+					const qreal sx = cx + pfm.horizontalAdvance(m_preedit.left(s));
+					const qreal sw = pfm.horizontalAdvance(m_preedit.mid(s, e - s));
+					const bool hasBg = (tf.background().style() != Qt::NoBrush);
+					if( hasBg ) {
+						p.fillRect(QRectF(sx, cy, sw, preH), tf.background());
+						p.setPen(tf.foreground().style() != Qt::NoBrush ? tf.foreground().color() : hlFg);
+						p.drawText(QPointF(sx, baselineY), m_preedit.mid(s, e - s));
+						p.setPen(QPen(hlBg, 2.0));
+						p.drawLine(QPointF(sx, uly), QPointF(sx + sw, uly));
+					} else if( tf.underlineStyle() != QTextCharFormat::NoUnderline ) {
+						p.fillRect(QRectF(sx, cy, sw, preH), palette().base());
+						p.setPen(tf.foreground().style() != Qt::NoBrush ? tf.foreground().color() : textCol);
+						p.drawText(QPointF(sx, baselineY), m_preedit.mid(s, e - s));
+						const bool thickUl = (tf.underlineStyle() == QTextCharFormat::SingleUnderline);
+						p.setPen(QPen(textCol, thickUl ? 1.5 : 1.0, thickUl ? Qt::SolidLine : Qt::DashLine));
+						p.drawLine(QPointF(sx, uly), QPointF(sx + sw, uly));
+					}
+				}
+
+				//	プリエディット内キャレット
+				if( m_caretVisible ) {
+					const qreal pcx = cx + pfm.horizontalAdvance(m_preedit.left(qBound(0, m_preeditCursor, static_cast<int>(m_preedit.size()))));
+					p.fillRect(QRectF(pcx, cy, 2.0, preH), QColor(0xE0, 0x20, 0x20));
+				}
+				p.restore();
+			} else if( hasFocus() ) {
 				if( m_caretVisible )
 					p.fillRect(QRectF(cx, cy, 2.0, ch), QColor(0xE0, 0x20, 0x20));
 			} else {
@@ -3331,6 +3403,32 @@ void RichTextEdit::onDraggedOutMove(const RichCursorPos &dragStart, const RichCu
 {
 	Q_UNUSED(dragStart);
 	Q_UNUSED(dragEnd);
+}
+
+void RichTextEdit::onImeCommit(const QString &commit, int replacementStart, int replacementLength)
+{
+	Q_UNUSED(commit);
+	Q_UNUSED(replacementStart);
+	Q_UNUSED(replacementLength);
+}
+
+QFont RichTextEdit::cursorFontAt(const RichCursorPos &pos) const
+{
+	QFont f = font();
+	if( pos.isValid() && pos.blockIndex >= 0 && pos.blockIndex < static_cast<int>(m_blocks.size()) ) {
+		const RichBlock &blk = m_blocks[static_cast<size_t>(pos.blockIndex)];
+		if( blk.layout )
+			f = blk.layout->font();
+		else if( blk.baseCharStyle.fontPointSize > 0.0 )
+			f.setPointSizeF(blk.baseCharStyle.fontPointSize);
+	}
+	return f;
+}
+
+void RichTextEdit::updateImeCursor() const
+{
+	if( QInputMethod *im = QGuiApplication::inputMethod() )
+		im->update(Qt::ImCursorRectangle | Qt::ImAnchorRectangle | Qt::ImCursorPosition | Qt::ImSurroundingText);
 }
 
 bool RichTextEdit::isLogicalPosInSelection(const QPointF &logPt) const
@@ -3935,12 +4033,96 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 	QAbstractScrollArea::keyPressEvent(event);
 }
 
+void RichTextEdit::inputMethodEvent(QInputMethodEvent *event)
+{
+	if( m_readOnly ) {
+		event->ignore();
+		return;
+	}
+	const QString commit = event->commitString();
+	const int repLen = event->replacementLength();
+	const int repStart = event->replacementStart();
+	if( !commit.isEmpty() || repLen > 0 ) {
+		m_preedit.clear();
+		m_preeditCursor = 0;
+		m_preeditAttrs.clear();
+		onImeCommit(commit, repStart, repLen);
+	}
+
+	m_preedit = event->preeditString();
+	m_preeditCursor = static_cast<int>(m_preedit.size());
+	m_preeditAttrs = event->attributes();
+	for( const QInputMethodEvent::Attribute &attr : m_preeditAttrs ) {
+		if( attr.type == QInputMethodEvent::Cursor ) {
+			m_preeditCursor = qBound(0, attr.start, static_cast<int>(m_preedit.size()));
+			break;
+		}
+	}
+	m_caretVisible = true;
+	if( hasFocus() && m_caretTimer )
+		m_caretTimer->start();
+	if( viewport() )
+		viewport()->update();
+	updateImeCursor();
+	event->accept();
+}
+
+QVariant RichTextEdit::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+	const RichCursorPos cur = m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0};
+	switch( query ) {
+	case Qt::ImEnabled:
+		return !m_readOnly;
+	case Qt::ImCursorRectangle:
+	case Qt::ImAnchorRectangle: {
+		const QRectF cr = cursorLogicalRect(cur);
+		if( !cr.isValid() || !viewport() )
+			return QRect();
+		qreal lx = cr.left();
+		if( query == Qt::ImCursorRectangle && !m_preedit.isEmpty() ) {
+			const QFontMetricsF pfm(cursorFontAt(cur));
+			lx += pfm.horizontalAdvance(m_preedit.left(qBound(0, m_preeditCursor, static_cast<int>(m_preedit.size()))));
+		}
+		const qreal scale = zoomScale();
+		const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+		const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+		const int vx = qRound(lx * scale - scrollX);
+		const int vy = qRound(cr.top() * scale - scrollY);
+		const int vh = qMax(8, qRound(cr.height() * scale));
+		const QPoint pt = viewport()->mapTo(const_cast<RichTextEdit *>(this), QPoint(vx, vy));
+		return QRect(pt.x(), pt.y(), 2, vh);
+	}
+	case Qt::ImFont:
+		return cursorFontAt(cur);
+	case Qt::ImCursorPosition:
+		return (!m_blocks.empty() && m_cursor.isValid()) ? m_cursor.charIndex : 0;
+	case Qt::ImAnchorPosition:
+		if( !m_blocks.empty() && m_cursor.isValid() && m_anchor.isValid() ) {
+			if( m_anchor.blockIndex == m_cursor.blockIndex )
+				return m_anchor.charIndex;
+			return (m_anchor.blockIndex < m_cursor.blockIndex)
+				? 0
+				: static_cast<int>(m_blocks[static_cast<size_t>(m_cursor.blockIndex)].displayText.size());
+		}
+		return 0;
+	case Qt::ImSurroundingText:
+		if( !m_blocks.empty() && m_cursor.isValid() && m_cursor.blockIndex < static_cast<int>(m_blocks.size()) )
+			return m_blocks[static_cast<size_t>(m_cursor.blockIndex)].displayText;
+		return QString();
+	case Qt::ImCurrentSelection:
+		return selectedText();
+	default:
+		return QAbstractScrollArea::inputMethodQuery(query);
+	}
+}
+
 void RichTextEdit::focusInEvent(QFocusEvent *event)
 {
 	QAbstractScrollArea::focusInEvent(event);
 	m_caretVisible = true;
 	if( m_caretTimer )
 		m_caretTimer->start();
+	updateImeCursor();
 	if( viewport() )
 		viewport()->update();
 }
@@ -3950,6 +4132,9 @@ void RichTextEdit::focusOutEvent(QFocusEvent *event)
 	QAbstractScrollArea::focusOutEvent(event);
 	if( m_caretTimer )
 		m_caretTimer->stop();
+	m_preedit.clear();
+	m_preeditCursor = 0;
+	m_preeditAttrs.clear();
 	m_caretVisible = true;
 	if( viewport() )
 		viewport()->update();

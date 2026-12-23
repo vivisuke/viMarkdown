@@ -564,7 +564,7 @@ SPR# 状 P Open Close ver     Type  概要
 0560 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Ctrl + ←・→ で単語単位カーソル移動
 0561 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：マウスダブルクリックで単語単位選択
 0562 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：テキスト選択状態で Esc 押下で選択解除してほしい
-0563 ● B 12/24            │ToDo│RichTextEdit：日本語 IME 入力（inputMethodEvent / inputMethodQuery）対応
+0563 ◎ B 12/24 12/24 04011│ToDo│RichTextEdit：日本語 IME 入力（inputMethodEvent / inputMethodQuery）対応
 0564 ◎ B 12/24 12/24 04011│ToDo│RichTextEdit：カット (Ctrl+X)・ペースト (Ctrl+V)・右クリックコンテキストメニュー
 0565 ● B 12/24            │ToDo│RichTextEdit：テーブルセル内・BOX 内のカーソル表示・選択・直接編集
 0566 ● B 12/24            │ToDo│RichTextEdit：画像・SVG・MicroTeX の描画キャッシュ

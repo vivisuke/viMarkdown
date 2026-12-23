@@ -101,6 +101,7 @@ protected:
 	void onTextDropped(const RichCursorPos &dropPos, const QString &text, bool isMoveFromSelf,
 	                   const RichCursorPos &dragStart, const RichCursorPos &dragEnd) override;
 	void onDraggedOutMove(const RichCursorPos &dragStart, const RichCursorPos &dragEnd) override;
+	void onImeCommit(const QString &commit, int replacementStart, int replacementLength) override;
 
 private:
 	void applyPageLayout();
