@@ -563,7 +563,7 @@ SPR# 状 P Open Close ver     Type  概要
 0559 ● C 12/24            │ToDo│RichTextEdit：プレビュー側での文字削除（Delete, BackSpace）対応
 0560 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Ctrl + ←・→ で単語単位カーソル移動
 0561 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：マウスダブルクリックで単語単位選択
-0562 ● C 12/24            │ToDo│
+0562 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：テキスト選択状態で Esc 押下で選択解除してほしい
 0563 ● C 12/24            │ToDo│
 0564 ● C 12/24            │ToDo│
 0565 ● C 12/24            │ToDo│

@@ -2570,9 +2570,8 @@ void RichTextEdit::setRichCursor(RichCursorPos pos, bool keepAnchor, bool ensure
 	if( viewport() )
 		viewport()->update();
 
-	if( m_cursor != prevCur )
-		emit cursorPositionChanged();
 	if( m_cursor != prevCur || m_anchor != prevAnc ) {
+		emit cursorPositionChanged();
 		const bool nowSel = hasSelection();
 		if( hadSel || nowSel )
 			emit selectionChanged();
@@ -2603,9 +2602,8 @@ void RichTextEdit::setRichSelection(RichCursorPos anchor, RichCursorPos pos, boo
 	if( viewport() )
 		viewport()->update();
 
-	if( m_cursor != prevCur )
-		emit cursorPositionChanged();
 	if( m_cursor != prevCur || m_anchor != prevAnc ) {
+		emit cursorPositionChanged();
 		const bool nowSel = hasSelection();
 		if( hadSel || nowSel )
 			emit selectionChanged();
@@ -3475,6 +3473,14 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 	RichCursorPos cur = m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0};
 
 	switch( event->key() ) {
+	case Qt::Key_Escape: {
+		if( hasSelection() ) {
+			setRichCursor(m_cursor, false, false);
+			event->accept();
+			return;
+		}
+		break;
+	}
 	case Qt::Key_Left: {
 		const QString &txt = m_blocks[static_cast<size_t>(cur.blockIndex)].displayText;
 		if( cur.charIndex > 0 ) {
