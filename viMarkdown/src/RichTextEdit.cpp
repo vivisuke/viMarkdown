@@ -88,6 +88,10 @@ QTextCharFormat toTextCharFormat(const RichCharStyle &st, const QFont &baseFont,
 		cf.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
 	else if( st.verticalAlign < 0 )
 		cf.setVerticalAlignment(QTextCharFormat::AlignSubScript);
+	if( st.letterSpacingPct > 0.0 ) {
+		cf.setFontLetterSpacingType(QFont::PercentageSpacing);
+		cf.setFontLetterSpacing(st.letterSpacingPct);
+	}
 	return cf;
 }
 

@@ -3142,6 +3142,21 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					bool prevWasAff = false;
 					RichCharStyle supSt = blk.baseCharStyle;
 					supSt.verticalAlign = +1;
+					RichCharStyle tightSupSt = supSt;
+					{
+						QFont supFont = font();
+						supFont.setPointSizeF(blk.baseCharStyle.fontPointSize * 0.67);
+						const QFontMetricsF supFm(supFont);
+						const qreal dagAdv = supFm.horizontalAdvance(QChar(0x2020));
+						tightSupSt.letterSpacingPct = (dagAdv > supFm.height() * 0.65) ? 50.0 : 80.0;
+					}
+					auto appendDaggers = [&](int count) {
+						if( count <= 0 )
+							return;
+						if( count > 1 )
+							appendStyledText(blk.displayText, blk.spans, QString(count - 1, QChar(0x2020)), tightSupSt, true);
+						appendStyledText(blk.displayText, blk.spans, QString(QChar(0x2020)), supSt, true);
+					};
 					for( qsizetype pos = 0; pos < plen; ) {
 						if( parsedText[pos] == QChar('\\') && pos + 1 < plen ) { pos += 2; continue; }
 						if( parsedText[pos] == QChar('@') && pos + 1 < plen && parsedText[pos + 1] == QChar('[') ) {
@@ -3158,8 +3173,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 										affIdx = static_cast<int>(affiliations.size());
 										affiliations.append(aff);
 									}
-									const QString mark = (prevWasAff ? QStringLiteral(",") : QString()) + QString(affIdx + 1, QChar(0x2020));
-									appendStyledText(blk.displayText, blk.spans, mark, supSt, true);
+									if( prevWasAff )
+										appendStyledText(blk.displayText, blk.spans, QStringLiteral(","), supSt, true);
+									appendDaggers(affIdx + 1);
 									pos = closeB + 1;
 									segStart = pos;
 									prevWasAff = true;
@@ -3176,7 +3192,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 						for( int ai = 0; ai < affiliations.size(); ++ai ) {
 							if( ai > 0 )
 								blk.displayText.append(QStringLiteral("   "));
-							appendStyledText(blk.displayText, blk.spans, QString(ai + 1, QChar(0x2020)), supSt, true);
+							appendDaggers(ai + 1);
 							blk.displayText.append(QChar(0x00A0));
 							parseInlineFormatted(affiliations[ai], blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules);
 						}

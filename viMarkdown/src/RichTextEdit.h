@@ -38,6 +38,7 @@ struct RichCharStyle {
 	QColor foreground;
 	QColor background;
 	int verticalAlign = 0;		//	0=Normal, +1=SuperScript, -1=SubScript
+	qreal letterSpacingPct = 0.0;	//	0 = デフォルト (100%), >0 = PercentageSpacing
 	QString linkHref;
 };
 
