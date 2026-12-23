@@ -293,6 +293,7 @@ protected:
 	void wheelEvent(QWheelEvent *event) override;
 	void changeEvent(QEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
+	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
 	void leaveEvent(QEvent *event) override;
@@ -313,6 +314,9 @@ protected:
 	RichCursorPos m_cursor;
 	RichCursorPos m_anchor;
 	bool m_draggingSelection = false;
+	bool m_wordDragging = false;
+	RichCursorPos m_wordAnchorStart;
+	RichCursorPos m_wordAnchorEnd;
 	int m_pressedCheckboxLine = -1;
 	bool m_pressedCheckboxChecked = false;
 	QString m_pressedLinkHref;

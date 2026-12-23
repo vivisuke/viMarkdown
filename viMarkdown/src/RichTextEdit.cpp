@@ -3184,107 +3184,6 @@ void RichTextEdit::onLinkClicked(const QString &href)
 	Q_UNUSED(href);
 }
 
-void RichTextEdit::mousePressEvent(QMouseEvent *event)
-{
-	m_pressedCheckboxLine = -1;
-	m_pressedLinkHref.clear();
-	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
-		setFocus(Qt::MouseFocusReason);
-		const QPointF logPt = viewportToLogical(event->position());
-		int cbLine = -1;
-		bool cbChecked = false;
-		if( hitTestCheckboxAt(logPt, cbLine, cbChecked) ) {
-			m_pressedCheckboxLine = cbLine;
-			m_pressedCheckboxChecked = cbChecked;
-			m_draggingSelection = false;
-			event->accept();
-			return;
-		}
-		const QString href = linkHrefAtLogicalPos(logPt);
-		if( !href.isEmpty() ) {
-			m_pressedLinkHref = href;
-			m_pressedLinkVpPos = event->position();
-		}
-		const RichCursorPos hit = hitTestLogicalPos(logPt);
-		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
-		setRichCursor(hit, keepAnc, false);
-		m_draggingSelection = true;
-		event->accept();
-		return;
-	}
-	QAbstractScrollArea::mousePressEvent(event);
-}
-
-void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
-{
-	if( m_draggingSelection && (event->buttons() & Qt::LeftButton) != 0 && !m_blocks.empty() ) {
-		const QPointF logPt = viewportToLogical(event->position());
-		const RichCursorPos hit = hitTestLogicalPos(logPt);
-		setRichCursor(hit, true, true);
-		event->accept();
-		return;
-	}
-	if( !m_blocks.empty() && viewport() ) {
-		const QPointF logPt = viewportToLogical(event->position());
-		int cbLine = -1;
-		bool cbChecked = false;
-		const bool onCb = hitTestCheckboxAt(logPt, cbLine, cbChecked);
-		const QString href = onCb ? QString() : linkHrefAtLogicalPos(logPt);
-		viewport()->setCursor((onCb || !href.isEmpty()) ? Qt::PointingHandCursor : Qt::IBeamCursor);
-		if( href != m_hoveredLinkHref ) {
-			m_hoveredLinkHref = href;
-			if( m_onLinkHovered )
-				m_onLinkHovered(m_hoveredLinkHref);
-		}
-	}
-	QAbstractScrollArea::mouseMoveEvent(event);
-}
-
-void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
-{
-	if( event->button() == Qt::LeftButton && m_pressedCheckboxLine >= 0 ) {
-		const int pressedLine = m_pressedCheckboxLine;
-		const bool pressedChecked = m_pressedCheckboxChecked;
-		m_pressedCheckboxLine = -1;
-		const QPointF logPt = viewportToLogical(event->position());
-		int relLine = -1;
-		bool relChecked = false;
-		if( hitTestCheckboxAt(logPt, relLine, relChecked) && relLine == pressedLine ) {
-			if( m_onCheckboxToggled )
-				m_onCheckboxToggled(pressedLine, !pressedChecked);
-		}
-		event->accept();
-		return;
-	}
-	if( event->button() == Qt::LeftButton && m_draggingSelection ) {
-		m_draggingSelection = false;
-		const QString pressedHref = m_pressedLinkHref;
-		m_pressedLinkHref.clear();
-		if( !pressedHref.isEmpty() ) {
-			const QPointF delta = event->position() - m_pressedLinkVpPos;
-			if( delta.manhattanLength() < 6.0 ) {
-				const QPointF logPt = viewportToLogical(event->position());
-				if( linkHrefAtLogicalPos(logPt) == pressedHref )
-					onLinkClicked(pressedHref);
-			}
-		}
-		event->accept();
-		return;
-	}
-	m_pressedLinkHref.clear();
-	QAbstractScrollArea::mouseReleaseEvent(event);
-}
-
-void RichTextEdit::leaveEvent(QEvent *event)
-{
-	if( !m_hoveredLinkHref.isEmpty() ) {
-		m_hoveredLinkHref.clear();
-		if( m_onLinkHovered )
-			m_onLinkHovered(QString());
-	}
-	QAbstractScrollArea::leaveEvent(event);
-}
-
 namespace {
 int prevCodePointPos(const QString &s, int pos)
 {
@@ -3374,7 +3273,185 @@ int findWordRightPos(const QString &s, int pos)
 		i = nextCodePointPos(s, i);
 	return i;
 }
+
+void findWordBoundsAt(const QString &s, int pos, int &outStart, int &outEnd)
+{
+	const int len = static_cast<int>(s.size());
+	if( len <= 0 ) {
+		outStart = 0;
+		outEnd = 0;
+		return;
+	}
+	int i = qBound(0, pos, len);
+	if( i >= len )
+		i = prevCodePointPos(s, len);
+	const int cls = richWordClass(codePointAt(s, i));
+	int st = i;
+	while( st > 0 ) {
+		const int p = prevCodePointPos(s, st);
+		if( richWordClass(codePointAt(s, p)) != cls )
+			break;
+		st = p;
+	}
+	int ed = nextCodePointPos(s, i);
+	while( ed < len ) {
+		if( richWordClass(codePointAt(s, ed)) != cls )
+			break;
+		ed = nextCodePointPos(s, ed);
+	}
+	outStart = st;
+	outEnd = ed;
+}
 }	//	namespace
+
+void RichTextEdit::mousePressEvent(QMouseEvent *event)
+{
+	m_pressedCheckboxLine = -1;
+	m_pressedLinkHref.clear();
+	m_wordDragging = false;
+	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
+		setFocus(Qt::MouseFocusReason);
+		const QPointF logPt = viewportToLogical(event->position());
+		int cbLine = -1;
+		bool cbChecked = false;
+		if( hitTestCheckboxAt(logPt, cbLine, cbChecked) ) {
+			m_pressedCheckboxLine = cbLine;
+			m_pressedCheckboxChecked = cbChecked;
+			m_draggingSelection = false;
+			event->accept();
+			return;
+		}
+		const QString href = linkHrefAtLogicalPos(logPt);
+		if( !href.isEmpty() ) {
+			m_pressedLinkHref = href;
+			m_pressedLinkVpPos = event->position();
+		}
+		const RichCursorPos hit = hitTestLogicalPos(logPt);
+		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
+		setRichCursor(hit, keepAnc, false);
+		m_draggingSelection = true;
+		event->accept();
+		return;
+	}
+	QAbstractScrollArea::mousePressEvent(event);
+}
+
+void RichTextEdit::mouseDoubleClickEvent(QMouseEvent *event)
+{
+	m_pressedCheckboxLine = -1;
+	m_pressedLinkHref.clear();
+	m_wordDragging = false;
+	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
+		setFocus(Qt::MouseFocusReason);
+		const QPointF logPt = viewportToLogical(event->position());
+		int cbLine = -1;
+		bool cbChecked = false;
+		if( hitTestCheckboxAt(logPt, cbLine, cbChecked) ) {
+			event->accept();
+			return;
+		}
+		const RichCursorPos hit = hitTestLogicalPos(logPt);
+		if( hit.isValid() && hit.blockIndex < static_cast<int>(m_blocks.size()) ) {
+			const QString &txt = m_blocks[static_cast<size_t>(hit.blockIndex)].displayText;
+			int wStart = hit.charIndex;
+			int wEnd = hit.charIndex;
+			findWordBoundsAt(txt, hit.charIndex, wStart, wEnd);
+			m_wordAnchorStart = RichCursorPos{hit.blockIndex, wStart};
+			m_wordAnchorEnd = RichCursorPos{hit.blockIndex, wEnd};
+			setRichSelection(m_wordAnchorStart, m_wordAnchorEnd, false);
+			m_draggingSelection = true;
+			m_wordDragging = true;
+		}
+		event->accept();
+		return;
+	}
+	QAbstractScrollArea::mouseDoubleClickEvent(event);
+}
+
+void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
+{
+	if( m_draggingSelection && (event->buttons() & Qt::LeftButton) != 0 && !m_blocks.empty() ) {
+		const QPointF logPt = viewportToLogical(event->position());
+		const RichCursorPos hit = hitTestLogicalPos(logPt);
+		if( m_wordDragging && hit.isValid() && hit.blockIndex < static_cast<int>(m_blocks.size()) ) {
+			const QString &txt = m_blocks[static_cast<size_t>(hit.blockIndex)].displayText;
+			int wStart = hit.charIndex;
+			int wEnd = hit.charIndex;
+			findWordBoundsAt(txt, hit.charIndex, wStart, wEnd);
+			const RichCursorPos hitStart{hit.blockIndex, wStart};
+			const RichCursorPos hitEnd{hit.blockIndex, wEnd};
+			if( hitStart < m_wordAnchorStart )
+				setRichSelection(m_wordAnchorEnd, hitStart, true);
+			else
+				setRichSelection(m_wordAnchorStart, hitEnd, true);
+		} else {
+			setRichCursor(hit, true, true);
+		}
+		event->accept();
+		return;
+	}
+	if( !m_blocks.empty() && viewport() ) {
+		const QPointF logPt = viewportToLogical(event->position());
+		int cbLine = -1;
+		bool cbChecked = false;
+		const bool onCb = hitTestCheckboxAt(logPt, cbLine, cbChecked);
+		const QString href = onCb ? QString() : linkHrefAtLogicalPos(logPt);
+		viewport()->setCursor((onCb || !href.isEmpty()) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+		if( href != m_hoveredLinkHref ) {
+			m_hoveredLinkHref = href;
+			if( m_onLinkHovered )
+				m_onLinkHovered(m_hoveredLinkHref);
+		}
+	}
+	QAbstractScrollArea::mouseMoveEvent(event);
+}
+
+void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
+{
+	if( event->button() == Qt::LeftButton && m_pressedCheckboxLine >= 0 ) {
+		const int pressedLine = m_pressedCheckboxLine;
+		const bool pressedChecked = m_pressedCheckboxChecked;
+		m_pressedCheckboxLine = -1;
+		const QPointF logPt = viewportToLogical(event->position());
+		int relLine = -1;
+		bool relChecked = false;
+		if( hitTestCheckboxAt(logPt, relLine, relChecked) && relLine == pressedLine ) {
+			if( m_onCheckboxToggled )
+				m_onCheckboxToggled(pressedLine, !pressedChecked);
+		}
+		event->accept();
+		return;
+	}
+	if( event->button() == Qt::LeftButton && m_draggingSelection ) {
+		m_draggingSelection = false;
+		m_wordDragging = false;
+		const QString pressedHref = m_pressedLinkHref;
+		m_pressedLinkHref.clear();
+		if( !pressedHref.isEmpty() ) {
+			const QPointF delta = event->position() - m_pressedLinkVpPos;
+			if( delta.manhattanLength() < 6.0 ) {
+				const QPointF logPt = viewportToLogical(event->position());
+				if( linkHrefAtLogicalPos(logPt) == pressedHref )
+					onLinkClicked(pressedHref);
+			}
+		}
+		event->accept();
+		return;
+	}
+	m_wordDragging = false;
+	m_pressedLinkHref.clear();
+	QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void RichTextEdit::leaveEvent(QEvent *event)
+{
+	if( !m_hoveredLinkHref.isEmpty() ) {
+		m_hoveredLinkHref.clear();
+		if( m_onLinkHovered )
+			m_onLinkHovered(QString());
+	}
+	QAbstractScrollArea::leaveEvent(event);
+}
 
 void RichTextEdit::keyPressEvent(QKeyEvent *event)
 {
