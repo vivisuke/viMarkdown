@@ -174,6 +174,23 @@ bool isHangingPunctuation(QChar c)
 		|| u == 0xFF0E;	//	．
 }
 
+bool isFullwidthClosingBracket(QChar c)
+{
+	const ushort u = c.unicode();
+	return u == 0x3009	//	〉
+		|| u == 0x300B	//	》
+		|| u == 0x300D	//	」
+		|| u == 0x300F	//	』
+		|| u == 0x3011	//	】
+		|| u == 0x3015	//	〕
+		|| u == 0x3017	//	〗
+		|| u == 0x3019	//	〙
+		|| u == 0x301B	//	〛
+		|| u == 0xFF09	//	）
+		|| u == 0xFF3D	//	］
+		|| u == 0xFF5D;	//	｝
+}
+
 bool isJapaneseScriptChar(QChar c)
 {
 	const ushort u = c.unicode();
@@ -2163,6 +2180,12 @@ void RichTextEdit::relayout()
 				if( allowHangingPunct ) {
 					const int origLen = line.textLength();
 					const int nextIdx = line.textStart() + origLen;
+					auto closingHalfWidth = [&](int charIdx) -> qreal {
+						QFont cf;
+						QColor fg, bg;
+						resolveCharStyleAt(charIdx, cf, fg, bg);
+						return QFontMetricsF(cf).horizontalAdvance(blk.displayText[charIdx]) * 0.5;
+					};
 					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
 						//	1) 句読点ぶら下げ（、。，．）
 						if( isHangingPunctuation(blk.displayText[nextIdx]) ) {
@@ -2186,8 +2209,38 @@ void RichTextEdit::relayout()
 							} else {
 								line.setLineWidth(lineW);
 							}
+						} else if( isFullwidthClosingBracket(blk.displayText[nextIdx]) ) {
+							//	2) 全角閉じ括弧（】」』）等）の行末二分（半分はみ出し）
+							const qreal halfW = closingHalfWidth(nextIdx);
+							if( setExactLineLength(line, origLen + 1) ) {
+								const qreal withCloseW = line.naturalTextWidth();
+								if( withCloseW <= lineW + halfW + 0.5 ) {
+									bodyNatW = qMax(0.0, withCloseW - halfW);
+								} else {
+									line.setLineWidth(lineW);
+								}
+							} else {
+								line.setLineWidth(lineW);
+							}
+						} else if( nextIdx + 1 < textLen
+							&& !blk.displayText[nextIdx].isHighSurrogate()
+							&& blk.displayText[nextIdx] != QChar::LineSeparator
+							&& isFullwidthClosingBracket(blk.displayText[nextIdx + 1]) )
+						{
+							//	禁則で直前文字＋全角閉じ括弧がセットで次行送りされた場合も、半分はみ出しで収まるなら引き戻す
+							const qreal halfW = closingHalfWidth(nextIdx + 1);
+							if( setExactLineLength(line, origLen + 2) ) {
+								const qreal with2W = line.naturalTextWidth();
+								if( with2W <= lineW + halfW + 0.5 ) {
+									bodyNatW = qMax(0.0, with2W - halfW);
+								} else {
+									line.setLineWidth(lineW);
+								}
+							} else {
+								line.setLineWidth(lineW);
+							}
 						} else if( isIdentChar(blk.displayText[nextIdx]) ) {
-							//	2) CamelCase（大文字手前＋'-'）および snake_case（'_' 直後、ハイフンなし）の自動分割
+							//	3) CamelCase（大文字手前＋'-'）および snake_case（'_' 直後、ハイフンなし）の自動分割
 							int wordEnd = nextIdx;
 							while( wordEnd < textLen && isIdentChar(blk.displayText[wordEnd]) )
 								++wordEnd;
@@ -2217,6 +2270,11 @@ void RichTextEdit::relayout()
 								if( !splitApplied )
 									line.setLineWidth(lineW);
 							}
+						}
+						//	既に折り返し行末に全角閉じ括弧が置かれている場合も、右半分のアキをはみ出し扱いにしてインク右端を揃える
+						if( line.textLength() == origLen && isFullwidthClosingBracket(blk.displayText[nextIdx - 1]) ) {
+							const qreal halfW = closingHalfWidth(nextIdx - 1);
+							bodyNatW = qMax(0.0, bodyNatW - halfW);
 						}
 					}
 				}
