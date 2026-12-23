@@ -2824,14 +2824,17 @@ void MainWindow::onSwitchPane()
         }
         return;
     }
-    if (!edit && !preview)
+    QWidget *activePreview = (m_useRichTextEditPreview && currentRichPreview())
+        ? static_cast<QWidget *>(currentRichPreview())
+        : static_cast<QWidget *>(preview);
+    if (!edit && !activePreview)
         return;
-    if (focusInEdit && preview && preview->isVisible()) {
-        preview->setFocus();
+    if (focusInEdit && activePreview && activePreview->isVisible()) {
+        activePreview->setFocus();
     } else if (edit) {
         edit->setFocus();
-    } else if (preview) {
-        preview->setFocus();
+    } else if (activePreview) {
+        activePreview->setFocus();
     }
 }
 
