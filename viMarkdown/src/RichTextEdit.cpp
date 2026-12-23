@@ -2632,6 +2632,14 @@ void RichTextEdit::setRichSelection(RichCursorPos anchor, RichCursorPos pos, boo
 
 QRectF RichTextEdit::cursorLogicalRect(const RichCursorPos &pos) const
 {
+	if( m_blocks.empty() ) {
+		const qreal h = qMax(12.0, QFontMetricsF(font()).height());
+		if( m_pageColumnsEnabled && !m_pageRects.isEmpty() ) {
+			const QRectF &pr = m_pageRects.first();
+			return QRectF(pr.left() + m_pageMargins.left(), pr.top() + m_pageMargins.top(), 2.0, h);
+		}
+		return QRectF(m_margin, m_margin, 2.0, h);
+	}
 	if( !pos.isValid() || pos.blockIndex < 0 || pos.blockIndex >= static_cast<int>(m_blocks.size()) )
 		return QRectF();
 	const RichBlock &blk = m_blocks[static_cast<size_t>(pos.blockIndex)];
@@ -3042,23 +3050,23 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 				p.fillRect(QRectF(dr.left(), dr.top(), 2.0, qMax(8.0, dr.height())), dc);
 			}
 		}
+	}
 
-		//	テキストカーソル（キャレット）描画：フォーカス時は赤 2px 点滅、非フォーカス時は I ビーム常時表示
-		if( m_cursor.isValid() ) {
-			const QRectF cr = cursorLogicalRect(m_cursor);
-			if( cr.isValid() && cr.bottom() >= visTop && cr.top() <= visBottom ) {
-				const qreal cx = cr.left();
-				const qreal cy = cr.top();
-				const qreal ch = qMax(8.0, cr.height());
-				if( hasFocus() ) {
-					if( m_caretVisible )
-						p.fillRect(QRectF(cx, cy, 2.0, ch), QColor(0xE0, 0x20, 0x20));
-				} else {
-					const QColor ic = isDark ? QColor(0xE8, 0xEC, 0xF0) : QColor(0x20, 0x20, 0x20);
-					p.fillRect(QRectF(cx, cy, 2.0, ch), ic);
-					p.fillRect(QRectF(cx - 2.0, cy, 6.0, 1.5), ic);
-					p.fillRect(QRectF(cx - 2.0, cy + ch - 1.5, 6.0, 1.5), ic);
-				}
+	//	テキストカーソル（キャレット）描画：フォーカス時は赤 2px 点滅、非フォーカス時は I ビーム常時表示
+	if( m_cursor.isValid() || m_blocks.empty() ) {
+		const QRectF cr = cursorLogicalRect(m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0});
+		if( cr.isValid() && cr.bottom() >= visTop && cr.top() <= visBottom ) {
+			const qreal cx = cr.left();
+			const qreal cy = cr.top();
+			const qreal ch = qMax(8.0, cr.height());
+			if( hasFocus() ) {
+				if( m_caretVisible )
+					p.fillRect(QRectF(cx, cy, 2.0, ch), QColor(0xE0, 0x20, 0x20));
+			} else {
+				const QColor ic = isDark ? QColor(0xE8, 0xEC, 0xF0) : QColor(0x20, 0x20, 0x20);
+				p.fillRect(QRectF(cx, cy, 2.0, ch), ic);
+				p.fillRect(QRectF(cx - 2.0, cy, 6.0, 1.5), ic);
+				p.fillRect(QRectF(cx - 2.0, cy + ch - 1.5, 6.0, 1.5), ic);
 			}
 		}
 	}
@@ -3419,8 +3427,18 @@ void RichTextEdit::mousePressEvent(QMouseEvent *event)
 	m_pressedLinkHref.clear();
 	m_wordDragging = false;
 	m_dragPending = false;
-	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
+	if( event->button() == Qt::LeftButton ) {
 		setFocus(Qt::MouseFocusReason);
+		if( m_blocks.empty() ) {
+			m_draggingSelection = false;
+			m_caretVisible = true;
+			if( m_caretTimer )
+				m_caretTimer->start();
+			if( viewport() )
+				viewport()->update();
+			event->accept();
+			return;
+		}
 		const QPointF logPt = viewportToLogical(event->position());
 		int cbLine = -1;
 		bool cbChecked = false;
@@ -3459,8 +3477,18 @@ void RichTextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 	m_pressedCheckboxLine = -1;
 	m_pressedLinkHref.clear();
 	m_wordDragging = false;
-	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
+	if( event->button() == Qt::LeftButton ) {
 		setFocus(Qt::MouseFocusReason);
+		if( m_blocks.empty() ) {
+			m_draggingSelection = false;
+			m_caretVisible = true;
+			if( m_caretTimer )
+				m_caretTimer->start();
+			if( viewport() )
+				viewport()->update();
+			event->accept();
+			return;
+		}
 		const QPointF logPt = viewportToLogical(event->position());
 		int cbLine = -1;
 		bool cbChecked = false;
