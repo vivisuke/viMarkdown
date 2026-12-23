@@ -9,7 +9,8 @@
 筆者が開発している **viMarkdown** は、テキスト編集とレンダリング結果の確認を同時に行う「エディタ＋プレビュー」方式の Markdown エディタである。従来のバージョン(v0.3以下)では、エディタ部の実装に Qt 標準の `QPlainTextEdit` の派生クラスを用いてきた。
 しかし、`QPlainTextEdit` には行間を自由に空けられないという制約があるうえ、実テキストには存在しない「ダミー行」を挿入する用途も想定されていない。とりわけダミー行の挿入は、比較対象との行位置を揃える diff 表示に不可欠な機能である。v0.3 ではこれを `QPlainTextEdit` 上で無理やり実現しようとした結果、超絶技巧的な実装を強いられ、数々のバグに悩まされることとなった。
 そこで、v0.4 においてエディタ部である `TextEdit` を一から自前実装したところ、これらの課題を一気に解決することができた。本稿では、自前実装した `TextEdit` のデータ構造およびアルゴリズムについて解説するとともに、パフォーマンス計測結果についても言及する。
-
+https://github.com/vivisuke/viMarkdown
+[https://github.com/vivisuke/viMarkdown](https://github.com/vivisuke/viMarkdown)
 
 
 ## 1. QPlainTextEdit 派生クラスの限界

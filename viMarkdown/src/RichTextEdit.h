@@ -280,6 +280,7 @@ public:
 	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
 	void setZoomChangeCallback(std::function<void(int)> cb) { m_onZoomChange = std::move(cb); }
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
+	void setLinkHoveredCallback(std::function<void(const QString &)> cb) { m_onLinkHovered = std::move(cb); }
 
 signals:
 	void cursorPositionChanged();
@@ -294,14 +295,17 @@ protected:
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
+	void leaveEvent(QEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
+	virtual void onLinkClicked(const QString &href);
 
 	void updateScrollBars();
 	QPointF viewportToLogical(const QPointF &vpPos) const;
 	RichCursorPos clampCursorPos(RichCursorPos pos) const;
 	bool hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const;
+	QString linkHrefAtLogicalPos(const QPointF &logPt) const;
 
 	bool m_readOnly = false;
 	QUrl m_baseUrl;
@@ -311,6 +315,9 @@ protected:
 	bool m_draggingSelection = false;
 	int m_pressedCheckboxLine = -1;
 	bool m_pressedCheckboxChecked = false;
+	QString m_pressedLinkHref;
+	QPointF m_pressedLinkVpPos;
+	QString m_hoveredLinkHref;
 	bool m_caretVisible = true;
 	QTimer *m_caretTimer = nullptr;
 	QString m_plainText;
@@ -345,4 +352,5 @@ protected:
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void(int)> m_onZoomChange;
 	std::function<void(int, bool)> m_onCheckboxToggled;
+	std::function<void(const QString &)> m_onLinkHovered;
 };

@@ -5,6 +5,7 @@
 
 #include <QBuffer>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QImage>
@@ -1398,6 +1399,54 @@ void parseInlineFormatted(
 					st.verticalAlign = isSup ? +1 : -1;
 					parseInlineFormatted(text.mid(i + 5, closeIdx - (i + 5)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg);
 					i = closeIdx + closeTag.size();
+					continue;
+				}
+			}
+		}
+
+		//	裸の URL 自動リンク（http://... / https://...）
+		if( (ch == QChar('h') || ch == QChar('H')) && curStyle.linkHref.isEmpty() ) {
+			const QStringView rest = QStringView(text).mid(i);
+			const qsizetype schemeLen = rest.startsWith(u"https://", Qt::CaseInsensitive) ? 8
+				: (rest.startsWith(u"http://", Qt::CaseInsensitive) ? 7 : 0);
+			if( schemeLen > 0 && i + schemeLen < len ) {
+				qsizetype urlEnd = i + schemeLen;
+				int parenDepth = 0;
+				while( urlEnd < len ) {
+					const QChar uc = text[urlEnd];
+					if( uc.isSpace() || uc.unicode() >= 0x80 || uc == QChar('<') || uc == QChar('>')
+						|| uc == QChar('"') || uc == QChar('\'') || uc == QChar('`') )
+						break;
+					if( uc == QChar('(') ) {
+						++parenDepth;
+					} else if( uc == QChar(')') ) {
+						if( parenDepth == 0 ) break;
+						--parenDepth;
+					}
+					++urlEnd;
+				}
+				while( urlEnd > i + schemeLen ) {
+					const QChar last = text[urlEnd - 1];
+					if( last == QChar('.') || last == QChar(',') || last == QChar(';')
+						|| last == QChar(':') || last == QChar('!') || last == QChar('?')
+						|| last == QChar(']') || last == QChar('}') )
+					{
+						--urlEnd;
+					} else {
+						break;
+					}
+				}
+				if( urlEnd > i + schemeLen ) {
+					flushPlain();
+					const QString urlStr = text.mid(i, urlEnd - i);
+					RichCharStyle st = curStyle;
+					st.underline = true;
+					st.linkHref = urlStr;
+					const int dispStart = static_cast<int>(outText.size());
+					appendStyledText(outText, outSpans, urlStr, st, true);
+					if( outSyncSpans && srcBasePos >= 0 )
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, static_cast<int>(urlStr.size()), depth});
+					i = urlEnd;
 					continue;
 				}
 			}
@@ -3697,8 +3746,57 @@ void MarkdownPreview::scrollToSourceLine(int srcLine, qreal subLineFrac)
 
 bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
 {
-	Q_UNUSED(anchor);
-	return false;
+	QString target = anchor.trimmed();
+	if( target.startsWith(QChar('#')) )
+		target = target.mid(1);
+	target = QUrl::fromPercentEncoding(target.toUtf8()).trimmed();
+	if( target.isEmpty() )
+		return false;
+
+	auto normalizeAnchor = [](QString s) -> QString {
+		s.replace(QChar::LineSeparator, QChar(' '));
+		return s.simplified().toLower();
+	};
+	const QString normTarget = normalizeAnchor(target);
+	const auto &blks = blocks();
+	int matchBi = -1;
+	for( int bi = 0; bi < static_cast<int>(blks.size()); ++bi ) {
+		const RichBlock &blk = blks[static_cast<size_t>(bi)];
+		if( blk.blockStyle.headingLevel < 1 )
+			continue;
+		if( normalizeAnchor(blk.displayText) == normTarget ) {
+			matchBi = bi;
+			break;
+		}
+	}
+	if( matchBi < 0 )
+		return false;
+
+	const int fromPos = currentSrcPos();
+	const RichBlock &dstBlk = blks[static_cast<size_t>(matchBi)];
+	if( dstBlk.srcStartLine >= 0 )
+		scrollToSourceLine(dstBlk.srcStartLine, 0.0);
+	setRichCursor({matchBi, 0}, false, true);
+	const int toPos = currentSrcPos();
+	if( m_onAnchorJumped )
+		m_onAnchorJumped(fromPos, toPos);
+	return true;
+}
+
+void MarkdownPreview::onLinkClicked(const QString &href)
+{
+	const QString trimmed = href.trimmed();
+	if( trimmed.isEmpty() )
+		return;
+	if( trimmed.startsWith(QChar('#')) ) {
+		jumpToHeadingAnchor(trimmed);
+		return;
+	}
+	QUrl url(trimmed);
+	if( url.isRelative() && baseUrl().isValid() )
+		url = baseUrl().resolved(url);
+	if( url.isValid() )
+		QDesktopServices::openUrl(url);
 }
 
 bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const

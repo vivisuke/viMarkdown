@@ -80,7 +80,6 @@ public:
 
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
-	void setLinkHoveredCallback(std::function<void(const QString &)> cb) { m_onLinkHovered = std::move(cb); }
 	void setAnchorJumpedCallback(std::function<void(int, int)> cb) { m_onAnchorJumped = std::move(cb); }
 
 	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
@@ -89,6 +88,7 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
+	void onLinkClicked(const QString &href) override;
 
 private:
 	void applyPageLayout();
@@ -116,6 +116,5 @@ private:
 
 	std::function<void(int, int, const QString &)> m_onEdit;
 	std::function<void(bool)> m_onUndoRedo;
-	std::function<void(const QString &)> m_onLinkHovered;
 	std::function<void(int, int)> m_onAnchorJumped;
 };

@@ -555,9 +555,9 @@ SPR# 状 P Open Close ver     Type  概要
 0551 ◎ C 12/24 12/24 04011│ToDo│カーソル同期テスト：RichTextEdit でテスト
 0552 ◎ C 12/24 12/24 04011│ToDo│Ctrl + \：エディタ・プレビューフォーカス切替
 0553 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：チェックボックスクリック：プレビュー上でクリックして - [ ] ⇔ - [x] をソースへ反映
-0554 ● C 12/24            │ToDo│RichTextEdit：リンク：外部リンククリック・ホバー表示
-0555 ● C 12/24            │ToDo│RichTextEdit：目次操作：::toc や見出しアンカーへのジャンプ（jumpToHeadingAnchor()）
-0556 ● C 12/24            │ToDo│
+0554 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：リンク：外部リンククリック・ホバー表示
+0555 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：目次操作：::toc や見出しアンカーへのジャンプ（jumpToHeadingAnchor()）
+0556 ◎ C 12/24 12/24 04011│問題│RichTextEdit：エディタで単に URL を書いた場合、それが自動的にリンクにならない
 0557 ● C 12/24            │ToDo│
 0558 ● C 12/24            │ToDo│
 0559 ● C 12/24            │ToDo│

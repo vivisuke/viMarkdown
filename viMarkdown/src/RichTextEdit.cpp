@@ -3060,6 +3060,85 @@ bool hitTestCheckboxInBlock(const RichBlock &blk, const QPointF &logPt, int &out
 	}
 	return false;
 }
+
+QString findLinkInSpans(const std::vector<RichInlineSpan> &spans, int charIdx)
+{
+	for( const RichInlineSpan &sp : spans ) {
+		if( !sp.style.linkHref.isEmpty() && charIdx >= sp.start && charIdx < sp.start + sp.length )
+			return sp.style.linkHref;
+	}
+	return QString();
+}
+
+QString hitTestLinkInBlock(const RichBlock &blk, const QPointF &logPt)
+{
+	if( blk.box ) {
+		for( const RichBlock &hb : blk.box->headerBlocks ) {
+			const QString href = hitTestLinkInBlock(hb, logPt);
+			if( !href.isEmpty() )
+				return href;
+		}
+		for( const auto &col : blk.box->children ) {
+			for( const RichBlock &cb : col ) {
+				const QString href = hitTestLinkInBlock(cb, logPt);
+				if( !href.isEmpty() )
+					return href;
+			}
+		}
+		return QString();
+	}
+
+	if( blk.table ) {
+		for( const RichTableCell &cell : blk.table->cells ) {
+			if( cell.spans.empty() || !cell.layout || !cell.cellRect.contains(logPt) )
+				continue;
+			const QPointF localPt = logPt - cell.textPos;
+			for( int li = 0; li < cell.layout->lineCount(); ++li ) {
+				const QTextLine tl = cell.layout->lineAt(li);
+				if( !tl.naturalTextRect().contains(localPt) )
+					continue;
+				const int ci = tl.xToCursor(localPt.x(), QTextLine::CursorOnCharacter);
+				const QString href = findLinkInSpans(cell.spans, ci);
+				if( !href.isEmpty() )
+					return href;
+			}
+		}
+		return QString();
+	}
+
+	if( blk.spans.empty() || blk.maxY < blk.minY || logPt.y() < blk.minY - 2.0 || logPt.y() > blk.maxY + 2.0 )
+		return QString();
+
+	if( !blk.lineLayouts.empty() ) {
+		int charOff = 0;
+		for( const auto &ll : blk.lineLayouts ) {
+			if( !ll || ll->lineCount() <= 0 )
+				continue;
+			const QTextLine tl = ll->lineAt(0);
+			if( tl.naturalTextRect().contains(logPt) ) {
+				const int localCh = tl.xToCursor(logPt.x(), QTextLine::CursorOnCharacter);
+				const QString href = findLinkInSpans(blk.spans, charOff + localCh);
+				if( !href.isEmpty() )
+					return href;
+			}
+			charOff += static_cast<int>(ll->text().size());
+		}
+		return QString();
+	}
+
+	if( blk.layout ) {
+		for( int li = 0; li < blk.layout->lineCount(); ++li ) {
+			const QTextLine tl = blk.layout->lineAt(li);
+			if( !tl.naturalTextRect().contains(logPt) )
+				continue;
+			const int ci = tl.xToCursor(logPt.x(), QTextLine::CursorOnCharacter);
+			const QString href = findLinkInSpans(blk.spans, ci);
+			if( !href.isEmpty() )
+				return href;
+		}
+	}
+	return QString();
+}
 } // namespace
 
 bool RichTextEdit::hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const
@@ -3071,9 +3150,34 @@ bool RichTextEdit::hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool
 	return false;
 }
 
+QString RichTextEdit::linkHrefAtLogicalPos(const QPointF &logPt) const
+{
+	for( const RichBlock &blk : m_blocks ) {
+		const QString href = hitTestLinkInBlock(blk, logPt);
+		if( !href.isEmpty() )
+			return href;
+	}
+	for( const PageFootnoteArea &fa : m_pageFootnotes ) {
+		if( !fa.areaRect.contains(logPt) )
+			continue;
+		for( const RichBlock &fb : fa.blocks ) {
+			const QString href = hitTestLinkInBlock(fb, logPt);
+			if( !href.isEmpty() )
+				return href;
+		}
+	}
+	return QString();
+}
+
+void RichTextEdit::onLinkClicked(const QString &href)
+{
+	Q_UNUSED(href);
+}
+
 void RichTextEdit::mousePressEvent(QMouseEvent *event)
 {
 	m_pressedCheckboxLine = -1;
+	m_pressedLinkHref.clear();
 	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
 		setFocus(Qt::MouseFocusReason);
 		const QPointF logPt = viewportToLogical(event->position());
@@ -3085,6 +3189,11 @@ void RichTextEdit::mousePressEvent(QMouseEvent *event)
 			m_draggingSelection = false;
 			event->accept();
 			return;
+		}
+		const QString href = linkHrefAtLogicalPos(logPt);
+		if( !href.isEmpty() ) {
+			m_pressedLinkHref = href;
+			m_pressedLinkVpPos = event->position();
 		}
 		const RichCursorPos hit = hitTestLogicalPos(logPt);
 		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
@@ -3109,7 +3218,14 @@ void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 		const QPointF logPt = viewportToLogical(event->position());
 		int cbLine = -1;
 		bool cbChecked = false;
-		viewport()->setCursor(hitTestCheckboxAt(logPt, cbLine, cbChecked) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+		const bool onCb = hitTestCheckboxAt(logPt, cbLine, cbChecked);
+		const QString href = onCb ? QString() : linkHrefAtLogicalPos(logPt);
+		viewport()->setCursor((onCb || !href.isEmpty()) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+		if( href != m_hoveredLinkHref ) {
+			m_hoveredLinkHref = href;
+			if( m_onLinkHovered )
+				m_onLinkHovered(m_hoveredLinkHref);
+		}
 	}
 	QAbstractScrollArea::mouseMoveEvent(event);
 }
@@ -3132,10 +3248,31 @@ void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
 	}
 	if( event->button() == Qt::LeftButton && m_draggingSelection ) {
 		m_draggingSelection = false;
+		const QString pressedHref = m_pressedLinkHref;
+		m_pressedLinkHref.clear();
+		if( !pressedHref.isEmpty() ) {
+			const QPointF delta = event->position() - m_pressedLinkVpPos;
+			if( delta.manhattanLength() < 6.0 ) {
+				const QPointF logPt = viewportToLogical(event->position());
+				if( linkHrefAtLogicalPos(logPt) == pressedHref )
+					onLinkClicked(pressedHref);
+			}
+		}
 		event->accept();
 		return;
 	}
+	m_pressedLinkHref.clear();
 	QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void RichTextEdit::leaveEvent(QEvent *event)
+{
+	if( !m_hoveredLinkHref.isEmpty() ) {
+		m_hoveredLinkHref.clear();
+		if( m_onLinkHovered )
+			m_onLinkHovered(QString());
+	}
+	QAbstractScrollArea::leaveEvent(event);
 }
 
 void RichTextEdit::keyPressEvent(QKeyEvent *event)

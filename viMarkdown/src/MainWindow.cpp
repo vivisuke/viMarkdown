@@ -1983,6 +1983,15 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                     applyPreviewZoom(newZoom);
                 statusBar()->showMessage(tr("Preview Zoom: %1%").arg(m_previewZoomPercent), 5000);
             });
+            proto->setLinkHoveredCallback([this](const QString &href) {
+                if (href.isEmpty())
+                    statusBar()->clearMessage();
+                else
+                    statusBar()->showMessage(href);
+            });
+            proto->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
+                recordJump(splitter, fromPos, splitter, toPos);
+            });
         }
     }
 
