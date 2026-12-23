@@ -1,9 +1,14 @@
 #include "RichTextEdit.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QEvent>
+#include <QFocusEvent>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QKeyEvent>
 #include <QMap>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPen>
@@ -13,6 +18,7 @@
 #include <QTextCharFormat>
 #include <QTextLayout>
 #include <QTextOption>
+#include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -1192,6 +1198,15 @@ RichTextEdit::RichTextEdit(QWidget *parent)
 	setAttribute(Qt::WA_InputMethodEnabled, true);
 	viewport()->setAttribute(Qt::WA_InputMethodEnabled, true);
 	viewport()->setMouseTracking(true);
+	viewport()->setCursor(Qt::IBeamCursor);
+
+	m_caretTimer = new QTimer(this);
+	m_caretTimer->setInterval(530);
+	connect(m_caretTimer, &QTimer::timeout, this, [this]() {
+		m_caretVisible = !m_caretVisible;
+		if( viewport() )
+			viewport()->update();
+	});
 }
 
 RichTextEdit::~RichTextEdit() = default;
@@ -1224,6 +1239,10 @@ void RichTextEdit::setPlainText(const QString &text)
 void RichTextEdit::setBlocks(std::vector<RichBlock> blocks)
 {
 	m_blocks = std::move(blocks);
+	if( m_cursor.isValid() )
+		m_cursor = clampCursorPos(m_cursor);
+	if( m_anchor.isValid() )
+		m_anchor = clampCursorPos(m_anchor);
 	relayout();
 }
 
@@ -2478,6 +2497,8 @@ void RichTextEdit::clear()
 	m_pageFootnotes.clear();
 	m_pageRects.clear();
 	m_pageGuideSpans.clear();
+	m_cursor = {};
+	m_anchor = {};
 	m_contentWidth = 0.0;
 	m_contentHeight = 0.0;
 	if( m_pageColumnsEnabled )
@@ -2491,10 +2512,275 @@ void RichTextEdit::clear()
 
 void RichTextEdit::copy()
 {
+	const QString sel = selectedText();
+	if( !sel.isEmpty() ) {
+		if( QClipboard *cb = QApplication::clipboard() )
+			cb->setText(sel);
+	}
 }
 
 void RichTextEdit::selectAll()
 {
+	if( m_blocks.empty() )
+		return;
+	const int lastIdx = static_cast<int>(m_blocks.size()) - 1;
+	const int lastLen = static_cast<int>(m_blocks[static_cast<size_t>(lastIdx)].displayText.size());
+	setRichSelection({0, 0}, {lastIdx, lastLen}, false);
+}
+
+QPointF RichTextEdit::viewportToLogical(const QPointF &vpPos) const
+{
+	const qreal scale = zoomScale();
+	const qreal scrollX = horizontalScrollBar() ? static_cast<qreal>(horizontalScrollBar()->value()) : 0.0;
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	return QPointF((vpPos.x() + scrollX) / scale, (vpPos.y() + scrollY) / scale);
+}
+
+RichCursorPos RichTextEdit::clampCursorPos(RichCursorPos pos) const
+{
+	if( m_blocks.empty() )
+		return {};
+	const int bi = qBound(0, pos.blockIndex, static_cast<int>(m_blocks.size()) - 1);
+	const int maxCh = static_cast<int>(m_blocks[static_cast<size_t>(bi)].displayText.size());
+	return {bi, qBound(0, pos.charIndex, maxCh)};
+}
+
+void RichTextEdit::setRichCursor(RichCursorPos pos, bool keepAnchor, bool ensureVis)
+{
+	const bool hadSel = hasSelection();
+	const RichCursorPos prevCur = m_cursor;
+	const RichCursorPos prevAnc = m_anchor;
+
+	if( pos.isValid() && !m_blocks.empty() ) {
+		m_cursor = clampCursorPos(pos);
+		if( !keepAnchor || !m_anchor.isValid() )
+			m_anchor = m_cursor;
+		else
+			m_anchor = clampCursorPos(m_anchor);
+	} else {
+		m_cursor = {};
+		m_anchor = {};
+	}
+
+	m_caretVisible = true;
+	if( hasFocus() && m_caretTimer )
+		m_caretTimer->start();
+	if( ensureVis && m_cursor.isValid() )
+		ensureCursorVisible();
+	if( viewport() )
+		viewport()->update();
+
+	if( m_cursor != prevCur )
+		emit cursorPositionChanged();
+	if( m_cursor != prevCur || m_anchor != prevAnc ) {
+		const bool nowSel = hasSelection();
+		if( hadSel || nowSel )
+			emit selectionChanged();
+		if( hadSel != nowSel )
+			emit copyAvailable(nowSel);
+	}
+}
+
+void RichTextEdit::setRichSelection(RichCursorPos anchor, RichCursorPos pos, bool ensureVis)
+{
+	const bool hadSel = hasSelection();
+	const RichCursorPos prevCur = m_cursor;
+	const RichCursorPos prevAnc = m_anchor;
+
+	if( pos.isValid() && !m_blocks.empty() ) {
+		m_cursor = clampCursorPos(pos);
+		m_anchor = anchor.isValid() ? clampCursorPos(anchor) : m_cursor;
+	} else {
+		m_cursor = {};
+		m_anchor = {};
+	}
+
+	m_caretVisible = true;
+	if( hasFocus() && m_caretTimer )
+		m_caretTimer->start();
+	if( ensureVis && m_cursor.isValid() )
+		ensureCursorVisible();
+	if( viewport() )
+		viewport()->update();
+
+	if( m_cursor != prevCur )
+		emit cursorPositionChanged();
+	if( m_cursor != prevCur || m_anchor != prevAnc ) {
+		const bool nowSel = hasSelection();
+		if( hadSel || nowSel )
+			emit selectionChanged();
+		if( hadSel != nowSel )
+			emit copyAvailable(nowSel);
+	}
+}
+
+QRectF RichTextEdit::cursorLogicalRect(const RichCursorPos &pos) const
+{
+	if( !pos.isValid() || pos.blockIndex < 0 || pos.blockIndex >= static_cast<int>(m_blocks.size()) )
+		return QRectF();
+	const RichBlock &blk = m_blocks[static_cast<size_t>(pos.blockIndex)];
+	const int ci = qBound(0, pos.charIndex, static_cast<int>(blk.displayText.size()));
+
+	if( !blk.lineLayouts.empty() ) {
+		int charOff = 0;
+		const QTextLayout *lastLl = nullptr;
+		for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+			const auto &ll = blk.lineLayouts[li];
+			if( !ll || ll->lineCount() <= 0 )
+				continue;
+			lastLl = ll.get();
+			const int len = static_cast<int>(ll->text().size());
+			const bool isLast = (li + 1 == blk.lineLayouts.size());
+			if( ci < charOff + len || (ci == charOff + len && isLast) ) {
+				const QTextLine tl = ll->lineAt(0);
+				const qreal x = tl.cursorToX(ci - charOff);
+				const qreal y = tl.position().y();
+				const qreal h = qMax(12.0, tl.height());
+				return QRectF(x, y, 2.0, h);
+			}
+			charOff += len;
+		}
+		if( lastLl && lastLl->lineCount() > 0 ) {
+			const QTextLine tl = lastLl->lineAt(0);
+			const qreal x = tl.cursorToX(static_cast<int>(lastLl->text().size()));
+			return QRectF(x, tl.position().y(), 2.0, qMax(12.0, tl.height()));
+		}
+	}
+	if( blk.layout && blk.layout->lineCount() > 0 ) {
+		const QTextLine tl = blk.layout->lineForTextPosition(ci);
+		if( tl.isValid() ) {
+			const qreal x = tl.cursorToX(ci);
+			const qreal y = tl.position().y();
+			const qreal h = qMax(12.0, tl.height());
+			return QRectF(x, y, 2.0, h);
+		}
+	}
+	//	画像・テーブル・BOX・空ブロック等のフォールバック
+	const qreal x = blk.startColumnRect.left() + blk.blockStyle.leftMargin;
+	const qreal y = (blk.firstLineH > 0.0) ? blk.firstLineY : blk.minY;
+	const qreal h = (blk.firstLineH > 0.0) ? qMin(blk.firstLineH, 24.0) : qMax(14.0, QFontMetricsF(font()).lineSpacing());
+	return QRectF(x, y, 2.0, h);
+}
+
+RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
+{
+	if( m_blocks.empty() )
+		return {};
+
+	int bestBlock = -1;
+	int bestChar = 0;
+	qreal bestScore = std::numeric_limits<qreal>::max();
+
+	for( int bi = 0; bi < static_cast<int>(m_blocks.size()); ++bi ) {
+		const RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
+		if( blk.blockStyle.horizontalRule || blk.maxY < blk.minY )
+			continue;
+
+		//	行単位レイアウト（均等揃え）
+		if( !blk.lineLayouts.empty() ) {
+			int charOff = 0;
+			for( const auto &ll : blk.lineLayouts ) {
+				if( !ll || ll->lineCount() <= 0 )
+					continue;
+				const QTextLine tl = ll->lineAt(0);
+				const qreal ly = tl.position().y();
+				const qreal lh = qMax(1.0, tl.height());
+				const qreal lx = tl.position().x();
+				const qreal lw = qMax(1.0, tl.width());
+				const qreal dy = (logPt.y() < ly) ? (ly - logPt.y()) : (logPt.y() > ly + lh ? (logPt.y() - (ly + lh)) : 0.0);
+				const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > lx + lw ? (logPt.x() - (lx + lw)) : 0.0);
+				const qreal score = dy * dy + dx * dx * 4.0;
+				if( score < bestScore ) {
+					bestScore = score;
+					bestBlock = bi;
+					const int localCh = tl.xToCursor(logPt.x(), QTextLine::CursorBetweenCharacters);
+					bestChar = qBound(0, charOff + localCh, static_cast<int>(blk.displayText.size()));
+				}
+				charOff += static_cast<int>(ll->text().size());
+			}
+			continue;
+		}
+
+		//	通常 QTextLayout
+		if( blk.layout && blk.layout->lineCount() > 0 ) {
+			const int lc = blk.layout->lineCount();
+			for( int li = 0; li < lc; ++li ) {
+				const QTextLine tl = blk.layout->lineAt(li);
+				const qreal ly = tl.position().y();
+				const qreal lh = qMax(1.0, tl.height());
+				const qreal lx = tl.position().x();
+				const qreal lw = qMax(1.0, tl.width());
+				const qreal dy = (logPt.y() < ly) ? (ly - logPt.y()) : (logPt.y() > ly + lh ? (logPt.y() - (ly + lh)) : 0.0);
+				const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > lx + lw ? (logPt.x() - (lx + lw)) : 0.0);
+				const qreal score = dy * dy + dx * dx * 4.0;
+				if( score < bestScore ) {
+					bestScore = score;
+					bestBlock = bi;
+					const int ch = tl.xToCursor(logPt.x(), QTextLine::CursorBetweenCharacters);
+					bestChar = qBound(0, ch, static_cast<int>(blk.displayText.size()));
+				}
+			}
+			continue;
+		}
+
+		//	画像・テーブル・BOX・空行
+		const qreal lx = blk.startColumnRect.left();
+		const qreal rx = blk.startColumnRect.right();
+		const qreal dy = (logPt.y() < blk.minY) ? (blk.minY - logPt.y()) : (logPt.y() > blk.maxY ? (logPt.y() - blk.maxY) : 0.0);
+		const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > rx ? (logPt.x() - rx) : 0.0);
+		const qreal score = dy * dy + dx * dx * 4.0;
+		if( score < bestScore ) {
+			bestScore = score;
+			bestBlock = bi;
+			bestChar = 0;
+		}
+	}
+
+	if( bestBlock < 0 )
+		return {0, 0};
+	return {bestBlock, bestChar};
+}
+
+void RichTextEdit::ensureCursorVisible()
+{
+	if( !m_cursor.isValid() || !viewport() )
+		return;
+	const QRectF cr = cursorLogicalRect(m_cursor);
+	if( !cr.isValid() )
+		return;
+	const qreal scale = zoomScale();
+	const int vpH = viewport()->height();
+	const int cTop = qRound(cr.top() * scale);
+	const int cBot = qRound(cr.bottom() * scale);
+	if( QScrollBar *vsb = verticalScrollBar() ) {
+		const int curVal = vsb->value();
+		const int marginPx = 24;
+		if( cTop < curVal + marginPx )
+			vsb->setValue(qMax(vsb->minimum(), cTop - marginPx));
+		else if( cBot > curVal + vpH - marginPx )
+			vsb->setValue(qMin(vsb->maximum(), cBot - vpH + marginPx));
+	}
+}
+
+QString RichTextEdit::selectedText() const
+{
+	if( !hasSelection() )
+		return QString();
+	const RichCursorPos s = (m_cursor < m_anchor) ? m_cursor : m_anchor;
+	const RichCursorPos e = (m_cursor < m_anchor) ? m_anchor : m_cursor;
+	QString out;
+	for( int bi = s.blockIndex; bi <= e.blockIndex && bi < static_cast<int>(m_blocks.size()); ++bi ) {
+		if( bi > s.blockIndex )
+			out.append(QChar('\n'));
+		const QString &t = m_blocks[static_cast<size_t>(bi)].displayText;
+		const int from = (bi == s.blockIndex) ? qBound(0, s.charIndex, static_cast<int>(t.size())) : 0;
+		const int to = (bi == e.blockIndex) ? qBound(from, e.charIndex, static_cast<int>(t.size())) : static_cast<int>(t.size());
+		QString seg = t.mid(from, to - from);
+		seg.replace(QChar::LineSeparator, QChar('\n'));
+		seg.remove(QChar::ObjectReplacementCharacter);
+		out.append(seg);
+	}
+	return out;
 }
 
 void RichTextEdit::setZoomPercent(int percent)
@@ -2616,6 +2902,55 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 	}
 
 	if( !m_blocks.empty() ) {
+		//	選択範囲ハイライト描画（テキストの背面に描画）
+		if( hasSelection() ) {
+			const RichCursorPos s = (m_cursor < m_anchor) ? m_cursor : m_anchor;
+			const RichCursorPos e = (m_cursor < m_anchor) ? m_anchor : m_cursor;
+			QColor selCol = palette().color(hasFocus() ? QPalette::Active : QPalette::Inactive, QPalette::Highlight);
+			selCol.setAlpha(hasFocus() ? 90 : 55);
+			for( int bi = s.blockIndex; bi <= e.blockIndex && bi < static_cast<int>(m_blocks.size()); ++bi ) {
+				const RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
+				if( blk.maxY < visTop || blk.minY > visBottom )
+					continue;
+				const int totalLen = static_cast<int>(blk.displayText.size());
+				const int from = (bi == s.blockIndex) ? qBound(0, s.charIndex, totalLen) : 0;
+				const int to = (bi == e.blockIndex) ? qBound(from, e.charIndex, totalLen) : totalLen;
+				if( from >= to )
+					continue;
+				if( !blk.lineLayouts.empty() ) {
+					int charOff = 0;
+					for( const auto &ll : blk.lineLayouts ) {
+						if( !ll || ll->lineCount() <= 0 )
+							continue;
+						const int lineLen = static_cast<int>(ll->text().size());
+						const int sf = qMax(from, charOff) - charOff;
+						const int st = qMin(to, charOff + lineLen) - charOff;
+						if( sf < st ) {
+							const QTextLine tl = ll->lineAt(0);
+							const qreal x1 = tl.cursorToX(sf);
+							const qreal x2 = tl.cursorToX(st);
+							p.fillRect(QRectF(qMin(x1, x2), tl.position().y(), qAbs(x2 - x1), tl.height()), selCol);
+						}
+						charOff += lineLen;
+					}
+				} else if( blk.layout ) {
+					const int lc = blk.layout->lineCount();
+					for( int li = 0; li < lc; ++li ) {
+						const QTextLine tl = blk.layout->lineAt(li);
+						const int ls = tl.textStart();
+						const int le = ls + tl.textLength();
+						const int sf = qMax(from, ls);
+						const int st = qMin(to, le);
+						if( sf < st ) {
+							const qreal x1 = tl.cursorToX(sf);
+							const qreal x2 = tl.cursorToX(st);
+							p.fillRect(QRectF(qMin(x1, x2), tl.position().y(), qAbs(x2 - x1), tl.height()), selCol);
+						}
+					}
+				}
+			}
+		}
+
 		const QColor textCol = palette().color(QPalette::Text);
 		const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
 		const QColor baseBg = palette().color(QPalette::Base);
@@ -2633,6 +2968,25 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 			p.restore();
 			for( const RichBlock &fb : fa.blocks )
 				drawRichBlock(p, fb, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+		}
+
+		//	テキストカーソル（キャレット）描画：フォーカス時は赤 2px 点滅、非フォーカス時は I ビーム常時表示
+		if( m_cursor.isValid() ) {
+			const QRectF cr = cursorLogicalRect(m_cursor);
+			if( cr.isValid() && cr.bottom() >= visTop && cr.top() <= visBottom ) {
+				const qreal cx = cr.left();
+				const qreal cy = cr.top();
+				const qreal ch = qMax(8.0, cr.height());
+				if( hasFocus() ) {
+					if( m_caretVisible )
+						p.fillRect(QRectF(cx, cy, 2.0, ch), QColor(0xE0, 0x20, 0x20));
+				} else {
+					const QColor ic = isDark ? QColor(0xE8, 0xEC, 0xF0) : QColor(0x20, 0x20, 0x20);
+					p.fillRect(QRectF(cx, cy, 2.0, ch), ic);
+					p.fillRect(QRectF(cx - 2.0, cy, 6.0, 1.5), ic);
+					p.fillRect(QRectF(cx - 2.0, cy + ch - 1.5, 6.0, 1.5), ic);
+				}
+			}
 		}
 	}
 	p.restore();
@@ -2675,4 +3029,159 @@ void RichTextEdit::changeEvent(QEvent *event)
 	QAbstractScrollArea::changeEvent(event);
 	if( event->type() == QEvent::FontChange )
 		relayout();
+}
+
+void RichTextEdit::mousePressEvent(QMouseEvent *event)
+{
+	if( event->button() == Qt::LeftButton && !m_blocks.empty() ) {
+		setFocus(Qt::MouseFocusReason);
+		const QPointF logPt = viewportToLogical(event->position());
+		const RichCursorPos hit = hitTestLogicalPos(logPt);
+		const bool keepAnc = (event->modifiers() & Qt::ShiftModifier) != 0 && m_anchor.isValid();
+		setRichCursor(hit, keepAnc, false);
+		m_draggingSelection = true;
+		event->accept();
+		return;
+	}
+	QAbstractScrollArea::mousePressEvent(event);
+}
+
+void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
+{
+	if( m_draggingSelection && (event->buttons() & Qt::LeftButton) != 0 && !m_blocks.empty() ) {
+		const QPointF logPt = viewportToLogical(event->position());
+		const RichCursorPos hit = hitTestLogicalPos(logPt);
+		setRichCursor(hit, true, true);
+		event->accept();
+		return;
+	}
+	QAbstractScrollArea::mouseMoveEvent(event);
+}
+
+void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
+{
+	if( event->button() == Qt::LeftButton && m_draggingSelection ) {
+		m_draggingSelection = false;
+		event->accept();
+		return;
+	}
+	QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void RichTextEdit::keyPressEvent(QKeyEvent *event)
+{
+	if( event->matches(QKeySequence::Copy) ) {
+		copy();
+		event->accept();
+		return;
+	}
+	if( event->matches(QKeySequence::SelectAll) ) {
+		selectAll();
+		event->accept();
+		return;
+	}
+	if( m_blocks.empty() ) {
+		QAbstractScrollArea::keyPressEvent(event);
+		return;
+	}
+
+	const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
+	RichCursorPos cur = m_cursor.isValid() ? m_cursor : RichCursorPos{0, 0};
+
+	switch( event->key() ) {
+	case Qt::Key_Left: {
+		if( cur.charIndex > 0 ) {
+			--cur.charIndex;
+		} else if( cur.blockIndex > 0 ) {
+			--cur.blockIndex;
+			cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		}
+		setRichCursor(cur, shift, true);
+		event->accept();
+		return;
+	}
+	case Qt::Key_Right: {
+		const int len = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		if( cur.charIndex < len ) {
+			++cur.charIndex;
+		} else if( cur.blockIndex + 1 < static_cast<int>(m_blocks.size()) ) {
+			++cur.blockIndex;
+			cur.charIndex = 0;
+		}
+		setRichCursor(cur, shift, true);
+		event->accept();
+		return;
+	}
+	case Qt::Key_Up: {
+		const QRectF cr = cursorLogicalRect(cur);
+		if( cr.isValid() ) {
+			const RichCursorPos up = hitTestLogicalPos(QPointF(cr.left() + 1.0, cr.top() - qMax(6.0, cr.height() * 0.5)));
+			if( up != cur ) {
+				setRichCursor(up, shift, true);
+				event->accept();
+				return;
+			}
+		}
+		if( cur.blockIndex > 0 ) {
+			--cur.blockIndex;
+			cur.charIndex = qMin(cur.charIndex, static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size()));
+			setRichCursor(cur, shift, true);
+		}
+		event->accept();
+		return;
+	}
+	case Qt::Key_Down: {
+		const QRectF cr = cursorLogicalRect(cur);
+		if( cr.isValid() ) {
+			const RichCursorPos dn = hitTestLogicalPos(QPointF(cr.left() + 1.0, cr.bottom() + qMax(6.0, cr.height() * 0.5)));
+			if( dn != cur ) {
+				setRichCursor(dn, shift, true);
+				event->accept();
+				return;
+			}
+		}
+		if( cur.blockIndex + 1 < static_cast<int>(m_blocks.size()) ) {
+			++cur.blockIndex;
+			cur.charIndex = qMin(cur.charIndex, static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size()));
+			setRichCursor(cur, shift, true);
+		}
+		event->accept();
+		return;
+	}
+	case Qt::Key_Home: {
+		cur.charIndex = 0;
+		setRichCursor(cur, shift, true);
+		event->accept();
+		return;
+	}
+	case Qt::Key_End: {
+		cur.charIndex = static_cast<int>(m_blocks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		setRichCursor(cur, shift, true);
+		event->accept();
+		return;
+	}
+	default:
+		break;
+	}
+	QAbstractScrollArea::keyPressEvent(event);
+}
+
+void RichTextEdit::focusInEvent(QFocusEvent *event)
+{
+	QAbstractScrollArea::focusInEvent(event);
+	m_caretVisible = true;
+	if( m_caretTimer )
+		m_caretTimer->start();
+	if( viewport() )
+		viewport()->update();
+}
+
+void RichTextEdit::focusOutEvent(QFocusEvent *event)
+{
+	QAbstractScrollArea::focusOutEvent(event);
+	if( m_caretTimer )
+		m_caretTimer->stop();
+	m_caretVisible = true;
+	if( viewport() )
+		viewport()->update();
 }

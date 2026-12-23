@@ -73,6 +73,10 @@ public:
 	bool jumpToHeadingAnchor(const QString &anchor);
 	bool topSourceLine(int &outLine, qreal &outFrac) const;
 	void setCursorFromSrcPos(int srcPos, int srcAnchor = -1);
+	int currentSrcPos() const;
+	int currentSrcAnchor() const;
+	int richCursorToSrcPos(const RichCursorPos &pos) const;
+	RichCursorPos srcPosToRichCursor(int srcPos) const;
 
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
 	void setEditCallback(std::function<void(int, int, const QString &)> cb) { m_onEdit = std::move(cb); }
@@ -91,6 +95,9 @@ private:
 	void applyPageLayout();
 
 	QString m_lastMarkdown;
+	QStringList m_srcLines;
+	QVector<int> m_srcLineStarts;
+	int m_srcTotalChars = 0;
 	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
 	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);

@@ -550,9 +550,9 @@ SPR# 状 P Open Close ver     Type  概要
 0546 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：ページレイアウト ON 時の --- による改ページ（改段）
 0547 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：keepWithNext（見出しが段末・ページ末に孤立するのを防止）
 0548 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Pandoc span（[text]{.class} 等）の CSS 継承
-0549 ● C 12/24            │ToDo│RichTextEdit：スクロール同期：scrollToSourceLine() / topSourceLine()（現在スタブ）
-0550 ● C 12/24            │ToDo│
-0551 ● C 12/24            │ToDo│
+0549 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：スクロール同期：scrollToSourceLine() / topSourceLine()（現在スタブ）
+0550 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：テキストカーソルを表示し、エディタのそれと同期
+0551 ◎ C 12/24 12/24 04011│ToDo│カーソル同期テスト：RichTextEdit でテスト
 0552 ● C 12/24            │ToDo│
 0553 ● C 12/24            │ToDo│
 0554 ● C 12/24            │ToDo│

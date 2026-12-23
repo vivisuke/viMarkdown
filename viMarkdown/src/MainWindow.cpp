@@ -1716,7 +1716,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         *syncingDiffScroll = false;
     });
     connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, preview, [edit, preview, syncingScroll](int val) {
-        if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode())
+        if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode() || !preview->isVisible())
             return;
         QScrollBar *editSb = edit->verticalScrollBar();
         QScrollBar *prevSb = preview->verticalScrollBar();
@@ -1786,6 +1786,54 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
+    connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, previewProto, [edit, previewProto, syncingScroll](int val) {
+        if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())
+            return;
+        QScrollBar *editSb = edit->verticalScrollBar();
+        QScrollBar *prevSb = previewProto->verticalScrollBar();
+        if (!editSb || !prevSb)
+            return;
+        *syncingScroll = true;
+        if (editSb->maximum() <= 0 || val <= editSb->minimum()) {
+            prevSb->setValue(prevSb->minimum());
+        } else if (val >= editSb->maximum()) {
+            prevSb->setValue(prevSb->maximum());
+        } else {
+            const ViewLineMgr &mgr = edit->document()->lineMgr();
+            const int ln = mgr.viewLineToLine(val);
+            const int firstVl = mgr.lineToViewLine(ln);
+            const int nVl = mgr.viewLineCountIn(ln);
+            const qreal frac = (nVl > 1) ? qreal(val - firstVl) / qreal(nVl) : 0.0;
+            previewProto->scrollToSourceLine(ln, frac);
+        }
+        *syncingScroll = false;
+    });
+    connect(previewProto->verticalScrollBar(), &QScrollBar::valueChanged, edit, [edit, previewProto, syncingScroll](int val) {
+        if (*syncingScroll || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())
+            return;
+        QScrollBar *editSb = edit->verticalScrollBar();
+        QScrollBar *prevSb = previewProto->verticalScrollBar();
+        if (!editSb || !prevSb)
+            return;
+        *syncingScroll = true;
+        if (prevSb->maximum() <= 0 || val <= prevSb->minimum()) {
+            editSb->setValue(editSb->minimum());
+        } else if (val >= prevSb->maximum()) {
+            editSb->setValue(editSb->maximum());
+        } else {
+            int srcLine = 0;
+            qreal frac = 0.0;
+            if (previewProto->topSourceLine(srcLine, frac)) {
+                const ViewLineMgr &mgr = edit->document()->lineMgr();
+                const int clampedLine = qBound(0, srcLine, qMax(0, mgr.lineCount() - 1));
+                const int firstVl = mgr.lineToViewLine(clampedLine);
+                const int nVl = mgr.viewLineCountIn(clampedLine);
+                const int targetVl = firstVl + qBound(0, static_cast<int>(frac * nVl), qMax(0, nVl - 1));
+                editSb->setValue(qBound(editSb->minimum(), targetVl, editSb->maximum()));
+            }
+        }
+        *syncingScroll = false;
+    });
     splitter->addWidget(edit);
     splitter->addWidget(preview);
     splitter->addWidget(miniMap);
@@ -1952,9 +2000,14 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                 }
                 if (!*syncingCursor) {
                     *syncingCursor = true;
-                    preview->setCursorFromSrcPos(
-                        static_cast<int>(tc.position()),
-                        tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
+                    const int srcPos = static_cast<int>(tc.position());
+                    const int srcAnc = tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1;
+                    if (m_useRichTextEditPreview && splitter->count() >= 6) {
+                        if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
+                            proto->setCursorFromSrcPos(srcPos, srcAnc);
+                    } else {
+                        preview->setCursorFromSrcPos(srcPos, srcAnc);
+                    }
                     *syncingCursor = false;
                 }
             }
@@ -2000,14 +2053,19 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
         }
         *syncingCursor = true;
         const TextCursor tc = edit->textCursor();
-        preview->setCursorFromSrcPos(
-            static_cast<int>(tc.position()),
-            tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
+        const int srcPos = static_cast<int>(tc.position());
+        const int srcAnc = tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1;
+        if (m_useRichTextEditPreview && splitter && splitter->count() >= 6) {
+            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
+                proto->setCursorFromSrcPos(srcPos, srcAnc);
+        } else {
+            preview->setCursorFromSrcPos(srcPos, srcAnc);
+        }
         *syncingCursor = false;
     });
     QObject::disconnect(preview, &QTextEdit::cursorPositionChanged, edit, nullptr);
     connect(preview, &QTextEdit::cursorPositionChanged, edit, [edit, preview, syncingCursor]() {
-        if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode())
+        if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode() || !preview->isVisible())
             return;
         *syncingCursor = true;
         const QTextCursor pc = preview->textCursor();
@@ -2016,6 +2074,20 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
         edit->setCursorPosition(srcPos, srcAnchor);
         *syncingCursor = false;
     });
+    if (splitter->count() >= 6) {
+        if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
+            QObject::disconnect(proto, &RichTextEdit::cursorPositionChanged, edit, nullptr);
+            connect(proto, &RichTextEdit::cursorPositionChanged, edit, [edit, proto, syncingCursor]() {
+                if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode() || !proto->isVisible())
+                    return;
+                *syncingCursor = true;
+                const int srcPos = proto->currentSrcPos();
+                const int srcAnchor = proto->hasSelection() ? proto->currentSrcAnchor() : -1;
+                edit->setCursorPosition(srcPos, srcAnchor);
+                *syncingCursor = false;
+            });
+        }
+    }
     edit->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_editorFontSize + delta, 64);
         if (newSize != m_editorFontSize) {
@@ -2519,6 +2591,10 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
         previewProto->setPrintHeaderFooter(m_printHF);
         previewProto->setPageLayoutMode(m_pageLayoutMode);
         previewProto->setMarkdown(edit->document());
+        const TextCursor tc = edit->textCursor();
+        previewProto->setCursorFromSrcPos(
+            static_cast<int>(tc.position()),
+            tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
         previewProto->show();
         splitter->setSizes({w / 2, 0, 0, 0, 0, w - w / 2});
     } else {

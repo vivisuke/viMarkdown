@@ -18,12 +18,14 @@
 #include <QPalette>
 #include <QPrinter>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QTextDocument>
 #include <QTextDocumentWriter>
 #include <QUrl>
 #include <QXmlStreamReader>
+#include <algorithm>
 #include "lunasvg.h"
 
 namespace {
@@ -766,20 +768,33 @@ void parseInlineFormatted(
 	const QColor &defaultFg = QColor(Qt::black),
 	std::vector<RichFootnoteRef> *outFnRefs = nullptr,
 	ProtoFootnoteCollector *fnCollector = nullptr,
-	const QVector<ProtoCssAncestor> *cssAncestors = nullptr)
+	const QVector<ProtoCssAncestor> *cssAncestors = nullptr,
+	int srcBasePos = -1,
+	std::vector<RichSyncSpan> *outSyncSpans = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
+		const int dispStart = static_cast<int>(outText.size());
 		appendStyledText(outText, outSpans, text, curStyle, hasCustomStyle);
+		if( outSyncSpans && srcBasePos >= 0 && !text.isEmpty() )
+			outSyncSpans->push_back({srcBasePos, dispStart, static_cast<int>(text.size()), depth});
 		return;
 	}
 
 	const qsizetype len = text.size();
 	QString plainBuf;
+	qsizetype plainSrcStart = -1;
 	auto flushPlain = [&]() {
 		if( !plainBuf.isEmpty() ) {
+			const int dispStart = static_cast<int>(outText.size());
 			appendStyledText(outText, outSpans, plainBuf, curStyle, hasCustomStyle);
+			if( outSyncSpans && srcBasePos >= 0 && plainSrcStart >= 0 )
+				outSyncSpans->push_back({srcBasePos + static_cast<int>(plainSrcStart), dispStart, static_cast<int>(plainBuf.size()), depth});
 			plainBuf.clear();
+			plainSrcStart = -1;
 		}
+	};
+	auto subSrc = [&](qsizetype off) -> int {
+		return (srcBasePos >= 0) ? (srcBasePos + static_cast<int>(off)) : -1;
 	};
 
 	qsizetype i = 0;
@@ -791,7 +806,11 @@ void parseInlineFormatted(
 
 		//	バックスラッシュエスケープ
 		if( ch == QChar('\\') && i + 1 < len && isEscapablePunct(text[i + 1]) ) {
-			plainBuf.append(text[i + 1]);
+			flushPlain();
+			const int dispStart = static_cast<int>(outText.size());
+			appendStyledText(outText, outSpans, QString(text[i + 1]), curStyle, hasCustomStyle);
+			if( outSyncSpans && srcBasePos >= 0 )
+				outSyncSpans->push_back({srcBasePos + static_cast<int>(i + 1), dispStart, 1, depth});
 			i += 2;
 			continue;
 		}
@@ -808,7 +827,13 @@ void parseInlineFormatted(
 			else if( rest.startsWith(u"&quot;", Qt::CaseInsensitive) ) { entLen = 6; entChar = QChar('"'); }
 			else if( rest.startsWith(u"&apos;", Qt::CaseInsensitive) ) { entLen = 6; entChar = QChar('\''); }
 			if( entLen > 0 ) {
-				plainBuf.append(entChar);
+				flushPlain();
+				const int dispStart = static_cast<int>(outText.size());
+				appendStyledText(outText, outSpans, QString(entChar), curStyle, hasCustomStyle);
+				if( outSyncSpans && srcBasePos >= 0 ) {
+					outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, 0, depth});
+					outSyncSpans->push_back({srcBasePos + static_cast<int>(i + entLen), dispStart + 1, 0, depth});
+				}
 				i += entLen;
 				continue;
 			}
@@ -836,15 +861,22 @@ void parseInlineFormatted(
 			}
 			if( closePos >= 0 ) {
 				flushPlain();
-				QString code = text.mid(i + tickCount, closePos - (i + tickCount));
-				if( code.size() >= 2 && code.front() == QChar(' ') && code.back() == QChar(' ') && !code.trimmed().isEmpty() )
+				qsizetype codeSrcOff = i + tickCount;
+				QString code = text.mid(codeSrcOff, closePos - codeSrcOff);
+				if( code.size() >= 2 && code.front() == QChar(' ') && code.back() == QChar(' ') && !code.trimmed().isEmpty() ) {
 					code = code.mid(1, code.size() - 2);
+					++codeSrcOff;
+				}
 				RichCharStyle st = curStyle;
 				st.monospace = true;
+				const int dispStart = static_cast<int>(outText.size());
 				appendStyledText(outText, outSpans, code, st, true);
+				if( outSyncSpans && srcBasePos >= 0 )
+					outSyncSpans->push_back({srcBasePos + static_cast<int>(codeSrcOff), dispStart, static_cast<int>(code.size()), depth + 1});
 				i = closePos + tickCount;
 				continue;
 			}
+			if( plainSrcStart < 0 ) plainSrcStart = i;
 			plainBuf.append(text.mid(i, tickCount));
 			i += tickCount;
 			continue;
@@ -1019,7 +1051,7 @@ void parseInlineFormatted(
 					RichCharStyle st = curStyle;
 					st.underline = true;
 					st.linkHref = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
-					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
+					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 1), outSyncSpans);
 					i = closeParen + 1;
 					continue;
 				}
@@ -1098,7 +1130,7 @@ void parseInlineFormatted(
 							applyProtoCssDeclarations(inlineStyle, st, basePt, parentPt);
 						QVector<ProtoCssAncestor> nextAnc = cssAncestors ? *cssAncestors : QVector<ProtoCssAncestor>();
 						nextAnc.append({QStringLiteral("span"), spanId, spanClasses});
-						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc);
+						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc, subSrc(i + 1), outSyncSpans);
 						i = closeBrace + 1;
 						continue;
 					}
@@ -1185,7 +1217,7 @@ void parseInlineFormatted(
 						applyProtoCssDeclarations(inlineStyle, st, basePt, parentPt);
 					QVector<ProtoCssAncestor> nextAnc = cssAncestors ? *cssAncestors : QVector<ProtoCssAncestor>();
 					nextAnc.append({QStringLiteral("span"), spanId, spanClasses});
-					parseInlineFormatted(text.mid(openGt + 1, closeTag - (openGt + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc);
+					parseInlineFormatted(text.mid(openGt + 1, closeTag - (openGt + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc, subSrc(openGt + 1), outSyncSpans);
 					i = closeTag + 7;
 					continue;
 				}
@@ -1202,7 +1234,7 @@ void parseInlineFormatted(
 				RichCharStyle st = curStyle;
 				st.bold = true;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
+				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 3), outSyncSpans);
 				i = closePos + 3;
 				continue;
 			}
@@ -1217,7 +1249,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.bold = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
 				i = closePos + 2;
 				continue;
 			}
@@ -1232,7 +1264,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.strikeOut = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
 				i = closePos + 2;
 				continue;
 			}
@@ -1258,7 +1290,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
+				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 1), outSyncSpans);
 				i = closePos + 1;
 				continue;
 			}
@@ -1280,7 +1312,7 @@ void parseInlineFormatted(
 					flushPlain();
 					RichCharStyle st = curStyle;
 					st.verticalAlign = +1;
-					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors);
+					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -1329,7 +1361,12 @@ void parseInlineFormatted(
 		//	ソフト改行ショートコード（:br:）
 		if( ch == QChar(':') && i + 4 <= len && QStringView(text).mid(i, 4) == u":br:" ) {
 			flushPlain();
+			const int dispStart = static_cast<int>(outText.size());
 			appendStyledText(outText, outSpans, QString(QChar::LineSeparator), curStyle, hasCustomStyle);
+			if( outSyncSpans && srcBasePos >= 0 ) {
+				outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, 0, depth});
+				outSyncSpans->push_back({srcBasePos + static_cast<int>(i + 4), dispStart + 1, 0, depth});
+			}
 			i += 4;
 			continue;
 		}
@@ -1366,6 +1403,7 @@ void parseInlineFormatted(
 			}
 		}
 
+		if( plainSrcStart < 0 ) plainSrcStart = i;
 		plainBuf.append(ch);
 		++i;
 	}
@@ -2464,6 +2502,17 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
 	const QColor defaultFg = palette().color(QPalette::Text);
 	const QStringList lines = normalized.split(QChar('\n'));
+	m_srcLines = lines;
+	m_srcLineStarts.clear();
+	m_srcLineStarts.reserve(lines.size());
+	{
+		int acc = 0;
+		for( qsizetype i = 0; i < lines.size(); ++i ) {
+			m_srcLineStarts.append(acc);
+			acc += static_cast<int>(lines[i].size()) + 1;
+		}
+		m_srcTotalChars = static_cast<int>(normalized.size());
+	}
 	std::vector<RichBlock> blocks;
 	blocks.reserve(static_cast<size_t>(lines.size()));
 
@@ -2996,13 +3045,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 
 			applyDivStackToBlock(blk, divStack);
+			const int lineBase = m_srcLineStarts[ln];
 			QString numRest;
 			if( stripAutoHeadingPrefix(parsedText, numRest) ) {
 				const QString numStr = advanceHeadingNumber(level, headingNumBase, headingNums);
 				blk.displayText.append(numStr);
-				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+				const int srcOff = lineBase + static_cast<int>(line.size() - numRest.size());
+				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
 			} else {
-				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+				const int srcOff = lineBase + static_cast<int>(line.size() - parsedText.size());
+				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
 			}
 			blocks.push_back(std::move(blk));
 			continue;
@@ -3095,7 +3147,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			applyDivStackToBlock(blk, divStack);
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+			const int srcOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - parsedText.size());
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -3118,7 +3171,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			applyDivStackToBlock(blk, divStack);
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+			const int srcOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - parsedText.size());
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -3144,7 +3198,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListIndent = indent;
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			applyDivStackToBlock(blk, divStack);
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+			const int srcOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - parsedText.size());
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -3168,7 +3223,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.leftBarColor = QColor(0x90, 0xB8, 0xDC);
 			blk.blockStyle.leftBarWidth = 3.0;
 			applyDivStackToBlock(blk, divStack);
-			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+			const int firstQOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - quoteText.size());
+			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, firstQOff, &blk.syncSpans);
 			while( ln + 1 < lines.size() ) {
 				bool qInCmt = inHtmlComment;
 				bool qCmtOnly = false;
@@ -3183,7 +3239,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				inHtmlComment = qInCmt;
 				++ln;
 				blk.displayText.append(QChar::LineSeparator);
-				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+				const int qOff = m_srcLineStarts[ln] + static_cast<int>(nextClean.size() - quoteText.size());
+				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, qOff, &blk.syncSpans);
 			}
 			blk.srcEndLine = static_cast<int>(ln);
 			blocks.push_back(std::move(blk));
@@ -3376,7 +3433,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.leftMargin = activeListLeftMargin;
 			blk.blockStyle.bottomMargin = 2.0;
 			applyDivStackToBlock(blk, divStack);
-			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+			qsizetype leadWs = 0;
+			while( leadWs < line.size() && (line[leadWs] == QChar(' ') || line[leadWs] == QChar('\t')) )
+				++leadWs;
+			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, m_srcLineStarts[ln] + static_cast<int>(leadWs), &blk.syncSpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		} else {
@@ -3384,7 +3444,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			resetOrderedNums();
 		}
 		applyDivStackToBlock(blk, divStack);
-		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc);
+		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, m_srcLineStarts[ln], &blk.syncSpans);
 		blocks.push_back(std::move(blk));
 	}
 
@@ -3576,8 +3636,63 @@ void MarkdownPreview::setPrintHeaderFooter(const PrintHeaderFooter &hf)
 
 void MarkdownPreview::scrollToSourceLine(int srcLine, qreal subLineFrac)
 {
-	Q_UNUSED(srcLine);
-	Q_UNUSED(subLineFrac);
+	QScrollBar *sb = verticalScrollBar();
+	if( !sb )
+		return;
+	const auto &blks = blocks();
+	if( blks.empty() )
+		return;
+	const qreal frac = qBound(0.0, subLineFrac, 1.0);
+
+	const RichBlock *prevBlk = nullptr;
+	const RichBlock *nextBlk = nullptr;
+	const RichBlock *hitBlk = nullptr;
+
+	for( const RichBlock &blk : blks ) {
+		if( blk.srcStartLine < 0 )
+			continue;
+		const int sLn = blk.srcStartLine;
+		const int eLn = (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn;
+		if( srcLine >= sLn && srcLine <= eLn ) {
+			hitBlk = &blk;
+			break;
+		}
+		if( eLn < srcLine ) {
+			prevBlk = &blk;
+		} else if( sLn > srcLine ) {
+			nextBlk = &blk;
+			break;
+		}
+	}
+
+	qreal targetY = 0.0;
+	if( hitBlk ) {
+		const int sLn = hitBlk->srcStartLine;
+		const int eLn = (hitBlk->srcEndLine >= sLn) ? hitBlk->srcEndLine : sLn;
+		const qreal h = qMax(0.0, hitBlk->maxY - hitBlk->minY);
+		if( eLn > sLn ) {
+			const qreal t = qBound(0.0, (static_cast<qreal>(srcLine - sLn) + frac) / static_cast<qreal>(eLn - sLn + 1), 1.0);
+			targetY = hitBlk->minY + h * t;
+		} else {
+			targetY = hitBlk->minY + h * frac;
+		}
+	} else if( prevBlk && nextBlk ) {
+		const int pLn = (prevBlk->srcEndLine >= prevBlk->srcStartLine) ? prevBlk->srcEndLine : prevBlk->srcStartLine;
+		const int nLn = nextBlk->srcStartLine;
+		const qreal t = (nLn > pLn) ? qBound(0.0, static_cast<qreal>(srcLine - pLn) / static_cast<qreal>(nLn - pLn), 1.0) : 0.0;
+		//	2段組で次ブロックが同ページの別段（Y が戻る）の場合は補間せず直前ブロック位置を使う
+		if( nextBlk->minY >= prevBlk->minY )
+			targetY = prevBlk->minY + (nextBlk->minY - prevBlk->minY) * t;
+		else
+			targetY = prevBlk->minY;
+	} else if( prevBlk ) {
+		targetY = prevBlk->maxY;
+	} else if( nextBlk ) {
+		targetY = nextBlk->minY;
+	}
+
+	const int val = qRound(targetY * zoomScale());
+	sb->setValue(qBound(sb->minimum(), val, sb->maximum()));
 }
 
 bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
@@ -3590,13 +3705,299 @@ bool MarkdownPreview::topSourceLine(int &outLine, qreal &outFrac) const
 {
 	outLine = 0;
 	outFrac = 0.0;
-	return false;
+	const auto &blks = blocks();
+	if( blks.empty() )
+		return false;
+
+	const QScrollBar *sb = verticalScrollBar();
+	const qreal scale = zoomScale();
+	const qreal topY = (sb && scale > 0.0) ? (static_cast<qreal>(sb->value()) / scale) : 0.0;
+
+	const RichBlock *hitBlk = nullptr;
+	const RichBlock *lastValid = nullptr;
+	for( const RichBlock &blk : blks ) {
+		if( blk.srcStartLine < 0 || blk.maxY < blk.minY )
+			continue;
+		lastValid = &blk;
+		if( blk.maxY >= topY ) {
+			hitBlk = &blk;
+			break;
+		}
+	}
+	if( !hitBlk )
+		hitBlk = lastValid;
+	if( !hitBlk )
+		return false;
+
+	const int sLn = hitBlk->srcStartLine;
+	const int eLn = (hitBlk->srcEndLine >= sLn) ? hitBlk->srcEndLine : sLn;
+	const qreal h = hitBlk->maxY - hitBlk->minY;
+	if( topY <= hitBlk->minY || h <= 0.5 ) {
+		outLine = sLn;
+		outFrac = 0.0;
+		return true;
+	}
+	const qreal t = qBound(0.0, (topY - hitBlk->minY) / h, 0.999);
+	if( eLn > sLn ) {
+		const qreal pos = static_cast<qreal>(sLn) + t * static_cast<qreal>(eLn - sLn + 1);
+		outLine = qBound(sLn, static_cast<int>(pos), eLn);
+		outFrac = qBound(0.0, pos - static_cast<qreal>(outLine), 0.999);
+	} else {
+		outLine = sLn;
+		outFrac = t;
+	}
+	return true;
+}
+
+namespace {
+int computeMarkdownLinePrefixLen(const QString &rawLine, const RichBlock &blk)
+{
+	const qsizetype len = rawLine.size();
+	qsizetype p = 0;
+	if( blk.blockStyle.headingLevel >= 1 ) {
+		while( p < len && p < 3 && rawLine[p] == QChar(' ') ) ++p;
+		while( p < len && rawLine[p] == QChar('#') ) ++p;
+		while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+		return static_cast<int>(p);
+	}
+	if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
+		|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
+	{
+		while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+		if( p + 6 <= len ) p += 6;
+		return static_cast<int>(p);
+	}
+	if( blk.blockStyle.listMarker == RichListMarker::Disc
+		|| blk.blockStyle.listMarker == RichListMarker::Circle
+		|| blk.blockStyle.listMarker == RichListMarker::Square )
+	{
+		while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+		if( p < len && (rawLine[p] == QChar('-') || rawLine[p] == QChar('*') || rawLine[p] == QChar('+')) ) {
+			++p;
+			while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+		}
+		return static_cast<int>(p);
+	}
+	if( blk.blockStyle.listMarker == RichListMarker::Ordered ) {
+		while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+		while( p < len && rawLine[p].isDigit() ) ++p;
+		if( p < len && (rawLine[p] == QChar('.') || rawLine[p] == QChar(')')) ) ++p;
+		while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+		return static_cast<int>(p);
+	}
+	if( blk.blockStyle.leftBarWidth > 0.0 ) {
+		while( p < len && p < 3 && rawLine[p] == QChar(' ') ) ++p;
+		if( p < len && rawLine[p] == QChar('>') ) {
+			++p;
+			if( p < len && rawLine[p] == QChar(' ') ) ++p;
+		}
+		return static_cast<int>(p);
+	}
+	const QStringView rest = QStringView(rawLine).trimmed();
+	if( rest.startsWith(u"::subtitle", Qt::CaseInsensitive) ) {
+		const qsizetype ix = rawLine.indexOf(QStringLiteral("::subtitle"), 0, Qt::CaseInsensitive);
+		if( ix >= 0 ) {
+			p = ix + 10;
+			while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+			return static_cast<int>(p);
+		}
+	}
+	if( rest.startsWith(u"::author", Qt::CaseInsensitive) ) {
+		const qsizetype ix = rawLine.indexOf(QStringLiteral("::author"), 0, Qt::CaseInsensitive);
+		if( ix >= 0 ) {
+			p = ix + 8;
+			while( p < len && (rawLine[p] == QChar(' ') || rawLine[p] == QChar('\t')) ) ++p;
+			return static_cast<int>(p);
+		}
+	}
+	return 0;
+}
+} // namespace
+
+RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
+{
+	const auto &blks = blocks();
+	if( blks.empty() || m_srcLineStarts.isEmpty() )
+		return {};
+
+	const int clampedPos = qBound(0, srcPos, m_srcTotalChars);
+	auto it = std::upper_bound(m_srcLineStarts.begin(), m_srcLineStarts.end(), clampedPos);
+	const int srcLine = qBound(0, static_cast<int>(it - m_srcLineStarts.begin()) - 1, static_cast<int>(m_srcLines.size()) - 1);
+	const int srcCol = qMax(0, clampedPos - m_srcLineStarts[srcLine]);
+
+	int bestBi = -1;
+	int prevBi = -1;
+	int nextBi = -1;
+	for( int bi = 0; bi < static_cast<int>(blks.size()); ++bi ) {
+		const RichBlock &blk = blks[static_cast<size_t>(bi)];
+		if( blk.srcStartLine < 0 )
+			continue;
+		const int sLn = blk.srcStartLine;
+		const int eLn = (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn;
+		if( srcLine >= sLn && srcLine <= eLn ) {
+			bestBi = bi;
+			break;
+		}
+		if( eLn < srcLine ) {
+			prevBi = bi;
+		} else if( sLn > srcLine && nextBi < 0 ) {
+			nextBi = bi;
+		}
+	}
+
+	if( bestBi < 0 ) {
+		if( prevBi >= 0 ) {
+			const int len = static_cast<int>(blks[static_cast<size_t>(prevBi)].displayText.size());
+			return {prevBi, len};
+		}
+		if( nextBi >= 0 )
+			return {nextBi, 0};
+		return {0, 0};
+	}
+
+	const RichBlock &blk = blks[static_cast<size_t>(bestBi)];
+	const int dispLen = static_cast<int>(blk.displayText.size());
+	if( dispLen == 0 )
+		return {bestBi, 0};
+
+	//	文字単位 SourceMap（syncSpans）がある場合は 1 文字単位で精密マッピング
+	if( !blk.syncSpans.empty() ) {
+		const auto &sp = blk.syncSpans;
+		if( clampedPos <= sp.front().srcPos )
+			return {bestBi, qBound(0, sp.front().dispPos, dispLen)};
+		for( size_t i = 0; i < sp.size(); ++i ) {
+			const RichSyncSpan &cur = sp[i];
+			if( clampedPos >= cur.srcPos && clampedPos <= cur.srcPos + cur.len )
+				return {bestBi, qBound(0, cur.dispPos + (clampedPos - cur.srcPos), dispLen)};
+			if( i + 1 < sp.size() && clampedPos > cur.srcPos + cur.len && clampedPos < sp[i + 1].srcPos ) {
+				//	装飾記号（** 等）の内部にある場合は直前スパン終端（＝直後スパン先頭）へ着地
+				return {bestBi, qBound(0, cur.dispPos + cur.len, dispLen)};
+			}
+		}
+		return {bestBi, qBound(0, sp.back().dispPos + sp.back().len, dispLen)};
+	}
+
+	//	複数行ブロック（コードブロック・引用ブロック）
+	const bool isCodeBlk = blk.baseCharStyle.monospace && blk.blockStyle.bgColor.isValid();
+	const int sLn = blk.srcStartLine;
+	const int eLn = (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn;
+	if( eLn > sLn && (isCodeBlk || blk.blockStyle.leftBarWidth > 0.0) ) {
+		const int targetSubLine = isCodeBlk ? (srcLine - (sLn + 1)) : (srcLine - sLn);
+		if( targetSubLine < 0 )
+			return {bestBi, 0};
+		int curSub = 0;
+		int segStart = 0;
+		for( int i = 0; i < dispLen && curSub < targetSubLine; ++i ) {
+			if( blk.displayText[i] == QChar::LineSeparator ) {
+				++curSub;
+				segStart = i + 1;
+			}
+		}
+		if( curSub < targetSubLine )
+			return {bestBi, dispLen};
+		int segEnd = segStart;
+		while( segEnd < dispLen && blk.displayText[segEnd] != QChar::LineSeparator )
+			++segEnd;
+		const int prefixLen = isCodeBlk ? 0 : computeMarkdownLinePrefixLen(m_srcLines[srcLine], blk);
+		const int localCol = qMax(0, srcCol - prefixLen);
+		return {bestBi, qBound(segStart, segStart + localCol, segEnd)};
+	}
+
+	const QString &rawLine = m_srcLines[srcLine];
+	const int prefixLen = computeMarkdownLinePrefixLen(rawLine, blk);
+	const int bodyRawLen = qMax(0, static_cast<int>(rawLine.size()) - prefixLen);
+	const int relCol = qMax(0, srcCol - prefixLen);
+	int charIdx = relCol;
+	if( bodyRawLen > 0 && dispLen != bodyRawLen )
+		charIdx = qRound(static_cast<qreal>(relCol) * static_cast<qreal>(dispLen) / static_cast<qreal>(bodyRawLen));
+	return {bestBi, qBound(0, charIdx, dispLen)};
+}
+
+int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos) const
+{
+	const auto &blks = blocks();
+	if( !pos.isValid() || blks.empty() || m_srcLineStarts.isEmpty() )
+		return 0;
+	const int bi = qBound(0, pos.blockIndex, static_cast<int>(blks.size()) - 1);
+	const RichBlock &blk = blks[static_cast<size_t>(bi)];
+	if( blk.srcStartLine < 0 || blk.srcStartLine >= m_srcLines.size() )
+		return 0;
+
+	const int dispLen = static_cast<int>(blk.displayText.size());
+	const int ci = qBound(0, pos.charIndex, dispLen);
+
+	//	文字単位 SourceMap（syncSpans）がある場合は depth 最大（装飾内側）優先で逆変換
+	if( !blk.syncSpans.empty() ) {
+		const auto &sp = blk.syncSpans;
+		bool found = false;
+		int bestDepth = -1;
+		int bestSrc = 0;
+		for( const RichSyncSpan &cur : sp ) {
+			if( ci >= cur.dispPos && ci <= cur.dispPos + cur.len ) {
+				const int candSrc = cur.srcPos + (ci - cur.dispPos);
+				if( !found || cur.depth > bestDepth ) {
+					found = true;
+					bestDepth = cur.depth;
+					bestSrc = candSrc;
+				}
+			}
+		}
+		if( found )
+			return qBound(0, bestSrc, m_srcTotalChars);
+		if( ci < sp.front().dispPos )
+			return qBound(0, sp.front().srcPos, m_srcTotalChars);
+		return qBound(0, sp.back().srcPos + sp.back().len, m_srcTotalChars);
+	}
+	const int sLn = blk.srcStartLine;
+	const int eLn = qMin(static_cast<int>(m_srcLines.size()) - 1, (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn);
+	const bool isCodeBlk = blk.baseCharStyle.monospace && blk.blockStyle.bgColor.isValid();
+
+	if( eLn > sLn && (isCodeBlk || blk.blockStyle.leftBarWidth > 0.0) ) {
+		int subLine = 0;
+		int segStart = 0;
+		for( int i = 0; i < ci; ++i ) {
+			if( blk.displayText[i] == QChar::LineSeparator ) {
+				++subLine;
+				segStart = i + 1;
+			}
+		}
+		const int srcLine = qBound(sLn, isCodeBlk ? (sLn + 1 + subLine) : (sLn + subLine), eLn);
+		const int prefixLen = isCodeBlk ? 0 : computeMarkdownLinePrefixLen(m_srcLines[srcLine], blk);
+		const int col = qBound(0, prefixLen + (ci - segStart), static_cast<int>(m_srcLines[srcLine].size()));
+		return qBound(0, m_srcLineStarts[srcLine] + col, m_srcTotalChars);
+	}
+
+	const QString &rawLine = m_srcLines[sLn];
+	const int prefixLen = computeMarkdownLinePrefixLen(rawLine, blk);
+	const int bodyRawLen = qMax(0, static_cast<int>(rawLine.size()) - prefixLen);
+	int relCol = ci;
+	if( dispLen > 0 && dispLen != bodyRawLen )
+		relCol = qRound(static_cast<qreal>(ci) * static_cast<qreal>(bodyRawLen) / static_cast<qreal>(dispLen));
+	const int col = qBound(0, prefixLen + relCol, static_cast<int>(rawLine.size()));
+	return qBound(0, m_srcLineStarts[sLn] + col, m_srcTotalChars);
 }
 
 void MarkdownPreview::setCursorFromSrcPos(int srcPos, int srcAnchor)
 {
-	Q_UNUSED(srcPos);
-	Q_UNUSED(srcAnchor);
+	const RichCursorPos cur = srcPosToRichCursor(srcPos);
+	if( !cur.isValid() )
+		return;
+	if( srcAnchor >= 0 && srcAnchor != srcPos ) {
+		const RichCursorPos anc = srcPosToRichCursor(srcAnchor);
+		setRichSelection(anc, cur, true);
+	} else {
+		setRichCursor(cur, false, true);
+	}
+}
+
+int MarkdownPreview::currentSrcPos() const
+{
+	return richCursorToSrcPos(richCursor());
+}
+
+int MarkdownPreview::currentSrcAnchor() const
+{
+	return hasSelection() ? richCursorToSrcPos(richAnchor()) : -1;
 }
 
 void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const QString &docFileName) const

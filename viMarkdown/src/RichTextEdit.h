@@ -15,8 +15,12 @@
 #include <vector>
 
 class QEvent;
+class QFocusEvent;
+class QKeyEvent;
+class QMouseEvent;
 class QPaintEvent;
 class QResizeEvent;
+class QTimer;
 class QWheelEvent;
 
 struct RichCharStyle {
@@ -51,6 +55,13 @@ struct RichInlineObject {
 struct RichFootnoteRef {
 	int charIndex = 0;
 	int number = 0;
+};
+
+struct RichSyncSpan {
+	int srcPos = 0;
+	int dispPos = 0;
+	int len = 0;
+	int depth = 0;
 };
 
 enum class RichListMarker : uint8_t {
@@ -129,6 +140,7 @@ struct RichBlock {
 	std::vector<RichInlineSpan> spans;
 	std::vector<RichInlineObject> inlineObjects;
 	std::vector<RichFootnoteRef> footnoteRefs;
+	std::vector<RichSyncSpan> syncSpans;
 	RichBlockStyle blockStyle;
 	RichCharStyle baseCharStyle;
 	int srcStartLine = -1;
@@ -197,6 +209,17 @@ struct RichFootnoteEntry {
 	RichBlock block;
 };
 
+struct RichCursorPos {
+	int blockIndex = -1;
+	int charIndex = 0;
+	bool isValid() const { return blockIndex >= 0; }
+	bool operator==(const RichCursorPos &o) const { return blockIndex == o.blockIndex && charIndex == o.charIndex; }
+	bool operator!=(const RichCursorPos &o) const { return !(*this == o); }
+	bool operator<(const RichCursorPos &o) const {
+		return (blockIndex != o.blockIndex) ? (blockIndex < o.blockIndex) : (charIndex < o.charIndex);
+	}
+};
+
 class RichTextEdit : public QAbstractScrollArea
 {
 	Q_OBJECT
@@ -237,6 +260,16 @@ public:
 	virtual void copy();
 	virtual void selectAll();
 
+	RichCursorPos richCursor() const { return m_cursor; }
+	RichCursorPos richAnchor() const { return m_anchor; }
+	bool hasSelection() const { return m_cursor.isValid() && m_anchor.isValid() && m_cursor != m_anchor; }
+	void setRichCursor(RichCursorPos pos, bool keepAnchor = false, bool ensureVisible = true);
+	void setRichSelection(RichCursorPos anchor, RichCursorPos pos, bool ensureVisible = true);
+	QRectF cursorLogicalRect(const RichCursorPos &pos) const;
+	RichCursorPos hitTestLogicalPos(const QPointF &logPt) const;
+	void ensureCursorVisible();
+	QString selectedText() const;
+
 	void setBaseUrl(const QUrl &url) { m_baseUrl = url; }
 	QUrl baseUrl() const { return m_baseUrl; }
 
@@ -257,12 +290,25 @@ protected:
 	void resizeEvent(QResizeEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void changeEvent(QEvent *event) override;
+	void mousePressEvent(QMouseEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+	void focusInEvent(QFocusEvent *event) override;
+	void focusOutEvent(QFocusEvent *event) override;
 
 	void updateScrollBars();
+	QPointF viewportToLogical(const QPointF &vpPos) const;
+	RichCursorPos clampCursorPos(RichCursorPos pos) const;
 
 	bool m_readOnly = false;
 	QUrl m_baseUrl;
 	int m_zoomPercent = 100;
+	RichCursorPos m_cursor;
+	RichCursorPos m_anchor;
+	bool m_draggingSelection = false;
+	bool m_caretVisible = true;
+	QTimer *m_caretTimer = nullptr;
 	QString m_plainText;
 	QVector<QRectF> m_layoutRects;
 	bool m_pageColumnsEnabled = false;

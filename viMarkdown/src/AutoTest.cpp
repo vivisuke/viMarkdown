@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "MarkdownPreview.h"
 #include "MarkdownPreviewQ.h"
 #include "TextEdit.h"
 #include "GapBufferTest.h"
@@ -1800,6 +1801,45 @@ static QString syncFormatWithCursor(QString text, int pos, int anchor, bool trim
     }
     return text;
 }
+static QString richPreviewPlainText(const MarkdownPreview *preview)
+{
+    QString out;
+    const auto &blks = preview->blocks();
+    for (size_t i = 0; i < blks.size(); ++i) {
+        if (i > 0)
+            out.append(QChar('\n'));
+        out.append(blks[i].displayText);
+    }
+    return out;
+}
+
+static int richCursorToFlatPos(const MarkdownPreview *preview, const RichCursorPos &pos)
+{
+    if (!pos.isValid())
+        return 0;
+    const auto &blks = preview->blocks();
+    int acc = 0;
+    const int bi = qBound(0, pos.blockIndex, static_cast<int>(blks.size()) - 1);
+    for (int i = 0; i < bi; ++i)
+        acc += static_cast<int>(blks[static_cast<size_t>(i)].displayText.size()) + 1;
+    acc += qBound(0, pos.charIndex, static_cast<int>(blks[static_cast<size_t>(bi)].displayText.size()));
+    return acc;
+}
+
+static RichCursorPos flatPosToRichCursor(const MarkdownPreview *preview, int flatPos)
+{
+    const auto &blks = preview->blocks();
+    if (blks.empty())
+        return {};
+    int rem = qMax(0, flatPos);
+    for (int i = 0; i < static_cast<int>(blks.size()); ++i) {
+        const int len = static_cast<int>(blks[static_cast<size_t>(i)].displayText.size());
+        if (rem <= len || i + 1 == static_cast<int>(blks.size()))
+            return {i, qBound(0, rem, len)};
+        rem -= (len + 1);
+    }
+    return {0, 0};
+}
 }
 
 void MainWindow::onAction_TestCursorSync()
@@ -1808,12 +1848,12 @@ void MainWindow::onAction_TestCursorSync()
     TextEdit *editor = addEditorTab(QStringLiteral("QA-Sync-%1").arg(++s_qaSyncNum));
     if (!editor) return;
     editor->setMarkdownHighlight(true);
-    MarkdownPreviewQ *preview = currentPreviewEdit();
+    MarkdownPreview *preview = currentRichPreview();
     if (!preview) return;
 
     int total_tested = 0;
     int total_failed = 0;
-    do_output(QStringLiteral("\nTest cursor synchronization...\n\n"));
+    do_output(QStringLiteral("\nTest cursor synchronization (RichTextEdit)...\n\n"));
 
     for (const auto &tc : g_syncTestCase) {
         do_output(tc.m_name + QStringLiteral(": "));
@@ -1829,6 +1869,7 @@ void MainWindow::onAction_TestCursorSync()
             cur.setPosition(pos);
         }
         editor->setTextCursor(cur);
+        preview->setCursorFromSrcPos(pos, anchor);
         QCoreApplication::processEvents();
 
         int pos2 = 0, anchor2 = -1;
@@ -1836,11 +1877,13 @@ void MainWindow::onAction_TestCursorSync()
         syncRemoveCursor(exp, pos2, anchor2);
         exp.replace(u'\n', QStringLiteral("\\n"));
 
-        const QTextCursor cursor2 = preview->textCursor();
+        const int prvPos = richCursorToFlatPos(preview, preview->richCursor());
+        const bool prvHasSel = preview->hasSelection();
+        const int prvAnc = prvHasSel ? richCursorToFlatPos(preview, preview->richAnchor()) : -1;
         QString after = syncFormatWithCursor(
-            cursor2.document()->toPlainText(),
-            cursor2.position(),
-            cursor2.hasSelection() ? cursor2.anchor() : -1,
+            richPreviewPlainText(preview),
+            prvPos,
+            prvAnc,
             true);
         after.replace(u'\n', QStringLiteral("\\n"));
 
@@ -1853,14 +1896,14 @@ void MainWindow::onAction_TestCursorSync()
             do_output(QStringLiteral("Actual:   '%1'\n").arg(after));
             continue;
         }
-        if (pos2 != cursor2.position()) {
+        if (pos2 != prvPos) {
             ++total_failed;
             do_output(QStringLiteral("\n[FAILED #%1] wrong cursor position.\n").arg(total_failed));
             do_output(QStringLiteral("Expected: '%1'\n").arg(exp));
             do_output(QStringLiteral("Actual:   '%1'\n").arg(after));
             continue;
         }
-        if ((anchor2 >= 0) != cursor2.hasSelection() || (anchor2 >= 0 && anchor2 != cursor2.anchor())) {
+        if ((anchor2 >= 0) != prvHasSel || (anchor2 >= 0 && anchor2 != prvAnc)) {
             ++total_failed;
             do_output(QStringLiteral("\n[FAILED #%1] wrong selection anchor.\n").arg(total_failed));
             do_output(QStringLiteral("Expected: '%1'\n").arg(exp));
@@ -1875,17 +1918,15 @@ void MainWindow::onAction_TestCursorSync()
             syncRemoveCursor(expE, pos3, anchor3);
             expE.replace(u'\n', QStringLiteral("\\n"));
 
-            QTextCursor cursorP = preview->textCursor();
+            const RichCursorPos rcPos = flatPosToRichCursor(preview, pos2);
             if (anchor2 >= 0) {
-                cursorP.setPosition(anchor2);
-                cursorP.setPosition(pos2, QTextCursor::KeepAnchor);
+                const RichCursorPos rcAnc = flatPosToRichCursor(preview, anchor2);
+                preview->setRichSelection(rcAnc, rcPos, false);
             } else {
-                cursorP.setPosition(pos2);
-                cursorP.clearSelection();
+                preview->setRichCursor(rcPos, false, false);
             }
-            preview->setTextCursor(cursorP);
-            const int srcPos = preview->prvToSrcPos(cursorP.position());
-            const int srcAnchor = cursorP.hasSelection() ? preview->prvToSrcPos(cursorP.anchor()) : -1;
+            const int srcPos = preview->currentSrcPos();
+            const int srcAnchor = preview->hasSelection() ? preview->currentSrcAnchor() : -1;
             editor->setCursorPosition(srcPos, srcAnchor);
             QCoreApplication::processEvents();
 
