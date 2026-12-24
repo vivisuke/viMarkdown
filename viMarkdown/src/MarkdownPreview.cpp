@@ -34,6 +34,7 @@
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <algorithm>
+#include <limits>
 #include "lunasvg.h"
 
 namespace {
@@ -2003,12 +2004,28 @@ bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *
 	return true;
 }
 
-bool parseCsvRowLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField)
+bool parseCsvRowLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField,
+                     int lineSrcStart = -1, QVector<int> *outFieldSrcStarts = nullptr, int *curFieldStart = nullptr)
 {
 	if( !inQuotes ) {
 		curFields.clear();
 		curField.clear();
+		if( outFieldSrcStarts ) outFieldSrcStarts->clear();
+		if( curFieldStart ) *curFieldStart = (lineSrcStart >= 0) ? lineSrcStart : -1;
 	}
+	int localStart = curFieldStart ? *curFieldStart : ((lineSrcStart >= 0) ? lineSrcStart : -1);
+	auto finishField = [&]() {
+		const QString trimmed = curField.trimmed();
+		int srcPos = localStart;
+		if( srcPos >= 0 ) {
+			qsizetype leadWs = 0;
+			while( leadWs < curField.size() && curField[leadWs].isSpace() ) ++leadWs;
+			srcPos += static_cast<int>(leadWs);
+		}
+		curFields.append(trimmed);
+		if( outFieldSrcStarts ) outFieldSrcStarts->append(srcPos);
+		curField.clear();
+	};
 	const qsizetype len = line.size();
 	for( qsizetype i = 0; i < len; ++i ) {
 		const QChar ch = line[i];
@@ -2027,25 +2044,28 @@ bool parseCsvRowLine(const QString &line, bool &inQuotes, QStringList &curFields
 			if( ch == QChar('"') && curField.trimmed().isEmpty() ) {
 				curField.clear();
 				inQuotes = true;
+				localStart = (lineSrcStart >= 0) ? (lineSrcStart + static_cast<int>(i + 1)) : -1;
 			} else if( ch == QChar(',') ) {
-				curFields.append(curField.trimmed());
-				curField.clear();
+				finishField();
+				localStart = (lineSrcStart >= 0) ? (lineSrcStart + static_cast<int>(i + 1)) : -1;
 			} else {
 				curField.append(ch);
 			}
 		}
 	}
+	if( curFieldStart ) *curFieldStart = localStart;
 	if( inQuotes ) {
 		curField.append(QChar('\n'));
 		return false;
 	}
-	curFields.append(curField.trimmed());
+	finishField();
 	return true;
 }
 
-bool parseGfmRow(const QString &line, QStringList &outCells)
+bool parseGfmRow(const QString &line, QStringList &outCells, int lineSrcStart = -1, QVector<int> *outCellSrcStarts = nullptr)
 {
 	outCells.clear();
+	if( outCellSrcStarts ) outCellSrcStarts->clear();
 	qsizetype leadWs = 0;
 	while( leadWs < line.size() && line[leadWs].isSpace() ) ++leadWs;
 	qsizetype end = line.size();
@@ -2067,18 +2087,29 @@ bool parseGfmRow(const QString &line, QStringList &outCells)
 		if( (bs % 2) == 0 ) --end;
 	}
 	QString cell;
+	qsizetype cellRawStart = start;
+	auto flushCell = [&]() {
+		qsizetype ws = 0;
+		while( ws < cell.size() && cell[ws].isSpace() ) ++ws;
+		outCells.append(cell.trimmed());
+		if( outCellSrcStarts ) {
+			const int sp = (lineSrcStart >= 0) ? (lineSrcStart + static_cast<int>(cellRawStart + ws)) : -1;
+			outCellSrcStarts->append(sp);
+		}
+		cell.clear();
+	};
 	for( qsizetype i = start; i < end; ++i ) {
 		if( line[i] == QChar('\\') && i + 1 < end && line[i + 1] == QChar('|') ) {
 			cell.append(QChar('|'));
 			++i;
 		} else if( line[i] == QChar('|') ) {
-			outCells.append(cell.trimmed());
-			cell.clear();
+			flushCell();
+			cellRawStart = i + 1;
 		} else {
 			cell.append(line[i]);
 		}
 	}
-	outCells.append(cell.trimmed());
+	flushCell();
 	return !outCells.isEmpty();
 }
 
@@ -2153,7 +2184,8 @@ RichBlock buildRichTableBlock(
 	bool hasBottomFooter,
 	qreal dpr,
 	const QColor &defaultFg,
-	ProtoFootnoteCollector *fnCollector = nullptr)
+	ProtoFootnoteCollector *fnCollector = nullptr,
+	const QList<QVector<int>> *cellSrcStarts = nullptr)
 {
 	RichBlock blk;
 	blk.srcStartLine = srcStartLine;
@@ -2233,8 +2265,14 @@ RichBlock buildRichTableBlock(
 					cell.alignment = Qt::AlignLeft;
 			}
 			QString rawText = cellTextAt(r, c);
-			rawText.replace(QChar('\n'), QStringLiteral(":br:"));
-			parseInlineFormatted(rawText, cell.baseCharStyle, false, cell.displayText, cell.spans, basePt, cssRules, 0, &cell.inlineObjects, dpr, defaultFg, &cell.footnoteRefs, fnCollector);
+			const bool hasNewlineInCell = rawText.contains(QChar('\n'));
+			const int cellSrcPos = (cellSrcStarts && r >= 0 && r < cellSrcStarts->size() && c >= 0 && c < (*cellSrcStarts)[r].size())
+				? (*cellSrcStarts)[r][c]
+				: -1;
+			cell.srcStartPos = cellSrcPos;
+			if( hasNewlineInCell )
+				rawText.replace(QChar('\n'), QStringLiteral(":br:"));
+			parseInlineFormatted(rawText, cell.baseCharStyle, false, cell.displayText, cell.spans, basePt, cssRules, 0, &cell.inlineObjects, dpr, defaultFg, &cell.footnoteRefs, fnCollector, nullptr, hasNewlineInCell ? -1 : cellSrcPos, hasNewlineInCell ? nullptr : &cell.syncSpans);
 			tbl->cells.push_back(std::move(cell));
 		}
 	}
@@ -2355,6 +2393,7 @@ struct ProtoBoxChild {
 	std::shared_ptr<ProtoBoxNode> box;
 	QString rawLine;
 	int srcLine = -1;
+	int lineSrcStart = -1;
 };
 struct ProtoBoxNode {
 	int indent = 0;
@@ -2362,12 +2401,14 @@ struct ProtoBoxNode {
 	ProtoBoxOptions opt;
 	QString title;
 	int srcLine = -1;
+	int titleSrcPos = -1;
 	QVector<ProtoBoxChild> children;
 };
 
 RichBlock parseBoxInnerLine(
 	const QString &line,
 	int srcLine,
+	int lineSrcStart,
 	qreal basePt,
 	const QColor &inheritedColor,
 	Qt::Alignment defaultAlign,
@@ -2382,6 +2423,9 @@ RichBlock parseBoxInnerLine(
 	constexpr qreal kListIndentStep = 20.0;
 	auto resetOrdered = [&]() {
 		for( int &n : orderedNums ) n = 0;
+	};
+	auto srcPosForTail = [&](const QString &tail) -> int {
+		return (lineSrcStart >= 0) ? (lineSrcStart + static_cast<int>(line.size() - tail.size())) : -1;
 	};
 
 	RichBlock blk;
@@ -2401,7 +2445,7 @@ RichBlock parseBoxInnerLine(
 		blk.blockStyle.bottomMargin = 2.0;
 		activeListIndent = indent;
 		activeListLeftMargin = blk.blockStyle.leftMargin;
-		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans);
 		return blk;
 	}
 	if( parseListLine(line, indent, parsedText) ) {
@@ -2417,7 +2461,7 @@ RichBlock parseBoxInnerLine(
 		blk.blockStyle.bottomMargin = 2.0;
 		activeListIndent = indent;
 		activeListLeftMargin = blk.blockStyle.leftMargin;
-		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans);
 		return blk;
 	}
 	int parsedNum = 1;
@@ -2436,7 +2480,7 @@ RichBlock parseBoxInnerLine(
 		blk.blockStyle.bottomMargin = 2.0;
 		activeListIndent = indent;
 		activeListLeftMargin = blk.blockStyle.leftMargin;
-		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans);
 		return blk;
 	}
 
@@ -2469,13 +2513,16 @@ RichBlock parseBoxInnerLine(
 		resetOrdered();
 	} else if( activeListIndent >= 0 && !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t')) ) {
 		blk.blockStyle.leftMargin = activeListLeftMargin;
-		parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+		qsizetype leadWs = 0;
+		while( leadWs < line.size() && (line[leadWs] == QChar(' ') || line[leadWs] == QChar('\t')) ) ++leadWs;
+		const int trimSrcPos = (lineSrcStart >= 0) ? (lineSrcStart + static_cast<int>(leadWs)) : -1;
+		parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, trimSrcPos, &blk.syncSpans);
 		return blk;
 	} else {
 		activeListIndent = -1;
 		blk.blockStyle.alignment = defaultAlign;
 	}
-	parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg);
+	parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, lineSrcStart, &blk.syncSpans);
 	return blk;
 }
 
@@ -2510,11 +2557,16 @@ RichBlock buildRichBoxBlock(
 	qreal localListLeftM = 0.0;
 	if( !node.title.isEmpty() || node.children.isEmpty() ) {
 		box->headerBlocks.push_back(parseBoxInnerLine(
-			node.title, node.srcLine, basePt, activeColor, node.opt.align, baseUrl, cssRules,
+			node.title, node.srcLine, node.titleSrcPos, basePt, activeColor, node.opt.align, baseUrl, cssRules,
 			orderedNums, localListIndent, localListLeftM, dpr, defaultFg));
 	}
 
 	const int stripBase = (node.contentBaseIndent >= 0) ? node.contentBaseIndent : (node.indent + 2);
+	auto childInnerSrcPos = [&](const ProtoBoxChild &ch, const QString &innerLine) -> int {
+		if( ch.lineSrcStart < 0 )
+			return -1;
+		return ch.lineSrcStart + static_cast<int>(ch.rawLine.size() - innerLine.size());
+	};
 	if( node.opt.horizontal && !node.children.isEmpty() ) {
 		for( const ProtoBoxChild &ch : node.children ) {
 			if( ch.isBox && ch.box ) {
@@ -2528,7 +2580,7 @@ RichBlock buildRichBoxBlock(
 					box->children.emplace_back();
 				const QString innerLine = stripBoxIndent(ch.rawLine, stripBase);
 				box->children.back().push_back(parseBoxInnerLine(
-					innerLine, ch.srcLine, basePt, activeColor, node.opt.align, baseUrl, cssRules,
+					innerLine, ch.srcLine, childInnerSrcPos(ch, innerLine), basePt, activeColor, node.opt.align, baseUrl, cssRules,
 					orderedNums, localListIndent, localListLeftM, dpr, defaultFg));
 			}
 		}
@@ -2542,7 +2594,7 @@ RichBlock buildRichBoxBlock(
 				const QString innerLine = ch.rawLine.trimmed().isEmpty() ? QString() : stripBoxIndent(ch.rawLine, stripBase);
 				std::vector<RichBlock> item;
 				item.push_back(parseBoxInnerLine(
-					innerLine, ch.srcLine, basePt, activeColor, node.opt.align, baseUrl, cssRules,
+					innerLine, ch.srcLine, childInnerSrcPos(ch, innerLine), basePt, activeColor, node.opt.align, baseUrl, cssRules,
 					orderedNums, localListIndent, localListLeftM, dpr, defaultFg));
 				box->children.push_back(std::move(item));
 			}
@@ -2691,21 +2743,29 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			resetOrderedNums();
 			const int startLn = static_cast<int>(ln);
 			QList<QStringList> rows;
+			QList<QVector<int>> rowCellStarts;
 			bool inQuotes = false;
 			bool csvInComment = false;
 			QStringList curFields;
+			QVector<int> curFieldStarts;
 			QString curField;
+			int curFieldStart = -1;
 			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {
 				bool csvCommentOnly = false;
 				const QString cleaned = inQuotes ? lines[ln] : stripHtmlComments(lines[ln], csvInComment, csvCommentOnly);
 				if( !inQuotes && (csvCommentOnly || cleaned.trimmed().isEmpty()) )
 					continue;
-				if( parseCsvRowLine(cleaned, inQuotes, curFields, curField) )
+				const int rowSrcStart = (!inQuotes && cleaned == lines[ln]) ? m_srcLineStarts[ln] : -1;
+				if( parseCsvRowLine(cleaned, inQuotes, curFields, curField, rowSrcStart, &curFieldStarts, &curFieldStart) ) {
 					rows.append(curFields);
+					rowCellStarts.append(curFieldStarts);
+				}
 			}
 			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
 				curFields.append(curField.trimmed());
+				curFieldStarts.append(curFieldStart);
 				rows.append(curFields);
+				rowCellStarts.append(curFieldStarts);
 			}
 			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
 			const bool hasTopCap = pendingTableCaption;
@@ -2716,7 +2776,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blocks.push_back(buildRichTableBlock(
 					rows, {}, csvHeaderRows, csvWidthSpec, startLn, endLn, basePt,
 					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
-					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector));
+					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector, &rowCellStarts));
 			}
 			if( hasFooter ) {
 				++ln;
@@ -3368,6 +3428,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			root->opt = rootBoxOpt;
 			root->title = rootBoxTitle;
 			root->srcLine = static_cast<int>(ln);
+			root->titleSrcPos = m_srcLineStarts[ln] + static_cast<int>(line.size() - rootBoxTitle.size());
 
 			QVector<ProtoBoxNode *> stack;
 			stack.append(root.get());
@@ -3416,6 +3477,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					childBox->opt = childOpt;
 					childBox->title = childTitle;
 					childBox->srcLine = static_cast<int>(probeLn);
+					childBox->titleSrcPos = m_srcLineStarts[probeLn] + static_cast<int>(probeClean.size() - childTitle.size());
 					ProtoBoxChild c;
 					c.isBox = true;
 					c.box = childBox;
@@ -3434,6 +3496,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					c.isBox = false;
 					c.rawLine = probeClean;
 					c.srcLine = static_cast<int>(probeLn);
+					c.lineSrcStart = (probeClean == lines[probeLn]) ? m_srcLineStarts[probeLn] : -1;
 					stack.back()->children.append(c);
 				}
 				afterBlank = false;
@@ -3457,10 +3520,13 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				const int startLn = static_cast<int>(ln);
 				const int gfmHeaderRows = sepLn - startLn;
 				QList<QStringList> rows;
+				QList<QVector<int>> rowCellStarts;
 				for( int hln = startLn; hln < sepLn; ++hln ) {
 					QStringList hCells;
-					parseGfmRow(lines[hln], hCells);
+					QVector<int> hStarts;
+					parseGfmRow(lines[hln], hCells, m_srcLineStarts[hln], &hStarts);
 					rows.append(hCells);
+					rowCellStarts.append(hStarts);
 				}
 				ln = sepLn;
 				bool tblComment = false;
@@ -3472,10 +3538,13 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 						continue;
 					}
 					QStringList rowCells;
-					if( !parseGfmRow(cleaned, rowCells) )
+					QVector<int> rowStarts;
+					const int rowSrcStart = (cleaned == lines[ln + 1]) ? m_srcLineStarts[ln + 1] : -1;
+					if( !parseGfmRow(cleaned, rowCells, rowSrcStart, &rowStarts) )
 						break;
 					++ln;
 					rows.append(rowCells);
+					rowCellStarts.append(rowStarts);
 				}
 				const int endLn = static_cast<int>(ln);
 				const bool hasTopCap = pendingTableCaption;
@@ -3485,7 +3554,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blocks.push_back(buildRichTableBlock(
 					rows, aligns, gfmHeaderRows, QString(), startLn, endLn, basePt,
 					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
-					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector));
+					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector, &rowCellStarts));
 				if( hasFooter ) {
 					++ln;
 					RichBlock fBlk;
@@ -4351,7 +4420,7 @@ bool MarkdownPreview::jumpToHeadingAnchor(const QString &anchor)
 	const RichBlock &dstBlk = blks[static_cast<size_t>(matchBi)];
 	if( dstBlk.srcStartLine >= 0 )
 		scrollToSourceLine(dstBlk.srcStartLine, 0.0);
-	setRichCursor({matchBi, 0}, false, true);
+	setRichCursor(firstCursorInBlock(matchBi), false, true);
 	const int toPos = currentSrcPos();
 	if( m_onAnchorJumped )
 		m_onAnchorJumped(fromPos, toPos);
@@ -4428,11 +4497,12 @@ void MarkdownPreview::onImeCommit(const QString &commit, int replacementStart, i
 	int srcEnd = 0;
 	if( replacementLength > 0 && !blks.empty() && richCursor().isValid() ) {
 		const RichCursorPos cur = richCursor();
-		const int dispLen = static_cast<int>(blks[static_cast<size_t>(cur.blockIndex)].displayText.size());
+		const QString *dispPtr = cursorTextAt(cur);
+		const int dispLen = dispPtr ? static_cast<int>(dispPtr->size()) : 0;
 		const int pStart = qBound(0, cur.charIndex + replacementStart, dispLen);
 		const int pEnd = qBound(pStart, pStart + replacementLength, dispLen);
-		srcStart = richCursorToSrcPos({cur.blockIndex, pStart}, false);
-		srcEnd = richCursorToSrcPos({cur.blockIndex, pEnd}, true);
+		srcStart = richCursorToSrcPos({cur.blockIndex, cur.subIndex, pStart}, false);
+		srcEnd = richCursorToSrcPos({cur.blockIndex, cur.subIndex, pEnd}, true);
 		if( srcEnd < srcStart )
 			std::swap(srcStart, srcEnd);
 	} else if( hasSelection() ) {
@@ -4630,36 +4700,118 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 	}
 
 	if( bestBi < 0 ) {
-		if( prevBi >= 0 ) {
-			const int len = static_cast<int>(blks[static_cast<size_t>(prevBi)].displayText.size());
-			return {prevBi, len};
-		}
+		if( prevBi >= 0 )
+			return lastCursorInBlock(prevBi);
 		if( nextBi >= 0 )
-			return {nextBi, 0};
-		return {0, 0};
+			return firstCursorInBlock(nextBi);
+		return firstCursorInBlock(0);
 	}
 
-	const RichBlock &blk = blks[static_cast<size_t>(bestBi)];
-	const int dispLen = static_cast<int>(blk.displayText.size());
-	if( dispLen == 0 )
-		return {bestBi, 0};
-
-	//	文字単位 SourceMap（syncSpans）がある場合は 1 文字単位で精密マッピング
-	if( !blk.syncSpans.empty() ) {
-		const auto &sp = blk.syncSpans;
-		if( clampedPos <= sp.front().srcPos )
-			return {bestBi, qBound(0, sp.front().dispPos, dispLen)};
+	auto mapSyncSpansToDisp = [](const std::vector<RichSyncSpan> &sp, int clamped, int dispLen) -> int {
+		if( sp.empty() )
+			return 0;
+		if( clamped <= sp.front().srcPos )
+			return qBound(0, sp.front().dispPos, dispLen);
 		for( size_t i = 0; i < sp.size(); ++i ) {
 			const RichSyncSpan &cur = sp[i];
-			if( clampedPos >= cur.srcPos && clampedPos <= cur.srcPos + cur.len )
-				return {bestBi, qBound(0, cur.dispPos + (clampedPos - cur.srcPos), dispLen)};
-			if( i + 1 < sp.size() && clampedPos > cur.srcPos + cur.len && clampedPos < sp[i + 1].srcPos ) {
-				//	装飾記号（** 等）の内部にある場合は直前スパン終端（＝直後スパン先頭）へ着地
-				return {bestBi, qBound(0, cur.dispPos + cur.len, dispLen)};
+			if( clamped >= cur.srcPos && clamped <= cur.srcPos + cur.len )
+				return qBound(0, cur.dispPos + (clamped - cur.srcPos), dispLen);
+			if( i + 1 < sp.size() && clamped > cur.srcPos + cur.len && clamped < sp[i + 1].srcPos )
+				return qBound(0, cur.dispPos + cur.len, dispLen);
+		}
+		return qBound(0, sp.back().dispPos + sp.back().len, dispLen);
+	};
+
+	const RichBlock &blk = blks[static_cast<size_t>(bestBi)];
+
+	//	テーブルブロック：最も近いセルを syncSpans / srcStartPos から特定
+	if( blk.table && !blk.table->cells.empty() ) {
+		int bestCell = 0;
+		int bestDist = std::numeric_limits<int>::max();
+		int bestDisp = 0;
+		for( int ci = 0; ci < static_cast<int>(blk.table->cells.size()); ++ci ) {
+			const RichTableCell &cell = blk.table->cells[static_cast<size_t>(ci)];
+			const int cDispLen = static_cast<int>(cell.displayText.size());
+			if( !cell.syncSpans.empty() ) {
+				const int sMin = cell.syncSpans.front().srcPos;
+				const int sMax = cell.syncSpans.back().srcPos + cell.syncSpans.back().len;
+				const int dist = (clampedPos < sMin) ? (sMin - clampedPos) : ((clampedPos > sMax) ? (clampedPos - sMax) : 0);
+				if( dist < bestDist ) {
+					bestDist = dist;
+					bestCell = ci;
+					bestDisp = mapSyncSpansToDisp(cell.syncSpans, clampedPos, cDispLen);
+					if( dist == 0 )
+						break;
+				}
+			} else if( cell.srcStartPos >= 0 ) {
+				const int dist = qAbs(clampedPos - cell.srcStartPos);
+				if( dist < bestDist ) {
+					bestDist = dist;
+					bestCell = ci;
+					bestDisp = 0;
+				}
 			}
 		}
-		return {bestBi, qBound(0, sp.back().dispPos + sp.back().len, dispLen)};
+		return {bestBi, bestCell, bestDisp};
 	}
+
+	//	BOX ブロック：全葉ブロックから最も近いブロックを syncSpans / srcStartLine で特定
+	if( blk.box ) {
+		std::vector<const RichBlock *> leaves;
+		std::function<void(const RichBoxData &)> collectLeaves = [&](const RichBoxData &b) {
+			for( const RichBlock &hb : b.headerBlocks ) {
+				if( hb.box ) collectLeaves(*hb.box);
+				else leaves.push_back(&hb);
+			}
+			for( const auto &col : b.children ) {
+				for( const RichBlock &cb : col ) {
+					if( cb.box ) collectLeaves(*cb.box);
+					else leaves.push_back(&cb);
+				}
+			}
+		};
+		collectLeaves(*blk.box);
+		if( !leaves.empty() ) {
+			int bestSub = 0;
+			int bestDist = std::numeric_limits<int>::max();
+			int bestDisp = 0;
+			for( int si = 0; si < static_cast<int>(leaves.size()); ++si ) {
+				const RichBlock &leaf = *leaves[static_cast<size_t>(si)];
+				const int lDispLen = static_cast<int>(leaf.displayText.size());
+				if( !leaf.syncSpans.empty() ) {
+					const int sMin = leaf.syncSpans.front().srcPos;
+					const int sMax = leaf.syncSpans.back().srcPos + leaf.syncSpans.back().len;
+					const int dist = (clampedPos < sMin) ? (sMin - clampedPos) : ((clampedPos > sMax) ? (clampedPos - sMax) : 0);
+					if( dist < bestDist ) {
+						bestDist = dist;
+						bestSub = si;
+						bestDisp = mapSyncSpansToDisp(leaf.syncSpans, clampedPos, lDispLen);
+						if( dist == 0 )
+							break;
+					}
+				} else if( leaf.srcStartLine >= 0 && leaf.srcStartLine < m_srcLineStarts.size() ) {
+					const int sStart = m_srcLineStarts[leaf.srcStartLine];
+					const int sEnd = sStart + static_cast<int>(m_srcLines[leaf.srcStartLine].size());
+					const int dist = (clampedPos < sStart) ? (sStart - clampedPos) : ((clampedPos > sEnd) ? (clampedPos - sEnd) : 0);
+					if( dist < bestDist ) {
+						bestDist = dist;
+						bestSub = si;
+						bestDisp = 0;
+					}
+				}
+			}
+			return {bestBi, bestSub, bestDisp};
+		}
+		return {bestBi, -1, 0};
+	}
+
+	const int dispLen = static_cast<int>(blk.displayText.size());
+	if( dispLen == 0 )
+		return {bestBi, -1, 0};
+
+	//	文字単位 SourceMap（syncSpans）がある場合は 1 文字単位で精密マッピング
+	if( !blk.syncSpans.empty() )
+		return {bestBi, -1, mapSyncSpansToDisp(blk.syncSpans, clampedPos, dispLen)};
 
 	//	複数行ブロック（コードブロック・引用ブロック）
 	const bool isCodeBlk = blk.baseCharStyle.monospace && blk.blockStyle.bgColor.isValid();
@@ -4668,7 +4820,7 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 	if( eLn > sLn && (isCodeBlk || blk.blockStyle.leftBarWidth > 0.0) ) {
 		const int targetSubLine = isCodeBlk ? (srcLine - (sLn + 1)) : (srcLine - sLn);
 		if( targetSubLine < 0 )
-			return {bestBi, 0};
+			return {bestBi, -1, 0};
 		int curSub = 0;
 		int segStart = 0;
 		for( int i = 0; i < dispLen && curSub < targetSubLine; ++i ) {
@@ -4678,13 +4830,13 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 			}
 		}
 		if( curSub < targetSubLine )
-			return {bestBi, dispLen};
+			return {bestBi, -1, dispLen};
 		int segEnd = segStart;
 		while( segEnd < dispLen && blk.displayText[segEnd] != QChar::LineSeparator )
 			++segEnd;
 		const int prefixLen = isCodeBlk ? 0 : computeMarkdownLinePrefixLen(m_srcLines[srcLine], blk);
 		const int localCol = qMax(0, srcCol - prefixLen);
-		return {bestBi, qBound(segStart, segStart + localCol, segEnd)};
+		return {bestBi, -1, qBound(segStart, segStart + localCol, segEnd)};
 	}
 
 	const QString &rawLine = m_srcLines[srcLine];
@@ -4694,7 +4846,7 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 	int charIdx = relCol;
 	if( bodyRawLen > 0 && dispLen != bodyRawLen )
 		charIdx = qRound(static_cast<qreal>(relCol) * static_cast<qreal>(dispLen) / static_cast<qreal>(bodyRawLen));
-	return {bestBi, qBound(0, charIdx, dispLen)};
+	return {bestBi, -1, qBound(0, charIdx, dispLen)};
 }
 
 int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos, bool preferInner) const
@@ -4707,12 +4859,7 @@ int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos, bool preferInn
 	if( blk.srcStartLine < 0 || blk.srcStartLine >= m_srcLines.size() )
 		return 0;
 
-	const int dispLen = static_cast<int>(blk.displayText.size());
-	const int ci = qBound(0, pos.charIndex, dispLen);
-
-	//	文字単位 SourceMap（syncSpans）がある場合は preferInner に応じて depth 最大/最小で逆変換
-	if( !blk.syncSpans.empty() ) {
-		const auto &sp = blk.syncSpans;
+	auto mapDispToSrc = [&](const std::vector<RichSyncSpan> &sp, int ci) -> int {
 		bool found = false;
 		int bestDepth = 0;
 		int bestSrc = 0;
@@ -4733,7 +4880,39 @@ int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos, bool preferInn
 		if( ci < sp.front().dispPos )
 			return qBound(0, sp.front().srcPos, m_srcTotalChars);
 		return qBound(0, sp.back().srcPos + sp.back().len, m_srcTotalChars);
+	};
+
+	//	テーブルセル内の逆変換
+	if( blk.table && !blk.table->cells.empty() ) {
+		const int si = qBound(0, (pos.subIndex >= 0) ? pos.subIndex : 0, static_cast<int>(blk.table->cells.size()) - 1);
+		const RichTableCell &cell = blk.table->cells[static_cast<size_t>(si)];
+		const int ci = qBound(0, pos.charIndex, static_cast<int>(cell.displayText.size()));
+		if( !cell.syncSpans.empty() )
+			return mapDispToSrc(cell.syncSpans, ci);
+		if( cell.srcStartPos >= 0 )
+			return qBound(0, cell.srcStartPos + ci, m_srcTotalChars);
+		return qBound(0, m_srcLineStarts[blk.srcStartLine], m_srcTotalChars);
 	}
+
+	//	BOX 内葉ブロックの逆変換
+	if( blk.box ) {
+		const int si = (pos.subIndex >= 0) ? pos.subIndex : 0;
+		if( const RichBlock *leaf = boxLeafBlockAt(blk, si) ) {
+			const int ci = qBound(0, pos.charIndex, static_cast<int>(leaf->displayText.size()));
+			if( !leaf->syncSpans.empty() )
+				return mapDispToSrc(leaf->syncSpans, ci);
+			if( leaf->srcStartLine >= 0 && leaf->srcStartLine < m_srcLineStarts.size() )
+				return qBound(0, m_srcLineStarts[leaf->srcStartLine] + static_cast<int>(m_srcLines[leaf->srcStartLine].size()), m_srcTotalChars);
+		}
+		return qBound(0, m_srcLineStarts[blk.srcStartLine], m_srcTotalChars);
+	}
+
+	const int dispLen = static_cast<int>(blk.displayText.size());
+	const int ci = qBound(0, pos.charIndex, dispLen);
+
+	//	文字単位 SourceMap（syncSpans）がある場合は preferInner に応じて depth 最大/最小で逆変換
+	if( !blk.syncSpans.empty() )
+		return mapDispToSrc(blk.syncSpans, ci);
 	const int sLn = blk.srcStartLine;
 	const int eLn = qMin(static_cast<int>(m_srcLines.size()) - 1, (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn);
 	const bool isCodeBlk = blk.baseCharStyle.monospace && blk.blockStyle.bgColor.isValid();
@@ -5041,10 +5220,11 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 					m_onEdit(selStart, selEnd, QString());
 			} else if( !blks.empty() && richCursor().isValid() ) {
 				const RichCursorPos cur = richCursor();
-				if( cur.charIndex > 0 ) {
-					const QString &disp = blks[static_cast<size_t>(cur.blockIndex)].displayText;
+				const QString *dispPtr = cursorTextAt(cur);
+				if( dispPtr && cur.charIndex > 0 ) {
+					const QString &disp = *dispPtr;
 					const int prevCi = prevCharInBlock(disp, cur.charIndex);
-					const RichCursorPos prevPos{cur.blockIndex, prevCi};
+					const RichCursorPos prevPos{cur.blockIndex, cur.subIndex, prevCi};
 					const int srcEnd = richCursorToSrcPos(cur, true);
 					const int prevSrc = richCursorToSrcPos(prevPos, false);
 					const QChar prevCh = (prevCi < disp.size()) ? disp.at(prevCi) : QChar();
@@ -5058,10 +5238,8 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 					//	1文字削除でリンクURLや画像記法等の構文を広範囲に跨ぐ誤削除を防止（HTML実体参照は許可）
 					if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isEntity) )
 						m_onEdit(srcStart, srcEnd, QString());
-				} else if( cur.blockIndex > 0 ) {
-					const int prevBi = cur.blockIndex - 1;
-					const int prevLen = static_cast<int>(blks[static_cast<size_t>(prevBi)].displayText.size());
-					const RichCursorPos prevPos{prevBi, prevLen};
+				} else if( cur.subIndex < 0 && cur.blockIndex > 0 ) {
+					const RichCursorPos prevPos = lastCursorInBlock(cur.blockIndex - 1);
 					const int srcEnd = richCursorToSrcPos(cur, true);
 					int srcStart = richCursorToSrcPos(prevPos, false);
 					if( srcStart >= srcEnd && srcEnd > 0 )
@@ -5081,11 +5259,12 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 					m_onEdit(selStart, selEnd, QString());
 			} else if( !blks.empty() && richCursor().isValid() ) {
 				const RichCursorPos cur = richCursor();
-				const QString &disp = blks[static_cast<size_t>(cur.blockIndex)].displayText;
-				const int dispLen = static_cast<int>(disp.size());
-				if( cur.charIndex < dispLen ) {
+				const QString *dispPtr = cursorTextAt(cur);
+				const int dispLen = dispPtr ? static_cast<int>(dispPtr->size()) : 0;
+				if( dispPtr && cur.charIndex < dispLen ) {
+					const QString &disp = *dispPtr;
 					const int nextCi = nextCharInBlock(disp, cur.charIndex);
-					const RichCursorPos nextPos{cur.blockIndex, nextCi};
+					const RichCursorPos nextPos{cur.blockIndex, cur.subIndex, nextCi};
 					const int srcStart = richCursorToSrcPos(cur, false);
 					int srcEnd = richCursorToSrcPos(nextPos, true);
 					const QChar curCh = disp.at(cur.charIndex);
@@ -5097,8 +5276,8 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 						srcEnd = qMin(m_srcTotalChars, srcStart + (nextCi - cur.charIndex));
 					if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isEntity) )
 						m_onEdit(srcStart, srcEnd, QString());
-				} else if( cur.blockIndex + 1 < static_cast<int>(blks.size()) ) {
-					const RichCursorPos nextPos{cur.blockIndex + 1, 0};
+				} else if( cur.subIndex < 0 && cur.blockIndex + 1 < static_cast<int>(blks.size()) ) {
+					const RichCursorPos nextPos = firstCursorInBlock(cur.blockIndex + 1);
 					const int srcStart = richCursorToSrcPos(cur, false);
 					int srcEnd = richCursorToSrcPos(nextPos, true);
 					if( srcEnd <= srcStart && srcStart < m_srcTotalChars )
@@ -5117,7 +5296,10 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 				srcStart = richCursor().isValid() ? richCursorToSrcPos(richCursor(), true) : 0;
 				srcEnd = srcStart;
 			}
-			m_onEdit(srcStart, srcEnd, QStringLiteral("\n"));
+			const bool inTableCell = !blks.empty() && richCursor().isValid()
+				&& richCursor().blockIndex >= 0 && richCursor().blockIndex < static_cast<int>(blks.size())
+				&& blks[static_cast<size_t>(richCursor().blockIndex)].table != nullptr;
+			m_onEdit(srcStart, srcEnd, inTableCell ? QStringLiteral(":br:") : QStringLiteral("\n"));
 			event->accept();
 			return;
 		}

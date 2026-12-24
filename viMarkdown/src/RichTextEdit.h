@@ -117,6 +117,8 @@ struct RichTableCell {
 	std::vector<RichInlineSpan> spans;
 	std::vector<RichInlineObject> inlineObjects;
 	std::vector<RichFootnoteRef> footnoteRefs;
+	std::vector<RichSyncSpan> syncSpans;
+	int srcStartPos = -1;
 	RichCharStyle baseCharStyle;
 
 	//	レイアウト結果キャッシュ
@@ -234,12 +236,17 @@ struct RichFootnoteEntry {
 
 struct RichCursorPos {
 	int blockIndex = -1;
+	int subIndex = -1;	//	-1: 通常ブロック, >=0: table->cells[subIndex] または BOX 内平坦化葉ブロック[subIndex]
 	int charIndex = 0;
 	bool isValid() const { return blockIndex >= 0; }
-	bool operator==(const RichCursorPos &o) const { return blockIndex == o.blockIndex && charIndex == o.charIndex; }
+	bool operator==(const RichCursorPos &o) const {
+		return blockIndex == o.blockIndex && subIndex == o.subIndex && charIndex == o.charIndex;
+	}
 	bool operator!=(const RichCursorPos &o) const { return !(*this == o); }
 	bool operator<(const RichCursorPos &o) const {
-		return (blockIndex != o.blockIndex) ? (blockIndex < o.blockIndex) : (charIndex < o.charIndex);
+		if( blockIndex != o.blockIndex ) return blockIndex < o.blockIndex;
+		if( subIndex != o.subIndex ) return subIndex < o.subIndex;
+		return charIndex < o.charIndex;
 	}
 };
 
@@ -368,6 +375,11 @@ protected:
 	qreal currentViewportBottomLogical() const;
 	void updateImeCursor() const;
 	QFont cursorFontAt(const RichCursorPos &pos) const;
+	int subBlockCount(const RichBlock &blk) const;
+	const RichBlock *boxLeafBlockAt(const RichBlock &blk, int subIndex) const;
+	const QString *cursorTextAt(const RichCursorPos &pos) const;
+	RichCursorPos firstCursorInBlock(int blockIndex) const;
+	RichCursorPos lastCursorInBlock(int blockIndex) const;
 	QPointF viewportToLogical(const QPointF &vpPos) const;
 	RichCursorPos clampCursorPos(RichCursorPos pos) const;
 	bool isLogicalPosInSelection(const QPointF &logPt) const;
