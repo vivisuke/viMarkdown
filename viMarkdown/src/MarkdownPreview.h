@@ -107,11 +107,19 @@ protected:
 
 private:
 	void applyPageLayout();
+	const QString &currentMarkdown() const;
 
-	QString m_lastMarkdown;
+	mutable QString m_lastMarkdown;
+	mutable bool m_lastMarkdownDirty = false;
 	QStringList m_srcLines;
 	QVector<int> m_srcLineStarts;
 	int m_srcTotalChars = 0;
+	bool m_hasCssRules = false;
+	bool m_hasDivBlocks = false;
+	bool m_hasToc = false;
+	bool m_hasFootnotes = false;
+	bool m_hasHeadingAutoNum = false;
+	bool m_hasHtmlComments = false;
 	QColor m_tableHeaderColor = QColor(0xE6, 0xF0, 0xFF);
 	QColor m_tableZebraColor1 = QColor(0xFF, 0xFF, 0xFF);
 	QColor m_tableZebraColor2 = QColor(0xFF, 0xFF, 0xE0);

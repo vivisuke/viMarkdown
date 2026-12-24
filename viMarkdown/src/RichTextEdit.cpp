@@ -7,6 +7,7 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFocusEvent>
 #include <QFontDatabase>
@@ -1295,8 +1296,20 @@ RichTextEdit::RichTextEdit(QWidget *parent)
 		if( viewport() )
 			viewport()->update();
 	});
+	m_bgLayoutTimer = new QTimer(this);
+	m_bgLayoutTimer->setSingleShot(true);
+	m_bgLayoutTimer->setInterval(0);
+	connect(m_bgLayoutTimer, &QTimer::timeout, this, [this]() {
+		processBackgroundLayoutChunk();
+	});
 	if( QScrollBar *vsb = verticalScrollBar() ) {
 		connect(vsb, &QScrollBar::valueChanged, this, [this](int) {
+			if( !isLayoutComplete() && viewport() ) {
+				const qreal scale = zoomScale();
+				const qreal vpH = static_cast<qreal>(viewport()->height()) / scale;
+				const qreal visBot = static_cast<qreal>(verticalScrollBar()->value()) / scale + vpH;
+				ensureLayoutToY(visBot + vpH * 0.5);
+			}
 			if( hasFocus() )
 				updateImeCursor();
 		});
@@ -1378,6 +1391,649 @@ void RichTextEdit::setBlocks(std::vector<RichBlock> blocks)
 	if( m_anchor.isValid() )
 		m_anchor = clampCursorPos(m_anchor);
 	relayout();
+}
+
+namespace {
+void shiftBlockGeometryY(RichBlock &blk, qreal dy)
+{
+	if( qAbs(dy) <= 1e-6 )
+		return;
+	if( blk.minY <= blk.maxY ) {
+		blk.minY += dy;
+		blk.maxY += dy;
+	}
+	if( blk.hasStartCheckpoint ) {
+		blk.startCheckpoint.curY += dy;
+		blk.startCheckpoint.maxBottom += dy;
+	}
+	blk.firstLineY += dy;
+	if( blk.startColumnRect.isValid() )
+		blk.startColumnRect.translate(0.0, dy);
+	if( blk.markerRect.isValid() )
+		blk.markerRect.translate(0.0, dy);
+	if( blk.imageRect.isValid() )
+		blk.imageRect.translate(0.0, dy);
+	for( QRectF &br : blk.bgRects )
+		br.translate(0.0, dy);
+	for( RichBlock::LineHyphen &lh : blk.lineHyphens ) {
+		lh.baselinePos.ry() += dy;
+		lh.bgRect.translate(0.0, dy);
+	}
+	for( RichInlineObject &obj : blk.inlineObjects ) {
+		if( obj.drawRect.isValid() )
+			obj.drawRect.translate(0.0, dy);
+	}
+	if( blk.layout ) {
+		const int lc = blk.layout->lineCount();
+		for( int li = 0; li < lc; ++li ) {
+			QTextLine tl = blk.layout->lineAt(li);
+			tl.setPosition(tl.position() + QPointF(0.0, dy));
+		}
+	}
+	for( auto &ll : blk.lineLayouts ) {
+		if( ll && ll->lineCount() > 0 ) {
+			QTextLine tl = ll->lineAt(0);
+			tl.setPosition(tl.position() + QPointF(0.0, dy));
+		}
+	}
+	if( blk.table ) {
+		if( blk.table->tableRect.isValid() )
+			blk.table->tableRect.translate(0.0, dy);
+		for( RichTableCell &cell : blk.table->cells ) {
+			if( cell.cellRect.isValid() )
+				cell.cellRect.translate(0.0, dy);
+			cell.textPos.ry() += dy;
+		}
+	}
+	if( blk.box ) {
+		if( blk.box->boxRect.isValid() )
+			blk.box->boxRect.translate(0.0, dy);
+		for( RichBoxData::ArrowDraw &ar : blk.box->arrows )
+			ar.rect.translate(0.0, dy);
+		for( RichBlock &hb : blk.box->headerBlocks )
+			shiftBlockGeometryY(hb, dy);
+		for( auto &col : blk.box->children ) {
+			for( RichBlock &cb : col )
+				shiftBlockGeometryY(cb, dy);
+		}
+	}
+}
+
+void shiftBlockSourcePos(RichBlock &blk, int lineDelta, int charDelta)
+{
+	if( lineDelta != 0 ) {
+		if( blk.srcStartLine >= 0 )
+			blk.srcStartLine += lineDelta;
+		if( blk.srcEndLine >= 0 )
+			blk.srcEndLine += lineDelta;
+	}
+	if( charDelta != 0 ) {
+		for( RichSyncSpan &sp : blk.syncSpans )
+			sp.srcPos += charDelta;
+	}
+	if( blk.box ) {
+		for( RichBlock &hb : blk.box->headerBlocks )
+			shiftBlockSourcePos(hb, lineDelta, charDelta);
+		for( auto &col : blk.box->children ) {
+			for( RichBlock &cb : col )
+				shiftBlockSourcePos(cb, lineDelta, charDelta);
+		}
+	}
+}
+}	//	namespace
+
+void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vector<RichBlock> replacement,
+                                      int lineDeltaAfter, int srcCharDeltaAfter)
+{
+	const int origCount = static_cast<int>(m_blocks.size());
+	if( startIndex < 0 || removeCount <= 0 || startIndex + removeCount > origCount || replacement.empty() ) {
+		relayout();
+		return;
+	}
+
+	const int insertCount = static_cast<int>(replacement.size());
+	const int oldNextIndex = m_layoutState.nextIndex;
+	const bool afterLaidOut = m_layoutState.initialized && (startIndex >= oldNextIndex);
+
+	bool canInPlace = !afterLaidOut && !m_pageColumnsEnabled && m_layoutRects.isEmpty()
+		&& viewport() != nullptr && (startIndex + removeCount <= oldNextIndex);
+	for( const RichBlock &rb : replacement ) {
+		if( rb.table || rb.box || !rb.image.isNull() || rb.blockStyle.horizontalRule ) {
+			canInPlace = false;
+			break;
+		}
+	}
+	qreal oldStartY = m_margin;
+	qreal oldEndY = m_margin;
+	if( canInPlace ) {
+		if( startIndex > 0 ) {
+			const RichBlock &prev = m_blocks[static_cast<size_t>(startIndex - 1)];
+			if( prev.maxY < prev.minY ) {
+				canInPlace = false;
+			} else {
+				oldStartY = prev.maxY + prev.blockStyle.bottomMargin;
+				if( prev.blockStyle.headingSeparator )
+					oldStartY += 4.0;
+			}
+		}
+		const RichBlock &lastRem = m_blocks[static_cast<size_t>(startIndex + removeCount - 1)];
+		if( lastRem.maxY < lastRem.minY ) {
+			canInPlace = false;
+		} else {
+			oldEndY = lastRem.maxY + lastRem.blockStyle.bottomMargin;
+			if( lastRem.blockStyle.headingSeparator )
+				oldEndY += 4.0;
+		}
+	}
+
+	//	チェックポイント保存（ページレイアウト ON 等で部分再開・O(1) 判定に利用）
+	const bool hasStartCp = !afterLaidOut && m_layoutState.initialized
+		&& (startIndex < oldNextIndex) && m_blocks[static_cast<size_t>(startIndex)].hasStartCheckpoint;
+	const RichLayoutCheckpoint startCp = hasStartCp ? m_blocks[static_cast<size_t>(startIndex)].startCheckpoint : RichLayoutCheckpoint{};
+	const bool hasAfterCp = hasStartCp && (startIndex + removeCount < oldNextIndex)
+		&& m_blocks[static_cast<size_t>(startIndex + removeCount)].hasStartCheckpoint;
+	const RichLayoutCheckpoint afterCp = hasAfterCp ? m_blocks[static_cast<size_t>(startIndex + removeCount)].startCheckpoint : RichLayoutCheckpoint{};
+
+	auto eraseIt = m_blocks.begin() + startIndex;
+	m_blocks.erase(eraseIt, eraseIt + removeCount);
+	m_blocks.insert(
+		m_blocks.begin() + startIndex,
+		std::make_move_iterator(replacement.begin()),
+		std::make_move_iterator(replacement.end()));
+
+	if( lineDeltaAfter != 0 || srcCharDeltaAfter != 0 ) {
+		for( size_t i = static_cast<size_t>(startIndex + insertCount); i < m_blocks.size(); ++i )
+			shiftBlockSourcePos(m_blocks[i], lineDeltaAfter, srcCharDeltaAfter);
+	}
+
+	if( m_cursor.isValid() )
+		m_cursor = clampCursorPos(m_cursor);
+	if( m_anchor.isValid() )
+		m_anchor = clampCursorPos(m_anchor);
+
+	//	未レイアウト領域の編集：レイアウト済み領域に一切影響しないため即時終了
+	if( afterLaidOut ) {
+		updateEstimatedContentHeight();
+		if( m_bgLayoutTimer && !m_bgLayoutTimer->isActive() && !isLayoutComplete() )
+			m_bgLayoutTimer->start(0);
+		return;
+	}
+
+	if( canInPlace ) {
+		m_layoutState.nextIndex = oldNextIndex - removeCount + insertCount;
+		if( relayoutBlocksRangeInPlace(startIndex, insertCount, oldStartY, oldEndY) )
+			return;
+	}
+
+	//	ページレイアウト ON（多段組含む）でのチェックポイント部分再開＋O(1) 不変判定
+	if( hasStartCp && m_footnotes.empty() ) {
+		if( m_bgLayoutTimer )
+			m_bgLayoutTimer->stop();
+		const IncrementalLayoutState savedState = m_layoutState;
+		const QVector<QRectF> savedPages = m_pageRects;
+		const QVector<PageGuideSpan> savedGuides = m_pageGuideSpans;
+
+		restoreLayoutCheckpoint(startCp, startIndex);
+
+		const QFont baseFont = font();
+		const qreal bodyLineSpacing = qMax(1.0, QFontMetricsF(baseFont).lineSpacing());
+		const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+		const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+		const qreal pageContentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
+		const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+
+		for( int k = 0; k < insertCount; ++k ) {
+			layoutOneBlock(static_cast<size_t>(startIndex + k), baseFont, bodyLineSpacing, isDark,
+			               pageContentW, pageContentH, pageColW);
+			m_layoutState.nextIndex = startIndex + k + 1;
+		}
+
+		//	置換ブロック直後のレイアウト状態が変更前と一致していれば、後続ブロックは全て不変（O(1)）
+		if( hasAfterCp
+			&& m_layoutState.curPageIdx == afterCp.pageIdx
+			&& m_layoutState.curColIdx == afterCp.colIdx
+			&& m_layoutState.rectIdx == afterCp.rectIdx
+			&& qAbs(m_layoutState.curY - afterCp.curY) < 0.01
+			&& qAbs(m_layoutState.sectionTopY - afterCp.sectionTopY) < 0.01
+			&& qAbs(m_layoutState.sectionMaxY - afterCp.sectionMaxY) < 0.01
+			&& m_layoutState.hasColumnContentInSection == afterCp.hasColumnContentInSection
+			&& m_layoutState.prevWasSpanAll == afterCp.prevWasSpanAll
+			&& static_cast<int>(m_pageGuideSpans.size()) == afterCp.guideSpanCount )
+		{
+			m_layoutState = savedState;
+			m_layoutState.nextIndex = oldNextIndex - removeCount + insertCount;
+			m_pageRects = savedPages;
+			m_pageGuideSpans = savedGuides;
+			if( viewport() )
+				viewport()->update();
+			if( !isLayoutComplete() && m_bgLayoutTimer )
+				m_bgLayoutTimer->start(0);
+			return;
+		}
+
+		//	高さや段送りが変化した場合は可視領域＋余裕まで同期レイアウトし、残りをバックグラウンドへ
+		const qreal scale = zoomScale();
+		const qreal vpH = viewport() ? (static_cast<qreal>(viewport()->height()) / scale) : 600.0;
+		const qreal targetY = currentViewportBottomLogical() + vpH * 0.5;
+		stepLayoutBlocks(targetY, -1, 0);
+		if( isLayoutComplete() ) {
+			finalizeLayout();
+		} else {
+			updateEstimatedContentHeight();
+			if( viewport() )
+				viewport()->update();
+			if( m_bgLayoutTimer )
+				m_bgLayoutTimer->start(0);
+		}
+		return;
+	}
+
+	relayout();
+}
+
+bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, qreal oldStartY, qreal oldEndY)
+{
+	if( m_pageColumnsEnabled || !m_layoutRects.isEmpty() || !viewport() )
+		return false;
+	const qreal scale = zoomScale();
+	const qreal vpW = qMax(80.0, static_cast<qreal>(viewport()->width()));
+	const qreal availW = qMax(40.0, vpW / scale - m_margin * 2.0);
+	const QRectF curRect(m_margin, m_margin, availW, 0.0);
+	const QFont baseFont = font();
+	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+
+	qreal curY = oldStartY;
+	for( int bi = startIndex; bi < startIndex + insertCount; ++bi ) {
+		RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
+		blk.hasStartCheckpoint = true;
+		blk.startCheckpoint = {};
+		blk.startCheckpoint.curY = curY;
+		blk.startCheckpoint.maxBottom = curY;
+		QFont blkFont = baseFont;
+		if( blk.baseCharStyle.monospace ) {
+			blkFont = resolveMonospaceFont(blk.baseCharStyle.fontPointSize > 0.0 ? blk.baseCharStyle.fontPointSize : baseFont.pointSizeF());
+		} else {
+			if( !blk.baseCharStyle.fontFamily.isEmpty() )
+				blkFont.setFamily(blk.baseCharStyle.fontFamily);
+			if( blk.baseCharStyle.fontPointSize > 0.0 )
+				blkFont.setPointSizeF(blk.baseCharStyle.fontPointSize);
+		}
+		if( blk.baseCharStyle.bold )
+			blkFont.setBold(true);
+		if( blk.baseCharStyle.italic )
+			blkFont.setItalic(true);
+
+		const QFontMetricsF fm(blkFont);
+		const qreal emptyLineH = qMax(12.0, fm.lineSpacing());
+		if( curY > m_margin && blk.blockStyle.topMargin > 0.0 )
+			curY += blk.blockStyle.topMargin;
+
+		blk.minY = std::numeric_limits<qreal>::max();
+		blk.maxY = std::numeric_limits<qreal>::lowest();
+		blk.firstLineY = curY;
+		blk.firstLineH = emptyLineH;
+		blk.startColumnRect = curRect;
+		blk.markerRect = QRectF();
+		blk.imageRect = QRectF();
+		blk.lineLayouts.clear();
+		blk.lineHyphens.clear();
+		blk.bgRects.clear();
+
+		const bool wantUniformJustify = ((blk.blockStyle.alignment & Qt::AlignJustify) != 0);
+		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
+		const bool hasBgBox = blk.blockStyle.bgColor.isValid()
+			|| blk.blockStyle.borderColor.isValid()
+			|| blk.blockStyle.leftBarWidth > 0.0;
+		if( hasBgBox && blk.blockStyle.padTop > 0.0 )
+			curY += blk.blockStyle.padTop;
+
+		QTextOption opt;
+		opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+		opt.setAlignment(wantUniformJustify ? Qt::AlignLeft : blk.blockStyle.alignment);
+		blk.layout->setTextOption(opt);
+
+		QList<QTextLayout::FormatRange> spanFormats;
+		if( !blk.spans.empty() ) {
+			spanFormats.reserve(static_cast<qsizetype>(blk.spans.size()));
+			for( const RichInlineSpan &sp : blk.spans ) {
+				if( sp.length <= 0 )
+					continue;
+				QTextLayout::FormatRange fr;
+				fr.start = sp.start;
+				fr.length = sp.length;
+				fr.format = toTextCharFormat(sp.style, blkFont, isDark);
+				spanFormats.append(fr);
+			}
+		}
+		QVector<qreal> baseSpacing;
+		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth);
+		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
+			QList<QTextLayout::FormatRange> initFormats = spanFormats;
+			if( hasJaEnSpacing )
+				appendSpacingFormatRanges(baseSpacing, initFormats);
+			blk.layout->setFormats(initFormats);
+		}
+
+		qreal leftM = blk.blockStyle.leftMargin;
+		if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
+			const qreal numW = fm.horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
+			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
+			blk.blockStyle.leftMargin = leftM;
+		}
+		const qreal rightM = blk.blockStyle.rightMargin;
+		const qreal lineW = qMax(10.0, curRect.width() - leftM - rightM);
+
+		QVector<JustifyLineSnapshot> justifySnapshots;
+		auto recordBgSegment = [&](qreal lineTop, qreal lineBot) {
+			if( !hasBgBox )
+				return;
+			const qreal segTop = lineTop - blk.blockStyle.padTop;
+			const qreal segBot = lineBot + blk.blockStyle.padBottom;
+			if( !blk.bgRects.isEmpty() )
+				blk.bgRects.back().setBottom(qMax(blk.bgRects.back().bottom(), segBot));
+			else
+				blk.bgRects.append(QRectF(curRect.left(), segTop, curRect.width(), qMax(1.0, segBot - segTop)));
+			blk.minY = qMin(blk.minY, segTop);
+			blk.maxY = qMax(blk.maxY, segBot);
+		};
+
+		blk.layout->beginLayout();
+		if( blk.displayText.isEmpty() ) {
+			QTextLine line = blk.layout->createLine();
+			if( line.isValid() ) {
+				line.setLineWidth(lineW);
+				line.setPosition(QPointF(curRect.left() + leftM, curY));
+				const qreal lh = qMax(emptyLineH, line.height());
+				blk.minY = curY;
+				blk.maxY = curY + lh;
+				blk.firstLineY = curY;
+				blk.firstLineH = lh;
+				recordBgSegment(curY, curY + lh);
+				curY += lh;
+			} else {
+				blk.minY = curY;
+				blk.maxY = curY + emptyLineH;
+				blk.firstLineY = curY;
+				blk.firstLineH = emptyLineH;
+				recordBgSegment(curY, curY + emptyLineH);
+				curY += emptyLineH;
+			}
+		} else {
+			const bool allowHangingPunct = (blk.blockStyle.headingLevel == 0 && !blk.baseCharStyle.monospace);
+			const int textLen = static_cast<int>(blk.displayText.size());
+			auto resolveCharStyleAt = [&](int charIdx, QFont &outF, QColor &outFg, QColor &outBg) {
+				outF = blkFont;
+				outFg = blk.baseCharStyle.foreground;
+				outBg = QColor();
+				for( const RichInlineSpan &sp : blk.spans ) {
+					if( charIdx >= sp.start && charIdx < sp.start + sp.length ) {
+						const QTextCharFormat cf = toTextCharFormat(sp.style, blkFont, isDark);
+						if( sp.style.monospace )
+							outF = resolveMonospaceFont(sp.style.fontPointSize > 0.0 ? sp.style.fontPointSize : blkFont.pointSizeF());
+						else {
+							if( !sp.style.fontFamily.isEmpty() ) outF.setFamily(sp.style.fontFamily);
+							if( sp.style.fontPointSize > 0.0 ) outF.setPointSizeF(sp.style.fontPointSize);
+						}
+						if( sp.style.bold ) outF.setBold(true);
+						if( sp.style.italic ) outF.setItalic(true);
+						if( cf.foreground().style() != Qt::NoBrush ) outFg = cf.foreground().color();
+						if( cf.background().style() != Qt::NoBrush ) outBg = cf.background().color();
+					}
+				}
+			};
+			bool recordedStartRect = false;
+			for( ;; ) {
+				QTextLine line = blk.layout->createLine();
+				if( !line.isValid() )
+					break;
+				line.setLineWidth(lineW);
+
+				int hungChars = 0;
+				qreal bodyNatW = line.naturalTextWidth();
+				bool hasHyphen = false;
+				qreal hyphenW = 0.0;
+				QFont hyphenFont = blkFont;
+				QColor hyphenColor = blk.baseCharStyle.foreground;
+				QColor hyphenBg;
+
+				if( allowHangingPunct ) {
+					const int origLen = line.textLength();
+					const int nextIdx = line.textStart() + origLen;
+					auto closingHalfWidth = [&](int charIdx) -> qreal {
+						QFont cf;
+						QColor fg, bg;
+						resolveCharStyleAt(charIdx, cf, fg, bg);
+						return QFontMetricsF(cf).horizontalAdvance(blk.displayText[charIdx]) * 0.5;
+					};
+					auto isLineEndHalfWidthChar = [](QChar c) -> bool {
+						return isFullwidthClosingBracket(c) || isHangingPunctuation(c);
+					};
+					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
+						if( m_hangingPunctuation && isHangingPunctuation(blk.displayText[nextIdx]) ) {
+							if( setExactLineLength(line, origLen + 1, textLen) )
+								hungChars = 1;
+							else
+								line.setLineWidth(lineW);
+						} else if( m_hangingPunctuation && nextIdx + 1 < textLen
+							&& !blk.displayText[nextIdx].isHighSurrogate()
+							&& blk.displayText[nextIdx] != QChar::LineSeparator
+							&& isHangingPunctuation(blk.displayText[nextIdx + 1]) )
+						{
+							if( setExactLineLength(line, origLen + 2, textLen) ) {
+								const qreal withPrevW = line.cursorToX(line.textStart() + origLen + 1);
+								if( withPrevW <= lineW + 0.5 ) {
+									bodyNatW = withPrevW;
+									hungChars = 1;
+								} else {
+									line.setLineWidth(lineW);
+								}
+							} else {
+								line.setLineWidth(lineW);
+							}
+						} else if( m_hangingPunctuation && nextIdx + 2 < textLen
+							&& !blk.displayText[nextIdx].isHighSurrogate()
+							&& blk.displayText[nextIdx] != QChar::LineSeparator
+							&& isFullwidthClosingBracket(blk.displayText[nextIdx + 1])
+							&& isHangingPunctuation(blk.displayText[nextIdx + 2]) )
+						{
+							if( setExactLineLength(line, origLen + 3, textLen) ) {
+								const qreal withCloseW = line.cursorToX(line.textStart() + origLen + 2);
+								if( withCloseW <= lineW + 0.5 ) {
+									bodyNatW = withCloseW;
+									hungChars = 1;
+								} else {
+									line.setLineWidth(lineW);
+								}
+							} else {
+								line.setLineWidth(lineW);
+							}
+						} else if( m_lineEndHalfWidth && isLineEndHalfWidthChar(blk.displayText[nextIdx]) ) {
+							const qreal halfW = closingHalfWidth(nextIdx);
+							if( setExactLineLength(line, origLen + 1, textLen) ) {
+								const qreal withCloseW = line.naturalTextWidth();
+								if( withCloseW <= lineW + halfW + 0.5 )
+									bodyNatW = qMax(0.0, withCloseW - halfW);
+								else
+									line.setLineWidth(lineW);
+							} else {
+								line.setLineWidth(lineW);
+							}
+						} else if( m_lineEndHalfWidth && nextIdx + 1 < textLen
+							&& !blk.displayText[nextIdx].isHighSurrogate()
+							&& blk.displayText[nextIdx] != QChar::LineSeparator
+							&& isLineEndHalfWidthChar(blk.displayText[nextIdx + 1]) )
+						{
+							const qreal halfW = closingHalfWidth(nextIdx + 1);
+							if( setExactLineLength(line, origLen + 2, textLen) ) {
+								const qreal with2W = line.naturalTextWidth();
+								if( with2W <= lineW + halfW + 0.5 )
+									bodyNatW = qMax(0.0, with2W - halfW);
+								else
+									line.setLineWidth(lineW);
+							} else {
+								line.setLineWidth(lineW);
+							}
+						} else if( isIdentChar(blk.displayText[nextIdx]) ) {
+							int wordEnd = nextIdx;
+							while( wordEnd < textLen && isIdentChar(blk.displayText[wordEnd]) )
+								++wordEnd;
+							const QVector<WordSplitCandidate> cands = findIdentifierSplitCandidates(blk.displayText, nextIdx, wordEnd);
+							if( !cands.isEmpty() ) {
+								bool splitApplied = false;
+								for( int ci = static_cast<int>(cands.size()) - 1; ci >= 0; --ci ) {
+									const WordSplitCandidate &cand = cands[ci];
+									QFont wf;
+									QColor wfg, wbg;
+									resolveCharStyleAt(nextIdx + cand.offset - 1, wf, wfg, wbg);
+									const qreal hw = cand.addHyphen ? QFontMetricsF(wf).horizontalAdvance(QChar('-')) : 0.0;
+									if( setExactLineLength(line, origLen + cand.offset) ) {
+										const qreal candW = line.naturalTextWidth();
+										if( candW + hw <= lineW + 0.5 ) {
+											bodyNatW = candW + hw;
+											hasHyphen = cand.addHyphen;
+											hyphenW = hw;
+											hyphenFont = wf;
+											hyphenColor = wfg;
+											hyphenBg = wbg;
+											splitApplied = true;
+											break;
+										}
+									}
+								}
+								if( !splitApplied )
+									line.setLineWidth(lineW);
+							}
+						}
+						if( m_lineEndHalfWidth && line.textLength() == origLen && isLineEndHalfWidthChar(blk.displayText[nextIdx - 1]) ) {
+							const qreal halfW = closingHalfWidth(nextIdx - 1);
+							bodyNatW = qMax(0.0, bodyNatW - halfW);
+						}
+					}
+				}
+
+				if( !recordedStartRect ) {
+					blk.firstLineY = curY;
+					blk.firstLineH = line.height();
+					recordedStartRect = true;
+				}
+				const QPointF linePos(curRect.left() + leftM, curY);
+				line.setPosition(linePos);
+				if( wantUniformJustify || hasHyphen ) {
+					justifySnapshots.append({
+						line.textStart(), line.textLength(), linePos, lineW, bodyNatW,
+						line.ascent(), line.height(), hungChars,
+						hasHyphen, hyphenW, hyphenFont, hyphenColor, hyphenBg
+					});
+				}
+				const qreal lh = line.height();
+				qreal extraTop = 0.0;
+				qreal extraBot = 0.0;
+				if( !blk.inlineObjects.empty() ) {
+					const int ls = line.textStart();
+					const int le = ls + line.textLength();
+					for( const RichInlineObject &obj : blk.inlineObjects ) {
+						if( obj.charIndex >= ls && obj.charIndex < le && obj.logicalHeight > lh ) {
+							const qreal halfExtra = (obj.logicalHeight - lh) * 0.5 + 1.0;
+							extraTop = qMax(extraTop, halfExtra);
+							extraBot = qMax(extraBot, halfExtra);
+						}
+					}
+				}
+				if( extraTop > 0.0 ) {
+					curY += extraTop;
+					line.setPosition(QPointF(curRect.left() + leftM, curY));
+				}
+				const QPointF finalLinePos(curRect.left() + leftM, curY);
+				if( !justifySnapshots.isEmpty() && justifySnapshots.back().start == line.textStart() )
+					justifySnapshots.back().pos = finalLinePos;
+				blk.minY = qMin(blk.minY, curY - extraTop);
+				blk.maxY = qMax(blk.maxY, curY + lh + extraBot);
+				recordBgSegment(curY - extraTop, curY + lh + extraBot);
+				curY += lh + extraBot;
+			}
+		}
+		blk.layout->endLayout();
+
+		if( wantUniformJustify && justifySnapshots.size() > 1 ) {
+			buildUniformJustifiedLineLayouts(blk, blkFont, spanFormats, baseSpacing, justifySnapshots);
+		} else if( !justifySnapshots.isEmpty() ) {
+			for( const JustifyLineSnapshot &sn : justifySnapshots ) {
+				if( !sn.hasHyphen )
+					continue;
+				const qreal textEndX = sn.pos.x() + (sn.naturalWidth - sn.hyphenWidth);
+				RichBlock::LineHyphen lh;
+				lh.baselinePos = QPointF(textEndX, sn.pos.y() + sn.ascent);
+				lh.bgRect = QRectF(textEndX, sn.pos.y(), sn.hyphenWidth + 1.0, sn.height);
+				lh.font = sn.hyphenFont;
+				lh.color = sn.hyphenColor;
+				lh.bgColor = sn.hyphenBgColor;
+				blk.lineHyphens.append(lh);
+			}
+		}
+
+		if( !blk.inlineObjects.empty() ) {
+			for( RichInlineObject &obj : blk.inlineObjects ) {
+				obj.drawRect = QRectF();
+				if( obj.image.isNull() || obj.logicalWidth <= 0.0 || obj.logicalHeight <= 0.0 )
+					continue;
+				if( !blk.lineLayouts.empty() && blk.lineLayouts.size() == static_cast<size_t>(justifySnapshots.size()) ) {
+					for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+						const JustifyLineSnapshot &sn = justifySnapshots[static_cast<qsizetype>(li)];
+						if( obj.charIndex >= sn.start && obj.charIndex < sn.start + sn.length && blk.lineLayouts[li] && blk.lineLayouts[li]->lineCount() > 0 ) {
+							const QTextLine ln = blk.lineLayouts[li]->lineAt(0);
+							const qreal ox = ln.cursorToX(obj.charIndex - sn.start);
+							const qreal oy = ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
+							obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
+							break;
+						}
+					}
+				} else if( blk.layout ) {
+					const QTextLine ln = blk.layout->lineForTextPosition(obj.charIndex);
+					if( ln.isValid() ) {
+						const qreal ox = ln.cursorToX(obj.charIndex);
+						const qreal oy = ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
+						obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
+					}
+				}
+			}
+		}
+
+		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
+			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
+		{
+			const qreal boxSz = qBound(10.0, blk.firstLineH * 0.68, 15.0);
+			const qreal markerRight = blk.startColumnRect.left() + blk.blockStyle.leftMargin - 6.0;
+			const qreal cy = blk.firstLineY + blk.firstLineH * 0.5;
+			blk.markerRect = QRectF(markerRight - boxSz - 2.0, cy - boxSz * 0.5, boxSz, boxSz);
+		}
+		if( hasBgBox && blk.blockStyle.padBottom > 0.0 )
+			curY += blk.blockStyle.padBottom;
+		if( blk.blockStyle.headingSeparator && blk.maxY >= blk.minY )
+			curY += 4.0;
+		if( blk.blockStyle.bottomMargin > 0.0 )
+			curY += blk.blockStyle.bottomMargin;
+	}
+
+	const qreal deltaY = curY - oldEndY;
+	if( qAbs(deltaY) > 1e-4 ) {
+		const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
+		for( size_t i = static_cast<size_t>(startIndex + insertCount); i < laidEnd; ++i )
+			shiftBlockGeometryY(m_blocks[i], deltaY);
+		for( PageFootnoteArea &fa : m_pageFootnotes ) {
+			fa.areaRect.translate(0.0, deltaY);
+			fa.sepLineY += deltaY;
+			for( RichBlock &fb : fa.blocks )
+				shiftBlockGeometryY(fb, deltaY);
+		}
+		m_layoutState.curY += deltaY;
+		m_layoutState.maxBottom = qMax(0.0, m_layoutState.maxBottom + deltaY);
+		m_contentHeight = qMax(0.0, m_contentHeight + deltaY);
+		updateScrollBars();
+	}
+	if( viewport() )
+		viewport()->update();
+	return true;
 }
 
 void RichTextEdit::setFootnotes(std::vector<RichFootnoteEntry> footnotes, bool doRelayout)

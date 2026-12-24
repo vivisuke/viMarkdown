@@ -2555,6 +2555,13 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 	normalized.replace(QChar('\r'), QChar('\n'));
 	m_lastMarkdown = normalized;
+	m_lastMarkdownDirty = false;
+	m_hasCssRules = false;
+	m_hasDivBlocks = false;
+	m_hasToc = false;
+	m_hasFootnotes = false;
+	m_hasHeadingAutoNum = false;
+	m_hasHtmlComments = false;
 
 	const qreal basePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
 	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
@@ -3544,8 +3551,29 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			fnEntries.push_back(std::move(entry));
 		}
 	}
+	m_hasCssRules = !cssRules.isEmpty();
+	m_hasFootnotes = !fnCollector.entries.isEmpty();
+	m_hasHeadingAutoNum = (headingNumBase > 0);
+	for( const QString &sl : lines ) {
+		const QString st = sl.trimmed();
+		if( st.startsWith(QStringLiteral("::toc"), Qt::CaseInsensitive) )
+			m_hasToc = true;
+		if( sl.contains(QStringLiteral("<div"), Qt::CaseInsensitive) || sl.contains(QStringLiteral("</div"), Qt::CaseInsensitive) )
+			m_hasDivBlocks = true;
+		if( sl.contains(QStringLiteral("<!--")) || sl.contains(QStringLiteral("-->")) )
+			m_hasHtmlComments = true;
+	}
 	setFootnotes(std::move(fnEntries), false);
 	setBlocks(std::move(blocks));
+}
+
+const QString &MarkdownPreview::currentMarkdown() const
+{
+	if( m_lastMarkdownDirty ) {
+		m_lastMarkdown = m_srcLines.join(QChar('\n'));
+		m_lastMarkdownDirty = false;
+	}
+	return m_lastMarkdown;
 }
 
 void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
@@ -3600,10 +3628,337 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 
 void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool *outHeadingsChanged)
 {
-	Q_UNUSED(hintSrcLine);
 	if( outHeadingsChanged )
 		*outHeadingsChanged = false;
-	setMarkdown(srcDoc);
+	if( !srcDoc ) {
+		m_lastMarkdown.clear();
+		m_lastMarkdownDirty = false;
+		clear();
+		return;
+	}
+
+	ViewLineMgr &mgr = srcDoc->lineMgr();
+	const int nLines = mgr.lineCount();
+	const int prevLines = static_cast<int>(m_srcLines.size());
+	const int newTotalChars = static_cast<int>(srcDoc->characterCount());
+	const auto &curBlocks = blocks();
+
+	auto fallbackFull = [&]() {
+		if( outHeadingsChanged )
+			*outHeadingsChanged = true;
+		setMarkdown(srcDoc);
+	};
+
+	if( m_hasCssRules || m_hasDivBlocks || m_hasHtmlComments
+		|| prevLines <= 0 || curBlocks.empty()
+		|| hintSrcLine < 0 || hintSrcLine >= nLines )
+	{
+		fallbackFull();
+		return;
+	}
+
+	auto getRawLine = [srcDoc](int ln) -> QString {
+		QString s = srcDoc->findBlockByNumber(ln).text();
+		if( s.endsWith(QChar('\n')) ) s.chop(1);
+		if( s.endsWith(QChar('\r')) ) s.chop(1);
+		return s;
+	};
+
+	auto isSafeSimpleLine = [&](const QString &line) -> bool {
+		const QString trimmed = line.trimmed();
+		if( trimmed.isEmpty() )
+			return true;
+		if( isCodeFenceLine(line) || isStyleFenceOpen(line) || isStyleFenceClose(line) )
+			return false;
+		if( trimmed.startsWith(QStringLiteral("$$"))
+			|| trimmed.startsWith(QStringLiteral("::"))
+			|| trimmed.startsWith(QStringLiteral(">"))
+			|| trimmed.startsWith(QStringLiteral("Table:"), Qt::CaseInsensitive)
+			|| trimmed.startsWith(QStringLiteral("|")) )
+			return false;
+		if( line.contains(QStringLiteral("^["))
+			|| line.contains(QStringLiteral("<!--"))
+			|| line.contains(QStringLiteral("-->"))
+			|| line.contains(QStringLiteral("<style"), Qt::CaseInsensitive)
+			|| line.contains(QStringLiteral("</style"), Qt::CaseInsensitive)
+			|| line.contains(QStringLiteral("<div"), Qt::CaseInsensitive)
+			|| line.contains(QStringLiteral("</div"), Qt::CaseInsensitive)
+			|| line.contains(QStringLiteral("<img"), Qt::CaseInsensitive)
+			|| line.contains(QStringLiteral("!["))
+			|| line.contains(QChar('|'))
+			|| line.contains(QStringLiteral(":br:"), Qt::CaseInsensitive) )
+			return false;
+		if( trimmed.size() >= 3 && (trimmed[0] == QChar('-') || trimmed[0] == QChar('*') || trimmed[0] == QChar('_')) ) {
+			int cnt = 0;
+			bool hrOk = true;
+			for( const QChar ch : trimmed ) {
+				if( ch == trimmed[0] ) ++cnt;
+				else if( ch != QChar(' ') && ch != QChar('\t') ) { hrOk = false; break; }
+			}
+			if( hrOk && cnt >= 3 )
+				return false;
+		}
+		int dummyIndent = 0, dummyNum = 0;
+		QString dummyRest;
+		ProtoBoxOptions dummyBox;
+		if( parseNumListLine(line, dummyIndent, dummyNum, dummyRest) )
+			return false;
+		if( parseProtoBoxLine(line, dummyIndent, dummyBox, dummyRest) )
+			return false;
+		//	リスト継続行（先頭空白ありの通常行）は前行に依存するためフォールバック
+		if( !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t')) ) {
+			bool dummyChk = false;
+			if( !parseCheckboxLine(line, dummyIndent, dummyChk, dummyRest)
+				&& !parseListLine(line, dummyIndent, dummyRest) )
+				return false;
+		}
+		QString hText;
+		if( parseHeadingLine(line, hText) > 0 ) {
+			if( m_hasToc || m_hasHeadingAutoNum )
+				return false;
+			QString numRest;
+			if( stripAutoHeadingPrefix(hText, numRest) )
+				return false;
+		}
+		return true;
+	};
+
+	auto isSimpleBlock = [](const RichBlock &b, int expectedLine) -> bool {
+		if( b.srcStartLine != expectedLine || b.srcEndLine != expectedLine )
+			return false;
+		if( b.table || b.box || !b.image.isNull()
+			|| b.blockStyle.horizontalRule
+			|| b.blockStyle.spanAllColumns
+			|| b.blockStyle.leftBarWidth > 0.0
+			|| b.blockStyle.bgColor.isValid()
+			|| b.blockStyle.listMarker == RichListMarker::Ordered
+			|| !b.footnoteRefs.empty() )
+			return false;
+		return true;
+	};
+
+	auto findUniqueBlockForLine = [&](int srcLn) -> int {
+		int found = -1;
+		int lo = 0;
+		int hi = static_cast<int>(curBlocks.size()) - 1;
+		while( lo <= hi ) {
+			const int mid = (lo + hi) / 2;
+			const int s = curBlocks[static_cast<size_t>(mid)].srcStartLine;
+			if( s < srcLn )
+				lo = mid + 1;
+			else if( s > srcLn )
+				hi = mid - 1;
+			else {
+				found = mid;
+				break;
+			}
+		}
+		if( found < 0 )
+			return -1;
+		if( found > 0 && curBlocks[static_cast<size_t>(found - 1)].srcStartLine == srcLn )
+			return -1;
+		if( found + 1 < static_cast<int>(curBlocks.size()) && curBlocks[static_cast<size_t>(found + 1)].srcStartLine == srcLn )
+			return -1;
+		return found;
+	};
+
+	const qreal basePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
+	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
+	const QColor defaultFg = palette().color(QPalette::Text);
+	const Qt::Alignment bodyAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
+	constexpr qreal kListIndentStep = 20.0;
+
+	auto buildSingleLineBlock = [&](int srcLn, const QString &line, int lineStartPos, LineMgr::LineType &outType) -> RichBlock {
+		RichBlock blk;
+		blk.srcStartLine = srcLn;
+		blk.srcEndLine = srcLn;
+		QString parsedText;
+		int indent = 0;
+		bool checked = false;
+
+		if( const int level = parseHeadingLine(line, parsedText); level > 0 ) {
+			outType = LineMgr::LT_HEADING;
+			blk.blockStyle.headingLevel = level;
+			blk.blockStyle.keepWithNext = true;
+			blk.baseCharStyle.bold = true;
+			if( level == 1 ) {
+				if( m_headingStyle.h1Center )
+					blk.blockStyle.alignment = Qt::AlignCenter;
+				blk.blockStyle.spanAllColumns = true;
+				blk.blockStyle.topMargin = static_cast<qreal>(m_headingStyle.h1TopMarginPx);
+				blk.blockStyle.bottomMargin = static_cast<qreal>(m_headingStyle.h1BottomMarginPx);
+				blk.baseCharStyle.fontPointSize = basePt * (m_headingStyle.h1ScalePct / 100.0);
+			} else {
+				const int idx = qBound(0, level - 2, 4);
+				const HeadingLevelStyle &ls = m_headingStyle.levels[idx];
+				blk.blockStyle.topMargin = static_cast<qreal>(ls.topMarginPx);
+				blk.blockStyle.bottomMargin = static_cast<qreal>(ls.bottomMarginPx);
+				blk.baseCharStyle.fontPointSize = basePt * (ls.scalePct / 100.0);
+				if( ls.barWidthPx > 0 ) {
+					blk.blockStyle.leftMargin = static_cast<qreal>(ls.barWidthPx) + kHeadingBarGap;
+					blk.blockStyle.headingBarWidth = ls.barWidthPx;
+					blk.blockStyle.headingBarColor = m_headingDarkMode ? ls.darkBarColor : ls.lightBarColor;
+				}
+				blk.blockStyle.headingSeparator = ls.separator;
+			}
+			const int srcOff = lineStartPos + static_cast<int>(line.size() - parsedText.size());
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans);
+			return blk;
+		}
+		if( parseCheckboxLine(line, indent, checked, parsedText) ) {
+			outType = LineMgr::LT_CHECKBOX;
+			blk.blockStyle.alignment = bodyAlign;
+			blk.blockStyle.listMarker = checked ? RichListMarker::CheckboxChecked : RichListMarker::CheckboxUnchecked;
+			blk.blockStyle.listIndent = indent;
+			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 4.0;
+			blk.blockStyle.bottomMargin = 2.0;
+			const int srcOff = lineStartPos + static_cast<int>(line.size() - parsedText.size());
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans);
+			return blk;
+		}
+		if( parseListLine(line, indent, parsedText) ) {
+			outType = LineMgr::LT_LIST;
+			static const RichListMarker kBullets[3] = {
+				RichListMarker::Disc,
+				RichListMarker::Circle,
+				RichListMarker::Square,
+			};
+			blk.blockStyle.alignment = bodyAlign;
+			blk.blockStyle.listMarker = kBullets[indent % 3];
+			blk.blockStyle.listIndent = indent;
+			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep;
+			blk.blockStyle.bottomMargin = 2.0;
+			const int srcOff = lineStartPos + static_cast<int>(line.size() - parsedText.size());
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans);
+			return blk;
+		}
+		outType = LineMgr::LT_BODY;
+		blk.blockStyle.alignment = bodyAlign;
+		blk.blockStyle.bottomMargin = 2.0;
+		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, lineStartPos, &blk.syncSpans);
+		return blk;
+	};
+
+	//	Fast Path A: 単一行インプレース更新（行数変化なし）
+	if( nLines == prevLines ) {
+		const int bi = findUniqueBlockForLine(hintSrcLine);
+		if( bi >= 0 && isSimpleBlock(curBlocks[static_cast<size_t>(bi)], hintSrcLine) ) {
+			const QString newLine = getRawLine(hintSrcLine);
+			if( isSafeSimpleLine(newLine) ) {
+				const bool oldWasHeading = (curBlocks[static_cast<size_t>(bi)].blockStyle.headingLevel > 0);
+				if( !(oldWasHeading && (m_hasToc || m_hasHeadingAutoNum)) ) {
+					const int deltaChars = newTotalChars - m_srcTotalChars;
+					const int expectedDelta = static_cast<int>(newLine.size()) - static_cast<int>(m_srcLines[hintSrcLine].size());
+					//	複数行が同時に変わった場合（全置換など）は文字数差分が一致しないため安全にフォールバック
+					if( deltaChars == expectedDelta ) {
+						LineMgr::LineType newType = LineMgr::LT_BODY;
+						RichBlock newBlk = buildSingleLineBlock(hintSrcLine, newLine, m_srcLineStarts[hintSrcLine], newType);
+						if( newBlk.blockStyle.headingLevel != 1 ) {
+							m_srcLines[hintSrcLine] = newLine;
+							if( deltaChars != 0 ) {
+								for( int k = hintSrcLine + 1; k < nLines; ++k )
+									m_srcLineStarts[k] += deltaChars;
+								m_srcTotalChars = newTotalChars;
+							}
+							m_lastMarkdownDirty = true;
+							mgr.setLineType(hintSrcLine, newType);
+							if( outHeadingsChanged )
+								*outHeadingsChanged = (oldWasHeading || newType == LineMgr::LT_HEADING);
+							std::vector<RichBlock> rep;
+							rep.push_back(std::move(newBlk));
+							replaceBlocksRange(bi, 1, std::move(rep), 0, deltaChars);
+							return;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	//	Fast Path B: 1行分割（Enter による改行：行数 +1）
+	if( nLines == prevLines + 1 && hintSrcLine + 1 < nLines ) {
+		const int bi = findUniqueBlockForLine(hintSrcLine);
+		if( bi >= 0 && isSimpleBlock(curBlocks[static_cast<size_t>(bi)], hintSrcLine) ) {
+			const QString line0 = getRawLine(hintSrcLine);
+			const QString line1 = getRawLine(hintSrcLine + 1);
+			if( isSafeSimpleLine(line0) && isSafeSimpleLine(line1) ) {
+				const bool oldWasHeading = (curBlocks[static_cast<size_t>(bi)].blockStyle.headingLevel > 0);
+				if( !(oldWasHeading && (m_hasToc || m_hasHeadingAutoNum)) ) {
+					const int deltaChars = newTotalChars - m_srcTotalChars;
+					const int expectedDelta = static_cast<int>(line0.size()) + 1 + static_cast<int>(line1.size()) - static_cast<int>(m_srcLines[hintSrcLine].size());
+					if( deltaChars == expectedDelta ) {
+						const int start0 = m_srcLineStarts[hintSrcLine];
+						const int start1 = start0 + static_cast<int>(line0.size()) + 1;
+						LineMgr::LineType type0 = LineMgr::LT_BODY, type1 = LineMgr::LT_BODY;
+						RichBlock blk0 = buildSingleLineBlock(hintSrcLine, line0, start0, type0);
+						RichBlock blk1 = buildSingleLineBlock(hintSrcLine + 1, line1, start1, type1);
+						if( blk0.blockStyle.headingLevel != 1 && blk1.blockStyle.headingLevel != 1 ) {
+							m_srcLines[hintSrcLine] = line0;
+							m_srcLines.insert(hintSrcLine + 1, line1);
+							m_srcLineStarts.insert(hintSrcLine + 1, start1);
+							for( int k = hintSrcLine + 2; k < nLines; ++k )
+								m_srcLineStarts[k] += deltaChars;
+							m_srcTotalChars = newTotalChars;
+							m_lastMarkdownDirty = true;
+							mgr.setLineType(hintSrcLine, type0);
+							mgr.setLineType(hintSrcLine + 1, type1);
+							if( outHeadingsChanged )
+								*outHeadingsChanged = (oldWasHeading || type0 == LineMgr::LT_HEADING || type1 == LineMgr::LT_HEADING);
+							std::vector<RichBlock> rep;
+							rep.reserve(2);
+							rep.push_back(std::move(blk0));
+							rep.push_back(std::move(blk1));
+							replaceBlocksRange(bi, 1, std::move(rep), +1, deltaChars);
+							return;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	//	Fast Path C: 2行統合（Backspace / Delete による改行削除：行数 -1）
+	if( nLines == prevLines - 1 && hintSrcLine + 1 < prevLines ) {
+		const int bi0 = findUniqueBlockForLine(hintSrcLine);
+		const int bi1 = (bi0 >= 0 && bi0 + 1 < static_cast<int>(curBlocks.size())) ? (bi0 + 1) : -1;
+		if( bi0 >= 0 && bi1 >= 0
+			&& isSimpleBlock(curBlocks[static_cast<size_t>(bi0)], hintSrcLine)
+			&& isSimpleBlock(curBlocks[static_cast<size_t>(bi1)], hintSrcLine + 1) )
+		{
+			const QString mergedLine = getRawLine(hintSrcLine);
+			if( isSafeSimpleLine(mergedLine) ) {
+				const bool oldWasHeading = (curBlocks[static_cast<size_t>(bi0)].blockStyle.headingLevel > 0)
+					|| (curBlocks[static_cast<size_t>(bi1)].blockStyle.headingLevel > 0);
+				if( !(oldWasHeading && (m_hasToc || m_hasHeadingAutoNum)) ) {
+					const int deltaChars = newTotalChars - m_srcTotalChars;
+					const int expectedDelta = static_cast<int>(mergedLine.size())
+						- (static_cast<int>(m_srcLines[hintSrcLine].size()) + 1 + static_cast<int>(m_srcLines[hintSrcLine + 1].size()));
+					if( deltaChars == expectedDelta ) {
+						LineMgr::LineType newType = LineMgr::LT_BODY;
+						RichBlock blk0 = buildSingleLineBlock(hintSrcLine, mergedLine, m_srcLineStarts[hintSrcLine], newType);
+						if( blk0.blockStyle.headingLevel != 1 ) {
+							m_srcLines[hintSrcLine] = mergedLine;
+							m_srcLines.removeAt(hintSrcLine + 1);
+							m_srcLineStarts.removeAt(hintSrcLine + 1);
+							for( int k = hintSrcLine + 1; k < nLines; ++k )
+								m_srcLineStarts[k] += deltaChars;
+							m_srcTotalChars = newTotalChars;
+							m_lastMarkdownDirty = true;
+							mgr.setLineType(hintSrcLine, newType);
+							if( outHeadingsChanged )
+								*outHeadingsChanged = (oldWasHeading || newType == LineMgr::LT_HEADING);
+							std::vector<RichBlock> rep;
+							rep.push_back(std::move(blk0));
+							replaceBlocksRange(bi0, 2, std::move(rep), -1, deltaChars);
+							return;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	fallbackFull();
 }
 
 void MarkdownPreview::setTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2)
@@ -3611,8 +3966,8 @@ void MarkdownPreview::setTableColors(const QColor &header, const QColor &zebra1,
 	m_tableHeaderColor = header;
 	m_tableZebraColor1 = zebra1;
 	m_tableZebraColor2 = zebra2;
-	if( !m_lastMarkdown.isEmpty() )
-		setMarkdown(m_lastMarkdown);
+	if( !currentMarkdown().isEmpty() )
+		setMarkdown(currentMarkdown());
 	else if( viewport() )
 		viewport()->update();
 }
@@ -3621,8 +3976,8 @@ void MarkdownPreview::setBlockBgColors(const QColor &codeBg, const QColor &quote
 {
 	m_codeBlockBgColor = codeBg;
 	m_quoteBgColor = quoteBg;
-	if( !m_lastMarkdown.isEmpty() )
-		setMarkdown(m_lastMarkdown);
+	if( !currentMarkdown().isEmpty() )
+		setMarkdown(currentMarkdown());
 	else if( viewport() )
 		viewport()->update();
 }
@@ -3631,8 +3986,8 @@ void MarkdownPreview::setHeadingStyle(const HeadingStyle &style, bool darkMode)
 {
 	m_headingStyle = style;
 	m_headingDarkMode = darkMode;
-	if( !m_lastMarkdown.isEmpty() )
-		setMarkdown(m_lastMarkdown);
+	if( !currentMarkdown().isEmpty() )
+		setMarkdown(currentMarkdown());
 	else
 		viewport()->update();
 }
@@ -3681,8 +4036,8 @@ void MarkdownPreview::setJustifyBody(bool enabled)
 	if( m_justifyBody == enabled )
 		return;
 	m_justifyBody = enabled;
-	if( !m_lastMarkdown.isEmpty() )
-		setMarkdown(m_lastMarkdown);
+	if( !currentMarkdown().isEmpty() )
+		setMarkdown(currentMarkdown());
 }
 
 void MarkdownPreview::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm)
@@ -4640,7 +4995,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	const int printCols = qBound(1, m_printColumns, 4);
 	const qreal printColGap = (columnCount() > 1) ? columnGap() : 28.0;
 	printView.setPageColumnsLayout(QSizeF(fullW, fullH), logMargins, printCols, printColGap, 0.0);
-	printView.setMarkdown(m_lastMarkdown);
+	printView.setMarkdown(currentMarkdown());
 
 	const int totalPages = qMax(1, printView.pageCount());
 	int fromPage = 1;

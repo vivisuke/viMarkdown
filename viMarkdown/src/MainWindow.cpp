@@ -2089,10 +2089,11 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                     ? edit->editedLineHint()
                     : edit->document()->lineMgr().lineAtPos(tc.position());
                 headingsChanged = true;
-                preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 if (m_useRichTextEditPreview && splitter->count() >= 6) {
                     if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                        proto->updateMarkdown(edit->document(), hintLine);
+                        proto->updateMarkdown(edit->document(), hintLine, &headingsChanged);
+                } else {
+                    preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 }
                 if (!*syncingCursor) {
                     *syncingCursor = true;
@@ -2698,6 +2699,7 @@ void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
         splitter->setSizes({w / 2, 0, 0, 0, 0, w - w / 2});
     } else {
         previewProto->hide();
+        preview->setMarkdown(edit->document());
         preview->show();
         splitter->setSizes({w / 2, w - w / 2, 0, 0, 0, 0});
     }

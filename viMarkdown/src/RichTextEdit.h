@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QImage>
 #include <QInputMethodEvent>
+#include <QMap>
 #include <QMarginsF>
 #include <QRectF>
 #include <QSizeF>
@@ -141,6 +142,20 @@ struct RichTableData {
 
 struct RichBoxData;
 
+struct RichLayoutCheckpoint {
+	int pageIdx = 0;
+	int colIdx = 0;
+	int rectIdx = 0;
+	qreal curY = 0.0;
+	qreal sectionTopY = 0.0;
+	qreal sectionMaxY = 0.0;
+	bool hasColumnContentInSection = false;
+	bool prevWasSpanAll = false;
+	int guideSpanCount = 0;
+	qreal maxRight = 0.0;
+	qreal maxBottom = 0.0;
+};
+
 struct RichBlock {
 	QString displayText;
 	std::vector<RichInlineSpan> spans;
@@ -182,6 +197,8 @@ struct RichBlock {
 	QRectF startColumnRect;
 	QRectF markerRect;
 	QRectF imageRect;
+	RichLayoutCheckpoint startCheckpoint;
+	bool hasStartCheckpoint = false;
 };
 
 struct RichBoxData {
@@ -240,6 +257,8 @@ public:
 	QString toPlainText() const { return m_plainText; }
 
 	void setBlocks(std::vector<RichBlock> blocks);
+	void replaceBlocksRange(int startIndex, int removeCount, std::vector<RichBlock> replacement,
+	                        int lineDeltaAfter = 0, int srcCharDeltaAfter = 0);
 	const std::vector<RichBlock> &blocks() const { return m_blocks; }
 
 	void setFootnotes(std::vector<RichFootnoteEntry> footnotes, bool doRelayout = false);
@@ -261,6 +280,10 @@ public:
 	void paintPage(QPainter &painter, int pageIndex, bool forPrint = true, qreal screenDpiY = 96.0) const;
 
 	void relayout();
+	void ensureFullLayout();
+	void ensureLayoutToBlock(int blockIndex);
+	void ensureLayoutToY(qreal targetLogicalY);
+	bool isLayoutComplete() const { return m_layoutState.nextIndex >= static_cast<int>(m_blocks.size()); }
 
 	virtual void clear();
 	virtual void copy();
@@ -332,6 +355,17 @@ protected:
 	virtual void onImeCommit(const QString &commit, int replacementStart, int replacementLength);
 
 	void updateScrollBars();
+	bool relayoutBlocksRangeInPlace(int startIndex, int insertCount, qreal oldStartY, qreal oldEndY);
+	void resetLayoutState(const QMap<int, qreal> &pageFnReserve = {});
+	void restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int blockIndex);
+	RichLayoutCheckpoint captureLayoutCheckpoint() const;
+	void layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
+	                    qreal pageContentW, qreal pageContentH, qreal pageColW);
+	void stepLayoutBlocks(qreal targetLogicalY, int targetBlockIndex, int maxDurationMs);
+	void updateEstimatedContentHeight();
+	void finalizeLayout();
+	void processBackgroundLayoutChunk();
+	qreal currentViewportBottomLogical() const;
 	void updateImeCursor() const;
 	QFont cursorFontAt(const RichCursorPos &pos) const;
 	QPointF viewportToLogical(const QPointF &vpPos) const;
@@ -377,6 +411,28 @@ protected:
 	QString m_hoveredLinkHref;
 	bool m_caretVisible = true;
 	QTimer *m_caretTimer = nullptr;
+	QTimer *m_bgLayoutTimer = nullptr;
+	struct IncrementalLayoutState {
+		int nextIndex = 0;
+		int curPageIdx = 0;
+		int curColIdx = 0;
+		int rectIdx = 0;
+		qreal curY = 0.0;
+		qreal sectionTopY = 0.0;
+		qreal sectionMaxY = 0.0;
+		bool hasColumnContentInSection = false;
+		bool prevWasSpanAll = false;
+		qreal pageX = 0.0;
+		qreal maxRight = 0.0;
+		qreal maxBottom = 0.0;
+		QRectF curRect;
+		QVector<QRectF> activeRects;
+		QMap<int, qreal> pageFnReserve;
+		bool initialized = false;
+		bool finalized = false;
+		bool inFootnotePass = false;
+	};
+	IncrementalLayoutState m_layoutState;
 	QString m_plainText;
 	QString m_placeholderText;
 	QVector<QRectF> m_layoutRects;
