@@ -54,14 +54,35 @@ int main(int argc, char *argv[])
     QString outLogPath;
     bool isAutoTrigger = false;
     bool useAuto = false;
+    QStringList initialFiles;
+    bool afterDoubleDash = false;
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
-        if (args[i] == QStringLiteral("--run-script") && i + 1 < args.size()) {
-            scriptPath = args[++i];
-        } else if (args[i] == QStringLiteral("--out") && i + 1 < args.size()) {
-            outLogPath = args[++i];
-        } else if (args[i] == QStringLiteral("--auto")) {
-            useAuto = true;
+        const QString &a = args[i];
+        if (!afterDoubleDash) {
+            if (a == QStringLiteral("--")) {
+                afterDoubleDash = true;
+                continue;
+            }
+            if (a == QStringLiteral("--run-script") && i + 1 < args.size()) {
+                scriptPath = args[++i];
+                continue;
+            }
+            if (a == QStringLiteral("--out") && i + 1 < args.size()) {
+                outLogPath = args[++i];
+                continue;
+            }
+            if (a == QStringLiteral("--auto")) {
+                useAuto = true;
+                continue;
+            }
+            if (a.startsWith(QChar('-')))
+                continue;
+        }
+        if (!a.isEmpty()) {
+            const QFileInfo fi(a);
+            if (!fi.isDir())
+                initialFiles.append(QDir::cleanPath(fi.absoluteFilePath()));
         }
     }
     if (scriptPath.isEmpty() && useAuto) {
@@ -83,6 +104,9 @@ int main(int argc, char *argv[])
     if (!scriptPath.isEmpty())
         window.setAutomationMode(true);
     window.show();
+
+    for (const QString &fp : initialFiles)
+        window.openFile(fp);
 
     if (!scriptPath.isEmpty()) {
         QTimer::singleShot(100, &window, [&window, &app, scriptPath, outLogPath, isAutoTrigger]() {

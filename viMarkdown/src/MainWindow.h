@@ -48,6 +48,7 @@ public:
     ~MainWindow();
 
     void do_output(const QString& txt);
+    bool openFile(const QString &filePath);
     bool runAutomationScript(const QString &scriptPath, const QString &outLogPath = QString());
     void setAutomationMode(bool enabled) { m_automationMode = enabled; }
 
@@ -178,7 +179,6 @@ private:
     void applyOutputFont(const QString &family, int pointSize);
     void applyKeisenState(bool enabled, bool thick, bool syncActiveVi = true);
     void syncKeisenActionsFromVi(bool isKeisen, bool thick);
-    bool openFile(const QString &filePath);
     void watchFilePath(const QString &cleanPath);
     void unwatchFilePath(const QString &cleanPath);
     void onWatchedFileChanged(const QString &path);
