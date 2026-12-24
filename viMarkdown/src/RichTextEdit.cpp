@@ -243,22 +243,48 @@ bool computeJaEnQuarterSpacing(
 	bool compressConsecutivePunct = true)
 {
 	const int len = static_cast<int>(text.size());
-	outSpacing.assign(len, 0.0);
-	if( len == 0 )
+	if( len == 0 || (len < 2 && inlineObjects.empty()) ) {
+		outSpacing.clear();
 		return false;
+	}
 
-	const QFontMetricsF fm(blkFont);
-	const qreal spaceW = fm.horizontalAdvance(QChar(' '));
+	//	同一フォントの連続ブロックでは spaceW / emW / nbspW をキャッシュして QFontMetricsF 構築コストを削減
+	static QFont s_cachedFont;
+	static qreal s_cachedSpaceW = 0.0;
+	static qreal s_cachedEmW = 0.0;
+	static qreal s_cachedNbspW = 0.0;
+	static bool s_hasCache = false;
+	if( !s_hasCache || s_cachedFont != blkFont ) {
+		const QFontMetricsF fm(blkFont);
+		s_cachedFont = blkFont;
+		s_cachedSpaceW = fm.horizontalAdvance(QChar(' '));
+		s_cachedEmW = fm.horizontalAdvance(QChar(0x3042));
+		if( s_cachedEmW <= 0.5 )
+			s_cachedEmW = s_cachedSpaceW * 2.0;
+		s_cachedNbspW = fm.horizontalAdvance(QChar(0x00A0));
+		s_hasCache = true;
+	}
+	const qreal spaceW = s_cachedSpaceW;
+	const qreal emW = s_cachedEmW;
+	const qreal nbspW = s_cachedNbspW;
 
-	QVector<bool> isInlineObj(len, false);
 	bool any = false;
-	if( !inlineObjects.empty() ) {
-		const qreal nbspW = fm.horizontalAdvance(QChar(0x00A0));
+	auto ensureOut = [&]() {
+		if( !any ) {
+			outSpacing.assign(len, 0.0);
+			any = true;
+		}
+	};
+
+	const bool hasInlineObj = !inlineObjects.empty();
+	QVector<bool> isInlineObj;
+	if( hasInlineObj ) {
+		isInlineObj.assign(len, false);
 		for( const RichInlineObject &obj : inlineObjects ) {
 			if( obj.charIndex >= 0 && obj.charIndex < len && obj.logicalWidth > 0.0 ) {
 				isInlineObj[obj.charIndex] = true;
+				ensureOut();
 				outSpacing[obj.charIndex] = obj.logicalWidth - nbspW;
-				any = true;
 			}
 		}
 	}
@@ -266,34 +292,49 @@ bool computeJaEnQuarterSpacing(
 	if( len < 2 )
 		return any;
 
-	QVector<bool> isMono(len, false);
+	bool hasMonoSpan = false;
 	for( const RichInlineSpan &sp : spans ) {
-		if( !sp.style.monospace || sp.length <= 0 )
-			continue;
-		const int s = qBound(0, sp.start, len);
-		const int e = qBound(s, sp.start + sp.length, len);
-		for( int k = s; k < e; ++k )
-			isMono[k] = true;
+		if( sp.style.monospace && sp.length > 0 ) {
+			hasMonoSpan = true;
+			break;
+		}
 	}
+	QVector<bool> isMono;
+	if( hasMonoSpan ) {
+		isMono.assign(len, false);
+		for( const RichInlineSpan &sp : spans ) {
+			if( !sp.style.monospace || sp.length <= 0 )
+				continue;
+			const int s = qBound(0, sp.start, len);
+			const int e = qBound(s, sp.start + sp.length, len);
+			for( int k = s; k < e; ++k )
+				isMono[k] = true;
+		}
+	}
+
+	const QChar *raw = text.constData();
 
 	//	連続約物の半角詰め（閉じ括弧＋句読点/括弧、句読点＋括弧）
 	if( compressConsecutivePunct ) {
+		const qreal halfEmW = emW * 0.5;
 		for( int k = 0; k < len - 1; ++k ) {
-			if( isInlineObj[k] || isInlineObj[k + 1] || isMono[k] || isMono[k + 1] )
+			if( (hasInlineObj && (isInlineObj[k] || isInlineObj[k + 1]))
+				|| (hasMonoSpan && (isMono[k] || isMono[k + 1])) )
 				continue;
-			const QChar a = text[k];
-			const QChar b = text[k + 1];
+			const QChar a = raw[k];
+			if( a.unicode() < 0x3000 )
+				continue;
+			const QChar b = raw[k + 1];
+			if( b.unicode() < 0x3000 )
+				continue;
 			const bool compress =
 				(isFullwidthClosingBracket(a)
 					&& (isHangingPunctuation(b) || isFullwidthClosingBracket(b) || isFullwidthOpeningBracket(b)))
 				|| (isHangingPunctuation(a)
 					&& (isFullwidthOpeningBracket(b) || isFullwidthClosingBracket(b)));
-			if( compress ) {
-				const qreal halfA = fm.horizontalAdvance(a) * 0.5;
-				if( halfA > 0.5 ) {
-					outSpacing[k] -= halfA;
-					any = true;
-				}
+			if( compress && halfEmW > 0.5 ) {
+				ensureOut();
+				outSpacing[k] -= halfEmW;
 			}
 		}
 	}
@@ -302,47 +343,44 @@ bool computeJaEnQuarterSpacing(
 		return any;
 
 	const int div = qBound(2, jaEnSpacingDiv, 4);
-	qreal emW = fm.horizontalAdvance(QChar(0x3042));
-	if( emW <= 0.5 )
-		emW = spaceW * 2.0;
 	const qreal targetGap = emW / static_cast<qreal>(div);
 
 	for( int k = 0; k < len - 1; ++k ) {
-		if( isInlineObj[k] )
+		if( hasInlineObj && isInlineObj[k] )
 			continue;
-		const QChar a = text[k];
-		const QChar b = text[k + 1];
+		const QChar a = raw[k];
+		const QChar b = raw[k + 1];
 		//	パターン B: 和文 + 半角空白 + 欧文 / 欧文 + 半角空白 + 和文
-		if( b == QChar(' ') && k + 2 < len && !isInlineObj[k + 1] && !isInlineObj[k + 2] ) {
-			const QChar c = text[k + 2];
-			if( !(isMono[k] && isMono[k + 1] && isMono[k + 2])
+		if( b == QChar(' ') && k + 2 < len && !(hasInlineObj && (isInlineObj[k + 1] || isInlineObj[k + 2])) ) {
+			const QChar c = raw[k + 2];
+			if( !(hasMonoSpan && isMono[k] && isMono[k + 1] && isMono[k + 2])
 				&& ((isJapaneseScriptChar(a) && isWesternScriptChar(c))
 					|| (isWesternScriptChar(a) && isJapaneseScriptChar(c))) )
 			{
 				const qreal delta = targetGap - spaceW;
 				if( qAbs(delta) >= 1e-4 ) {
+					ensureOut();
 					outSpacing[k + 1] = delta;
-					any = true;
 				}
 				++k;
 				continue;
 			}
 		}
-		if( isInlineObj[k + 1] ) {
+		if( hasInlineObj && isInlineObj[k + 1] ) {
 			if( isJapaneseScriptChar(a) ) {
+				ensureOut();
 				outSpacing[k] = targetGap;
-				any = true;
 			}
 			continue;
 		}
 		//	パターン A: 和文 + 欧文 / 欧文 + 和文（直接隣接）
-		if( isMono[k] && isMono[k + 1] )
+		if( hasMonoSpan && isMono[k] && isMono[k + 1] )
 			continue;
 		if( (isJapaneseScriptChar(a) && isWesternScriptChar(b))
 			|| (isWesternScriptChar(a) && isJapaneseScriptChar(b)) )
 		{
+			ensureOut();
 			outSpacing[k] = targetGap;
-			any = true;
 		}
 	}
 	return any;
@@ -1717,7 +1755,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 
 		qreal leftM = blk.blockStyle.leftMargin;
 		if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
-			const qreal numW = fm.horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
+			const qreal numW = QFontMetricsF(blkFont).horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
 			blk.blockStyle.leftMargin = leftM;
 		}
@@ -2379,25 +2417,38 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		};
 
 		QFont blkFont = baseFont;
-		if( blk.baseCharStyle.monospace )
+		bool fontModified = false;
+		if( blk.baseCharStyle.monospace ) {
 			blkFont = resolveMonospaceFont(blk.baseCharStyle.fontPointSize > 0.0 ? blk.baseCharStyle.fontPointSize : baseFont.pointSizeF());
-		else {
-			if( !blk.baseCharStyle.fontFamily.isEmpty() )
+			fontModified = true;
+		} else {
+			if( !blk.baseCharStyle.fontFamily.isEmpty() ) {
 				blkFont.setFamily(blk.baseCharStyle.fontFamily);
-			if( blk.baseCharStyle.fontPointSize > 0.0 )
+				fontModified = true;
+			}
+			if( blk.baseCharStyle.fontPointSize > 0.0 ) {
 				blkFont.setPointSizeF(blk.baseCharStyle.fontPointSize);
+				fontModified = true;
+			}
 		}
-		if( blk.baseCharStyle.bold )
+		if( blk.baseCharStyle.bold ) {
 			blkFont.setBold(true);
-		if( blk.baseCharStyle.italic )
+			fontModified = true;
+		}
+		if( blk.baseCharStyle.italic ) {
 			blkFont.setItalic(true);
-		if( blk.baseCharStyle.strikeOut )
+			fontModified = true;
+		}
+		if( blk.baseCharStyle.strikeOut ) {
 			blkFont.setStrikeOut(true);
-		if( blk.baseCharStyle.underline )
+			fontModified = true;
+		}
+		if( blk.baseCharStyle.underline ) {
 			blkFont.setUnderline(true);
+			fontModified = true;
+		}
 
-		const QFontMetricsF fm(blkFont);
-		const qreal emptyLineH = qMax(1.0, fm.lineSpacing());
+		const qreal emptyLineH = fontModified ? qMax(1.0, QFontMetricsF(blkFont).lineSpacing()) : bodyLineSpacing;
 
 		qreal topAnchor = m_pageColumnsEnabled ? (isSpanAll ? pageContentTop(curPageIdx) : sectionTopY) : curRect.top();
 		if( m_pageColumnsEnabled && blk.blockStyle.keepWithNext && !isImageBlock && !isTableBlock && !isBoxBlock && curY > topAnchor ) {
@@ -2891,7 +2942,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 
 		qreal leftM = blk.blockStyle.leftMargin;
 		if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
-			const qreal numW = fm.horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
+			const qreal numW = QFontMetricsF(blkFont).horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
 			blk.blockStyle.leftMargin = leftM;
 		}

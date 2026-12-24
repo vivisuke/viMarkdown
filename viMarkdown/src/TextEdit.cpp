@@ -633,6 +633,8 @@ enum class CompleterMode {
 	BoxOption,
 	ColonDirective,
 	ColonInline,
+	CodeFence,
+	CodeFenceLang,
 	Word,
 };
 
@@ -770,6 +772,21 @@ public:
 		static const QStringList kColonInlineDispList = {
 			QStringLiteral(":br:              : soft line break"),
 		};
+		struct CodeFenceItem {
+			const char *lang;
+			const char *desc;
+		};
+		static const CodeFenceItem kCodeFenceItems[] = {
+			{ "csv",        "csv         : CSV table block" },
+			{ "keisen",     "keisen      : Keisen (box-drawing) block" },
+			{ "svg",        "svg         : SVG diagram block" },
+			{ "c++",        "c++         : C++ (syntax highlight)" },
+			{ "java",       "java        : Java (syntax highlight)" },
+			{ "javascript", "javascript  : JavaScript (syntax highlight)" },
+			{ "python",     "python      : Python (syntax highlight)" },
+			{ "typescript", "typescript  : TypeScript (syntax highlight)" },
+			{ "",           "(plain)     : Plain code block" },
+		};
 		QStringList dispList;
 		if( mode == CompleterMode::SvgTag ) {
 			m_cmplList = kSvgTagList;
@@ -798,6 +815,15 @@ public:
 		} else if( mode == CompleterMode::ColonInline ) {
 			m_cmplList = kColonInlineList;
 			dispList = kColonInlineDispList;
+		} else if( mode == CompleterMode::CodeFence || mode == CompleterMode::CodeFenceLang ) {
+			const bool withClosing = (mode == CompleterMode::CodeFence);
+			for( const CodeFenceItem &it : kCodeFenceItems ) {
+				const QString lang = QString::fromLatin1(it.lang);
+				if( !withClosing && lang.isEmpty() )
+					continue;
+				m_cmplList.append(withClosing ? (lang + QStringLiteral(R"(\n|\n```\n)")) : lang);
+				dispList.append(QString::fromLatin1(it.desc));
+			}
 		} else if( mode == CompleterMode::Word ) {
 			m_cmplList = customList;
 			dispList = customList;
@@ -893,7 +919,7 @@ protected:
 				? QStringLiteral("&")
 				: (m_mode == CompleterMode::Word
 					? m_wordPrefix
-					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan || m_mode == CompleterMode::BoxOption || m_mode == CompleterMode::ColonDirective || m_mode == CompleterMode::ColonInline) ? QString() : QStringLiteral("<")));
+					: ((m_mode == CompleterMode::FontFamily || m_mode == CompleterMode::CssStyle || m_mode == CompleterMode::PandocSpan || m_mode == CompleterMode::BoxOption || m_mode == CompleterMode::ColonDirective || m_mode == CompleterMode::ColonInline || m_mode == CompleterMode::CodeFence || m_mode == CompleterMode::CodeFenceLang) ? QString() : QStringLiteral("<")));
 			int ix = m_curIx;
 			for( ;; ) {
 				if( ++ix >= m_cmplList.size() ) ix = 0;
@@ -2743,11 +2769,31 @@ void TextEdit::checkSvgCompleter(bool force)
 	bool isAfterStyleAttr = false;
 	bool isAfterPandocSpanBrace = false;
 	bool isAfterBoxOption = false;
+	bool isAfterCodeFence = false;
+	bool codeFenceHasClosing = false;
 	if( inNonCodeForce ) {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
-		const QString before = rawLineText(curLine).left(col);
-		if( prevCh == QChar('"') || prevCh == QChar('\'') ) {
+		const QString fullLine = rawLineText(curLine);
+		const QString before = fullLine.left(col);
+		if( prevCh == QChar('`') && before.trimmed() == QStringLiteral("```") ) {
+			//	直前行がコードブロック内なら閉じフェンスなので除外し、開始フェンスの ``` 直後のみ補完
+			const bool isClosingFence = (curLine > 0 && mgr.lineType(curLine - 1) == LineMgr::LT_CODE_BLOCK);
+			if( !isClosingFence ) {
+				isAfterCodeFence = true;
+				//	後続行に閉じフェンス（```）が既にあるか確認（あれば言語名のみ挿入、無ければ閉じフェンスも補完）
+				const int totalLines = mgr.lineCount();
+				for( int ln = curLine + 1; ln < totalLines; ++ln ) {
+					const QString t = rawLineText(ln).trimmed();
+					if( t == QStringLiteral("```") ) {
+						codeFenceHasClosing = true;
+						break;
+					}
+					if( t.startsWith(QStringLiteral("```")) && t.size() > 3 )
+						break;
+				}
+			}
+		} else if( prevCh == QChar('"') || prevCh == QChar('\'') ) {
 			static const QRegularExpression reFaceAttr(QStringLiteral(R"((?:^|[^A-Za-z0-9_])face\s*=\s*["']$)"), QRegularExpression::CaseInsensitiveOption);
 			isAfterFaceQuote = reFaceAttr.match(before).hasMatch();
 			if( !isAfterFaceQuote ) {
@@ -2769,7 +2815,11 @@ void TextEdit::checkSvgCompleter(bool force)
 			}
 		}
 	}
-	if( isAfterFaceQuote ) {
+	if( isAfterCodeFence ) {
+		mode = codeFenceHasClosing ? CompleterMode::CodeFenceLang : CompleterMode::CodeFence;
+		popupW = 420;
+		popupH = 220;
+	} else if( isAfterFaceQuote ) {
 		mode = CompleterMode::FontFamily;
 		popupW = 360;
 		popupH = 280;

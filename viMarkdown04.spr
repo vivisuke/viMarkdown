@@ -541,7 +541,7 @@ SPR# 状 P Open Close ver     Type  概要
 0537 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit > レイアウト処理：キャメルケースの英単語の場合、ダッシュを付加して、大文字部分で単語を分ける
 0538 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：数式（MicroTeX）対応
 0539 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：引用、コードブロック、SVGブロック対応
-0540 ● C 12/23            │ToDo│``` 直後で Ctrl + Space：補完ポップアップ表示
+0540 ◎ C 12/23 12/25 04010│ToDo│``` 直後で Ctrl + Space：補完ポップアップ表示
 0541 ◎ C 12/23 12/23 04010│ToDo│従来の MarkdownPreview → MarkdownPreviewQ 、MarkdownPreviewProto → MarkdownPreview にリネーム
 0542 ◎ C 12/23 12/23 04010│ToDo│RichTextEdit：<!-- --> によるコメントアウトに対応
 0543 ◎ C 12/23 12/23 04010│ToDo│印刷・印刷プレビュー：RichTextEdit 対応
@@ -590,7 +590,7 @@ SPR# 状 P Open Close ver     Type  概要
 0586 ◎ C 12/24 12/24 04012│ToDo│連続約物の半角詰め（二分詰め）
 0587 ◎ C 12/24 12/24 04012│問題│Windowsで.mdファイルをダブルクリックして起動するとファイルが開かれない（mkogax）
 0588 ◎ C 12/25 12/25 04012│ToDo│見えてる部分だけをレイアウトして、残りはバックグラウンドで行う
-0589 ● C 12/25            │ToDo│
+0589 ● C 12/25            │問題│1000行の文書をコピペすると処理が若干遅いと感じる
 0590 ● C 12/25            │ToDo│
 0591 ● C 12/25            │ToDo│
 0592 ● C 12/25            │ToDo│

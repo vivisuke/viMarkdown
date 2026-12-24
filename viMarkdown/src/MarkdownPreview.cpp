@@ -789,6 +789,35 @@ void parseInlineFormatted(
 	}
 
 	const qsizetype len = text.size();
+	if( len == 0 )
+		return;
+	//	プレーンテキスト高速パス：インライン記法トリガー文字が無ければ一括追加
+	bool hasSpecial = false;
+	const QChar *rawData = text.constData();
+	for( qsizetype k = 0; k < len; ++k ) {
+		const ushort u = rawData[k].unicode();
+		if( u < 0x80 ) {
+			switch( u ) {
+			case '\\': case '&': case '`': case '$':
+			case '!':  case '^': case '[': case '<':
+			case '*':  case '~': case '_': case ':':
+				hasSpecial = true;
+				break;
+			default:
+				break;
+			}
+			if( hasSpecial )
+				break;
+		}
+	}
+	if( !hasSpecial ) {
+		const int dispStart = static_cast<int>(outText.size());
+		appendStyledText(outText, outSpans, text, curStyle, hasCustomStyle);
+		if( outSyncSpans && srcBasePos >= 0 )
+			outSyncSpans->push_back({srcBasePos, dispStart, static_cast<int>(len), depth});
+		return;
+	}
+
 	QString plainBuf;
 	qsizetype plainSrcStart = -1;
 	auto flushPlain = [&]() {
@@ -3958,6 +3987,153 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		}
 	}
 
+	//	Fast Path D: 複数行挿入（複数行ペースト等：行数 +added）
+	if( nLines > prevLines + 1 ) {
+		const int added = nLines - prevLines;
+		const int bi = findUniqueBlockForLine(hintSrcLine);
+		if( bi >= 0 && hintSrcLine + added < nLines
+			&& isSimpleBlock(curBlocks[static_cast<size_t>(bi)], hintSrcLine) )
+		{
+			const bool oldWasHeading = (curBlocks[static_cast<size_t>(bi)].blockStyle.headingLevel > 0);
+			if( !(oldWasHeading && (m_hasToc || m_hasHeadingAutoNum)) ) {
+				QStringList newSeg;
+				newSeg.reserve(added + 1);
+				int newSegChars = 0;
+				bool allSafe = true;
+				for( int k = 0; k <= added; ++k ) {
+					QString s = getRawLine(hintSrcLine + k);
+					if( !isSafeSimpleLine(s) ) {
+						allSafe = false;
+						break;
+					}
+					newSegChars += static_cast<int>(s.size());
+					newSeg.append(std::move(s));
+				}
+				if( allSafe ) {
+					const int deltaChars = newTotalChars - m_srcTotalChars;
+					const int expectedDelta = newSegChars + added - static_cast<int>(m_srcLines[hintSrcLine].size());
+					if( deltaChars == expectedDelta ) {
+						std::vector<RichBlock> rep;
+						rep.reserve(static_cast<size_t>(added + 1));
+						QVector<LineMgr::LineType> newTypes;
+						newTypes.reserve(added + 1);
+						QVector<int> segStarts;
+						segStarts.reserve(added + 1);
+						int curStart = m_srcLineStarts[hintSrcLine];
+						bool anyH1 = false;
+						bool anyHeading = oldWasHeading;
+						for( int k = 0; k <= added; ++k ) {
+							LineMgr::LineType lt = LineMgr::LT_BODY;
+							RichBlock b = buildSingleLineBlock(hintSrcLine + k, newSeg[k], curStart, lt);
+							if( b.blockStyle.headingLevel == 1 ) {
+								anyH1 = true;
+								break;
+							}
+							if( lt == LineMgr::LT_HEADING )
+								anyHeading = true;
+							segStarts.append(curStart);
+							newTypes.append(lt);
+							curStart += static_cast<int>(newSeg[k].size()) + 1;
+							rep.push_back(std::move(b));
+						}
+						if( !anyH1 ) {
+							QStringList updatedLines;
+							updatedLines.reserve(nLines);
+							for( int k = 0; k < hintSrcLine; ++k )
+								updatedLines.append(m_srcLines[k]);
+							for( int k = 0; k <= added; ++k )
+								updatedLines.append(newSeg[k]);
+							for( int k = hintSrcLine + 1; k < prevLines; ++k )
+								updatedLines.append(m_srcLines[k]);
+							m_srcLines = std::move(updatedLines);
+
+							QVector<int> updatedStarts;
+							updatedStarts.reserve(nLines);
+							for( int k = 0; k < hintSrcLine; ++k )
+								updatedStarts.append(m_srcLineStarts[k]);
+							for( int k = 0; k <= added; ++k )
+								updatedStarts.append(segStarts[k]);
+							for( int k = hintSrcLine + 1; k < prevLines; ++k )
+								updatedStarts.append(m_srcLineStarts[k] + deltaChars);
+							m_srcLineStarts = std::move(updatedStarts);
+
+							m_srcTotalChars = newTotalChars;
+							m_lastMarkdownDirty = true;
+							for( int k = 0; k <= added; ++k )
+								mgr.setLineType(hintSrcLine + k, newTypes[k]);
+							if( outHeadingsChanged )
+								*outHeadingsChanged = anyHeading;
+							replaceBlocksRange(bi, 1, std::move(rep), +added, deltaChars);
+							return;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	//	Fast Path E: 複数行削除（範囲選択削除・カット等：行数 -removed）
+	if( nLines < prevLines - 1 ) {
+		const int removed = prevLines - nLines;
+		const int bi0 = findUniqueBlockForLine(hintSrcLine);
+		if( bi0 >= 0 && hintSrcLine + removed < prevLines
+			&& bi0 + removed < static_cast<int>(curBlocks.size()) )
+		{
+			bool allSimple = true;
+			bool oldWasHeading = false;
+			int oldSegChars = 0;
+			for( int k = 0; k <= removed; ++k ) {
+				const RichBlock &b = curBlocks[static_cast<size_t>(bi0 + k)];
+				if( !isSimpleBlock(b, hintSrcLine + k) ) {
+					allSimple = false;
+					break;
+				}
+				if( b.blockStyle.headingLevel > 0 )
+					oldWasHeading = true;
+				oldSegChars += static_cast<int>(m_srcLines[hintSrcLine + k].size());
+			}
+			if( allSimple && !(oldWasHeading && (m_hasToc || m_hasHeadingAutoNum)) ) {
+				const QString mergedLine = getRawLine(hintSrcLine);
+				if( isSafeSimpleLine(mergedLine) ) {
+					const int deltaChars = newTotalChars - m_srcTotalChars;
+					const int expectedDelta = static_cast<int>(mergedLine.size()) - (oldSegChars + removed);
+					if( deltaChars == expectedDelta ) {
+						LineMgr::LineType newType = LineMgr::LT_BODY;
+						RichBlock blk0 = buildSingleLineBlock(hintSrcLine, mergedLine, m_srcLineStarts[hintSrcLine], newType);
+						if( blk0.blockStyle.headingLevel != 1 ) {
+							QStringList updatedLines;
+							updatedLines.reserve(nLines);
+							for( int k = 0; k < hintSrcLine; ++k )
+								updatedLines.append(m_srcLines[k]);
+							updatedLines.append(mergedLine);
+							for( int k = hintSrcLine + removed + 1; k < prevLines; ++k )
+								updatedLines.append(m_srcLines[k]);
+							m_srcLines = std::move(updatedLines);
+
+							QVector<int> updatedStarts;
+							updatedStarts.reserve(nLines);
+							for( int k = 0; k <= hintSrcLine; ++k )
+								updatedStarts.append(m_srcLineStarts[k]);
+							for( int k = hintSrcLine + removed + 1; k < prevLines; ++k )
+								updatedStarts.append(m_srcLineStarts[k] + deltaChars);
+							m_srcLineStarts = std::move(updatedStarts);
+
+							m_srcTotalChars = newTotalChars;
+							m_lastMarkdownDirty = true;
+							mgr.setLineType(hintSrcLine, newType);
+							if( outHeadingsChanged )
+								*outHeadingsChanged = (oldWasHeading || newType == LineMgr::LT_HEADING);
+							std::vector<RichBlock> rep;
+							rep.push_back(std::move(blk0));
+							replaceBlocksRange(bi0, removed + 1, std::move(rep), -removed, deltaChars);
+							return;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	fallbackFull();
 }
 
@@ -4403,20 +4579,53 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 	int bestBi = -1;
 	int prevBi = -1;
 	int nextBi = -1;
-	for( int bi = 0; bi < static_cast<int>(blks.size()); ++bi ) {
-		const RichBlock &blk = blks[static_cast<size_t>(bi)];
-		if( blk.srcStartLine < 0 )
-			continue;
-		const int sLn = blk.srcStartLine;
-		const int eLn = (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn;
-		if( srcLine >= sLn && srcLine <= eLn ) {
-			bestBi = bi;
-			break;
+	//	srcStartLine は昇順なので二分探索で O(log N) 特定
+	{
+		int lo = 0;
+		int hi = static_cast<int>(blks.size()) - 1;
+		int cand = -1;
+		while( lo <= hi ) {
+			const int mid = (lo + hi) / 2;
+			const int sLn = blks[static_cast<size_t>(mid)].srcStartLine;
+			if( sLn < 0 ) {
+				//	srcStartLine 未設定ブロックがある場合は近傍線形探索へフォールバック
+				cand = -2;
+				break;
+			}
+			if( sLn <= srcLine ) {
+				cand = mid;
+				lo = mid + 1;
+			} else {
+				hi = mid - 1;
+			}
 		}
-		if( eLn < srcLine ) {
-			prevBi = bi;
-		} else if( sLn > srcLine && nextBi < 0 ) {
-			nextBi = bi;
+		if( cand == -2 ) {
+			for( int bi = 0; bi < static_cast<int>(blks.size()); ++bi ) {
+				const RichBlock &blk = blks[static_cast<size_t>(bi)];
+				if( blk.srcStartLine < 0 )
+					continue;
+				const int sLn = blk.srcStartLine;
+				const int eLn = (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn;
+				if( srcLine >= sLn && srcLine <= eLn ) {
+					bestBi = bi;
+					break;
+				}
+				if( eLn < srcLine )
+					prevBi = bi;
+				else if( sLn > srcLine && nextBi < 0 )
+					nextBi = bi;
+			}
+		} else {
+			if( cand >= 0 ) {
+				const RichBlock &cb = blks[static_cast<size_t>(cand)];
+				const int eLn = (cb.srcEndLine >= cb.srcStartLine) ? cb.srcEndLine : cb.srcStartLine;
+				if( srcLine <= eLn )
+					bestBi = cand;
+				else
+					prevBi = cand;
+			}
+			if( bestBi < 0 && cand + 1 < static_cast<int>(blks.size()) )
+				nextBi = cand + 1;
 		}
 	}
 
