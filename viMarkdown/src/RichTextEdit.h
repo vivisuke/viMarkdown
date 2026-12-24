@@ -337,6 +337,7 @@ protected:
 	QPointF viewportToLogical(const QPointF &vpPos) const;
 	RichCursorPos clampCursorPos(RichCursorPos pos) const;
 	bool isLogicalPosInSelection(const QPointF &logPt) const;
+	bool isPointOverContent(const QPointF &logPt) const;
 	bool hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const;
 	QString linkHrefAtLogicalPos(const QPointF &logPt) const;
 
@@ -350,6 +351,11 @@ protected:
 	RichCursorPos m_anchor;
 	bool m_draggingSelection = false;
 	bool m_wordDragging = false;
+	bool m_panning = false;
+	bool m_panMoved = false;
+	QPointF m_panStartVpPos;
+	int m_panStartScrollX = 0;
+	int m_panStartScrollY = 0;
 	RichCursorPos m_wordAnchorStart;
 	RichCursorPos m_wordAnchorEnd;
 	bool m_dragPending = false;

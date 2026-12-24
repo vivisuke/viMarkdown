@@ -176,6 +176,23 @@ bool isHangingPunctuation(QChar c)
 		|| u == 0xFF0E;	//	．
 }
 
+bool isFullwidthOpeningBracket(QChar c)
+{
+	const ushort u = c.unicode();
+	return u == 0x3008	//	〈
+		|| u == 0x300A	//	《
+		|| u == 0x300C	//	「
+		|| u == 0x300E	//	『
+		|| u == 0x3010	//	【
+		|| u == 0x3014	//	〔
+		|| u == 0x3016	//	〖
+		|| u == 0x3018	//	〘
+		|| u == 0x301A	//	〚
+		|| u == 0xFF08	//	（
+		|| u == 0xFF3B	//	［
+		|| u == 0xFF5B;	//	｛
+}
+
 bool isFullwidthClosingBracket(QChar c)
 {
 	const ushort u = c.unicode();
@@ -213,16 +230,16 @@ bool isWesternScriptChar(QChar c)
 		|| (u >= 0x00C0 && u <= 0x024F);
 }
 
-//	和文・欧文間のアキ（0=OFF, 2=二分(1/2em), 3=三分(1/3em), 4=四分(1/4em)）を各文字の letterSpacing 配列へ算出
-//	・和文⇔欧文が直接隣接: 左側文字に +targetGap
-//	・和文⇔半角空白⇔欧文: 半角空白に (targetGap - spaceW)（実効幅を targetGap へ統一）
+//	和文・欧文間のアキ（0=OFF, 2=二分(1/2em), 3=三分(1/3em), 4=四分(1/4em)）および
+//	連続約物の半角詰め（例: ）。 / ）、 / ）（ / 、「）を各文字の letterSpacing 配列へ算出
 bool computeJaEnQuarterSpacing(
 	const QString &text,
 	const std::vector<RichInlineSpan> &spans,
 	const std::vector<RichInlineObject> &inlineObjects,
 	const QFont &blkFont,
 	QVector<qreal> &outSpacing,
-	int jaEnSpacingDiv = 4)
+	int jaEnSpacingDiv = 4,
+	bool compressConsecutivePunct = true)
 {
 	const int len = static_cast<int>(text.size());
 	outSpacing.assign(len, 0.0);
@@ -245,14 +262,8 @@ bool computeJaEnQuarterSpacing(
 		}
 	}
 
-	if( jaEnSpacingDiv <= 0 || len < 2 || spaceW <= 0.5 )
+	if( len < 2 )
 		return any;
-
-	const int div = qBound(2, jaEnSpacingDiv, 4);
-	qreal emW = fm.horizontalAdvance(QChar(0x3042));
-	if( emW <= 0.5 )
-		emW = spaceW * 2.0;
-	const qreal targetGap = emW / static_cast<qreal>(div);
 
 	QVector<bool> isMono(len, false);
 	for( const RichInlineSpan &sp : spans ) {
@@ -263,6 +274,37 @@ bool computeJaEnQuarterSpacing(
 		for( int k = s; k < e; ++k )
 			isMono[k] = true;
 	}
+
+	//	連続約物の半角詰め（閉じ括弧＋句読点/括弧、句読点＋括弧）
+	if( compressConsecutivePunct ) {
+		for( int k = 0; k < len - 1; ++k ) {
+			if( isInlineObj[k] || isInlineObj[k + 1] || isMono[k] || isMono[k + 1] )
+				continue;
+			const QChar a = text[k];
+			const QChar b = text[k + 1];
+			const bool compress =
+				(isFullwidthClosingBracket(a)
+					&& (isHangingPunctuation(b) || isFullwidthClosingBracket(b) || isFullwidthOpeningBracket(b)))
+				|| (isHangingPunctuation(a)
+					&& (isFullwidthOpeningBracket(b) || isFullwidthClosingBracket(b)));
+			if( compress ) {
+				const qreal halfA = fm.horizontalAdvance(a) * 0.5;
+				if( halfA > 0.5 ) {
+					outSpacing[k] -= halfA;
+					any = true;
+				}
+			}
+		}
+	}
+
+	if( jaEnSpacingDiv <= 0 || spaceW <= 0.5 )
+		return any;
+
+	const int div = qBound(2, jaEnSpacingDiv, 4);
+	qreal emW = fm.horizontalAdvance(QChar(0x3042));
+	if( emW <= 0.5 )
+		emW = spaceW * 2.0;
+	const qreal targetGap = emW / static_cast<qreal>(div);
 
 	for( int k = 0; k < len - 1; ++k ) {
 		if( isInlineObj[k] )
@@ -346,15 +388,20 @@ struct JustifyLineSnapshot {
 	QColor hyphenBgColor;
 };
 
-bool setExactLineLength(QTextLine &line, int targetLen)
+bool setExactLineLength(QTextLine &line, int targetLen, int totalTextLen = -1)
 {
 	if( targetLen <= 0 )
 		return false;
+	if( totalTextLen > 0 && line.textStart() + targetLen >= totalTextLen ) {
+		line.setLineWidth(1.0e7);
+		if( line.textLength() == targetLen )
+			return true;
+	}
 	line.setNumColumns(targetLen);
 	if( line.textLength() == targetLen )
 		return true;
 	int arg = targetLen;
-	for( int tries = 0; tries < 4; ++tries ) {
+	for( int tries = 0; tries < 8; ++tries ) {
 		const int diff = targetLen - line.textLength();
 		if( diff == 0 )
 			return true;
@@ -2119,7 +2166,7 @@ void RichTextEdit::relayout()
 		}
 		QVector<qreal> baseSpacing;
 		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv);
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth);
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )
@@ -2240,19 +2287,41 @@ void RichTextEdit::relayout()
 					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
 						//	1) 句読点ぶら下げ（、。，．）
 						if( m_hangingPunctuation && isHangingPunctuation(blk.displayText[nextIdx]) ) {
-							if( setExactLineLength(line, origLen + 1) )
+							if( setExactLineLength(line, origLen + 1, textLen) ) {
 								hungChars = 1;
-							else
+							} else {
 								line.setLineWidth(lineW);
+							}
 						} else if( m_hangingPunctuation && nextIdx + 1 < textLen
 							&& !blk.displayText[nextIdx].isHighSurrogate()
 							&& blk.displayText[nextIdx] != QChar::LineSeparator
 							&& isHangingPunctuation(blk.displayText[nextIdx + 1]) )
 						{
-							if( setExactLineLength(line, origLen + 1) ) {
-								const qreal withPrevW = line.naturalTextWidth();
-								if( withPrevW <= lineW + 0.5 && setExactLineLength(line, origLen + 2) ) {
+							//	直前文字（閉じ括弧含む）と句読点の間は UAX#14 禁則で setNumColumns(origLen+1) が失敗するため、
+							//	先に origLen+2（句読点込み）をセットしてから cursorToX で句読点手前の幅を計測する
+							//	※連続約物半角詰めが有効な場合は閉じ括弧が既に半角送りになっているため二重引きしない
+							if( setExactLineLength(line, origLen + 2, textLen) ) {
+								const qreal withPrevW = line.cursorToX(line.textStart() + origLen + 1);
+								if( withPrevW <= lineW + 0.5 ) {
 									bodyNatW = withPrevW;
+									hungChars = 1;
+								} else {
+									line.setLineWidth(lineW);
+								}
+							} else {
+								line.setLineWidth(lineW);
+							}
+						} else if( m_hangingPunctuation && nextIdx + 2 < textLen
+							&& !blk.displayText[nextIdx].isHighSurrogate()
+							&& blk.displayText[nextIdx] != QChar::LineSeparator
+							&& isFullwidthClosingBracket(blk.displayText[nextIdx + 1])
+							&& isHangingPunctuation(blk.displayText[nextIdx + 2]) )
+						{
+							//	UAX#14 禁則で「直前文字＋閉じ括弧＋句読点（例: 元）。）」の 3 文字がまとめて次行送りされた場合
+							if( setExactLineLength(line, origLen + 3, textLen) ) {
+								const qreal withCloseW = line.cursorToX(line.textStart() + origLen + 2);
+								if( withCloseW <= lineW + 0.5 ) {
+									bodyNatW = withCloseW;
 									hungChars = 1;
 								} else {
 									line.setLineWidth(lineW);
@@ -2263,7 +2332,7 @@ void RichTextEdit::relayout()
 						} else if( m_lineEndHalfWidth && isLineEndHalfWidthChar(blk.displayText[nextIdx]) ) {
 							//	2) 行末約物半角：全角閉じ括弧（】」』）等）および全角句読点（、。，．）の二分（半分はみ出し）
 							const qreal halfW = closingHalfWidth(nextIdx);
-							if( setExactLineLength(line, origLen + 1) ) {
+							if( setExactLineLength(line, origLen + 1, textLen) ) {
 								const qreal withCloseW = line.naturalTextWidth();
 								if( withCloseW <= lineW + halfW + 0.5 ) {
 									bodyNatW = qMax(0.0, withCloseW - halfW);
@@ -2280,7 +2349,7 @@ void RichTextEdit::relayout()
 						{
 							//	禁則で直前文字＋行末約物がセットで次行送りされた場合も、半分はみ出しで収まるなら引き戻す
 							const qreal halfW = closingHalfWidth(nextIdx + 1);
-							if( setExactLineLength(line, origLen + 2) ) {
+							if( setExactLineLength(line, origLen + 2, textLen) ) {
 								const qreal with2W = line.naturalTextWidth();
 								if( with2W <= lineW + halfW + 0.5 ) {
 									bodyNatW = qMax(0.0, with2W - halfW);
@@ -3485,6 +3554,45 @@ bool RichTextEdit::isLogicalPosInSelection(const QPointF &logPt) const
 	return logPt.y() >= hr.top() - 4.0 && logPt.y() <= hr.bottom() + 4.0;
 }
 
+bool RichTextEdit::isPointOverContent(const QPointF &logPt) const
+{
+	for( const RichBlock &blk : m_blocks ) {
+		if( blk.maxY < blk.minY || logPt.y() < blk.minY - 3.0 || logPt.y() > blk.maxY + 3.0 )
+			continue;
+		if( !blk.image.isNull() && blk.imageRect.isValid() && blk.imageRect.contains(logPt) )
+			return true;
+		if( blk.box && blk.box->boxRect.isValid() && blk.box->boxRect.contains(logPt) )
+			return true;
+		if( blk.table && blk.table->tableRect.isValid() && blk.table->tableRect.contains(logPt) )
+			return true;
+		if( blk.displayText.isEmpty() )
+			continue;
+		if( !blk.lineLayouts.empty() ) {
+			for( const auto &ll : blk.lineLayouts ) {
+				if( !ll || ll->lineCount() <= 0 )
+					continue;
+				const QTextLine tl = ll->lineAt(0);
+				const QRectF lr(tl.position().x(), tl.position().y(), qMax(8.0, tl.naturalTextWidth()), tl.height());
+				if( lr.adjusted(-4.0, -2.0, 4.0, 2.0).contains(logPt) )
+					return true;
+			}
+		} else if( blk.layout ) {
+			const int lc = blk.layout->lineCount();
+			for( int li = 0; li < lc; ++li ) {
+				const QTextLine tl = blk.layout->lineAt(li);
+				const QRectF lr(tl.position().x(), tl.position().y(), qMax(8.0, tl.naturalTextWidth()), tl.height());
+				if( lr.adjusted(-4.0, -2.0, 4.0, 2.0).contains(logPt) )
+					return true;
+			}
+		}
+	}
+	for( const PageFootnoteArea &fa : m_pageFootnotes ) {
+		if( fa.areaRect.isValid() && fa.areaRect.contains(logPt) )
+			return true;
+	}
+	return false;
+}
+
 namespace {
 bool richHasLocalFileUrls(const QMimeData *md)
 {
@@ -3624,6 +3732,8 @@ void RichTextEdit::mousePressEvent(QMouseEvent *event)
 	m_pressedLinkHref.clear();
 	m_wordDragging = false;
 	m_dragPending = false;
+	m_panning = false;
+	m_panMoved = false;
 	if( event->button() == Qt::LeftButton ) {
 		setFocus(Qt::MouseFocusReason);
 		if( m_blocks.empty() ) {
@@ -3654,6 +3764,18 @@ void RichTextEdit::mousePressEvent(QMouseEvent *event)
 			m_dragStartVpPos = event->position();
 			m_dragClickPos = hit;
 			m_draggingSelection = false;
+			event->accept();
+			return;
+		}
+		if( !keepAnc && href.isEmpty() && !isPointOverContent(logPt) ) {
+			m_panning = true;
+			m_panMoved = false;
+			m_panStartVpPos = event->position();
+			m_panStartScrollX = horizontalScrollBar() ? horizontalScrollBar()->value() : 0;
+			m_panStartScrollY = verticalScrollBar() ? verticalScrollBar()->value() : 0;
+			m_draggingSelection = false;
+			if( viewport() )
+				viewport()->setCursor(Qt::ClosedHandCursor);
 			event->accept();
 			return;
 		}
@@ -3713,6 +3835,17 @@ void RichTextEdit::mouseDoubleClickEvent(QMouseEvent *event)
 
 void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 {
+	if( m_panning && (event->buttons() & Qt::LeftButton) != 0 ) {
+		const QPointF delta = event->position() - m_panStartVpPos;
+		if( delta.manhattanLength() >= 3.0 )
+			m_panMoved = true;
+		if( QScrollBar *hsb = horizontalScrollBar() )
+			hsb->setValue(qBound(hsb->minimum(), m_panStartScrollX - qRound(delta.x()), hsb->maximum()));
+		if( QScrollBar *vsb = verticalScrollBar() )
+			vsb->setValue(qBound(vsb->minimum(), m_panStartScrollY - qRound(delta.y()), vsb->maximum()));
+		event->accept();
+		return;
+	}
 	if( m_dragPending && (event->buttons() & Qt::LeftButton) != 0 ) {
 		if( (event->position() - m_dragStartVpPos).manhattanLength() >= QApplication::startDragDistance() ) {
 			m_dragPending = false;
@@ -3783,8 +3916,10 @@ void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 			viewport()->setCursor(Qt::PointingHandCursor);
 		else if( isLogicalPosInSelection(logPt) )
 			viewport()->setCursor(Qt::ArrowCursor);
-		else
+		else if( isPointOverContent(logPt) )
 			viewport()->setCursor(Qt::IBeamCursor);
+		else
+			viewport()->setCursor(Qt::OpenHandCursor);
 		if( href != m_hoveredLinkHref ) {
 			m_hoveredLinkHref = href;
 			if( m_onLinkHovered )
@@ -3796,6 +3931,18 @@ void RichTextEdit::mouseMoveEvent(QMouseEvent *event)
 
 void RichTextEdit::mouseReleaseEvent(QMouseEvent *event)
 {
+	if( event->button() == Qt::LeftButton && m_panning ) {
+		const bool moved = m_panMoved;
+		m_panning = false;
+		m_panMoved = false;
+		const QPointF logPt = viewportToLogical(event->position());
+		if( !moved && !m_blocks.empty() )
+			setRichCursor(hitTestLogicalPos(logPt), false, false);
+		if( viewport() )
+			viewport()->setCursor(isPointOverContent(logPt) ? Qt::IBeamCursor : Qt::OpenHandCursor);
+		event->accept();
+		return;
+	}
 	if( event->button() == Qt::LeftButton && m_dragPending ) {
 		m_dragPending = false;
 		setRichCursor(m_dragClickPos, false, false);
