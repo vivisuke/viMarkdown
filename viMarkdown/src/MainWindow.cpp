@@ -225,6 +225,7 @@ const QStringView KEY_PRINT_LANDSCAPE(u"print/landscape");
 const QStringView KEY_PRINT_COLUMNS(u"print/columns");
 const QStringView KEY_PRINT_JUSTIFY_BODY(u"print/justifyBody");
 const QStringView KEY_PRINT_JA_EN_SPACING_DIV(u"print/jaEnSpacingDiv");
+const QStringView KEY_PRINT_HANGING_PUNCT(u"print/hangingPunctuation");
 const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
 const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
 const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
@@ -784,6 +785,7 @@ MainWindow::MainWindow(QWidget *parent)
             const int rawDiv = settings.value(KEY_PRINT_JA_EN_SPACING_DIV, 4).toInt();
             m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
         }
+        m_hangingPunctuation = settings.value(KEY_PRINT_HANGING_PUNCT, true).toBool();
         m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
         m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
         m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
@@ -1810,6 +1812,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setPrintColumns(m_printColumns);
     previewProto->setJustifyBody(m_justifyBody);
     previewProto->setJaEnSpacingDiv(m_jaEnSpacingDiv);
+    previewProto->setHangingPunctuation(m_hangingPunctuation);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -3936,6 +3939,8 @@ void MainWindow::onSettings(int initialTab)
     auto *printTypographyRow = new QHBoxLayout();
     auto *justifyBodyChk = new QCheckBox(tr("Justify Body"), printLayoutGroup);
     justifyBodyChk->setChecked(m_justifyBody);
+    auto *hangingPunctChk = new QCheckBox(tr("Hanging Punctuation"), printLayoutGroup);
+    hangingPunctChk->setChecked(m_hangingPunctuation);
     auto *jaEnSpacingCombo = new QComboBox(printLayoutGroup);
     jaEnSpacingCombo->addItem(tr("Off"), 0);
     jaEnSpacingCombo->addItem(tr("1/2 em (Half)"), 2);
@@ -3946,7 +3951,9 @@ void MainWindow::onSettings(int initialTab)
         jaEnSpacingCombo->setCurrentIndex(idx >= 0 ? idx : 3);
     }
     printTypographyRow->addWidget(justifyBodyChk);
-    printTypographyRow->addSpacing(16);
+    printTypographyRow->addSpacing(12);
+    printTypographyRow->addWidget(hangingPunctChk);
+    printTypographyRow->addSpacing(12);
     printTypographyRow->addWidget(new QLabel(tr("Ja-En Spacing:"), printLayoutGroup));
     printTypographyRow->addWidget(jaEnSpacingCombo);
     printTypographyRow->addStretch();
@@ -4202,6 +4209,7 @@ void MainWindow::onSettings(int initialTab)
         m_printLandscape = orientationCombo->currentData().toBool();
         m_printColumns = qBound(1, columnsSpin->value(), 4);
         m_justifyBody = justifyBodyChk->isChecked();
+        m_hangingPunctuation = hangingPunctChk->isChecked();
         {
             const int rawDiv = jaEnSpacingCombo->currentData().toInt();
             m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
@@ -4234,6 +4242,7 @@ void MainWindow::onSettings(int initialTab)
                             rich->setPrintColumns(m_printColumns);
                             rich->setJustifyBody(m_justifyBody);
                             rich->setJaEnSpacingDiv(m_jaEnSpacingDiv);
+                            rich->setHangingPunctuation(m_hangingPunctuation);
                         }
                     }
                 }
@@ -4255,6 +4264,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_COLUMNS, m_printColumns);
         settings.setValue(KEY_PRINT_JUSTIFY_BODY, m_justifyBody);
         settings.setValue(KEY_PRINT_JA_EN_SPACING_DIV, m_jaEnSpacingDiv);
+        settings.setValue(KEY_PRINT_HANGING_PUNCT, m_hangingPunctuation);
         settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
         settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
         settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);

@@ -1287,6 +1287,14 @@ void RichTextEdit::setJaEnSpacingDiv(int div)
 	relayout();
 }
 
+void RichTextEdit::setHangingPunctuation(bool enabled)
+{
+	if( m_hangingPunctuation == enabled )
+		return;
+	m_hangingPunctuation = enabled;
+	relayout();
+}
+
 void RichTextEdit::setPlainText(const QString &text)
 {
 	QString normalized = text;
@@ -2220,12 +2228,12 @@ void RichTextEdit::relayout()
 					};
 					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
 						//	1) 句読点ぶら下げ（、。，．）
-						if( isHangingPunctuation(blk.displayText[nextIdx]) ) {
+						if( m_hangingPunctuation && isHangingPunctuation(blk.displayText[nextIdx]) ) {
 							if( setExactLineLength(line, origLen + 1) )
 								hungChars = 1;
 							else
 								line.setLineWidth(lineW);
-						} else if( nextIdx + 1 < textLen
+						} else if( m_hangingPunctuation && nextIdx + 1 < textLen
 							&& !blk.displayText[nextIdx].isHighSurrogate()
 							&& blk.displayText[nextIdx] != QChar::LineSeparator
 							&& isHangingPunctuation(blk.displayText[nextIdx + 1]) )
@@ -2241,7 +2249,7 @@ void RichTextEdit::relayout()
 							} else {
 								line.setLineWidth(lineW);
 							}
-						} else if( isFullwidthClosingBracket(blk.displayText[nextIdx]) ) {
+						} else if( m_hangingPunctuation && isFullwidthClosingBracket(blk.displayText[nextIdx]) ) {
 							//	2) 全角閉じ括弧（】」』）等）の行末二分（半分はみ出し）
 							const qreal halfW = closingHalfWidth(nextIdx);
 							if( setExactLineLength(line, origLen + 1) ) {
@@ -2254,7 +2262,7 @@ void RichTextEdit::relayout()
 							} else {
 								line.setLineWidth(lineW);
 							}
-						} else if( nextIdx + 1 < textLen
+						} else if( m_hangingPunctuation && nextIdx + 1 < textLen
 							&& !blk.displayText[nextIdx].isHighSurrogate()
 							&& blk.displayText[nextIdx] != QChar::LineSeparator
 							&& isFullwidthClosingBracket(blk.displayText[nextIdx + 1]) )
@@ -2304,7 +2312,7 @@ void RichTextEdit::relayout()
 							}
 						}
 						//	既に折り返し行末に全角閉じ括弧が置かれている場合も、右半分のアキをはみ出し扱いにしてインク右端を揃える
-						if( line.textLength() == origLen && isFullwidthClosingBracket(blk.displayText[nextIdx - 1]) ) {
+						if( m_hangingPunctuation && line.textLength() == origLen && isFullwidthClosingBracket(blk.displayText[nextIdx - 1]) ) {
 							const qreal halfW = closingHalfWidth(nextIdx - 1);
 							bodyNatW = qMax(0.0, bodyNatW - halfW);
 						}

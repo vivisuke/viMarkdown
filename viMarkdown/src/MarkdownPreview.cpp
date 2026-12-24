@@ -4633,6 +4633,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	printView.setHeadingStyle(m_headingStyle, false);
 	printView.setJustifyBody(m_justifyBody);
 	printView.setJaEnSpacingDiv(jaEnSpacingDiv());
+	printView.setHangingPunctuation(hangingPunctuation());
 	printView.setPrintHeaderFooter(m_printHF);
 
 	const int printCols = qBound(1, m_printColumns, 4);

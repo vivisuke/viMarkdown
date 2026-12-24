@@ -246,6 +246,7 @@ private:
     int m_printColumns = 1;
     bool m_justifyBody = true;
     int m_jaEnSpacingDiv = 4;
+    bool m_hangingPunctuation = true;
     bool m_pageLayoutMode = false;
     bool m_useRichTextEditPreview = true;
     QAction *m_actPageLayoutMode = nullptr;
