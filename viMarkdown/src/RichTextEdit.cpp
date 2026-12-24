@@ -213,15 +213,16 @@ bool isWesternScriptChar(QChar c)
 		|| (u >= 0x00C0 && u <= 0x024F);
 }
 
-//	和文・欧文間の四分アキ（半角空白の半分）を各文字の letterSpacing 配列へ算出
-//	・和文⇔欧文が直接隣接: 左側文字に +halfSpace
-//	・和文⇔半角空白⇔欧文: 半角空白に -halfSpace（実効幅を spaceW/2 へ統一）
+//	和文・欧文間のアキ（0=OFF, 2=二分(1/2em), 3=三分(1/3em), 4=四分(1/4em)）を各文字の letterSpacing 配列へ算出
+//	・和文⇔欧文が直接隣接: 左側文字に +targetGap
+//	・和文⇔半角空白⇔欧文: 半角空白に (targetGap - spaceW)（実効幅を targetGap へ統一）
 bool computeJaEnQuarterSpacing(
 	const QString &text,
 	const std::vector<RichInlineSpan> &spans,
 	const std::vector<RichInlineObject> &inlineObjects,
 	const QFont &blkFont,
-	QVector<qreal> &outSpacing)
+	QVector<qreal> &outSpacing,
+	int jaEnSpacingDiv = 4)
 {
 	const int len = static_cast<int>(text.size());
 	outSpacing.assign(len, 0.0);
@@ -230,7 +231,6 @@ bool computeJaEnQuarterSpacing(
 
 	const QFontMetricsF fm(blkFont);
 	const qreal spaceW = fm.horizontalAdvance(QChar(' '));
-	const qreal halfSpace = spaceW * 0.5;
 
 	QVector<bool> isInlineObj(len, false);
 	bool any = false;
@@ -245,8 +245,14 @@ bool computeJaEnQuarterSpacing(
 		}
 	}
 
-	if( len < 2 || spaceW <= 0.5 )
+	if( jaEnSpacingDiv <= 0 || len < 2 || spaceW <= 0.5 )
 		return any;
+
+	const int div = qBound(2, jaEnSpacingDiv, 4);
+	qreal emW = fm.horizontalAdvance(QChar(0x3042));
+	if( emW <= 0.5 )
+		emW = spaceW * 2.0;
+	const qreal targetGap = emW / static_cast<qreal>(div);
 
 	QVector<bool> isMono(len, false);
 	for( const RichInlineSpan &sp : spans ) {
@@ -270,15 +276,18 @@ bool computeJaEnQuarterSpacing(
 				&& ((isJapaneseScriptChar(a) && isWesternScriptChar(c))
 					|| (isWesternScriptChar(a) && isJapaneseScriptChar(c))) )
 			{
-				outSpacing[k + 1] = -halfSpace;
-				any = true;
+				const qreal delta = targetGap - spaceW;
+				if( qAbs(delta) >= 1e-4 ) {
+					outSpacing[k + 1] = delta;
+					any = true;
+				}
 				++k;
 				continue;
 			}
 		}
 		if( isInlineObj[k + 1] ) {
 			if( isJapaneseScriptChar(a) ) {
-				outSpacing[k] = halfSpace;
+				outSpacing[k] = targetGap;
 				any = true;
 			}
 			continue;
@@ -289,7 +298,7 @@ bool computeJaEnQuarterSpacing(
 		if( (isJapaneseScriptChar(a) && isWesternScriptChar(b))
 			|| (isWesternScriptChar(a) && isJapaneseScriptChar(b)) )
 		{
-			outSpacing[k] = halfSpace;
+			outSpacing[k] = targetGap;
 			any = true;
 		}
 	}
@@ -1269,6 +1278,15 @@ void RichTextEdit::setPlaceholderText(const QString &text)
 		viewport()->update();
 }
 
+void RichTextEdit::setJaEnSpacingDiv(int div)
+{
+	const int normalized = (div <= 0) ? 0 : qBound(2, div, 4);
+	if( m_jaEnSpacingDiv == normalized )
+		return;
+	m_jaEnSpacingDiv = normalized;
+	relayout();
+}
+
 void RichTextEdit::setPlainText(const QString &text)
 {
 	QString normalized = text;
@@ -2085,7 +2103,7 @@ void RichTextEdit::relayout()
 		}
 		QVector<qreal> baseSpacing;
 		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing);
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv);
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )

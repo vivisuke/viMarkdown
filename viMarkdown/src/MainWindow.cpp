@@ -223,6 +223,8 @@ const QStringView KEY_PRINT_MARGIN_BOTTOM(u"print/marginBottomMm");
 const QStringView KEY_PRINT_PAGE_SIZE(u"print/pageSize");
 const QStringView KEY_PRINT_LANDSCAPE(u"print/landscape");
 const QStringView KEY_PRINT_COLUMNS(u"print/columns");
+const QStringView KEY_PRINT_JUSTIFY_BODY(u"print/justifyBody");
+const QStringView KEY_PRINT_JA_EN_SPACING_DIV(u"print/jaEnSpacingDiv");
 const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
 const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
 const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
@@ -777,6 +779,11 @@ MainWindow::MainWindow(QWidget *parent)
         m_printPageSizeId = settings.value(KEY_PRINT_PAGE_SIZE, -1).toInt();
         m_printLandscape = settings.value(KEY_PRINT_LANDSCAPE, false).toBool();
         m_printColumns = qBound(1, settings.value(KEY_PRINT_COLUMNS, 1).toInt(), 4);
+        m_justifyBody = settings.value(KEY_PRINT_JUSTIFY_BODY, true).toBool();
+        {
+            const int rawDiv = settings.value(KEY_PRINT_JA_EN_SPACING_DIV, 4).toInt();
+            m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
+        }
         m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
         m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
         m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
@@ -1801,6 +1808,8 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
     previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
     previewProto->setPrintColumns(m_printColumns);
+    previewProto->setJustifyBody(m_justifyBody);
+    previewProto->setJaEnSpacingDiv(m_jaEnSpacingDiv);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -3923,6 +3932,26 @@ void MainWindow::onSettings(int initialTab)
     printMarginRow->addWidget(marginRightSpin);
     printMarginRow->addStretch();
     printLayoutVBox->addLayout(printMarginRow);
+
+    auto *printTypographyRow = new QHBoxLayout();
+    auto *justifyBodyChk = new QCheckBox(tr("Justify Body"), printLayoutGroup);
+    justifyBodyChk->setChecked(m_justifyBody);
+    auto *jaEnSpacingCombo = new QComboBox(printLayoutGroup);
+    jaEnSpacingCombo->addItem(tr("Off"), 0);
+    jaEnSpacingCombo->addItem(tr("1/2 em (Half)"), 2);
+    jaEnSpacingCombo->addItem(tr("1/3 em (Third)"), 3);
+    jaEnSpacingCombo->addItem(tr("1/4 em (Quarter)"), 4);
+    {
+        const int idx = jaEnSpacingCombo->findData(m_jaEnSpacingDiv);
+        jaEnSpacingCombo->setCurrentIndex(idx >= 0 ? idx : 3);
+    }
+    printTypographyRow->addWidget(justifyBodyChk);
+    printTypographyRow->addSpacing(16);
+    printTypographyRow->addWidget(new QLabel(tr("Ja-En Spacing:"), printLayoutGroup));
+    printTypographyRow->addWidget(jaEnSpacingCombo);
+    printTypographyRow->addStretch();
+    printLayoutVBox->addLayout(printTypographyRow);
+
     printLayout->addWidget(printLayoutGroup);
 
     auto *hfGroup = new QGroupBox(tr("Header / Footer"), printPage);
@@ -4172,6 +4201,11 @@ void MainWindow::onSettings(int initialTab)
         m_printPageSizeId = pageSizeCombo->currentData().toInt();
         m_printLandscape = orientationCombo->currentData().toBool();
         m_printColumns = qBound(1, columnsSpin->value(), 4);
+        m_justifyBody = justifyBodyChk->isChecked();
+        {
+            const int rawDiv = jaEnSpacingCombo->currentData().toInt();
+            m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
+        }
         m_printHF.showHeader = showHeaderChk->isChecked();
         m_printHF.headerLine = headerLineChk->isChecked();
         m_printHF.headerLeft = headerLeftCB->currentText();
@@ -4198,6 +4232,8 @@ void MainWindow::onSettings(int initialTab)
                             rich->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
                             rich->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
                             rich->setPrintColumns(m_printColumns);
+                            rich->setJustifyBody(m_justifyBody);
+                            rich->setJaEnSpacingDiv(m_jaEnSpacingDiv);
                         }
                     }
                 }
@@ -4217,6 +4253,8 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_PAGE_SIZE, m_printPageSizeId);
         settings.setValue(KEY_PRINT_LANDSCAPE, m_printLandscape);
         settings.setValue(KEY_PRINT_COLUMNS, m_printColumns);
+        settings.setValue(KEY_PRINT_JUSTIFY_BODY, m_justifyBody);
+        settings.setValue(KEY_PRINT_JA_EN_SPACING_DIV, m_jaEnSpacingDiv);
         settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
         settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
         settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);

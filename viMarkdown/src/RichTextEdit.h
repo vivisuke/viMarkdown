@@ -286,6 +286,9 @@ public:
 	int zoomPercent() const { return m_zoomPercent; }
 	qreal zoomScale() const { return m_zoomPercent / 100.0; }
 
+	void setJaEnSpacingDiv(int div);
+	int jaEnSpacingDiv() const { return m_jaEnSpacingDiv; }
+
 	void setFontSizeChangeCallback(std::function<void(int)> cb) { m_onFontSizeChange = std::move(cb); }
 	void setZoomChangeCallback(std::function<void(int)> cb) { m_onZoomChange = std::move(cb); }
 	void setCheckboxToggledCallback(std::function<void(int, bool)> cb) { m_onCheckboxToggled = std::move(cb); }
@@ -334,6 +337,7 @@ protected:
 	bool m_readOnly = false;
 	QUrl m_baseUrl;
 	int m_zoomPercent = 100;
+	int m_jaEnSpacingDiv = 4;	//	0=OFF, 2=二分(1/2em), 3=三分(1/3em), 4=四分(1/4em)
 	RichCursorPos m_cursor;
 	RichCursorPos m_anchor;
 	bool m_draggingSelection = false;
