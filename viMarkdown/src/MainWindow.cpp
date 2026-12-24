@@ -222,6 +222,7 @@ const QStringView KEY_PRINT_MARGIN_TOP(u"print/marginTopMm");
 const QStringView KEY_PRINT_MARGIN_BOTTOM(u"print/marginBottomMm");
 const QStringView KEY_PRINT_PAGE_SIZE(u"print/pageSize");
 const QStringView KEY_PRINT_LANDSCAPE(u"print/landscape");
+const QStringView KEY_PRINT_COLUMNS(u"print/columns");
 const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
 const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
 const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
@@ -775,6 +776,7 @@ MainWindow::MainWindow(QWidget *parent)
         m_printMarginBottomMm = qBound(0, settings.value(KEY_PRINT_MARGIN_BOTTOM, 10).toInt(), 100);
         m_printPageSizeId = settings.value(KEY_PRINT_PAGE_SIZE, -1).toInt();
         m_printLandscape = settings.value(KEY_PRINT_LANDSCAPE, false).toBool();
+        m_printColumns = qBound(1, settings.value(KEY_PRINT_COLUMNS, 1).toInt(), 4);
         m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
         m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
         m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
@@ -1798,6 +1800,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setZoomPercent(m_previewZoomPercent);
     previewProto->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
     previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+    previewProto->setPrintColumns(m_printColumns);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -3880,11 +3883,19 @@ void MainWindow::onSettings(int initialTab)
     orientationCombo->addItem(tr("Landscape"), true);
     orientationCombo->setCurrentIndex(m_printLandscape ? 1 : 0);
 
+    auto *columnsSpin = new QSpinBox(printLayoutGroup);
+    columnsSpin->setRange(1, 4);
+    columnsSpin->setSingleStep(1);
+    columnsSpin->setValue(qBound(1, m_printColumns, 4));
+
     printPageRow->addWidget(new QLabel(tr("Page Size:"), printLayoutGroup));
     printPageRow->addWidget(pageSizeCombo);
     printPageRow->addSpacing(12);
     printPageRow->addWidget(new QLabel(tr("Orientation:"), printLayoutGroup));
     printPageRow->addWidget(orientationCombo);
+    printPageRow->addSpacing(12);
+    printPageRow->addWidget(new QLabel(tr("Columns:"), printLayoutGroup));
+    printPageRow->addWidget(columnsSpin);
     printPageRow->addStretch();
     printLayoutVBox->addLayout(printPageRow);
 
@@ -4160,6 +4171,7 @@ void MainWindow::onSettings(int initialTab)
         m_printMarginBottomMm = marginBottomSpin->value();
         m_printPageSizeId = pageSizeCombo->currentData().toInt();
         m_printLandscape = orientationCombo->currentData().toBool();
+        m_printColumns = qBound(1, columnsSpin->value(), 4);
         m_printHF.showHeader = showHeaderChk->isChecked();
         m_printHF.headerLine = headerLineChk->isChecked();
         m_printHF.headerLeft = headerLeftCB->currentText();
@@ -4185,6 +4197,7 @@ void MainWindow::onSettings(int initialTab)
                         if (auto *rich = dynamic_cast<MarkdownPreview *>(sp->widget(5))) {
                             rich->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
                             rich->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+                            rich->setPrintColumns(m_printColumns);
                         }
                     }
                 }
@@ -4203,6 +4216,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_MARGIN_BOTTOM, m_printMarginBottomMm);
         settings.setValue(KEY_PRINT_PAGE_SIZE, m_printPageSizeId);
         settings.setValue(KEY_PRINT_LANDSCAPE, m_printLandscape);
+        settings.setValue(KEY_PRINT_COLUMNS, m_printColumns);
         settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
         settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
         settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);

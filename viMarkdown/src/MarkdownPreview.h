@@ -67,6 +67,8 @@ public:
 
 	void setPrintMarginsMm(int leftMm, int rightMm, int topMm, int bottomMm);
 	void setPrintPageFormat(int pageSizeId, bool landscape);
+	void setPrintColumns(int columns);
+	int printColumns() const { return m_printColumns; }
 	void setPrintHeaderFooter(const PrintHeaderFooter &hf);
 	const PrintHeaderFooter &printHeaderFooter() const { return m_printHF; }
 
@@ -125,6 +127,7 @@ private:
 	int m_printMarginBottomMm = 10;
 	int m_printPageSizeId = -1;
 	bool m_printLandscape = false;
+	int m_printColumns = 1;
 	PrintHeaderFooter m_printHF;
 
 	std::function<void(int, int, const QString &)> m_onEdit;

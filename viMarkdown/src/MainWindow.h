@@ -243,6 +243,7 @@ private:
     int m_printMarginBottomMm = 10;
     int m_printPageSizeId = -1;
     bool m_printLandscape = false;
+    int m_printColumns = 1;
     bool m_pageLayoutMode = false;
     bool m_useRichTextEditPreview = true;
     QAction *m_actPageLayoutMode = nullptr;

@@ -3665,7 +3665,7 @@ void MarkdownPreview::applyPageLayout()
 		m_printMarginTopMm * dpiY / 25.4,
 		m_printMarginRightMm * dpiX / 25.4,
 		m_printMarginBottomMm * dpiY / 25.4);
-	setPageColumnsLayout(QSizeF(pageW, pageH), marginsPx, 2, 28.0, 24.0);
+	setPageColumnsLayout(QSizeF(pageW, pageH), marginsPx, qBound(1, m_printColumns, 4), 28.0, 24.0);
 }
 
 void MarkdownPreview::setPageLayoutMode(bool enabled)
@@ -3699,6 +3699,16 @@ void MarkdownPreview::setPrintPageFormat(int pageSizeId, bool landscape)
 {
 	m_printPageSizeId = pageSizeId;
 	m_printLandscape = landscape;
+	if( m_pageLayoutMode )
+		applyPageLayout();
+}
+
+void MarkdownPreview::setPrintColumns(int columns)
+{
+	const int clamped = qBound(1, columns, 4);
+	if( m_printColumns == clamped )
+		return;
+	m_printColumns = clamped;
 	if( m_pageLayoutMode )
 		applyPageLayout();
 }
@@ -4624,8 +4634,9 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	printView.setJustifyBody(m_justifyBody);
 	printView.setPrintHeaderFooter(m_printHF);
 
-	const int printCols = (m_pageLayoutMode && columnCount() > 1) ? columnCount() : 1;
-	printView.setPageColumnsLayout(QSizeF(fullW, fullH), logMargins, printCols, columnGap(), 0.0);
+	const int printCols = qBound(1, m_printColumns, 4);
+	const qreal printColGap = (columnCount() > 1) ? columnGap() : 28.0;
+	printView.setPageColumnsLayout(QSizeF(fullW, fullH), logMargins, printCols, printColGap, 0.0);
 	printView.setMarkdown(m_lastMarkdown);
 
 	const int totalPages = qMax(1, printView.pageCount());
