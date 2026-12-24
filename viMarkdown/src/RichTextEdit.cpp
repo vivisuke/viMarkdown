@@ -1295,6 +1295,14 @@ void RichTextEdit::setHangingPunctuation(bool enabled)
 	relayout();
 }
 
+void RichTextEdit::setLineEndHalfWidth(bool enabled)
+{
+	if( m_lineEndHalfWidth == enabled )
+		return;
+	m_lineEndHalfWidth = enabled;
+	relayout();
+}
+
 void RichTextEdit::setPlainText(const QString &text)
 {
 	QString normalized = text;
@@ -2226,6 +2234,9 @@ void RichTextEdit::relayout()
 						resolveCharStyleAt(charIdx, cf, fg, bg);
 						return QFontMetricsF(cf).horizontalAdvance(blk.displayText[charIdx]) * 0.5;
 					};
+					auto isLineEndHalfWidthChar = [](QChar c) -> bool {
+						return isFullwidthClosingBracket(c) || isHangingPunctuation(c);
+					};
 					if( origLen > 0 && nextIdx < textLen && blk.displayText[nextIdx - 1] != QChar::LineSeparator ) {
 						//	1) 句読点ぶら下げ（、。，．）
 						if( m_hangingPunctuation && isHangingPunctuation(blk.displayText[nextIdx]) ) {
@@ -2249,8 +2260,8 @@ void RichTextEdit::relayout()
 							} else {
 								line.setLineWidth(lineW);
 							}
-						} else if( m_hangingPunctuation && isFullwidthClosingBracket(blk.displayText[nextIdx]) ) {
-							//	2) 全角閉じ括弧（】」』）等）の行末二分（半分はみ出し）
+						} else if( m_lineEndHalfWidth && isLineEndHalfWidthChar(blk.displayText[nextIdx]) ) {
+							//	2) 行末約物半角：全角閉じ括弧（】」』）等）および全角句読点（、。，．）の二分（半分はみ出し）
 							const qreal halfW = closingHalfWidth(nextIdx);
 							if( setExactLineLength(line, origLen + 1) ) {
 								const qreal withCloseW = line.naturalTextWidth();
@@ -2262,12 +2273,12 @@ void RichTextEdit::relayout()
 							} else {
 								line.setLineWidth(lineW);
 							}
-						} else if( m_hangingPunctuation && nextIdx + 1 < textLen
+						} else if( m_lineEndHalfWidth && nextIdx + 1 < textLen
 							&& !blk.displayText[nextIdx].isHighSurrogate()
 							&& blk.displayText[nextIdx] != QChar::LineSeparator
-							&& isFullwidthClosingBracket(blk.displayText[nextIdx + 1]) )
+							&& isLineEndHalfWidthChar(blk.displayText[nextIdx + 1]) )
 						{
-							//	禁則で直前文字＋全角閉じ括弧がセットで次行送りされた場合も、半分はみ出しで収まるなら引き戻す
+							//	禁則で直前文字＋行末約物がセットで次行送りされた場合も、半分はみ出しで収まるなら引き戻す
 							const qreal halfW = closingHalfWidth(nextIdx + 1);
 							if( setExactLineLength(line, origLen + 2) ) {
 								const qreal with2W = line.naturalTextWidth();
@@ -2311,8 +2322,8 @@ void RichTextEdit::relayout()
 									line.setLineWidth(lineW);
 							}
 						}
-						//	既に折り返し行末に全角閉じ括弧が置かれている場合も、右半分のアキをはみ出し扱いにしてインク右端を揃える
-						if( m_hangingPunctuation && line.textLength() == origLen && isFullwidthClosingBracket(blk.displayText[nextIdx - 1]) ) {
+						//	既に折り返し行末に全角閉じ括弧・全角句読点が置かれている場合も、右半分のアキをはみ出し扱いにしてインク右端を揃える
+						if( m_lineEndHalfWidth && line.textLength() == origLen && isLineEndHalfWidthChar(blk.displayText[nextIdx - 1]) ) {
 							const qreal halfW = closingHalfWidth(nextIdx - 1);
 							bodyNatW = qMax(0.0, bodyNatW - halfW);
 						}

@@ -226,6 +226,7 @@ const QStringView KEY_PRINT_COLUMNS(u"print/columns");
 const QStringView KEY_PRINT_JUSTIFY_BODY(u"print/justifyBody");
 const QStringView KEY_PRINT_JA_EN_SPACING_DIV(u"print/jaEnSpacingDiv");
 const QStringView KEY_PRINT_HANGING_PUNCT(u"print/hangingPunctuation");
+const QStringView KEY_PRINT_LINE_END_HALF_WIDTH(u"print/lineEndHalfWidth");
 const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
 const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
 const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
@@ -786,6 +787,7 @@ MainWindow::MainWindow(QWidget *parent)
             m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
         }
         m_hangingPunctuation = settings.value(KEY_PRINT_HANGING_PUNCT, true).toBool();
+        m_lineEndHalfWidth = settings.value(KEY_PRINT_LINE_END_HALF_WIDTH, true).toBool();
         m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
         m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
         m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
@@ -1027,6 +1029,43 @@ MainWindow::MainWindow(QWidget *parent)
     m_actMindMapMode = ui->action_MindMapMode;
     connect(m_actMindMapMode, &QAction::toggled, this, &MainWindow::onToggleMindMapMode);
     connect(ui->action_FullScreenMindMapMode, &QAction::triggered, this, &MainWindow::onFullScreenMindMapMode);
+
+    ui->menuView->addSeparator();
+    auto *actZoomIn = ui->menuView->addAction(tr("Zoom &In"));
+    actZoomIn->setShortcuts({
+        QKeySequence(Qt::CTRL | Qt::Key_Plus),
+        QKeySequence(Qt::CTRL | Qt::Key_Equal),
+    });
+    auto *actZoomOut = ui->menuView->addAction(tr("Zoom &Out"));
+    actZoomOut->setShortcuts({
+        QKeySequence(Qt::CTRL | Qt::Key_Minus),
+    });
+    auto applyActiveZoom = [this](int dir) {
+        QWidget *fw = QApplication::focusWidget();
+        bool onPreview = false;
+        for (QWidget *w = fw; w; w = w->parentWidget()) {
+            if (dynamic_cast<MarkdownPreview *>(w) || dynamic_cast<MarkdownPreviewQ *>(w)) {
+                onPreview = true;
+                break;
+            }
+        }
+        if (onPreview) {
+            const int newZoom = qBound(10, m_previewZoomPercent + dir * 10, 300);
+            if (newZoom != m_previewZoomPercent)
+                applyPreviewZoom(newZoom);
+            statusBar()->showMessage(tr("Preview Zoom: %1%").arg(m_previewZoomPercent), 5000);
+        } else if (activeTextEdit()) {
+            const int newSize = qBound(3, m_editorFontSize + dir, 64);
+            if (newSize != m_editorFontSize) {
+                applyEditorFont(m_editorFontFamily, newSize);
+                QSettings settings;
+                settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
+            }
+            statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
+        }
+    };
+    connect(actZoomIn, &QAction::triggered, this, [applyActiveZoom]() { applyActiveZoom(+1); });
+    connect(actZoomOut, &QAction::triggered, this, [applyActiveZoom]() { applyActiveZoom(-1); });
 
     connect(ui->action_JumpBack, &QAction::triggered, this, &MainWindow::onJumpBack);
     connect(ui->action_JumpForward, &QAction::triggered, this, &MainWindow::onJumpForward);
@@ -1813,6 +1852,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setJustifyBody(m_justifyBody);
     previewProto->setJaEnSpacingDiv(m_jaEnSpacingDiv);
     previewProto->setHangingPunctuation(m_hangingPunctuation);
+    previewProto->setLineEndHalfWidth(m_lineEndHalfWidth);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -3941,6 +3981,17 @@ void MainWindow::onSettings(int initialTab)
     justifyBodyChk->setChecked(m_justifyBody);
     auto *hangingPunctChk = new QCheckBox(tr("Hanging Punctuation"), printLayoutGroup);
     hangingPunctChk->setChecked(m_hangingPunctuation);
+    auto *lineEndHalfChk = new QCheckBox(tr("Line-End Punct. Half-Width"), printLayoutGroup);
+    lineEndHalfChk->setChecked(m_lineEndHalfWidth);
+    printTypographyRow->addWidget(justifyBodyChk);
+    printTypographyRow->addSpacing(12);
+    printTypographyRow->addWidget(hangingPunctChk);
+    printTypographyRow->addSpacing(12);
+    printTypographyRow->addWidget(lineEndHalfChk);
+    printTypographyRow->addStretch();
+    printLayoutVBox->addLayout(printTypographyRow);
+
+    auto *printJaEnRow = new QHBoxLayout();
     auto *jaEnSpacingCombo = new QComboBox(printLayoutGroup);
     jaEnSpacingCombo->addItem(tr("Off"), 0);
     jaEnSpacingCombo->addItem(tr("1/2 em (Half)"), 2);
@@ -3950,14 +4001,10 @@ void MainWindow::onSettings(int initialTab)
         const int idx = jaEnSpacingCombo->findData(m_jaEnSpacingDiv);
         jaEnSpacingCombo->setCurrentIndex(idx >= 0 ? idx : 3);
     }
-    printTypographyRow->addWidget(justifyBodyChk);
-    printTypographyRow->addSpacing(12);
-    printTypographyRow->addWidget(hangingPunctChk);
-    printTypographyRow->addSpacing(12);
-    printTypographyRow->addWidget(new QLabel(tr("Ja-En Spacing:"), printLayoutGroup));
-    printTypographyRow->addWidget(jaEnSpacingCombo);
-    printTypographyRow->addStretch();
-    printLayoutVBox->addLayout(printTypographyRow);
+    printJaEnRow->addWidget(new QLabel(tr("Ja-En Spacing:"), printLayoutGroup));
+    printJaEnRow->addWidget(jaEnSpacingCombo);
+    printJaEnRow->addStretch();
+    printLayoutVBox->addLayout(printJaEnRow);
 
     printLayout->addWidget(printLayoutGroup);
 
@@ -4210,6 +4257,7 @@ void MainWindow::onSettings(int initialTab)
         m_printColumns = qBound(1, columnsSpin->value(), 4);
         m_justifyBody = justifyBodyChk->isChecked();
         m_hangingPunctuation = hangingPunctChk->isChecked();
+        m_lineEndHalfWidth = lineEndHalfChk->isChecked();
         {
             const int rawDiv = jaEnSpacingCombo->currentData().toInt();
             m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
@@ -4243,6 +4291,7 @@ void MainWindow::onSettings(int initialTab)
                             rich->setJustifyBody(m_justifyBody);
                             rich->setJaEnSpacingDiv(m_jaEnSpacingDiv);
                             rich->setHangingPunctuation(m_hangingPunctuation);
+                            rich->setLineEndHalfWidth(m_lineEndHalfWidth);
                         }
                     }
                 }
@@ -4265,6 +4314,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_JUSTIFY_BODY, m_justifyBody);
         settings.setValue(KEY_PRINT_JA_EN_SPACING_DIV, m_jaEnSpacingDiv);
         settings.setValue(KEY_PRINT_HANGING_PUNCT, m_hangingPunctuation);
+        settings.setValue(KEY_PRINT_LINE_END_HALF_WIDTH, m_lineEndHalfWidth);
         settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
         settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
         settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);
