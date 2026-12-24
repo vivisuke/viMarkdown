@@ -9,6 +9,7 @@
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
+#include <QStringList>
 #include <QTextLayout>
 #include <QUrl>
 #include <QVector>
@@ -144,6 +145,15 @@ struct RichTableData {
 
 struct RichBoxData;
 
+struct RichKeisenData {
+	QStringList rawLines;				//	各行の生テキスト
+	QVector<int> lineStartSrcPos;		//	各行のソース開始位置
+	QVector<QVector<int>> lineCharX;	//	各行の raw 文字インデックス [0..len] → 画像内 X 座標
+	int imgWidth = 0;
+	int imgHeight = 0;
+	int lineHeight = 16;
+};
+
 struct RichLayoutCheckpoint {
 	int pageIdx = 0;
 	int colIdx = 0;
@@ -179,6 +189,9 @@ struct RichBlock {
 
 	//	BOX ブロック用（box != nullptr のときネイティブ枠＋子ブロック群としてレイアウト・描画）
 	std::shared_ptr<RichBoxData> box;
+
+	//	Keisen ブロック用（keisen != nullptr のとき画像内グリッド座標でカーソル表示・選択・編集）
+	std::shared_ptr<RichKeisenData> keisen;
 
 	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
 	std::unique_ptr<QTextLayout> layout;

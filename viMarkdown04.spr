@@ -572,7 +572,7 @@ SPR# 状 P Open Close ver     Type  概要
 0568 ◎ B 12/24 12/25 04012│ToDo│RichTextEdit：ブロック単位の差分更新（updateMarkdown() 高速化）
 0569 ◎ B 12/24 12/24 04011│ToDo│RichTextEdit：空ドキュメント時のプレースホルダ表示
 0570 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：設定ダイアログでのオプション化：多段組の段数（1〜N 段）
-0571 ● C 12/24            │ToDo│RichTextEdit：Keisen ブロック内の直接カーソル編集
+0571 ◎ C 12/24 12/25 04012│ToDo│RichTextEdit：Keisen ブロック内の直接カーソル編集
 0572 ● C 12/24            │ToDo│RichTextEdit：差分更新の Differential Test（差分更新を入れたタイミングで）
 0573 ◎ C 12/24 12/24 04011│ToDo│RichTextEdit：Tab でインデント、Shift + Tab で逆インデント
 0574 ◎ C 12/24 12/24 04011│問題│RichTextEdit：著者所属名の††間が空きすぎている

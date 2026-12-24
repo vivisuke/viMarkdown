@@ -1516,6 +1516,12 @@ void shiftBlockSourcePos(RichBlock &blk, int lineDelta, int charDelta)
 					sp.srcPos += charDelta;
 			}
 		}
+		if( blk.keisen ) {
+			for( int &sp : blk.keisen->lineStartSrcPos ) {
+				if( sp >= 0 )
+					sp += charDelta;
+			}
+		}
 	}
 	if( blk.box ) {
 		for( RichBlock &hb : blk.box->headerBlocks )
@@ -3874,6 +3880,8 @@ int RichTextEdit::subBlockCount(const RichBlock &blk) const
 		return static_cast<int>(blk.table->cells.size());
 	if( blk.box )
 		return countBoxLeafBlocks(*blk.box);
+	if( blk.keisen )
+		return static_cast<int>(blk.keisen->rawLines.size());
 	return 0;
 }
 
@@ -3896,6 +3904,8 @@ const QString *RichTextEdit::cursorTextAt(const RichCursorPos &pos) const
 		if( const RichBlock *leaf = boxLeafBlockAt(blk, pos.subIndex) )
 			return &leaf->displayText;
 	}
+	if( blk.keisen && pos.subIndex >= 0 && pos.subIndex < blk.keisen->rawLines.size() )
+		return &blk.keisen->rawLines[pos.subIndex];
 	return &blk.displayText;
 }
 
@@ -4063,6 +4073,21 @@ QRectF RichTextEdit::cursorLogicalRect(const RichCursorPos &pos) const
 		if( const RichBlock *leaf = boxLeafBlockAt(blk, si) )
 			return blockCursorLogicalRect(*leaf, pos.charIndex, font());
 	}
+	if( blk.keisen && !blk.keisen->rawLines.isEmpty() && blk.imageRect.isValid() && blk.keisen->imgWidth > 0 && blk.keisen->imgHeight > 0 ) {
+		const RichKeisenData &kd = *blk.keisen;
+		const int row = qBound(0, (pos.subIndex >= 0) ? pos.subIndex : 0, static_cast<int>(kd.rawLines.size()) - 1);
+		const qreal sx = blk.imageRect.width() / static_cast<qreal>(kd.imgWidth);
+		const qreal sy = blk.imageRect.height() / static_cast<qreal>(kd.imgHeight);
+		int imgX = 5;
+		if( row < kd.lineCharX.size() && !kd.lineCharX[row].isEmpty() ) {
+			const int ci = qBound(0, pos.charIndex, static_cast<int>(kd.lineCharX[row].size()) - 1);
+			imgX = kd.lineCharX[row][ci];
+		}
+		const qreal x = blk.imageRect.left() + imgX * sx;
+		const qreal y = blk.imageRect.top() + row * kd.lineHeight * sy;
+		const qreal h = qMax(10.0, kd.lineHeight * sy);
+		return QRectF(x, y, 2.0, h);
+	}
 	return blockCursorLogicalRect(blk, pos.charIndex, font());
 }
 
@@ -4192,6 +4217,39 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 			continue;
 		}
 
+		//	Keisen ブロック：画像内行・文字 X 座標から直接ヒットテスト
+		if( blk.keisen && !blk.keisen->rawLines.isEmpty() && blk.imageRect.isValid() && blk.keisen->imgWidth > 0 && blk.keisen->imgHeight > 0 ) {
+			const RichKeisenData &kd = *blk.keisen;
+			const QRectF &ir = blk.imageRect;
+			const qreal dy = (logPt.y() < ir.top()) ? (ir.top() - logPt.y()) : (logPt.y() > ir.bottom() ? (logPt.y() - ir.bottom()) : 0.0);
+			const qreal dx = (logPt.x() < ir.left()) ? (ir.left() - logPt.x()) : (logPt.x() > ir.right() ? (logPt.x() - ir.right()) : 0.0);
+			const qreal score = dy * dy + dx * dx * 4.0;
+			if( score < bestScore ) {
+				bestScore = score;
+				bestBlock = bi;
+				const qreal sx = ir.width() / static_cast<qreal>(kd.imgWidth);
+				const qreal sy = ir.height() / static_cast<qreal>(kd.imgHeight);
+				const int nRows = static_cast<int>(kd.rawLines.size());
+				const qreal localImgY = (sy > 0.0) ? ((logPt.y() - ir.top()) / sy) : 0.0;
+				const int row = qBound(0, static_cast<int>(std::floor(localImgY / qMax(1, kd.lineHeight))), nRows - 1);
+				bestSub = row;
+				bestChar = 0;
+				if( row < kd.lineCharX.size() && !kd.lineCharX[row].isEmpty() ) {
+					const qreal localImgX = (sx > 0.0) ? ((logPt.x() - ir.left()) / sx) : 0.0;
+					const QVector<int> &cx = kd.lineCharX[row];
+					qreal minDist = std::numeric_limits<qreal>::max();
+					for( int ci = 0; ci < cx.size(); ++ci ) {
+						const qreal d = qAbs(static_cast<qreal>(cx[ci]) - localImgX);
+						if( d < minDist ) {
+							minDist = d;
+							bestChar = ci;
+						}
+					}
+				}
+			}
+			continue;
+		}
+
 		testBlockLayout(blk, bi, -1);
 	}
 
@@ -4286,6 +4344,20 @@ QString RichTextEdit::selectedText() const
 					const int to = (bi == e.blockIndex && si == subE) ? e.charIndex : static_cast<int>(t.size());
 					appendCleanSeg(t, from, to);
 				}
+			}
+			continue;
+		}
+		if( blk.keisen && !blk.keisen->rawLines.isEmpty() ) {
+			const int nRows = static_cast<int>(blk.keisen->rawLines.size());
+			const int subS = (bi == s.blockIndex && s.subIndex >= 0) ? qBound(0, s.subIndex, nRows - 1) : 0;
+			const int subE = (bi == e.blockIndex && e.subIndex >= 0) ? qBound(subS, e.subIndex, nRows - 1) : (nRows - 1);
+			for( int row = subS; row <= subE; ++row ) {
+				if( row > subS )
+					out.append(QChar('\n'));
+				const QString &t = blk.keisen->rawLines[row];
+				const int from = (bi == s.blockIndex && row == subS) ? s.charIndex : 0;
+				const int to = (bi == e.blockIndex && row == subE) ? e.charIndex : static_cast<int>(t.size());
+				appendCleanSeg(t, from, to);
 			}
 			continue;
 		}
@@ -4466,7 +4538,7 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 			const int laidEnd = qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size()));
 			for( int bi = s.blockIndex; bi <= e.blockIndex && bi < laidEnd; ++bi ) {
 				const RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
-				if( blk.table || blk.box || blk.maxY < visTop || blk.minY > visBottom )
+				if( blk.table || blk.box || blk.keisen || blk.maxY < visTop || blk.minY > visBottom )
 					continue;
 				const int totalLen = static_cast<int>(blk.displayText.size());
 				const int from = (bi == s.blockIndex) ? qBound(0, s.charIndex, totalLen) : 0;
@@ -4535,6 +4607,28 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 							const int to = (bi == e.blockIndex && si == subE) ? qBound(from, e.charIndex, totalLen) : totalLen;
 							drawTextBlockSelection(p, leaf, from, to, selCol);
 						}
+					}
+				} else if( blk.keisen && !blk.keisen->rawLines.isEmpty() && blk.imageRect.isValid() && blk.keisen->imgWidth > 0 && blk.keisen->imgHeight > 0 ) {
+					const RichKeisenData &kd = *blk.keisen;
+					const int nRows = static_cast<int>(kd.rawLines.size());
+					const qreal sx = blk.imageRect.width() / static_cast<qreal>(kd.imgWidth);
+					const qreal sy = blk.imageRect.height() / static_cast<qreal>(kd.imgHeight);
+					const int subS = (bi == s.blockIndex && s.subIndex >= 0) ? qBound(0, s.subIndex, nRows - 1) : 0;
+					const int subE = (bi == e.blockIndex && e.subIndex >= 0) ? qBound(subS, e.subIndex, nRows - 1) : (nRows - 1);
+					for( int row = subS; row <= subE; ++row ) {
+						if( row >= kd.lineCharX.size() || kd.lineCharX[row].isEmpty() )
+							continue;
+						const QVector<int> &cx = kd.lineCharX[row];
+						const int maxIdx = static_cast<int>(cx.size()) - 1;
+						const int from = (bi == s.blockIndex && row == subS) ? qBound(0, s.charIndex, maxIdx) : 0;
+						const int to = (bi == e.blockIndex && row == subE) ? qBound(from, e.charIndex, maxIdx) : maxIdx;
+						if( from >= to )
+							continue;
+						const qreal x1 = blk.imageRect.left() + cx[from] * sx;
+						const qreal x2 = blk.imageRect.left() + cx[to] * sx;
+						const qreal y = blk.imageRect.top() + row * kd.lineHeight * sy;
+						const qreal h = qMax(8.0, kd.lineHeight * sy);
+						p.fillRect(QRectF(qMin(x1, x2), y, qAbs(x2 - x1), h), selCol);
 					}
 				}
 			}
@@ -4867,6 +4961,10 @@ QFont RichTextEdit::cursorFontAt(const RichCursorPos &pos) const
 					f.setPointSizeF(leaf->baseCharStyle.fontPointSize);
 				return f;
 			}
+		}
+		if( blk.keisen ) {
+			QFont kf = resolveMonospaceFont(f.pointSizeF() > 0.0 ? f.pointSizeF() * 1.2 : 12.0);
+			return kf;
 		}
 		if( blk.layout )
 			f = blk.layout->font();

@@ -2828,11 +2828,15 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			const int startLn = static_cast<int>(ln);
 			const QString fenceLine = line;
 			QStringList keisenLines;
-			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) )
+			QVector<int> keisenLineStarts;
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {
 				keisenLines.append(lines[ln]);
+				keisenLineStarts.append(m_srcLineStarts[ln]);
+			}
 			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
 			int lineH = 16;
-			QImage img = mdpreview::renderKeisenBlockImage(fenceLine, keisenLines, basePt, &lineH);
+			QVector<QVector<int>> lineCharX;
+			QImage img = mdpreview::renderKeisenBlockImage(fenceLine, keisenLines, basePt, &lineH, &lineCharX);
 			if( !img.isNull() ) {
 				RichBlock blk;
 				blk.srcStartLine = startLn;
@@ -2840,6 +2844,14 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.blockStyle.leftMargin = 8.0;
 				blk.blockStyle.topMargin = lineH * 0.5;
 				blk.blockStyle.bottomMargin = 6.0;
+				auto kd = std::make_shared<RichKeisenData>();
+				kd->rawLines = std::move(keisenLines);
+				kd->lineStartSrcPos = std::move(keisenLineStarts);
+				kd->lineCharX = std::move(lineCharX);
+				kd->imgWidth = img.width();
+				kd->imgHeight = img.height();
+				kd->lineHeight = lineH;
+				blk.keisen = std::move(kd);
 				blk.image = std::move(img);
 				blocks.push_back(std::move(blk));
 			}
@@ -4805,6 +4817,29 @@ RichCursorPos MarkdownPreview::srcPosToRichCursor(int srcPos) const
 		return {bestBi, -1, 0};
 	}
 
+	//	Keisen ブロック：各行のソース開始位置から行・文字インデックスを特定
+	if( blk.keisen && !blk.keisen->rawLines.isEmpty() ) {
+		const RichKeisenData &kd = *blk.keisen;
+		const int nRows = static_cast<int>(kd.rawLines.size());
+		int bestRow = 0;
+		int bestDist = std::numeric_limits<int>::max();
+		int bestCol = 0;
+		for( int r = 0; r < nRows && r < kd.lineStartSrcPos.size(); ++r ) {
+			const int sStart = kd.lineStartSrcPos[r];
+			const int rLen = static_cast<int>(kd.rawLines[r].size());
+			const int sEnd = sStart + rLen;
+			const int dist = (clampedPos < sStart) ? (sStart - clampedPos) : ((clampedPos > sEnd) ? (clampedPos - sEnd) : 0);
+			if( dist < bestDist ) {
+				bestDist = dist;
+				bestRow = r;
+				bestCol = qBound(0, clampedPos - sStart, rLen);
+				if( dist == 0 )
+					break;
+			}
+		}
+		return {bestBi, bestRow, bestCol};
+	}
+
 	const int dispLen = static_cast<int>(blk.displayText.size());
 	if( dispLen == 0 )
 		return {bestBi, -1, 0};
@@ -4903,6 +4938,17 @@ int MarkdownPreview::richCursorToSrcPos(const RichCursorPos &pos, bool preferInn
 				return mapDispToSrc(leaf->syncSpans, ci);
 			if( leaf->srcStartLine >= 0 && leaf->srcStartLine < m_srcLineStarts.size() )
 				return qBound(0, m_srcLineStarts[leaf->srcStartLine] + static_cast<int>(m_srcLines[leaf->srcStartLine].size()), m_srcTotalChars);
+		}
+		return qBound(0, m_srcLineStarts[blk.srcStartLine], m_srcTotalChars);
+	}
+
+	//	Keisen ブロック内の逆変換
+	if( blk.keisen && !blk.keisen->rawLines.isEmpty() ) {
+		const RichKeisenData &kd = *blk.keisen;
+		const int row = qBound(0, (pos.subIndex >= 0) ? pos.subIndex : 0, static_cast<int>(kd.rawLines.size()) - 1);
+		if( row < kd.lineStartSrcPos.size() && kd.lineStartSrcPos[row] >= 0 ) {
+			const int ci = qBound(0, pos.charIndex, static_cast<int>(kd.rawLines[row].size()));
+			return qBound(0, kd.lineStartSrcPos[row] + ci, m_srcTotalChars);
 		}
 		return qBound(0, m_srcLineStarts[blk.srcStartLine], m_srcTotalChars);
 	}
@@ -5238,6 +5284,14 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 					//	1文字削除でリンクURLや画像記法等の構文を広範囲に跨ぐ誤削除を防止（HTML実体参照は許可）
 					if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isEntity) )
 						m_onEdit(srcStart, srcEnd, QString());
+				} else if( cur.subIndex > 0 && blks[static_cast<size_t>(cur.blockIndex)].keisen ) {
+					const RichCursorPos prevPos{cur.blockIndex, cur.subIndex - 1, static_cast<int>(blks[static_cast<size_t>(cur.blockIndex)].keisen->rawLines[cur.subIndex - 1].size())};
+					const int srcEnd = richCursorToSrcPos(cur, true);
+					int srcStart = richCursorToSrcPos(prevPos, false);
+					if( srcStart >= srcEnd && srcEnd > 0 )
+						srcStart = srcEnd - 1;
+					if( srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
+						m_onEdit(srcStart, srcEnd, QString());
 				} else if( cur.subIndex < 0 && cur.blockIndex > 0 ) {
 					const RichCursorPos prevPos = lastCursorInBlock(cur.blockIndex - 1);
 					const int srcEnd = richCursorToSrcPos(cur, true);
@@ -5275,6 +5329,16 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 					if( srcEnd <= srcStart && srcStart < m_srcTotalChars )
 						srcEnd = qMin(m_srcTotalChars, srcStart + (nextCi - cur.charIndex));
 					if( srcStart < srcEnd && ((srcEnd - srcStart) <= 4 || isEntity) )
+						m_onEdit(srcStart, srcEnd, QString());
+				} else if( cur.subIndex >= 0 && blks[static_cast<size_t>(cur.blockIndex)].keisen
+					&& cur.subIndex + 1 < blks[static_cast<size_t>(cur.blockIndex)].keisen->rawLines.size() )
+				{
+					const RichCursorPos nextPos{cur.blockIndex, cur.subIndex + 1, 0};
+					const int srcStart = richCursorToSrcPos(cur, false);
+					int srcEnd = richCursorToSrcPos(nextPos, true);
+					if( srcEnd <= srcStart && srcStart < m_srcTotalChars )
+						srcEnd = srcStart + 1;
+					if( srcStart < srcEnd && (srcEnd - srcStart) <= 4 )
 						m_onEdit(srcStart, srcEnd, QString());
 				} else if( cur.subIndex < 0 && cur.blockIndex + 1 < static_cast<int>(blks.size()) ) {
 					const RichCursorPos nextPos = firstCursorInBlock(cur.blockIndex + 1);

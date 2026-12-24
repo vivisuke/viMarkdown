@@ -3710,8 +3710,10 @@ void insertTocBlock(
 }
 
 //	```keisen ... ``` フェンスブロックを QImage に描画して返す（MarkdownPreview / RichTextEdit 共通）
-QImage renderKeisenBlockImage(const QString &fenceLine, const QStringList &lines, qreal basePt, int *outLineHeight)
+QImage renderKeisenBlockImage(const QString &fenceLine, const QStringList &lines, qreal basePt, int *outLineHeight, QVector<QVector<int>> *outLineCharX)
 {
+	if( outLineCharX )
+		outLineCharX->clear();
 	const int nLines = static_cast<int>(lines.size());
 	if( nLines <= 0 )
 		return QImage();
@@ -3754,24 +3756,43 @@ QImage renderKeisenBlockImage(const QString &fenceLine, const QStringList &lines
 
 	QStringList expandedLines;
 	expandedLines.reserve(nLines);
+	if( outLineCharX )
+		outLineCharX->reserve(nLines);
 	for( const QString &rawLine : lines ) {
 		QString exp;
 		exp.reserve(rawLine.size());
+		QVector<int> charX;
+		if( outLineCharX )
+			charX.reserve(rawLine.size() + 1);
 		int col = 0;
+		int adv = 0;
 		for( qsizetype k = 0; k < rawLine.size(); ++k ) {
+			if( outLineCharX )
+				charX.append(5 + adv);
 			if( rawLine[k] == QChar('\t') ) {
 				const int sp = 4 - (col % 4);
-				exp.append(QString(sp, QChar(' ')));
+				const QString spStr(sp, QChar(' '));
+				exp.append(spStr);
+				adv += fm.horizontalAdvance(spStr);
 				col += sp;
 			} else {
 				exp.append(rawLine[k]);
 				if( rawLine[k].isHighSurrogate() && k + 1 < rawLine.size() && rawLine[k + 1].isLowSurrogate() ) {
+					const QChar pair[2] = { rawLine[k], rawLine[k + 1] };
 					exp.append(rawLine[++k]);
+					if( outLineCharX )
+						charX.append(5 + adv);
+					adv += fm.horizontalAdvance(QString(pair, 2));
 					col += 2;
 				} else {
+					adv += fm.horizontalAdvance(rawLine[k]);
 					col += (rawLine[k].unicode() >= 0x80) ? 2 : 1;
 				}
 			}
+		}
+		if( outLineCharX ) {
+			charX.append(5 + adv);
+			outLineCharX->append(std::move(charX));
 		}
 		expandedLines.append(std::move(exp));
 	}
