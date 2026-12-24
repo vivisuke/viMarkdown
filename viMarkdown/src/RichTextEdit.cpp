@@ -2080,105 +2080,162 @@ void RichTextEdit::clearPageColumnsLayout()
 	relayout();
 }
 
-void RichTextEdit::relayout()
+qreal RichTextEdit::currentViewportBottomLogical() const
+{
+	const qreal scale = zoomScale();
+	const qreal scrollY = verticalScrollBar() ? static_cast<qreal>(verticalScrollBar()->value()) : 0.0;
+	const qreal vpH = viewport() ? static_cast<qreal>(viewport()->height()) : 600.0;
+	return (scrollY + vpH) / scale;
+}
+
+RichLayoutCheckpoint RichTextEdit::captureLayoutCheckpoint() const
+{
+	RichLayoutCheckpoint cp;
+	cp.pageIdx = m_layoutState.curPageIdx;
+	cp.colIdx = m_layoutState.curColIdx;
+	cp.rectIdx = m_layoutState.rectIdx;
+	cp.curY = m_layoutState.curY;
+	cp.sectionTopY = m_layoutState.sectionTopY;
+	cp.sectionMaxY = m_layoutState.sectionMaxY;
+	cp.hasColumnContentInSection = m_layoutState.hasColumnContentInSection;
+	cp.prevWasSpanAll = m_layoutState.prevWasSpanAll;
+	cp.guideSpanCount = static_cast<int>(m_pageGuideSpans.size());
+	cp.maxRight = m_layoutState.maxRight;
+	cp.maxBottom = m_layoutState.maxBottom;
+	return cp;
+}
+
+void RichTextEdit::restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int blockIndex)
+{
+	m_layoutState.nextIndex = blockIndex;
+	m_layoutState.curPageIdx = cp.pageIdx;
+	m_layoutState.curColIdx = cp.colIdx;
+	m_layoutState.rectIdx = cp.rectIdx;
+	m_layoutState.curY = cp.curY;
+	m_layoutState.sectionTopY = cp.sectionTopY;
+	m_layoutState.sectionMaxY = cp.sectionMaxY;
+	m_layoutState.hasColumnContentInSection = cp.hasColumnContentInSection;
+	m_layoutState.prevWasSpanAll = cp.prevWasSpanAll;
+	m_layoutState.maxRight = cp.maxRight;
+	m_layoutState.maxBottom = cp.maxBottom;
+	m_layoutState.finalized = false;
+
+	if( m_pageColumnsEnabled ) {
+		const int keepPages = qBound(1, cp.pageIdx + 1, static_cast<int>(m_pageRects.size()));
+		m_pageRects.resize(keepPages);
+		const int keepGuides = qBound(0, cp.guideSpanCount, static_cast<int>(m_pageGuideSpans.size()));
+		m_pageGuideSpans.resize(keepGuides);
+
+		const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+		const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
+		const qreal rawBot = m_pageRects[pg].bottom() - m_pageMargins.bottom();
+		const qreal fnRes = m_layoutState.pageFnReserve.value(pg, 0.0);
+		const qreal bot = qMax(m_pageRects[pg].top() + m_pageMargins.top() + 40.0, rawBot - fnRes);
+		const qreal colX = m_layoutState.pageX + m_pageMargins.left() + m_layoutState.curColIdx * (pageColW + m_columnGap);
+		m_layoutState.curRect = QRectF(colX, m_layoutState.sectionTopY, pageColW, qMax(1.0, bot - m_layoutState.sectionTopY));
+	} else if( !m_layoutState.activeRects.isEmpty() ) {
+		const int ri = qBound(0, m_layoutState.rectIdx, static_cast<int>(m_layoutState.activeRects.size()) - 1);
+		m_layoutState.curRect = m_layoutState.activeRects[ri];
+	}
+}
+
+void RichTextEdit::resetLayoutState(const QMap<int, qreal> &pageFnReserve)
 {
 	const qreal scale = zoomScale();
 	const qreal vpW = viewport() ? static_cast<qreal>(viewport()->width()) : 600.0;
-	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
-
 	const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
-	const qreal pageContentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
 	const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
 
-	const QFont baseFont = font();
-	const qreal bodyLineSpacing = qMax(1.0, QFontMetricsF(baseFont).lineSpacing());
+	m_layoutState = {};
+	m_layoutState.pageFnReserve = pageFnReserve;
+	m_layoutState.pageX = m_margin;
+	m_pageRects.clear();
+	m_pageGuideSpans.clear();
+	m_pageFootnotes.clear();
 
-	QMap<int, const RichBlock *> fnByNum;
-	for( const RichFootnoteEntry &fe : m_footnotes )
-		fnByNum.insert(fe.number, &fe.block);
-
-	QVector<QRectF> activeRects;
-	qreal pageX = m_margin;
-	qreal maxRight = 0.0;
-	qreal maxBottom = 0.0;
-
-	QMap<int, qreal> pageFnReserve;
-	const int maxPasses = (m_pageColumnsEnabled && !m_footnotes.empty()) ? 6 : 1;
-	QMap<int, QVector<int>> finalPerPageNums;
-
-	for( int pass = 0; pass < maxPasses; ++pass ) {
-		m_pageRects.clear();
-		m_pageGuideSpans.clear();
-		activeRects.clear();
-		maxRight = 0.0;
-		maxBottom = 0.0;
-
-		auto appendPage = [&]() -> int {
-			const int pageIdx = static_cast<int>(m_pageRects.size());
-			const qreal pageTop = m_pageGap + pageIdx * (m_pageSize.height() + m_pageGap);
-			const QRectF pageR(pageX, pageTop, m_pageSize.width(), m_pageSize.height());
-			m_pageRects.append(pageR);
-			return pageIdx;
-		};
-		auto pageContentTop = [&](int pageIdx) -> qreal {
-			return m_pageRects[pageIdx].top() + m_pageMargins.top();
-		};
-		auto pageContentBottom = [&](int pageIdx) -> qreal {
-			const qreal rawBot = m_pageRects[pageIdx].bottom() - m_pageMargins.bottom();
-			const qreal fnRes = pageFnReserve.value(pageIdx, 0.0);
-			return qMax(pageContentTop(pageIdx) + 40.0, rawBot - fnRes);
-		};
-		auto pageFullRect = [&](int pageIdx, qreal topY) -> QRectF {
-			const qreal bot = pageContentBottom(pageIdx);
-			return QRectF(pageX + m_pageMargins.left(), topY, pageContentW, qMax(1.0, bot - topY));
-		};
-		auto pageColRect = [&](int pageIdx, int colIdx, qreal topY) -> QRectF {
-			const qreal bot = pageContentBottom(pageIdx);
-			const qreal colX = pageX + m_pageMargins.left() + colIdx * (pageColW + m_columnGap);
-			return QRectF(colX, topY, pageColW, qMax(1.0, bot - topY));
-		};
-
-		int curPageIdx = 0;
-		int curColIdx = 0;
-		qreal sectionTopY = 0.0;
-		qreal sectionMaxY = 0.0;
-		bool hasColumnContentInSection = false;
-		bool prevWasSpanAll = false;
-		auto flushGuideSpan = [&](qreal endY) {
-			if( !m_pageColumnsEnabled || m_columnCount <= 1 || !hasColumnContentInSection )
-				return;
-			const qreal clampedTop = qMax(pageContentTop(curPageIdx), sectionTopY);
-			const qreal clampedBot = qMin(pageContentBottom(curPageIdx), endY);
-			if( clampedBot > clampedTop + 4.0 )
-				m_pageGuideSpans.append({curPageIdx, clampedTop, clampedBot});
-		};
-
-		int rectIdx = 0;
-		QRectF curRect;
-		qreal curY = 0.0;
-
-		if( m_pageColumnsEnabled ) {
-			pageX = qMax(m_pageGap, (vpW / scale - m_pageSize.width()) * 0.5);
-			curPageIdx = appendPage();
-			curColIdx = 0;
-			sectionTopY = pageContentTop(curPageIdx);
-			sectionMaxY = sectionTopY;
-			curRect = pageColRect(curPageIdx, 0, sectionTopY);
-			curY = sectionTopY;
+	if( m_pageColumnsEnabled ) {
+		m_layoutState.pageX = qMax(m_pageGap, (vpW / scale - m_pageSize.width()) * 0.5);
+		const QRectF pageR(m_layoutState.pageX, m_pageGap, m_pageSize.width(), m_pageSize.height());
+		m_pageRects.append(pageR);
+		m_layoutState.curPageIdx = 0;
+		m_layoutState.curColIdx = 0;
+		m_layoutState.sectionTopY = pageR.top() + m_pageMargins.top();
+		m_layoutState.sectionMaxY = m_layoutState.sectionTopY;
+		const qreal rawBot = pageR.bottom() - m_pageMargins.bottom();
+		const qreal fnRes = m_layoutState.pageFnReserve.value(0, 0.0);
+		const qreal bot = qMax(m_layoutState.sectionTopY + 40.0, rawBot - fnRes);
+		m_layoutState.curRect = QRectF(m_layoutState.pageX + m_pageMargins.left(), m_layoutState.sectionTopY, pageColW, qMax(1.0, bot - m_layoutState.sectionTopY));
+		m_layoutState.curY = m_layoutState.sectionTopY;
+	} else {
+		if( !m_layoutRects.isEmpty() ) {
+			m_layoutState.activeRects = m_layoutRects;
 		} else {
-			if( !m_layoutRects.isEmpty() ) {
-				activeRects = m_layoutRects;
-			} else {
-				const qreal availW = qMax(40.0, vpW / scale - m_margin * 2.0);
-				activeRects.append(QRectF(m_margin, m_margin, availW, 0.0));
-			}
-			curRect = activeRects[0];
-			curY = curRect.top();
+			const qreal availW = qMax(40.0, vpW / scale - m_margin * 2.0);
+			m_layoutState.activeRects.append(QRectF(m_margin, m_margin, availW, 0.0));
 		}
+		m_layoutState.curRect = m_layoutState.activeRects[0];
+		m_layoutState.curY = m_layoutState.curRect.top();
+	}
+	m_layoutState.initialized = true;
+	m_layoutState.finalized = false;
+}
 
-	for( size_t blkIdx = 0; blkIdx < m_blocks.size(); ++blkIdx ) {
-		RichBlock &blk = m_blocks[blkIdx];
-		if( blk.blockStyle.horizontalRule ) {
+void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
+                                  qreal pageContentW, qreal pageContentH, qreal pageColW)
+{
+	auto &curPageIdx = m_layoutState.curPageIdx;
+	auto &curColIdx = m_layoutState.curColIdx;
+	auto &rectIdx = m_layoutState.rectIdx;
+	auto &curY = m_layoutState.curY;
+	auto &sectionTopY = m_layoutState.sectionTopY;
+	auto &sectionMaxY = m_layoutState.sectionMaxY;
+	auto &hasColumnContentInSection = m_layoutState.hasColumnContentInSection;
+	auto &prevWasSpanAll = m_layoutState.prevWasSpanAll;
+	auto &pageX = m_layoutState.pageX;
+	auto &maxRight = m_layoutState.maxRight;
+	auto &maxBottom = m_layoutState.maxBottom;
+	auto &curRect = m_layoutState.curRect;
+	auto &activeRects = m_layoutState.activeRects;
+	const auto &pageFnReserve = m_layoutState.pageFnReserve;
+
+	auto appendPage = [&]() -> int {
+		const int pageIdx = static_cast<int>(m_pageRects.size());
+		const qreal pageTop = m_pageGap + pageIdx * (m_pageSize.height() + m_pageGap);
+		const QRectF pageR(pageX, pageTop, m_pageSize.width(), m_pageSize.height());
+		m_pageRects.append(pageR);
+		return pageIdx;
+	};
+	auto pageContentTop = [&](int pageIdx) -> qreal {
+		return m_pageRects[pageIdx].top() + m_pageMargins.top();
+	};
+	auto pageContentBottom = [&](int pageIdx) -> qreal {
+		const qreal rawBot = m_pageRects[pageIdx].bottom() - m_pageMargins.bottom();
+		const qreal fnRes = pageFnReserve.value(pageIdx, 0.0);
+		return qMax(pageContentTop(pageIdx) + 40.0, rawBot - fnRes);
+	};
+	auto pageFullRect = [&](int pageIdx, qreal topY) -> QRectF {
+		const qreal bot = pageContentBottom(pageIdx);
+		return QRectF(pageX + m_pageMargins.left(), topY, pageContentW, qMax(1.0, bot - topY));
+	};
+	auto pageColRect = [&](int pageIdx, int colIdx, qreal topY) -> QRectF {
+		const qreal bot = pageContentBottom(pageIdx);
+		const qreal colX = pageX + m_pageMargins.left() + colIdx * (pageColW + m_columnGap);
+		return QRectF(colX, topY, pageColW, qMax(1.0, bot - topY));
+	};
+	auto flushGuideSpan = [&](qreal endY) {
+		if( !m_pageColumnsEnabled || m_columnCount <= 1 || !hasColumnContentInSection )
+			return;
+		const qreal clampedTop = qMax(pageContentTop(curPageIdx), sectionTopY);
+		const qreal clampedBot = qMin(pageContentBottom(curPageIdx), endY);
+		if( clampedBot > clampedTop + 4.0 )
+			m_pageGuideSpans.append({curPageIdx, clampedTop, clampedBot});
+	};
+
+	RichBlock &blk = m_blocks[blkIdx];
+	blk.startCheckpoint = captureLayoutCheckpoint();
+	blk.hasStartCheckpoint = true;
+	if( blk.blockStyle.horizontalRule ) {
 			blk.layout.reset();
 			blk.lineLayouts.clear();
 			blk.lineHyphens.clear();
@@ -2239,7 +2296,7 @@ void RichTextEdit::relayout()
 				maxBottom = qMax(maxBottom, blk.maxY);
 				curY += 2.0 + blk.blockStyle.bottomMargin;
 			}
-			continue;
+			return;
 		}
 
 		const bool isSpanAll = (m_pageColumnsEnabled && m_columnCount > 1 && blk.blockStyle.spanAllColumns);
@@ -2478,7 +2535,7 @@ void RichTextEdit::relayout()
 					sectionMaxY = qMax(sectionMaxY, curY);
 				}
 			}
-			continue;
+			return;
 		}
 
 		if( isBoxBlock ) {
@@ -2505,7 +2562,7 @@ void RichTextEdit::relayout()
 					sectionMaxY = qMax(sectionMaxY, curY);
 				}
 			}
-			continue;
+			return;
 		}
 
 		if( isTableBlock ) {
@@ -2789,7 +2846,7 @@ void RichTextEdit::relayout()
 					sectionMaxY = qMax(sectionMaxY, curY);
 				}
 			}
-			continue;
+			return;
 		}
 
 		const bool wantUniformJustify = ((blk.blockStyle.alignment & Qt::AlignJustify) != 0);
@@ -3178,61 +3235,190 @@ void RichTextEdit::relayout()
 				sectionMaxY = qMax(sectionMaxY, curY);
 			}
 		}
-	}
+}
 
-		if( m_pageColumnsEnabled )
-			flushGuideSpan(pageContentBottom(curPageIdx));
+void RichTextEdit::stepLayoutBlocks(qreal targetLogicalY, int targetBlockIndex, int maxDurationMs)
+{
+	if( !m_layoutState.initialized )
+		resetLayoutState();
+	const int total = static_cast<int>(m_blocks.size());
+	if( m_layoutState.nextIndex >= total )
+		return;
 
-		if( !m_pageColumnsEnabled || m_footnotes.empty() )
-			break;
+	const QFont baseFont = font();
+	const qreal bodyLineSpacing = qMax(1.0, QFontMetricsF(baseFont).lineSpacing());
+	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+	const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+	const qreal pageContentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
+	const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
 
-		//	各ページに配置された脚注参照を収集し、脚注領域の高さを算出して収束判定
-		QMap<int, QVector<int>> perPageNums;
-		for( const RichBlock &blk : m_blocks )
-			collectFootnoteRefsInBlock(blk, m_pageRects, perPageNums);
-		finalPerPageNums = perPageNums;
+	QElapsedTimer timer;
+	if( maxDurationMs > 0 )
+		timer.start();
 
-		const qreal fnTextW = qMax(40.0, pageContentW - 8.0);
-		const qreal maxFnReserve = pageContentH * 0.55;
-		QMap<int, qreal> nextReserve;
-		for( auto it = perPageNums.constBegin(); it != perPageNums.constEnd(); ++it ) {
-			qreal sumH = 12.0; // sepOffsetY(6) + gap(6)
-			for( int num : it.value() ) {
-				const RichBlock *srcBlk = fnByNum.value(num, nullptr);
-				if( !srcBlk )
-					continue;
-				RichBlock tmp = cloneRichBlockForFootnote(*srcBlk);
-				sumH += layoutBlockInsideBox(tmp, 0.0, 0.0, fnTextW, baseFont, isDark) + 2.0;
-			}
-			sumH += 4.0; // bottom pad
-			nextReserve[it.key()] = qMin(maxFnReserve, sumH + 6.0);
-		}
+	int processed = 0;
+	while( m_layoutState.nextIndex < total ) {
+		layoutOneBlock(static_cast<size_t>(m_layoutState.nextIndex), baseFont, bodyLineSpacing, isDark,
+		               pageContentW, pageContentH, pageColW);
+		++m_layoutState.nextIndex;
+		++processed;
 
-		bool converged = true;
-		QSet<int> allPages;
-		for( auto it = pageFnReserve.constBegin(); it != pageFnReserve.constEnd(); ++it )
-			allPages.insert(it.key());
-		for( auto it = nextReserve.constBegin(); it != nextReserve.constEnd(); ++it )
-			allPages.insert(it.key());
-		for( int pg : allPages ) {
-			const qreal oldV = pageFnReserve.value(pg, 0.0);
-			const qreal newV = nextReserve.value(pg, 0.0);
-			if( qAbs(newV - oldV) >= 1.0 ) {
-				converged = false;
+		if( maxDurationMs > 0 ) {
+			if( (processed & 7) == 0 && timer.elapsed() >= maxDurationMs )
 				break;
+		} else if( targetLogicalY >= 0.0 || targetBlockIndex >= 0 ) {
+			const bool reachedBlock = (targetBlockIndex < 0) || (m_layoutState.nextIndex > targetBlockIndex);
+			bool reachedY = (targetLogicalY < 0.0);
+			if( !reachedY ) {
+				if( m_pageColumnsEnabled && m_columnCount > 1 ) {
+					//	多段組では対象Yを含むページの全段が埋まって次ページへ移るまで進める
+					const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
+					reachedY = (m_pageRects[pg].top() > targetLogicalY);
+				} else {
+					reachedY = (m_layoutState.maxBottom >= targetLogicalY);
+				}
 			}
+			if( reachedBlock && reachedY )
+				break;
 		}
-		if( converged )
-			break;
-		//	後半パスでの振動防止：高さが減るページは単調増加へクランプして確実に収束させる
-		if( pass >= 3 ) {
-			for( int pg : allPages )
-				nextReserve[pg] = qMax(pageFnReserve.value(pg, 0.0), nextReserve.value(pg, 0.0));
+	}
+}
+
+void RichTextEdit::updateEstimatedContentHeight()
+{
+	const int total = static_cast<int>(m_blocks.size());
+	const int done = qBound(0, m_layoutState.nextIndex, total);
+	const int remain = total - done;
+
+	qreal maxRight = m_layoutState.maxRight;
+	qreal maxBottom = m_layoutState.maxBottom;
+
+	if( m_pageColumnsEnabled ) {
+		for( const QRectF &pr : m_pageRects ) {
+			maxRight = qMax(maxRight, pr.right());
+			maxBottom = qMax(maxBottom, pr.bottom());
 		}
-		pageFnReserve = std::move(nextReserve);
+		if( remain > 0 ) {
+			const qreal blksPerPage = (done > 0 && !m_pageRects.isEmpty())
+				? qMax(4.0, static_cast<qreal>(done) / static_cast<qreal>(m_pageRects.size()))
+				: 32.0;
+			const qreal estRemainPages = std::ceil(static_cast<qreal>(remain) / blksPerPage);
+			maxBottom += estRemainPages * (m_pageSize.height() + m_pageGap);
+		}
+		m_contentWidth = maxRight + m_pageGap;
+		m_contentHeight = maxBottom + m_pageGap;
+	} else {
+		for( const QRectF &r : m_layoutState.activeRects ) {
+			maxRight = qMax(maxRight, r.right());
+			if( r.height() > 0.0 )
+				maxBottom = qMax(maxBottom, r.bottom());
+		}
+		if( remain > 0 ) {
+			const qreal lineH = qMax(14.0, QFontMetricsF(font()).lineSpacing() + 2.0);
+			const qreal avgH = (done > 0)
+				? qMax(lineH * 0.5, (maxBottom - m_margin) / static_cast<qreal>(done))
+				: lineH;
+			maxBottom += static_cast<qreal>(remain) * avgH;
+		}
+		m_contentWidth = maxRight + m_margin;
+		m_contentHeight = maxBottom + m_margin;
+	}
+	updateScrollBars();
+}
+
+void RichTextEdit::finalizeLayout()
+{
+	if( m_layoutState.finalized )
+		return;
+
+	const qreal scale = zoomScale();
+	const qreal vpW = viewport() ? static_cast<qreal>(viewport()->width()) : 600.0;
+	const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+	const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
+	const qreal pageContentH = qMax(40.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom());
+	const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+	const QFont baseFont = font();
+	const qreal bodyLineSpacing = qMax(1.0, QFontMetricsF(baseFont).lineSpacing());
+
+	auto flushCurrentGuideSpan = [&]() {
+		if( !m_pageColumnsEnabled || m_columnCount <= 1 || !m_layoutState.hasColumnContentInSection || m_pageRects.isEmpty() )
+			return;
+		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
+		const qreal rawBot = m_pageRects[pg].bottom() - m_pageMargins.bottom();
+		const qreal fnRes = m_layoutState.pageFnReserve.value(pg, 0.0);
+		const qreal pageTop = m_pageRects[pg].top() + m_pageMargins.top();
+		const qreal pageBot = qMax(pageTop + 40.0, rawBot - fnRes);
+		const qreal clampedTop = qMax(pageTop, m_layoutState.sectionTopY);
+		const qreal clampedBot = qMin(pageBot, pageBot);
+		if( clampedBot > clampedTop + 4.0 )
+			m_pageGuideSpans.append({pg, clampedTop, clampedBot});
+	};
+	flushCurrentGuideSpan();
+
+	QMap<int, const RichBlock *> fnByNum;
+	for( const RichFootnoteEntry &fe : m_footnotes )
+		fnByNum.insert(fe.number, &fe.block);
+
+	QMap<int, QVector<int>> finalPerPageNums;
+	if( m_pageColumnsEnabled && !m_footnotes.empty() && !m_layoutState.inFootnotePass ) {
+		m_layoutState.inFootnotePass = true;
+		QMap<int, qreal> pageFnReserve = m_layoutState.pageFnReserve;
+		for( int pass = 0; pass < 6; ++pass ) {
+			if( pass > 0 ) {
+				resetLayoutState(pageFnReserve);
+				m_layoutState.inFootnotePass = true;
+				for( size_t bi = 0; bi < m_blocks.size(); ++bi ) {
+					layoutOneBlock(bi, baseFont, bodyLineSpacing, isDark, pageContentW, pageContentH, pageColW);
+					m_layoutState.nextIndex = static_cast<int>(bi) + 1;
+				}
+				flushCurrentGuideSpan();
+			}
+			QMap<int, QVector<int>> perPageNums;
+			for( const RichBlock &blk : m_blocks )
+				collectFootnoteRefsInBlock(blk, m_pageRects, perPageNums);
+			finalPerPageNums = perPageNums;
+
+			const qreal fnTextW = qMax(40.0, pageContentW - 8.0);
+			const qreal maxFnReserve = pageContentH * 0.55;
+			QMap<int, qreal> nextReserve;
+			for( auto it = perPageNums.constBegin(); it != perPageNums.constEnd(); ++it ) {
+				qreal sumH = 12.0;
+				for( int num : it.value() ) {
+					const RichBlock *srcBlk = fnByNum.value(num, nullptr);
+					if( !srcBlk )
+						continue;
+					RichBlock tmp = cloneRichBlockForFootnote(*srcBlk);
+					sumH += layoutBlockInsideBox(tmp, 0.0, 0.0, fnTextW, baseFont, isDark) + 2.0;
+				}
+				sumH += 4.0;
+				nextReserve[it.key()] = qMin(maxFnReserve, sumH + 6.0);
+			}
+			bool converged = true;
+			QSet<int> allPages;
+			for( auto it = pageFnReserve.constBegin(); it != pageFnReserve.constEnd(); ++it )
+				allPages.insert(it.key());
+			for( auto it = nextReserve.constBegin(); it != nextReserve.constEnd(); ++it )
+				allPages.insert(it.key());
+			for( int pg : allPages ) {
+				if( qAbs(nextReserve.value(pg, 0.0) - pageFnReserve.value(pg, 0.0)) >= 1.0 ) {
+					converged = false;
+					break;
+				}
+			}
+			if( converged )
+				break;
+			if( pass >= 3 ) {
+				for( int pg : allPages )
+					nextReserve[pg] = qMax(pageFnReserve.value(pg, 0.0), nextReserve.value(pg, 0.0));
+			}
+			pageFnReserve = std::move(nextReserve);
+		}
+		m_layoutState.inFootnotePass = false;
 	}
 
 	//	脚注エリアの最終配置（ページレイアウト ON：各ページ最下部、OFF：文書末尾）
+	qreal maxRight = m_layoutState.maxRight;
+	qreal maxBottom = m_layoutState.maxBottom;
 	m_pageFootnotes.clear();
 	if( !m_footnotes.empty() ) {
 		if( m_pageColumnsEnabled ) {
@@ -3275,6 +3461,7 @@ void RichTextEdit::relayout()
 				m_pageFootnotes.push_back(std::move(area));
 			}
 		} else {
+			const auto &activeRects = m_layoutState.activeRects;
 			const qreal baseLeft = activeRects.isEmpty() ? m_margin : activeRects[0].left();
 			const qreal availW = activeRects.isEmpty() ? qMax(40.0, vpW / scale - m_margin * 2.0) : activeRects[0].width();
 			const qreal fnTextW = qMax(40.0, availW - 8.0);
@@ -3307,7 +3494,7 @@ void RichTextEdit::relayout()
 		m_contentWidth = maxRight + m_pageGap;
 		m_contentHeight = maxBottom + m_pageGap;
 	} else {
-		for( const QRectF &r : activeRects ) {
+		for( const QRectF &r : m_layoutState.activeRects ) {
 			maxRight = qMax(maxRight, r.right());
 			if( r.height() > 0.0 )
 				maxBottom = qMax(maxBottom, r.bottom());
@@ -3315,9 +3502,118 @@ void RichTextEdit::relayout()
 		m_contentWidth = maxRight + m_margin;
 		m_contentHeight = maxBottom + m_margin;
 	}
+	m_layoutState.maxRight = maxRight;
+	m_layoutState.maxBottom = maxBottom;
+	m_layoutState.finalized = true;
 	updateScrollBars();
 	if( viewport() )
 		viewport()->update();
+}
+
+void RichTextEdit::processBackgroundLayoutChunk()
+{
+	if( isLayoutComplete() ) {
+		if( !m_layoutState.finalized )
+			finalizeLayout();
+		return;
+	}
+	//	1 チャンクあたり最大 8ms ずつバックグラウンドでレイアウトを進める（UI 応答性を維持）
+	stepLayoutBlocks(-1.0, -1, 8);
+	if( isLayoutComplete() ) {
+		finalizeLayout();
+	} else {
+		updateEstimatedContentHeight();
+		if( viewport() )
+			viewport()->update();
+		if( m_bgLayoutTimer )
+			m_bgLayoutTimer->start(0);
+	}
+}
+
+void RichTextEdit::relayout()
+{
+	if( m_bgLayoutTimer )
+		m_bgLayoutTimer->stop();
+	resetLayoutState();
+	if( m_blocks.empty() ) {
+		finalizeLayout();
+		return;
+	}
+	const qreal scale = zoomScale();
+	const qreal vpH = viewport() ? (static_cast<qreal>(viewport()->height()) / scale) : 600.0;
+	const qreal targetY = currentViewportBottomLogical() + vpH * 0.5;
+	stepLayoutBlocks(targetY, -1, 0);
+	if( isLayoutComplete() ) {
+		finalizeLayout();
+	} else {
+		updateEstimatedContentHeight();
+		if( viewport() )
+			viewport()->update();
+		if( m_bgLayoutTimer )
+			m_bgLayoutTimer->start(0);
+	}
+}
+
+void RichTextEdit::ensureFullLayout()
+{
+	if( m_bgLayoutTimer )
+		m_bgLayoutTimer->stop();
+	if( !m_layoutState.initialized )
+		resetLayoutState();
+	if( !isLayoutComplete() )
+		stepLayoutBlocks(-1.0, -1, 0);
+	if( !m_layoutState.finalized )
+		finalizeLayout();
+}
+
+void RichTextEdit::ensureLayoutToBlock(int blockIndex)
+{
+	if( m_blocks.empty() )
+		return;
+	const int clamped = qBound(0, blockIndex, static_cast<int>(m_blocks.size()) - 1);
+	if( !m_layoutState.initialized )
+		resetLayoutState();
+	if( m_layoutState.nextIndex > clamped )
+		return;
+	stepLayoutBlocks(-1.0, clamped, 0);
+	if( isLayoutComplete() ) {
+		if( m_bgLayoutTimer )
+			m_bgLayoutTimer->stop();
+		finalizeLayout();
+	} else {
+		updateEstimatedContentHeight();
+		if( viewport() )
+			viewport()->update();
+		if( m_bgLayoutTimer && !m_bgLayoutTimer->isActive() )
+			m_bgLayoutTimer->start(0);
+	}
+}
+
+void RichTextEdit::ensureLayoutToY(qreal targetLogicalY)
+{
+	if( m_blocks.empty() || isLayoutComplete() )
+		return;
+	if( !m_layoutState.initialized )
+		resetLayoutState();
+	if( m_pageColumnsEnabled && m_columnCount > 1 ) {
+		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
+		if( m_pageRects[pg].top() > targetLogicalY )
+			return;
+	} else if( m_layoutState.maxBottom >= targetLogicalY ) {
+		return;
+	}
+	stepLayoutBlocks(targetLogicalY, -1, 0);
+	if( isLayoutComplete() ) {
+		if( m_bgLayoutTimer )
+			m_bgLayoutTimer->stop();
+		finalizeLayout();
+	} else {
+		updateEstimatedContentHeight();
+		if( viewport() )
+			viewport()->update();
+		if( m_bgLayoutTimer && !m_bgLayoutTimer->isActive() )
+			m_bgLayoutTimer->start(0);
+	}
 }
 
 void RichTextEdit::updateScrollBars()
@@ -3347,6 +3643,9 @@ void RichTextEdit::updateScrollBars()
 
 void RichTextEdit::clear()
 {
+	if( m_bgLayoutTimer )
+		m_bgLayoutTimer->stop();
+	m_layoutState = {};
 	m_plainText.clear();
 	m_blocks.clear();
 	m_footnotes.clear();
@@ -3482,7 +3781,8 @@ QRectF RichTextEdit::cursorLogicalRect(const RichCursorPos &pos) const
 		}
 		return QRectF(m_margin, m_margin, 2.0, h);
 	}
-	if( !pos.isValid() || pos.blockIndex < 0 || pos.blockIndex >= static_cast<int>(m_blocks.size()) )
+	if( !pos.isValid() || pos.blockIndex < 0 || pos.blockIndex >= static_cast<int>(m_blocks.size())
+		|| pos.blockIndex >= m_layoutState.nextIndex )
 		return QRectF();
 	const RichBlock &blk = m_blocks[static_cast<size_t>(pos.blockIndex)];
 	const int ci = qBound(0, pos.charIndex, static_cast<int>(blk.displayText.size()));
@@ -3537,7 +3837,8 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 	int bestChar = 0;
 	qreal bestScore = std::numeric_limits<qreal>::max();
 
-	for( int bi = 0; bi < static_cast<int>(m_blocks.size()); ++bi ) {
+	const int laidEnd = qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size()));
+	for( int bi = 0; bi < laidEnd; ++bi ) {
 		const RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
 		if( blk.blockStyle.horizontalRule || blk.maxY < blk.minY )
 			continue;
@@ -3611,6 +3912,8 @@ void RichTextEdit::ensureCursorVisible()
 {
 	if( !m_cursor.isValid() || !viewport() )
 		return;
+	if( m_cursor.blockIndex >= m_layoutState.nextIndex )
+		ensureLayoutToBlock(m_cursor.blockIndex + 4);
 	const QRectF cr = cursorLogicalRect(m_cursor);
 	if( !cr.isValid() )
 		return;
@@ -3773,7 +4076,10 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 			                     pr.bottom() - m_pageMargins.bottom() + 4.0,
 			                     pr.width() - m_pageMargins.left() - m_pageMargins.right(),
 			                     qMax(16.0, m_pageMargins.bottom() - 8.0));
-			p.drawText(footerR, Qt::AlignCenter, QStringLiteral("- %1 / %2 -").arg(pi + 1).arg(totalPages));
+			const QString pageLabel = isLayoutComplete()
+				? QStringLiteral("- %1 / %2 -").arg(pi + 1).arg(totalPages)
+				: QStringLiteral("- %1 / %2... -").arg(pi + 1).arg(totalPages);
+			p.drawText(footerR, Qt::AlignCenter, pageLabel);
 		}
 	}
 
@@ -3822,7 +4128,8 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 			const RichCursorPos e = (m_cursor < m_anchor) ? m_anchor : m_cursor;
 			QColor selCol = palette().color(hasFocus() ? QPalette::Active : QPalette::Inactive, QPalette::Highlight);
 			selCol.setAlpha(hasFocus() ? 90 : 55);
-			for( int bi = s.blockIndex; bi <= e.blockIndex && bi < static_cast<int>(m_blocks.size()); ++bi ) {
+			const int laidEnd = qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size()));
+			for( int bi = s.blockIndex; bi <= e.blockIndex && bi < laidEnd; ++bi ) {
 				const RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
 				if( blk.maxY < visTop || blk.minY > visBottom )
 					continue;
@@ -3869,8 +4176,9 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		const QColor sepCol = isDark ? QColor(0x4A, 0x4A, 0x52) : QColor(0xCC, 0xCC, 0xCC);
 		const QColor baseBg = palette().color(QPalette::Base);
 		const QFont baseFont = font();
-		for( const RichBlock &blk : m_blocks )
-			drawRichBlock(p, blk, textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
+		const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
+		for( size_t bi = 0; bi < laidEnd; ++bi )
+			drawRichBlock(p, m_blocks[bi], textCol, sepCol, baseBg, isDark, visTop, visBottom, baseFont);
 
 		const QColor fnSepCol = isDark ? QColor(0x66, 0x6A, 0x74) : QColor(0x99, 0x99, 0x99);
 		for( const PageFootnoteArea &fa : m_pageFootnotes ) {
@@ -4120,8 +4428,9 @@ QString hitTestLinkInBlock(const RichBlock &blk, const QPointF &logPt)
 
 bool RichTextEdit::hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool &outChecked) const
 {
-	for( const RichBlock &blk : m_blocks ) {
-		if( hitTestCheckboxInBlock(blk, logPt, outSrcLine, outChecked) )
+	const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
+	for( size_t bi = 0; bi < laidEnd; ++bi ) {
+		if( hitTestCheckboxInBlock(m_blocks[bi], logPt, outSrcLine, outChecked) )
 			return true;
 	}
 	return false;
@@ -4129,8 +4438,9 @@ bool RichTextEdit::hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool
 
 QString RichTextEdit::linkHrefAtLogicalPos(const QPointF &logPt) const
 {
-	for( const RichBlock &blk : m_blocks ) {
-		const QString href = hitTestLinkInBlock(blk, logPt);
+	const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
+	for( size_t bi = 0; bi < laidEnd; ++bi ) {
+		const QString href = hitTestLinkInBlock(m_blocks[bi], logPt);
 		if( !href.isEmpty() )
 			return href;
 	}
@@ -4212,7 +4522,9 @@ bool RichTextEdit::isLogicalPosInSelection(const QPointF &logPt) const
 
 bool RichTextEdit::isPointOverContent(const QPointF &logPt) const
 {
-	for( const RichBlock &blk : m_blocks ) {
+	const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
+	for( size_t bi = 0; bi < laidEnd; ++bi ) {
+		const RichBlock &blk = m_blocks[bi];
 		if( blk.maxY < blk.minY || logPt.y() < blk.minY - 3.0 || logPt.y() > blk.maxY + 3.0 )
 			continue;
 		if( !blk.image.isNull() && blk.imageRect.isValid() && blk.imageRect.contains(logPt) )

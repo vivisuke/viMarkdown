@@ -4083,26 +4083,35 @@ void MarkdownPreview::scrollToSourceLine(int srcLine, qreal subLineFrac)
 		return;
 	const qreal frac = qBound(0.0, subLineFrac, 1.0);
 
-	const RichBlock *prevBlk = nullptr;
-	const RichBlock *nextBlk = nullptr;
-	const RichBlock *hitBlk = nullptr;
+	int prevIdx = -1;
+	int nextIdx = -1;
+	int hitIdx = -1;
 
-	for( const RichBlock &blk : blks ) {
+	for( int bi = 0; bi < static_cast<int>(blks.size()); ++bi ) {
+		const RichBlock &blk = blks[static_cast<size_t>(bi)];
 		if( blk.srcStartLine < 0 )
 			continue;
 		const int sLn = blk.srcStartLine;
 		const int eLn = (blk.srcEndLine >= sLn) ? blk.srcEndLine : sLn;
 		if( srcLine >= sLn && srcLine <= eLn ) {
-			hitBlk = &blk;
+			hitIdx = bi;
 			break;
 		}
 		if( eLn < srcLine ) {
-			prevBlk = &blk;
+			prevIdx = bi;
 		} else if( sLn > srcLine ) {
-			nextBlk = &blk;
+			nextIdx = bi;
 			break;
 		}
 	}
+
+	const int needIdx = (hitIdx >= 0) ? hitIdx : ((nextIdx >= 0) ? nextIdx : prevIdx);
+	if( needIdx >= 0 )
+		ensureLayoutToBlock(needIdx + 8);
+
+	const RichBlock *prevBlk = (prevIdx >= 0) ? &blks[static_cast<size_t>(prevIdx)] : nullptr;
+	const RichBlock *nextBlk = (nextIdx >= 0) ? &blks[static_cast<size_t>(nextIdx)] : nullptr;
+	const RichBlock *hitBlk = (hitIdx >= 0) ? &blks[static_cast<size_t>(hitIdx)] : nullptr;
 
 	qreal targetY = 0.0;
 	if( hitBlk ) {
@@ -4996,6 +5005,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	const qreal printColGap = (columnCount() > 1) ? columnGap() : 28.0;
 	printView.setPageColumnsLayout(QSizeF(fullW, fullH), logMargins, printCols, printColGap, 0.0);
 	printView.setMarkdown(currentMarkdown());
+	printView.ensureFullLayout();
 
 	const int totalPages = qMax(1, printView.pageCount());
 	int fromPage = 1;
@@ -5605,7 +5615,7 @@ QString MarkdownPreview::toHtml(const QString &docTitle) const
 	exportView.setBlockBgColors(codeBg, quoteBg);
 	exportView.setHeadingStyle(m_headingStyle, false);
 	exportView.setJustifyBody(m_justifyBody);
-	exportView.setMarkdown(m_lastMarkdown);
+	exportView.setMarkdown(currentMarkdown());
 
 	auto resolveBase64Img = [](const QImage &img) -> QString {
 		if( img.isNull() )
@@ -5695,7 +5705,7 @@ bool MarkdownPreview::exportOdt(const QString &fileName) const
 	exportView.setBlockBgColors(codeBg, quoteBg);
 	exportView.setHeadingStyle(m_headingStyle, false);
 	exportView.setJustifyBody(m_justifyBody);
-	exportView.setMarkdown(m_lastMarkdown);
+	exportView.setMarkdown(currentMarkdown());
 
 	QTextDocument doc;
 	doc.setDefaultFont(font());
