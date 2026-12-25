@@ -3274,26 +3274,47 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		};
 
 		QVector<JustifyLineSnapshot> justifySnapshots;
+		int lastBgPageIdx = -1;
+		int lastBgColIdx = -1;
+		int lastBgRectIdx = -1;
 		auto recordBgSegment = [&](const QRectF &colR, qreal lineTop, qreal lineBot) {
 			if( !hasBgBox )
 				return;
-			const qreal segTop = lineTop - blk.blockStyle.padTop;
-			const qreal segBot = lineBot + blk.blockStyle.padBottom;
-			if( !blk.bgRects.isEmpty()
+			qreal segTop = lineTop - blk.blockStyle.padTop;
+			qreal segBot = lineBot + blk.blockStyle.padBottom;
+			if( m_pageColumnsEnabled ) {
+				const qreal pTop = pageContentTop(curPageIdx);
+				const qreal pBot = pageContentBottom(curPageIdx);
+				segTop = qMax(segTop, pTop);
+				segBot = qMin(segBot, pBot);
+			} else if( colR.height() > 0.0 ) {
+				segTop = qMax(segTop, colR.top());
+				segBot = qMin(segBot, colR.bottom());
+			}
+			const bool sameContainer = !blk.bgRects.isEmpty()
+				&& lastBgPageIdx == curPageIdx
+				&& lastBgColIdx == curColIdx
+				&& lastBgRectIdx == rectIdx
 				&& qAbs(blk.bgRects.back().left() - colR.left()) < 1.0
 				&& qAbs(blk.bgRects.back().width() - colR.width()) < 1.0
-				&& lineTop >= blk.bgRects.back().top() - 1.0 )
-			{
+				&& lineTop >= blk.bgRects.back().top() - 1.0;
+			if( sameContainer ) {
 				blk.bgRects.back().setBottom(qMax(blk.bgRects.back().bottom(), segBot));
 			} else {
 				blk.bgRects.append(QRectF(colR.left(), segTop, colR.width(), qMax(1.0, segBot - segTop)));
+				lastBgPageIdx = curPageIdx;
+				lastBgColIdx = curColIdx;
+				lastBgRectIdx = rectIdx;
 			}
 			blk.minY = qMin(blk.minY, segTop);
 			blk.maxY = qMax(blk.maxY, segBot);
 		};
 		blk.layout->beginLayout();
 		if( blk.displayText.isEmpty() ) {
-			advanceRectIfNeeded(emptyLineH);
+			if( advanceRectIfNeeded(emptyLineH + (hasBgBox ? blk.blockStyle.padBottom : 0.0)) ) {
+				if( hasBgBox && blk.blockStyle.padTop > 0.0 )
+					curY += blk.blockStyle.padTop;
+			}
 			blk.startColumnRect = curRect;
 			QTextLine line = blk.layout->createLine();
 			if( line.isValid() ) {
@@ -3345,7 +3366,9 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					break;
 				qreal lineW = effWidth();
 				line.setLineWidth(lineW);
-				if( advanceRectIfNeeded(line.height()) ) {
+				if( advanceRectIfNeeded(line.height() + (hasBgBox ? blk.blockStyle.padBottom : 0.0)) ) {
+					if( hasBgBox && blk.blockStyle.padTop > 0.0 )
+						curY += blk.blockStyle.padTop;
 					lineW = effWidth();
 					line.setLineWidth(lineW);
 				}

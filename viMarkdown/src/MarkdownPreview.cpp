@@ -553,14 +553,14 @@ void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inO
 				break;
 			const QString body = line.mid(i + 4, endPos - (i + 4)).trimmed();
 			static const QRegularExpression reCols(
-				QStringLiteral(R"(^columns\s*:\s*([1-4]|default|reset|auto)$)"),
+				QStringLiteral(R"(^columns\s*:\s*([0-4]|default|reset|auto)$)"),
 				QRegularExpression::CaseInsensitiveOption);
 			static const QRegularExpression rePageLayout(
 				QStringLiteral(R"(^(?:pagelayout|page[-_]layout)\s*:\s*(on|off|true|false|1|0|default|reset|auto)$)"),
 				QRegularExpression::CaseInsensitiveOption);
 			if( const auto m = reCols.match(body); m.hasMatch() ) {
 				const QString val = m.captured(1).toLower();
-				if( val == QStringLiteral("default") || val == QStringLiteral("reset") || val == QStringLiteral("auto") )
+				if( val == QStringLiteral("0") || val == QStringLiteral("default") || val == QStringLiteral("reset") || val == QStringLiteral("auto") )
 					inOutColumns = 0;
 				else
 					inOutColumns = qBound(1, val.toInt(), 4);
@@ -578,6 +578,39 @@ void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inO
 		}
 		++i;
 	}
+}
+
+//	行頭の ::pagelayout=ON/OFF および ::columns=0..4 ディレクティブを判定・適用する
+bool parseColonLayoutDirective(const QString &line, int &inOutColumns, int &inOutPageLayout)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("::")) || t.startsWith(QStringLiteral(":::")) )
+		return false;
+	static const QRegularExpression rePageLayout(
+		QStringLiteral(R"(^::(?:pagelayout|page[-_]layout)\s*=\s*(on|off|true|false|1|0|default|reset|auto)$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = rePageLayout.match(t); m.hasMatch() ) {
+		const QString val = m.captured(1).toLower();
+		if( val == QStringLiteral("on") || val == QStringLiteral("true") || val == QStringLiteral("1") )
+			inOutPageLayout = 1;
+		else if( val == QStringLiteral("off") || val == QStringLiteral("false") || val == QStringLiteral("0") )
+			inOutPageLayout = 0;
+		else
+			inOutPageLayout = -1;
+		return true;
+	}
+	static const QRegularExpression reCols(
+		QStringLiteral(R"(^::columns\s*=\s*([0-4]|default|reset|auto)$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reCols.match(t); m.hasMatch() ) {
+		const QString val = m.captured(1).toLower();
+		if( val == QStringLiteral("0") || val == QStringLiteral("default") || val == QStringLiteral("reset") || val == QStringLiteral("auto") )
+			inOutColumns = 0;
+		else
+			inOutColumns = qBound(1, val.toInt(), 4);
+		return true;
+	}
+	return false;
 }
 
 QString stripHtmlComments(const QString &line, bool &inComment, bool &outCommentOnly)
@@ -2703,6 +2736,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_hasFootnotes = false;
 	m_hasHeadingAutoNum = false;
 	m_hasHtmlComments = false;
+	m_hasLayoutDirectives = false;
 
 	const qreal basePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
 	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
@@ -2777,6 +2811,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
+		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride) ) {
+			m_hasLayoutDirectives = true;
+			activeListIndent = -1;
+			resetOrderedNums();
+			continue;
+		}
 		const size_t blocksBeforeLine = blocks.size();
 		struct ColOverrideGuard {
 			std::vector<RichBlock> &blks;
@@ -3839,7 +3879,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		setMarkdown(srcDoc);
 	};
 
-	if( m_hasCssRules || m_hasDivBlocks || m_hasHtmlComments
+	if( m_hasCssRules || m_hasDivBlocks || m_hasHtmlComments || m_hasLayoutDirectives
 		|| prevLines <= 0 || curBlocks.empty()
 		|| hintSrcLine < 0 || hintSrcLine >= nLines )
 	{

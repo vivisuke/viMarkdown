@@ -2890,6 +2890,14 @@ LineMgr::LineType parseAndAppendLine(
 	}
 	{
 		const QString trimmedStyle = line.trimmed();
+		//	::pagelayout=ON/OFF および ::columns=0..4 は RichTextEdit 用レイアウト指示行として非表示にする
+		if( trimmedStyle.startsWith(QStringLiteral("::")) && !trimmedStyle.startsWith(QStringLiteral(":::")) ) {
+			static const QRegularExpression reColonLayout(
+				QStringLiteral(R"(^::(?:(?:pagelayout|page[-_]layout)\s*=\s*(?:on|off|true|false|1|0|default|reset|auto)|columns\s*=\s*(?:[0-4]|default|reset|auto))$)"),
+				QRegularExpression::CaseInsensitiveOption);
+			if( reColonLayout.match(trimmedStyle).hasMatch() )
+				return LineMgr::LT_BODY;
+		}
 		//	:::style 開始行（3個以上の ':' + 任意空白 + "style"、大文字小文字不問）
 		if( trimmedStyle.startsWith(QStringLiteral(":::")) ) {
 			qsizetype c = 0;

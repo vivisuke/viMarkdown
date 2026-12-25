@@ -1,3 +1,4 @@
+<!-- columns: 1 -->
 # viMarkdown
 
 -- visual Markdown editor --

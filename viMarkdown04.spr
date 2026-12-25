@@ -612,9 +612,9 @@ SPR# 状 P Open Close ver     Type  概要
 0608 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：*foo **bar*** 崩れ・C++14 桁区切り・複数行 CSV セル位置・![alt] depth・行途中コメント SyncSpan ズレ（Gemini）
 0609 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：insertKeisenBlock と renderKeisenBlockImage の約 160 行重複を統合（Gemini）
 0610 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：QRegularExpression("\\s+") static 化・justify 対応・ネスト CSS・フェンス/区切り行 srcLineToBlock 設定（Gemini）
-0611 ● C 12/25            │ToDo│
-0612 ● C 12/25            │ToDo│
-0613 ● C 12/25            │ToDo│
-0614 ● C 12/25            │ToDo│
-0615 ● C 12/25            │ToDo│
-9999 ● C 12/25            │ToDo│
+0611 ◎ C 12/25 12/26 04013│問題│コードブロックがページ境界にある場合、ページ境界までコードブロック背景が描画されてしまう → 分割されない or 余白・ページ境界は背景を描画しない
+0612 ● C 12/26            │ToDo│アブストラクト対応
+0613 ◎ C 12/26 12/26 04013│ToDo│::pagelayout=ON/OFF
+0614 ◎ C 12/26 12/26 04013│ToDo│::columns=0, 1, ... 4
+0615 ● C 12/26            │ToDo│
+9999 ● C 12/26            │ToDo│
