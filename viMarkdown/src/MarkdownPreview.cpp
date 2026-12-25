@@ -520,6 +520,66 @@ bool isCodeFenceLine(const QString &line)
 }
 
 //	HTML コメント（<!-- ... -->、複数行またぎ対応）を除去する。インラインコード内の `<!--` は保持する。
+void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inOutPageLayout)
+{
+	const qsizetype len = line.size();
+	qsizetype i = 0;
+	while( i < len ) {
+		if( line[i] == QChar('`') ) {
+			qsizetype ticks = 0;
+			while( i + ticks < len && line[i + ticks] == QChar('`') )
+				++ticks;
+			qsizetype closePos = -1;
+			for( qsizetype pos = i + ticks; pos < len; ) {
+				if( line[pos] == QChar('`') ) {
+					qsizetype run = 0;
+					while( pos + run < len && line[pos + run] == QChar('`') )
+						++run;
+					if( run == ticks ) {
+						closePos = pos + ticks;
+						break;
+					}
+					pos += run;
+				} else {
+					++pos;
+				}
+			}
+			i = (closePos >= 0) ? closePos : (i + ticks);
+			continue;
+		}
+		if( i + 4 <= len && QStringView(line).mid(i, 4) == u"<!--" ) {
+			const qsizetype endPos = line.indexOf(QStringLiteral("-->"), i + 4);
+			if( endPos < 0 )
+				break;
+			const QString body = line.mid(i + 4, endPos - (i + 4)).trimmed();
+			static const QRegularExpression reCols(
+				QStringLiteral(R"(^columns\s*:\s*([1-4]|default|reset|auto)$)"),
+				QRegularExpression::CaseInsensitiveOption);
+			static const QRegularExpression rePageLayout(
+				QStringLiteral(R"(^(?:pagelayout|page[-_]layout)\s*:\s*(on|off|true|false|1|0|default|reset|auto)$)"),
+				QRegularExpression::CaseInsensitiveOption);
+			if( const auto m = reCols.match(body); m.hasMatch() ) {
+				const QString val = m.captured(1).toLower();
+				if( val == QStringLiteral("default") || val == QStringLiteral("reset") || val == QStringLiteral("auto") )
+					inOutColumns = 0;
+				else
+					inOutColumns = qBound(1, val.toInt(), 4);
+			} else if( const auto m = rePageLayout.match(body); m.hasMatch() ) {
+				const QString val = m.captured(1).toLower();
+				if( val == QStringLiteral("on") || val == QStringLiteral("true") || val == QStringLiteral("1") )
+					inOutPageLayout = 1;
+				else if( val == QStringLiteral("off") || val == QStringLiteral("false") || val == QStringLiteral("0") )
+					inOutPageLayout = 0;
+				else
+					inOutPageLayout = -1;
+			}
+			i = endPos + 3;
+			continue;
+		}
+		++i;
+	}
+}
+
 QString stripHtmlComments(const QString &line, bool &inComment, bool &outCommentOnly)
 {
 	outCommentOnly = false;
@@ -2666,6 +2726,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	bool inHtmlComment = false;
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
+	int activeColumnsOverride = 0;
+	int docPageLayoutOverride = -1;
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
 	QVector<ProtoDivStyle> divStack;
@@ -2709,10 +2771,24 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 			continue;
 		}
+		if( !inCodeBlock && !inHtmlComment )
+			parseHtmlCommentDirectives(rawLine, activeColumnsOverride, docPageLayoutOverride);
 		bool commentOnly = false;
 		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
+		const size_t blocksBeforeLine = blocks.size();
+		struct ColOverrideGuard {
+			std::vector<RichBlock> &blks;
+			size_t startIdx;
+			int colOverride;
+			~ColOverrideGuard() {
+				if( colOverride > 0 ) {
+					for( size_t bi = startIdx; bi < blks.size(); ++bi )
+						blks[bi].blockStyle.columnCountOverride = colOverride;
+				}
+			}
+		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride };
 		//	表キャプション（Table: ...）が直後の表（CSV / GFM）に先行する場合
 		if( !inCodeBlock && ln + 1 < lines.size() ) {
 			QString capText;
@@ -3673,8 +3749,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		if( sl.contains(QStringLiteral("<!--")) || sl.contains(QStringLiteral("-->")) )
 			m_hasHtmlComments = true;
 	}
+	m_docPageLayoutOverride = docPageLayoutOverride;
+	const bool newEffPageLayout = effectivePageLayoutMode();
 	setFootnotes(std::move(fnEntries), false);
 	setBlocks(std::move(blocks));
+	if( !m_ignoreDocPageLayoutOverride && newEffPageLayout != isPageColumnsLayout() )
+		applyPageLayout();
 }
 
 const QString &MarkdownPreview::currentMarkdown() const
@@ -4251,7 +4331,7 @@ void MarkdownPreview::setHeadingStyle(const HeadingStyle &style, bool darkMode)
 
 void MarkdownPreview::applyPageLayout()
 {
-	if( !m_pageLayoutMode ) {
+	if( !effectivePageLayoutMode() ) {
 		clearPageColumnsLayout();
 		return;
 	}
@@ -4303,7 +4383,7 @@ void MarkdownPreview::setPrintMarginsMm(int leftMm, int rightMm, int topMm, int 
 	m_printMarginRightMm = rightMm;
 	m_printMarginTopMm = topMm;
 	m_printMarginBottomMm = bottomMm;
-	if( m_pageLayoutMode )
+	if( effectivePageLayoutMode() )
 		applyPageLayout();
 }
 
@@ -4311,7 +4391,7 @@ void MarkdownPreview::setPrintPageFormat(int pageSizeId, bool landscape)
 {
 	m_printPageSizeId = pageSizeId;
 	m_printLandscape = landscape;
-	if( m_pageLayoutMode )
+	if( effectivePageLayoutMode() )
 		applyPageLayout();
 }
 
@@ -4321,7 +4401,7 @@ void MarkdownPreview::setPrintColumns(int columns)
 	if( m_printColumns == clamped )
 		return;
 	m_printColumns = clamped;
-	if( m_pageLayoutMode )
+	if( effectivePageLayoutMode() )
 		applyPageLayout();
 }
 
@@ -5458,6 +5538,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 
 	const int printCols = qBound(1, m_printColumns, 4);
 	const qreal printColGap = (columnCount() > 1) ? columnGap() : 28.0;
+	printView.m_ignoreDocPageLayoutOverride = true;
 	printView.setPageColumnsLayout(QSizeF(fullW, fullH), logMargins, printCols, printColGap, 0.0);
 	printView.setMarkdown(currentMarkdown());
 	printView.ensureFullLayout();

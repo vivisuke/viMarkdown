@@ -1835,10 +1835,10 @@ static RichCursorPos flatPosToRichCursor(const MarkdownPreview *preview, int fla
     for (int i = 0; i < static_cast<int>(blks.size()); ++i) {
         const int len = static_cast<int>(blks[static_cast<size_t>(i)].displayText.size());
         if (rem <= len || i + 1 == static_cast<int>(blks.size()))
-            return {i, qBound(0, rem, len)};
+            return {i, -1, qBound(0, rem, len)};
         rem -= (len + 1);
     }
-    return {0, 0};
+    return {0, -1, 0};
 }
 }
 

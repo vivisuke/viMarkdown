@@ -61,6 +61,7 @@ public:
 
 	void setPageLayoutMode(bool enabled);
 	bool isPageLayoutMode() const { return m_pageLayoutMode; }
+	bool effectivePageLayoutMode() const { return (m_docPageLayoutOverride >= 0) ? (m_docPageLayoutOverride != 0) : m_pageLayoutMode; }
 
 	void setJustifyBody(bool enabled);
 	bool isJustifyBody() const { return m_justifyBody; }
@@ -128,6 +129,8 @@ private:
 	HeadingStyle m_headingStyle = HeadingStyle::defaults();
 	bool m_headingDarkMode = false;
 	bool m_pageLayoutMode = false;
+	int m_docPageLayoutOverride = -1;	//	-1=指定なし(設定に従う), 0=OFF, 1=ON (<!-- pagelayout: ON/OFF -->)
+	bool m_ignoreDocPageLayoutOverride = false;
 	bool m_justifyBody = true;
 	int m_printMarginLeftMm = 10;
 	int m_printMarginRightMm = 10;

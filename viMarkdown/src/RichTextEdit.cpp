@@ -240,7 +240,8 @@ bool computeJaEnQuarterSpacing(
 	const QFont &blkFont,
 	QVector<qreal> &outSpacing,
 	int jaEnSpacingDiv = 4,
-	bool compressConsecutivePunct = true)
+	bool compressConsecutivePunct = true,
+	RichJaEnFontCache *fontCache = nullptr)
 {
 	const int len = static_cast<int>(text.size());
 	if( len == 0 || (len < 2 && inlineObjects.empty()) ) {
@@ -248,25 +249,29 @@ bool computeJaEnQuarterSpacing(
 		return false;
 	}
 
-	//	同一フォントの連続ブロックでは spaceW / emW / nbspW をキャッシュして QFontMetricsF 構築コストを削減
-	static QFont s_cachedFont;
-	static qreal s_cachedSpaceW = 0.0;
-	static qreal s_cachedEmW = 0.0;
-	static qreal s_cachedNbspW = 0.0;
-	static bool s_hasCache = false;
-	if( !s_hasCache || s_cachedFont != blkFont ) {
+	//	同一フォントの連続ブロックではインスタンス単位キャッシュで QFontMetricsF 構築コストを削減
+	qreal spaceW = 0.0;
+	qreal emW = 0.0;
+	qreal nbspW = 0.0;
+	if( fontCache && fontCache->valid && fontCache->font == blkFont ) {
+		spaceW = fontCache->spaceW;
+		emW = fontCache->emW;
+		nbspW = fontCache->nbspW;
+	} else {
 		const QFontMetricsF fm(blkFont);
-		s_cachedFont = blkFont;
-		s_cachedSpaceW = fm.horizontalAdvance(QChar(' '));
-		s_cachedEmW = fm.horizontalAdvance(QChar(0x3042));
-		if( s_cachedEmW <= 0.5 )
-			s_cachedEmW = s_cachedSpaceW * 2.0;
-		s_cachedNbspW = fm.horizontalAdvance(QChar(0x00A0));
-		s_hasCache = true;
+		spaceW = fm.horizontalAdvance(QChar(' '));
+		emW = fm.horizontalAdvance(QChar(0x3042));
+		if( emW <= 0.5 )
+			emW = spaceW * 2.0;
+		nbspW = fm.horizontalAdvance(QChar(0x00A0));
+		if( fontCache ) {
+			fontCache->font = blkFont;
+			fontCache->spaceW = spaceW;
+			fontCache->emW = emW;
+			fontCache->nbspW = nbspW;
+			fontCache->valid = true;
+		}
 	}
-	const qreal spaceW = s_cachedSpaceW;
-	const qreal emW = s_cachedEmW;
-	const qreal nbspW = s_cachedNbspW;
 
 	bool any = false;
 	auto ensureOut = [&]() {
@@ -346,10 +351,15 @@ bool computeJaEnQuarterSpacing(
 	const qreal targetGap = emW / static_cast<qreal>(div);
 
 	for( int k = 0; k < len - 1; ++k ) {
-		if( hasInlineObj && isInlineObj[k] )
-			continue;
 		const QChar a = raw[k];
 		const QChar b = raw[k + 1];
+		if( hasInlineObj && isInlineObj[k] ) {
+			if( isJapaneseScriptChar(b) ) {
+				ensureOut();
+				outSpacing[k] += targetGap;
+			}
+			continue;
+		}
 		//	パターン B: 和文 + 半角空白 + 欧文 / 欧文 + 半角空白 + 和文
 		if( b == QChar(' ') && k + 2 < len && !(hasInlineObj && (isInlineObj[k + 1] || isInlineObj[k + 2])) ) {
 			const QChar c = raw[k + 2];
@@ -360,7 +370,7 @@ bool computeJaEnQuarterSpacing(
 				const qreal delta = targetGap - spaceW;
 				if( qAbs(delta) >= 1e-4 ) {
 					ensureOut();
-					outSpacing[k + 1] = delta;
+					outSpacing[k + 1] += delta;
 				}
 				++k;
 				continue;
@@ -369,7 +379,7 @@ bool computeJaEnQuarterSpacing(
 		if( hasInlineObj && isInlineObj[k + 1] ) {
 			if( isJapaneseScriptChar(a) ) {
 				ensureOut();
-				outSpacing[k] = targetGap;
+				outSpacing[k] += targetGap;
 			}
 			continue;
 		}
@@ -380,7 +390,7 @@ bool computeJaEnQuarterSpacing(
 			|| (isWesternScriptChar(a) && isJapaneseScriptChar(b)) )
 		{
 			ensureOut();
-			outSpacing[k] = targetGap;
+			outSpacing[k] += targetGap;
 		}
 	}
 	return any;
@@ -590,7 +600,10 @@ void buildUniformJustifiedLineLayouts(
 		return;
 	}
 
+	blk.lineLayouts.clear();
+	blk.lineLayoutStarts.clear();
 	blk.lineLayouts.reserve(static_cast<size_t>(nLines));
+	blk.lineLayoutStarts.reserve(nLines);
 	for( int li = 0; li < nLines; ++li ) {
 		const JustifyLineSnapshot &sn = lines[li];
 		const int lineStart = sn.start;
@@ -650,6 +663,7 @@ void buildUniformJustifiedLineLayouts(
 			blk.lineHyphens.append(lh);
 		}
 		blk.lineLayouts.push_back(std::move(ll));
+		blk.lineLayoutStarts.append(lineStart);
 	}
 }
 
@@ -675,10 +689,17 @@ void shiftRichBlockY(RichBlock &blk, qreal dy)
 {
 	if( qAbs(dy) < 1e-6 )
 		return;
-	blk.minY += dy;
-	blk.maxY += dy;
+	if( blk.minY <= blk.maxY ) {
+		blk.minY += dy;
+		blk.maxY += dy;
+	}
+	if( blk.hasStartCheckpoint ) {
+		blk.startCheckpoint.curY += dy;
+		blk.startCheckpoint.maxBottom += dy;
+	}
 	blk.firstLineY += dy;
-	blk.startColumnRect.translate(0.0, dy);
+	if( blk.startColumnRect.isValid() )
+		blk.startColumnRect.translate(0.0, dy);
 	if( blk.markerRect.isValid() )
 		blk.markerRect.translate(0.0, dy);
 	if( blk.imageRect.isValid() )
@@ -735,7 +756,9 @@ void shiftRichBlockY(RichBlock &blk, qreal dy)
 	}
 }
 
-qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const QFont &baseFont, bool isDark)
+qreal layoutBlockInsideBox(
+	RichBlock &blk, qreal x, qreal y, qreal availW, const QFont &baseFont, bool isDark,
+	int jaEnSpacingDiv = 4, bool lineEndHalfWidth = true, RichJaEnFontCache *fontCache = nullptr)
 {
 	const QRectF colRect(x, y, qMax(10.0, availW), 0.0);
 	blk.startColumnRect = colRect;
@@ -758,7 +781,7 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 			RichBlock &hb = box.headerBlocks[i];
 			if( hasContent && hb.blockStyle.topMargin > 0.0 )
 				curY += hb.blockStyle.topMargin;
-			const qreal h = layoutBlockInsideBox(hb, innerX, curY, innerW, baseFont, isDark);
+			const qreal h = layoutBlockInsideBox(hb, innerX, curY, innerW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
 			curY += h;
 			if( i + 1 < box.headerBlocks.size() || !box.children.empty() )
 				curY += hb.blockStyle.bottomMargin;
@@ -793,7 +816,7 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 						RichBlock &cb = colBlocks[bi];
 						if( bi > 0 && cb.blockStyle.topMargin > 0.0 )
 							cy += cb.blockStyle.topMargin;
-						const qreal h = layoutBlockInsideBox(cb, colX, cy, colW, baseFont, isDark);
+						const qreal h = layoutBlockInsideBox(cb, colX, cy, colW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
 						cy += h;
 						if( bi + 1 < colBlocks.size() )
 							cy += cb.blockStyle.bottomMargin;
@@ -828,7 +851,7 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 						RichBlock &cb = group[bi];
 						if( (gi > 0 || bi > 0) && cb.blockStyle.topMargin > 0.0 )
 							curY += cb.blockStyle.topMargin;
-						const qreal h = layoutBlockInsideBox(cb, innerX, curY, innerW, baseFont, isDark);
+						const qreal h = layoutBlockInsideBox(cb, innerX, curY, innerW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
 						curY += h;
 						const bool isLast = (gi + 1 == box.children.size() && bi + 1 == group.size());
 						if( !isLast )
@@ -854,6 +877,7 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 	if( !blk.image.isNull() ) {
 		blk.layout.reset();
 		const qreal leftM = blk.blockStyle.leftMargin;
+		blk.effectiveLeftMargin = leftM;
 		const qreal rightM = blk.blockStyle.rightMargin;
 		const qreal effW = qMax(10.0, availW - leftM - rightM);
 		const QSizeF targetSz = computeImageTargetSize(blk.image.deviceIndependentSize(), effW, blk.imageWidthSpec, blk.imageHeightSpec);
@@ -878,17 +902,19 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 	if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
 		const qreal numW = fm.horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 		leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
-		blk.blockStyle.leftMargin = leftM;
 	}
+	blk.effectiveLeftMargin = leftM;
 	const qreal rightM = blk.blockStyle.rightMargin;
 	const qreal effW = qMax(10.0, availW - leftM - rightM);
 
 	blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
+	blk.lineLayouts.clear();
+	blk.lineLayoutStarts.clear();
 	QTextOption opt;
 	opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 	opt.setAlignment(blk.blockStyle.alignment);
 	blk.layout->setTextOption(opt);
-	if( !blk.spans.empty() || !blk.inlineObjects.empty() ) {
+	if( !blk.spans.empty() || !blk.inlineObjects.empty() || jaEnSpacingDiv > 0 || lineEndHalfWidth ) {
 		QList<QTextLayout::FormatRange> formats;
 		formats.reserve(static_cast<qsizetype>(blk.spans.size() + blk.inlineObjects.size()));
 		for( const RichInlineSpan &sp : blk.spans ) {
@@ -901,7 +927,7 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 		}
 		QVector<qreal> boxSpacing;
 		if( !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, boxSpacing) )
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, boxSpacing, jaEnSpacingDiv, lineEndHalfWidth, fontCache) )
 		{
 			appendSpacingFormatRanges(boxSpacing, formats);
 		}
@@ -930,14 +956,28 @@ qreal layoutBlockInsideBox(RichBlock &blk, qreal x, qreal y, qreal availW, const
 			QTextLine line = blk.layout->createLine();
 			if( !line.isValid() ) break;
 			line.setLineWidth(effW);
-			line.setPosition(QPointF(x + leftM, curY));
 			const qreal lh = line.height();
+			qreal extraTop = 0.0;
+			qreal extraBot = 0.0;
+			if( !blk.inlineObjects.empty() ) {
+				const int ls = line.textStart();
+				const int le = ls + line.textLength();
+				for( const RichInlineObject &obj : blk.inlineObjects ) {
+					if( obj.charIndex >= ls && obj.charIndex < le && obj.logicalHeight > lh ) {
+						const qreal halfEx = (obj.logicalHeight - lh) * 0.5 + 1.0;
+						extraTop = qMax(extraTop, halfEx);
+						extraBot = qMax(extraBot, halfEx);
+					}
+				}
+			}
+			curY += extraTop;
+			line.setPosition(QPointF(x + leftM, curY));
 			if( first ) {
 				blk.firstLineY = curY;
 				blk.firstLineH = lh;
 				first = false;
 			}
-			curY += lh;
+			curY += lh + extraBot;
 		}
 	}
 	blk.layout->endLayout();
@@ -1068,7 +1108,7 @@ void drawRichBlock(
 			p.drawRect(cell.cellRect);
 			if( cell.layout ) {
 				p.save();
-				p.setClipRect(cell.cellRect);
+				p.setClipRect(cell.cellRect, Qt::IntersectClip);
 				const QColor cPen = cell.baseCharStyle.foreground.isValid() ? cell.baseCharStyle.foreground : textCol;
 				p.setPen(cPen);
 				cell.layout->draw(&p, cell.textPos);
@@ -1116,10 +1156,11 @@ void drawRichBlock(
 	}
 
 	const QColor blkPenCol = blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol;
+	const qreal effLeftM = (blk.effectiveLeftMargin > 0.0) ? blk.effectiveLeftMargin : blk.blockStyle.leftMargin;
 	if( blk.blockStyle.listMarker != RichListMarker::None ) {
 		p.save();
 		p.setRenderHint(QPainter::Antialiasing, true);
-		const qreal markerRight = blk.startColumnRect.left() + blk.blockStyle.leftMargin - 6.0;
+		const qreal markerRight = blk.startColumnRect.left() + effLeftM - 6.0;
 		const qreal cy = blk.firstLineY + blk.firstLineH * 0.5;
 		switch( blk.blockStyle.listMarker ) {
 		case RichListMarker::Disc: {
@@ -1148,7 +1189,7 @@ void drawRichBlock(
 			p.setFont(forPrint ? toLogicalPixelFont(ordF, screenDpiY) : ordF);
 			p.setPen(blkPenCol);
 			const QRectF numR(blk.startColumnRect.left(), blk.firstLineY,
-			                  qMax(10.0, blk.blockStyle.leftMargin - 6.0), blk.firstLineH);
+			                  qMax(10.0, effLeftM - 6.0), blk.firstLineH);
 			p.drawText(numR, Qt::AlignRight | Qt::AlignVCenter, blk.blockStyle.listMarkerText);
 			break;
 		}
@@ -1294,17 +1335,21 @@ void collectFootnoteRefsInBlock(
 	for( const RichFootnoteRef &ref : blk.footnoteRefs ) {
 		qreal probeY = blk.minY + qMin(12.0, (blk.maxY - blk.minY) * 0.5);
 		if( !blk.lineLayouts.empty() ) {
-			int charOffset = 0;
-			for( const auto &ll : blk.lineLayouts ) {
+			int fallbackOff = 0;
+			for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+				const auto &ll = blk.lineLayouts[li];
 				if( !ll || ll->lineCount() <= 0 )
 					continue;
+				const int charOffset = (static_cast<qsizetype>(li) < blk.lineLayoutStarts.size())
+					? blk.lineLayoutStarts[static_cast<qsizetype>(li)]
+					: fallbackOff;
 				const int lineLen = static_cast<int>(ll->text().size());
 				if( ref.charIndex <= charOffset + lineLen ) {
 					const QTextLine ln = ll->lineAt(0);
 					probeY = ln.position().y() + ln.height() * 0.5;
 					break;
 				}
-				charOffset += lineLen;
+				fallbackOff = charOffset + lineLen;
 			}
 		} else if( blk.layout ) {
 			const QTextLine ln = blk.layout->lineForTextPosition(ref.charIndex);
@@ -1313,6 +1358,279 @@ void collectFootnoteRefsInBlock(
 		}
 		addNum(findPageIndexForY(pageRects, probeY), ref.number);
 	}
+}
+
+QFont makeTableCellFont(const RichCharStyle &cs, const QFont &baseFont, qreal fontScale)
+{
+	QFont cf = baseFont;
+	if( cs.monospace ) {
+		cf = resolveMonospaceFont(cs.fontPointSize > 0.0 ? cs.fontPointSize : baseFont.pointSizeF());
+	} else {
+		if( !cs.fontFamily.isEmpty() )
+			cf.setFamily(cs.fontFamily);
+		if( cs.fontPointSize > 0.0 )
+			cf.setPointSizeF(cs.fontPointSize);
+	}
+	if( fontScale > 0.0 && qAbs(fontScale - 1.0) > 1e-3 ) {
+		const qreal pt = cf.pointSizeF() > 0.0 ? cf.pointSizeF() : 10.0;
+		cf.setPointSizeF(qMax(6.5, pt * fontScale));
+	}
+	if( cs.bold ) cf.setBold(true);
+	if( cs.italic ) cf.setItalic(true);
+	if( cs.strikeOut ) cf.setStrikeOut(true);
+	if( cs.underline ) cf.setUnderline(true);
+	return cf;
+}
+
+qreal measureTableCellMinTokenWidth(const RichTableCell &cell, const QFont &cf, qreal maxTokenW)
+{
+	const QFontMetricsF fm(cf);
+	qreal minW = 0.0;
+	for( const RichInlineObject &obj : cell.inlineObjects ) {
+		if( obj.logicalWidth > 0.0 )
+			minW = qMax(minW, obj.logicalWidth);
+	}
+	const QString &txt = cell.displayText;
+	const qsizetype len = txt.size();
+	qsizetype i = 0;
+	while( i < len ) {
+		const QChar ch = txt[i];
+		if( ch.isSpace() || ch == QChar::LineSeparator || ch == QChar::ObjectReplacementCharacter ) {
+			++i;
+			continue;
+		}
+		if( isCjkJustifyChar(ch) ) {
+			//	日本語（CJK）は文字単位で折り返せるため、最大2文字幅を最小幅の目安とする
+			const qreal cw = fm.horizontalAdvance(ch);
+			qsizetype cjkEnd = i + 1;
+			while( cjkEnd < len && isCjkJustifyChar(txt[cjkEnd]) )
+				++cjkEnd;
+			const qsizetype runLen = cjkEnd - i;
+			minW = qMax(minW, cw * qMin<qreal>(static_cast<qreal>(runLen), 2.0));
+			i = cjkEnd;
+			continue;
+		}
+		//	ASCII / ラテン / 数字等は空白・改行・CJK境界までを 1 トークンとして測る
+		qsizetype tokEnd = i + 1;
+		while( tokEnd < len ) {
+			const QChar nc = txt[tokEnd];
+			if( nc.isSpace() || nc == QChar::LineSeparator || nc == QChar::ObjectReplacementCharacter || isCjkJustifyChar(nc) )
+				break;
+			++tokEnd;
+		}
+		const qreal tw = fm.horizontalAdvance(txt.mid(i, tokEnd - i));
+		minW = qMax(minW, tw);
+		i = tokEnd;
+	}
+	return qMin(minW, maxTokenW);
+}
+
+void computeTableColumnWidths(
+	const RichTableData &tbl, qreal availW, qreal pad, qreal fontScale,
+	const QFont &baseFont, bool isDark,
+	int jaEnSpacingDiv, bool lineEndHalfWidth, RichJaEnFontCache *fontCache,
+	QVector<qreal> &outColWidths, qreal &outSumMinW, qreal &outSumPrefW)
+{
+	const int nCols = tbl.colCount;
+	const qreal baseMinCol = qMax(18.0, pad * 2.0 + 10.0);
+	QVector<qreal> colMinW(nCols, baseMinCol);
+	QVector<qreal> colPrefW(nCols, baseMinCol);
+	const qreal maxTokenW = qMax(36.0, availW * 0.38);
+
+	QVector<qreal> cellPrefW(static_cast<qsizetype>(tbl.cells.size()), 0.0);
+	QVector<qreal> cellMinW(static_cast<qsizetype>(tbl.cells.size()), 0.0);
+	for( size_t ci = 0; ci < tbl.cells.size(); ++ci ) {
+		const RichTableCell &cell = tbl.cells[ci];
+		const QFont cf = makeTableCellFont(cell.baseCharStyle, baseFont, fontScale);
+		QTextLayout probe(cell.displayText, cf);
+		if( !cell.spans.empty() || !cell.inlineObjects.empty() ) {
+			QList<QTextLayout::FormatRange> fmts;
+			fmts.reserve(static_cast<qsizetype>(cell.spans.size() + cell.inlineObjects.size()));
+			for( const RichInlineSpan &sp : cell.spans ) {
+				if( sp.length <= 0 ) continue;
+				QTextLayout::FormatRange fr;
+				fr.start = sp.start;
+				fr.length = sp.length;
+				fr.format = toTextCharFormat(sp.style, cf, isDark);
+				fmts.append(fr);
+			}
+			QVector<qreal> cellSp;
+			if( !cell.baseCharStyle.monospace
+				&& computeJaEnQuarterSpacing(cell.displayText, cell.spans, cell.inlineObjects, cf, cellSp, jaEnSpacingDiv, lineEndHalfWidth, fontCache) )
+			{
+				appendSpacingFormatRanges(cellSp, fmts);
+			}
+			if( !fmts.isEmpty() )
+				probe.setFormats(fmts);
+		}
+		qreal maxLineW = 0.0;
+		probe.beginLayout();
+		for( ;; ) {
+			QTextLine ln = probe.createLine();
+			if( !ln.isValid() ) break;
+			ln.setLineWidth(1e6);
+			maxLineW = qMax(maxLineW, ln.naturalTextWidth());
+		}
+		probe.endLayout();
+		const qreal prefW = maxLineW + pad * 2.0 + 4.0;
+		const qreal tokW = measureTableCellMinTokenWidth(cell, cf, maxTokenW);
+		const qreal minW = qMin(prefW, tokW + pad * 2.0 + 4.0);
+		cellPrefW[static_cast<qsizetype>(ci)] = prefW;
+		cellMinW[static_cast<qsizetype>(ci)] = minW;
+		if( cell.colSpan == 1 && cell.col >= 0 && cell.col < nCols ) {
+			colPrefW[cell.col] = qMax(colPrefW[cell.col], prefW);
+			colMinW[cell.col] = qMax(colMinW[cell.col], minW);
+		}
+	}
+	//	colSpan > 1 のセルが収まるよう担当列へ不足分を配分
+	for( size_t ci = 0; ci < tbl.cells.size(); ++ci ) {
+		const RichTableCell &cell = tbl.cells[ci];
+		if( cell.colSpan <= 1 || cell.col < 0 ) continue;
+		const int cEnd = qMin(nCols, cell.col + cell.colSpan);
+		const int spanCnt = cEnd - cell.col;
+		if( spanCnt <= 0 ) continue;
+		qreal sumP = 0.0, sumM = 0.0;
+		for( int c = cell.col; c < cEnd; ++c ) {
+			sumP += colPrefW[c];
+			sumM += colMinW[c];
+		}
+		const qreal needP = cellPrefW[static_cast<qsizetype>(ci)];
+		if( needP > sumP ) {
+			const qreal extra = (needP - sumP) / spanCnt;
+			for( int c = cell.col; c < cEnd; ++c ) colPrefW[c] += extra;
+		}
+		const qreal needM = cellMinW[static_cast<qsizetype>(ci)];
+		if( needM > sumM ) {
+			const qreal extra = (needM - sumM) / spanCnt;
+			for( int c = cell.col; c < cEnd; ++c ) colMinW[c] += extra;
+		}
+	}
+	for( int c = 0; c < nCols; ++c )
+		colPrefW[c] = qMax(colPrefW[c], colMinW[c]);
+
+	outSumMinW = 0.0;
+	outSumPrefW = 0.0;
+	for( int c = 0; c < nCols; ++c ) {
+		outSumMinW += colMinW[c];
+		outSumPrefW += colPrefW[c];
+	}
+
+	//	widthSpec（% / px / pt / 単位なし）指定があれば目標幅へスケーリング
+	qreal targetW = 0.0;
+	if( !tbl.widthSpec.isEmpty() ) {
+		qreal parsedW = 0.0;
+		if( parseImgDimSpec(tbl.widthSpec, availW, availW, parsedW) )
+			targetW = qBound(24.0 * nCols, qMin(availW, parsedW), availW);
+	}
+	const qreal limitW = (targetW > 0.0) ? targetW : availW;
+
+	outColWidths.resize(nCols);
+	if( outSumPrefW <= limitW ) {
+		outColWidths = colPrefW;
+		if( targetW > 0.0 && outSumPrefW > 0.0 && outSumPrefW < targetW ) {
+			const qreal sc = targetW / outSumPrefW;
+			for( qreal &w : outColWidths ) w *= sc;
+		}
+	} else if( outSumMinW <= limitW ) {
+		//	2軸方式：全列に最小幅を確保し、余剰幅を希望幅との差分比で配分
+		const qreal rem = limitW - outSumMinW;
+		QVector<qreal> grow(nCols, 0.0);
+		qreal sumGrow = 0.0;
+		for( int c = 0; c < nCols; ++c ) {
+			grow[c] = qMax(0.0, qMin(colPrefW[c], limitW) - colMinW[c]);
+			sumGrow += grow[c];
+		}
+		for( int c = 0; c < nCols; ++c ) {
+			const qreal add = (sumGrow > 0.0) ? (rem * (grow[c] / sumGrow)) : (rem / qMax(1, nCols));
+			outColWidths[c] = colMinW[c] + add;
+		}
+	} else {
+		//	最小幅合計すら limitW を超える場合は colMinW 比率で縮小
+		const qreal minColW = qMin(18.0, limitW / qMax(1, nCols));
+		const qreal sc = (outSumMinW > 0.0) ? (limitW / outSumMinW) : 1.0;
+		for( int c = 0; c < nCols; ++c )
+			outColWidths[c] = qMax(minColW, colMinW[c] * sc);
+		qreal newSum = 0.0;
+		for( qreal w : outColWidths ) newSum += w;
+		if( newSum > limitW && newSum > 0.0 ) {
+			const qreal sc2 = limitW / newSum;
+			for( qreal &w : outColWidths ) w *= sc2;
+		}
+	}
+}
+
+bool shouldAutoSpanTableBlock(
+	const RichBlock &blk, qreal pageColW, const QFont &baseFont, bool isDark,
+	int jaEnSpacingDiv, bool lineEndHalfWidth, RichJaEnFontCache *fontCache)
+{
+	if( !blk.table || blk.table->rowCount <= 0 || blk.table->colCount <= 1 )
+		return false;
+	const RichTableData &tbl = *blk.table;
+	const qreal colAvailW = qMax(40.0, pageColW - blk.blockStyle.leftMargin - blk.blockStyle.rightMargin);
+	const qreal compactPad = qMin(tbl.cellPadding, 3.5);
+	QVector<qreal> tmpCols;
+	qreal sumMinW = 0.0;
+	qreal sumPrefW = 0.0;
+	computeTableColumnWidths(
+		tbl, colAvailW, compactPad, 0.88, baseFont, isDark,
+		jaEnSpacingDiv, lineEndHalfWidth, fontCache, tmpCols, sumMinW, sumPrefW);
+	if( sumMinW > colAvailW )
+		return true;
+	if( sumPrefW > colAvailW * 1.65 && sumMinW > colAvailW * 0.78 )
+		return true;
+	return false;
+}
+
+qreal estimateTableTotalHeight(
+	const RichBlock &blk, qreal availW, qreal pad, qreal fontScale,
+	const QFont &baseFont, bool isDark,
+	int jaEnSpacingDiv, bool lineEndHalfWidth, RichJaEnFontCache *fontCache)
+{
+	if( !blk.table || blk.table->rowCount <= 0 || blk.table->colCount <= 0 )
+		return 24.0;
+	const RichTableData &tbl = *blk.table;
+	const int nRows = tbl.rowCount;
+	const int nCols = tbl.colCount;
+	QVector<qreal> colW;
+	qreal sumMinW = 0.0, sumPrefW = 0.0;
+	computeTableColumnWidths(
+		tbl, qMax(40.0, availW - blk.blockStyle.leftMargin - blk.blockStyle.rightMargin),
+		pad, fontScale, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache,
+		colW, sumMinW, sumPrefW);
+	const qreal baseLs = qMax(1.0, QFontMetricsF(baseFont).lineSpacing() * fontScale);
+	QVector<qreal> rowH(nRows, baseLs + pad * 2.0);
+	for( const RichTableCell &cell : tbl.cells ) {
+		if( cell.row < 0 || cell.row >= nRows || cell.col < 0 || cell.col >= nCols )
+			continue;
+		const int cEnd = qMin(nCols, cell.col + cell.colSpan);
+		qreal spanW = 0.0;
+		for( int c = cell.col; c < cEnd; ++c ) spanW += colW[c];
+		const qreal textW = qMax(6.0, spanW - pad * 2.0);
+		const QFont cf = makeTableCellFont(cell.baseCharStyle, baseFont, fontScale);
+		const qreal ls = qMax(1.0, QFontMetricsF(cf).lineSpacing());
+		qreal h = ls;
+		if( !cell.displayText.isEmpty() ) {
+			QTextLayout tmp(cell.displayText, cf);
+			QTextOption opt;
+			opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+			tmp.setTextOption(opt);
+			tmp.beginLayout();
+			qreal y = 0.0;
+			for( ;; ) {
+				QTextLine ln = tmp.createLine();
+				if( !ln.isValid() ) break;
+				ln.setLineWidth(textW);
+				y += ln.height();
+			}
+			tmp.endLayout();
+			if( y > 0.0 ) h = y;
+		}
+		if( cell.rowSpan == 1 )
+			rowH[cell.row] = qMax(rowH[cell.row], h + pad * 2.0);
+	}
+	qreal totalH = 0.0;
+	for( qreal h : rowH ) totalH += h;
+	return totalH;
 }
 } // namespace
 
@@ -1364,7 +1682,14 @@ RichTextEdit::~RichTextEdit() = default;
 
 void RichTextEdit::setReadOnly(bool ro)
 {
+	if( m_readOnly == ro )
+		return;
 	m_readOnly = ro;
+	setAttribute(Qt::WA_InputMethodEnabled, !ro);
+	if( viewport() )
+		viewport()->setAttribute(Qt::WA_InputMethodEnabled, !ro);
+	if( QInputMethod *im = QGuiApplication::inputMethod() )
+		im->update(Qt::ImEnabled);
 }
 
 void RichTextEdit::setPlaceholderText(const QString &text)
@@ -1432,71 +1757,6 @@ void RichTextEdit::setBlocks(std::vector<RichBlock> blocks)
 }
 
 namespace {
-void shiftBlockGeometryY(RichBlock &blk, qreal dy)
-{
-	if( qAbs(dy) <= 1e-6 )
-		return;
-	if( blk.minY <= blk.maxY ) {
-		blk.minY += dy;
-		blk.maxY += dy;
-	}
-	if( blk.hasStartCheckpoint ) {
-		blk.startCheckpoint.curY += dy;
-		blk.startCheckpoint.maxBottom += dy;
-	}
-	blk.firstLineY += dy;
-	if( blk.startColumnRect.isValid() )
-		blk.startColumnRect.translate(0.0, dy);
-	if( blk.markerRect.isValid() )
-		blk.markerRect.translate(0.0, dy);
-	if( blk.imageRect.isValid() )
-		blk.imageRect.translate(0.0, dy);
-	for( QRectF &br : blk.bgRects )
-		br.translate(0.0, dy);
-	for( RichBlock::LineHyphen &lh : blk.lineHyphens ) {
-		lh.baselinePos.ry() += dy;
-		lh.bgRect.translate(0.0, dy);
-	}
-	for( RichInlineObject &obj : blk.inlineObjects ) {
-		if( obj.drawRect.isValid() )
-			obj.drawRect.translate(0.0, dy);
-	}
-	if( blk.layout ) {
-		const int lc = blk.layout->lineCount();
-		for( int li = 0; li < lc; ++li ) {
-			QTextLine tl = blk.layout->lineAt(li);
-			tl.setPosition(tl.position() + QPointF(0.0, dy));
-		}
-	}
-	for( auto &ll : blk.lineLayouts ) {
-		if( ll && ll->lineCount() > 0 ) {
-			QTextLine tl = ll->lineAt(0);
-			tl.setPosition(tl.position() + QPointF(0.0, dy));
-		}
-	}
-	if( blk.table ) {
-		if( blk.table->tableRect.isValid() )
-			blk.table->tableRect.translate(0.0, dy);
-		for( RichTableCell &cell : blk.table->cells ) {
-			if( cell.cellRect.isValid() )
-				cell.cellRect.translate(0.0, dy);
-			cell.textPos.ry() += dy;
-		}
-	}
-	if( blk.box ) {
-		if( blk.box->boxRect.isValid() )
-			blk.box->boxRect.translate(0.0, dy);
-		for( RichBoxData::ArrowDraw &ar : blk.box->arrows )
-			ar.rect.translate(0.0, dy);
-		for( RichBlock &hb : blk.box->headerBlocks )
-			shiftBlockGeometryY(hb, dy);
-		for( auto &col : blk.box->children ) {
-			for( RichBlock &cb : col )
-				shiftBlockGeometryY(cb, dy);
-		}
-	}
-}
-
 void shiftBlockSourcePos(RichBlock &blk, int lineDelta, int charDelta)
 {
 	if( lineDelta != 0 ) {
@@ -1538,17 +1798,20 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
                                       int lineDeltaAfter, int srcCharDeltaAfter)
 {
 	const int origCount = static_cast<int>(m_blocks.size());
-	if( startIndex < 0 || removeCount <= 0 || startIndex + removeCount > origCount || replacement.empty() ) {
+	if( startIndex < 0 || removeCount < 0 || startIndex + removeCount > origCount ) {
 		relayout();
 		return;
 	}
+	if( removeCount == 0 && replacement.empty() )
+		return;
 
 	const int insertCount = static_cast<int>(replacement.size());
 	const int oldNextIndex = m_layoutState.nextIndex;
 	const bool afterLaidOut = m_layoutState.initialized && (startIndex >= oldNextIndex);
 
 	bool canInPlace = !afterLaidOut && !m_pageColumnsEnabled && m_layoutRects.isEmpty()
-		&& viewport() != nullptr && (startIndex + removeCount <= oldNextIndex);
+		&& viewport() != nullptr && removeCount > 0 && insertCount > 0
+		&& (startIndex + removeCount <= oldNextIndex);
 	for( const RichBlock &rb : replacement ) {
 		if( rb.table || rb.box || !rb.image.isNull() || rb.blockStyle.horizontalRule ) {
 			canInPlace = false;
@@ -1564,8 +1827,6 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
 				canInPlace = false;
 			} else {
 				oldStartY = prev.maxY + prev.blockStyle.bottomMargin;
-				if( prev.blockStyle.headingSeparator )
-					oldStartY += 4.0;
 			}
 		}
 		const RichBlock &lastRem = m_blocks[static_cast<size_t>(startIndex + removeCount - 1)];
@@ -1573,8 +1834,6 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
 			canInPlace = false;
 		} else {
 			oldEndY = lastRem.maxY + lastRem.blockStyle.bottomMargin;
-			if( lastRem.blockStyle.headingSeparator )
-				oldEndY += 4.0;
 		}
 	}
 
@@ -1586,35 +1845,65 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
 		&& m_blocks[static_cast<size_t>(startIndex + removeCount)].hasStartCheckpoint;
 	const RichLayoutCheckpoint afterCp = hasAfterCp ? m_blocks[static_cast<size_t>(startIndex + removeCount)].startCheckpoint : RichLayoutCheckpoint{};
 
+	const bool hadSel = hasSelection();
+	const RichCursorPos prevCur = m_cursor;
+	const RichCursorPos prevAnc = m_anchor;
+
 	auto eraseIt = m_blocks.begin() + startIndex;
-	m_blocks.erase(eraseIt, eraseIt + removeCount);
-	m_blocks.insert(
-		m_blocks.begin() + startIndex,
-		std::make_move_iterator(replacement.begin()),
-		std::make_move_iterator(replacement.end()));
+	if( removeCount > 0 )
+		m_blocks.erase(eraseIt, eraseIt + removeCount);
+	if( !replacement.empty() ) {
+		m_blocks.insert(
+			m_blocks.begin() + startIndex,
+			std::make_move_iterator(replacement.begin()),
+			std::make_move_iterator(replacement.end()));
+	}
 
 	if( lineDeltaAfter != 0 || srcCharDeltaAfter != 0 ) {
 		for( size_t i = static_cast<size_t>(startIndex + insertCount); i < m_blocks.size(); ++i )
 			shiftBlockSourcePos(m_blocks[i], lineDeltaAfter, srcCharDeltaAfter);
 	}
 
+	const int blockDelta = insertCount - removeCount;
+	if( blockDelta != 0 ) {
+		if( m_cursor.isValid() && m_cursor.blockIndex >= startIndex + removeCount )
+			m_cursor.blockIndex += blockDelta;
+		if( m_anchor.isValid() && m_anchor.blockIndex >= startIndex + removeCount )
+			m_anchor.blockIndex += blockDelta;
+	}
 	if( m_cursor.isValid() )
 		m_cursor = clampCursorPos(m_cursor);
 	if( m_anchor.isValid() )
 		m_anchor = clampCursorPos(m_anchor);
+
+	auto notifyCursorIfChanged = [&]() {
+		if( m_cursor != prevCur || m_anchor != prevAnc ) {
+			emit cursorPositionChanged();
+			const bool nowSel = hasSelection();
+			if( hadSel || nowSel )
+				emit selectionChanged();
+			if( hadSel != nowSel )
+				emit copyAvailable(nowSel);
+			if( hasFocus() )
+				updateImeCursor();
+		}
+	};
 
 	//	未レイアウト領域の編集：レイアウト済み領域に一切影響しないため即時終了
 	if( afterLaidOut ) {
 		updateEstimatedContentHeight();
 		if( m_bgLayoutTimer && !m_bgLayoutTimer->isActive() && !isLayoutComplete() )
 			m_bgLayoutTimer->start(0);
+		notifyCursorIfChanged();
 		return;
 	}
 
 	if( canInPlace ) {
 		m_layoutState.nextIndex = oldNextIndex - removeCount + insertCount;
-		if( relayoutBlocksRangeInPlace(startIndex, insertCount, oldStartY, oldEndY) )
+		if( relayoutBlocksRangeInPlace(startIndex, insertCount, oldStartY, oldEndY) ) {
+			notifyCursorIfChanged();
 			return;
+		}
 	}
 
 	//	ページレイアウト ON（多段組含む）でのチェックポイント部分再開＋O(1) 不変判定
@@ -1644,6 +1933,7 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
 		if( hasAfterCp
 			&& m_layoutState.curPageIdx == afterCp.pageIdx
 			&& m_layoutState.curColIdx == afterCp.colIdx
+			&& m_layoutState.activeColumnCount == afterCp.activeColumnCount
 			&& m_layoutState.rectIdx == afterCp.rectIdx
 			&& qAbs(m_layoutState.curY - afterCp.curY) < 0.01
 			&& qAbs(m_layoutState.sectionTopY - afterCp.sectionTopY) < 0.01
@@ -1660,6 +1950,7 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
 				viewport()->update();
 			if( !isLayoutComplete() && m_bgLayoutTimer )
 				m_bgLayoutTimer->start(0);
+			notifyCursorIfChanged();
 			return;
 		}
 
@@ -1677,10 +1968,12 @@ void RichTextEdit::replaceBlocksRange(int startIndex, int removeCount, std::vect
 			if( m_bgLayoutTimer )
 				m_bgLayoutTimer->start(0);
 		}
+		notifyCursorIfChanged();
 		return;
 	}
 
 	relayout();
+	notifyCursorIfChanged();
 }
 
 bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, qreal oldStartY, qreal oldEndY)
@@ -1714,6 +2007,10 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 			blkFont.setBold(true);
 		if( blk.baseCharStyle.italic )
 			blkFont.setItalic(true);
+		if( blk.baseCharStyle.strikeOut )
+			blkFont.setStrikeOut(true);
+		if( blk.baseCharStyle.underline )
+			blkFont.setUnderline(true);
 
 		const QFontMetricsF fm(blkFont);
 		const qreal emptyLineH = qMax(12.0, fm.lineSpacing());
@@ -1728,6 +2025,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 		blk.markerRect = QRectF();
 		blk.imageRect = QRectF();
 		blk.lineLayouts.clear();
+		blk.lineLayoutStarts.clear();
 		blk.lineHyphens.clear();
 		blk.bgRects.clear();
 
@@ -1759,7 +2057,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 		}
 		QVector<qreal> baseSpacing;
 		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth);
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )
@@ -1771,8 +2069,8 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 		if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
 			const qreal numW = QFontMetricsF(blkFont).horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
-			blk.blockStyle.leftMargin = leftM;
 		}
+		blk.effectiveLeftMargin = leftM;
 		const qreal rightM = blk.blockStyle.rightMargin;
 		const qreal lineW = qMax(10.0, curRect.width() - leftM - rightM);
 
@@ -2054,15 +2352,13 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
 		{
-			const qreal boxSz = qBound(10.0, blk.firstLineH * 0.68, 15.0);
-			const qreal markerRight = blk.startColumnRect.left() + blk.blockStyle.leftMargin - 6.0;
-			const qreal cy = blk.firstLineY + blk.firstLineH * 0.5;
-			blk.markerRect = QRectF(markerRight - boxSz - 2.0, cy - boxSz * 0.5, boxSz, boxSz);
+			const qreal boxSz = qBound(10.0, blk.firstLineH * 0.65, 16.0);
+			const qreal bx = blk.startColumnRect.left() + leftM - boxSz - 6.0;
+			const qreal by = blk.firstLineY + (blk.firstLineH - boxSz) * 0.5;
+			blk.markerRect = QRectF(bx, by, boxSz, boxSz);
 		}
 		if( hasBgBox && blk.blockStyle.padBottom > 0.0 )
 			curY += blk.blockStyle.padBottom;
-		if( blk.blockStyle.headingSeparator && blk.maxY >= blk.minY )
-			curY += 4.0;
 		if( blk.blockStyle.bottomMargin > 0.0 )
 			curY += blk.blockStyle.bottomMargin;
 	}
@@ -2071,12 +2367,12 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 	if( qAbs(deltaY) > 1e-4 ) {
 		const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
 		for( size_t i = static_cast<size_t>(startIndex + insertCount); i < laidEnd; ++i )
-			shiftBlockGeometryY(m_blocks[i], deltaY);
+			shiftRichBlockY(m_blocks[i], deltaY);
 		for( PageFootnoteArea &fa : m_pageFootnotes ) {
 			fa.areaRect.translate(0.0, deltaY);
 			fa.sepLineY += deltaY;
 			for( RichBlock &fb : fa.blocks )
-				shiftBlockGeometryY(fb, deltaY);
+				shiftRichBlockY(fb, deltaY);
 		}
 		m_layoutState.curY += deltaY;
 		m_layoutState.maxBottom = qMax(0.0, m_layoutState.maxBottom + deltaY);
@@ -2145,6 +2441,7 @@ RichLayoutCheckpoint RichTextEdit::captureLayoutCheckpoint() const
 	RichLayoutCheckpoint cp;
 	cp.pageIdx = m_layoutState.curPageIdx;
 	cp.colIdx = m_layoutState.curColIdx;
+	cp.activeColumnCount = m_layoutState.activeColumnCount;
 	cp.rectIdx = m_layoutState.rectIdx;
 	cp.curY = m_layoutState.curY;
 	cp.sectionTopY = m_layoutState.sectionTopY;
@@ -2162,6 +2459,7 @@ void RichTextEdit::restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int b
 	m_layoutState.nextIndex = blockIndex;
 	m_layoutState.curPageIdx = cp.pageIdx;
 	m_layoutState.curColIdx = cp.colIdx;
+	m_layoutState.activeColumnCount = qBound(1, cp.activeColumnCount, 8);
 	m_layoutState.rectIdx = cp.rectIdx;
 	m_layoutState.curY = cp.curY;
 	m_layoutState.sectionTopY = cp.sectionTopY;
@@ -2178,8 +2476,9 @@ void RichTextEdit::restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int b
 		const int keepGuides = qBound(0, cp.guideSpanCount, static_cast<int>(m_pageGuideSpans.size()));
 		m_pageGuideSpans.resize(keepGuides);
 
+		const int cols = m_layoutState.activeColumnCount;
 		const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
-		const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+		const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (cols - 1)) / cols);
 		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
 		const qreal rawBot = m_pageRects[pg].bottom() - m_pageMargins.bottom();
 		const qreal fnRes = m_layoutState.pageFnReserve.value(pg, 0.0);
@@ -2197,9 +2496,13 @@ void RichTextEdit::resetLayoutState(const QMap<int, qreal> &pageFnReserve)
 	const qreal scale = zoomScale();
 	const qreal vpW = viewport() ? static_cast<qreal>(viewport()->width()) : 600.0;
 	const qreal pageContentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
-	const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
+	const int initCols = (!m_blocks.empty() && m_blocks[0].blockStyle.columnCountOverride > 0)
+		? qBound(1, m_blocks[0].blockStyle.columnCountOverride, 8)
+		: m_columnCount;
+	const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (initCols - 1)) / initCols);
 
 	m_layoutState = {};
+	m_layoutState.activeColumnCount = initCols;
 	m_layoutState.pageFnReserve = pageFnReserve;
 	m_layoutState.pageX = m_margin;
 	m_pageRects.clear();
@@ -2234,10 +2537,11 @@ void RichTextEdit::resetLayoutState(const QMap<int, qreal> &pageFnReserve)
 }
 
 void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
-                                  qreal pageContentW, qreal pageContentH, qreal pageColW)
+                                  qreal pageContentW, qreal pageContentH, qreal /*defaultPageColW*/)
 {
 	auto &curPageIdx = m_layoutState.curPageIdx;
 	auto &curColIdx = m_layoutState.curColIdx;
+	auto &activeColCount = m_layoutState.activeColumnCount;
 	auto &rectIdx = m_layoutState.rectIdx;
 	auto &curY = m_layoutState.curY;
 	auto &sectionTopY = m_layoutState.sectionTopY;
@@ -2251,6 +2555,10 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 	auto &activeRects = m_layoutState.activeRects;
 	const auto &pageFnReserve = m_layoutState.pageFnReserve;
 
+	auto calcColW = [&](int cols) -> qreal {
+		const int c = qBound(1, cols, 8);
+		return qMax(20.0, (pageContentW - m_columnGap * (c - 1)) / c);
+	};
 	auto appendPage = [&]() -> int {
 		const int pageIdx = static_cast<int>(m_pageRects.size());
 		const qreal pageTop = m_pageGap + pageIdx * (m_pageSize.height() + m_pageGap);
@@ -2272,24 +2580,51 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 	};
 	auto pageColRect = [&](int pageIdx, int colIdx, qreal topY) -> QRectF {
 		const qreal bot = pageContentBottom(pageIdx);
-		const qreal colX = pageX + m_pageMargins.left() + colIdx * (pageColW + m_columnGap);
-		return QRectF(colX, topY, pageColW, qMax(1.0, bot - topY));
+		const qreal colW = calcColW(activeColCount);
+		const qreal colX = pageX + m_pageMargins.left() + colIdx * (colW + m_columnGap);
+		return QRectF(colX, topY, colW, qMax(1.0, bot - topY));
 	};
 	auto flushGuideSpan = [&](qreal endY) {
-		if( !m_pageColumnsEnabled || m_columnCount <= 1 || !hasColumnContentInSection )
+		if( !m_pageColumnsEnabled || activeColCount <= 1 || !hasColumnContentInSection )
 			return;
 		const qreal clampedTop = qMax(pageContentTop(curPageIdx), sectionTopY);
 		const qreal clampedBot = qMin(pageContentBottom(curPageIdx), endY);
 		if( clampedBot > clampedTop + 4.0 )
-			m_pageGuideSpans.append({curPageIdx, clampedTop, clampedBot});
+			m_pageGuideSpans.append({curPageIdx, clampedTop, clampedBot, activeColCount});
 	};
 
 	RichBlock &blk = m_blocks[blkIdx];
 	blk.startCheckpoint = captureLayoutCheckpoint();
 	blk.hasStartCheckpoint = true;
+
+	//	文書途中での <!-- columns: N --> による段数切替（ページレイアウト ON 時のみ有効）
+	if( m_pageColumnsEnabled ) {
+		const int targetCols = (blk.blockStyle.columnCountOverride > 0)
+			? qBound(1, blk.blockStyle.columnCountOverride, 8)
+			: m_columnCount;
+		if( targetCols != activeColCount ) {
+			if( hasColumnContentInSection ) {
+				curY = qMax(curY, sectionMaxY);
+				flushGuideSpan(curY);
+				sectionTopY = curY;
+				sectionMaxY = curY;
+				curColIdx = 0;
+				hasColumnContentInSection = false;
+			} else if( curY > sectionTopY ) {
+				sectionTopY = curY;
+				sectionMaxY = curY;
+				curColIdx = 0;
+			}
+			activeColCount = targetCols;
+			curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
+		}
+	}
+	const qreal pageColW = calcColW(activeColCount);
+
 	if( blk.blockStyle.horizontalRule ) {
 			blk.layout.reset();
 			blk.lineLayouts.clear();
+			blk.lineLayoutStarts.clear();
 			blk.lineHyphens.clear();
 			blk.bgRects.clear();
 			if( m_pageColumnsEnabled ) {
@@ -2310,10 +2645,10 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					prevWasSpanAll = false;
 					curRect = pageColRect(curPageIdx, 0, sectionTopY);
 					curY = sectionTopY;
-				} else if( m_columnCount > 1 && curY > sectionTopY ) {
+				} else if( activeColCount > 1 && curY > sectionTopY ) {
 					//	多段組：左段なら右段先頭へ（改段）、最終段なら次ページ先頭へ（改ページ）
 					sectionMaxY = qMax(sectionMaxY, curY);
-					if( curColIdx + 1 < m_columnCount ) {
+					if( curColIdx + 1 < activeColCount ) {
 						++curColIdx;
 						curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
 						curY = sectionTopY;
@@ -2327,7 +2662,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 						curRect = pageColRect(curPageIdx, 0, sectionTopY);
 						curY = sectionTopY;
 					}
-				} else if( m_columnCount <= 1 && curY > pageTop ) {
+				} else if( activeColCount <= 1 && curY > pageTop ) {
 					//	1 段組：次ページ先頭へ（改ページ）
 					curPageIdx = appendPage();
 					curColIdx = 0;
@@ -2351,10 +2686,14 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			return;
 		}
 
-		const bool isSpanAll = (m_pageColumnsEnabled && m_columnCount > 1 && blk.blockStyle.spanAllColumns);
 		const bool isImageBlock = !blk.image.isNull();
 		const bool isTableBlock = (blk.table != nullptr && blk.table->rowCount > 0 && blk.table->colCount > 0);
 		const bool isBoxBlock = (blk.box != nullptr);
+		bool isSpanAll = (m_pageColumnsEnabled && activeColCount > 1 && blk.blockStyle.spanAllColumns);
+		if( isTableBlock && m_pageColumnsEnabled && activeColCount > 1 && !isSpanAll ) {
+			if( shouldAutoSpanTableBlock(blk, pageColW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache) )
+				isSpanAll = true;
+		}
 		const bool hasVisibleContent = isImageBlock || isTableBlock || isBoxBlock || !blk.displayText.isEmpty() || blk.blockStyle.listMarker != RichListMarker::None;
 
 		if( m_pageColumnsEnabled ) {
@@ -2399,7 +2738,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 						return true;
 					}
 					sectionMaxY = qMax(sectionMaxY, curY);
-					if( curColIdx + 1 < m_columnCount ) {
+					if( curColIdx + 1 < activeColCount ) {
 						++curColIdx;
 						curRect = pageColRect(curPageIdx, curColIdx, sectionTopY);
 						curY = sectionTopY;
@@ -2488,8 +2827,23 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				}
 				const QFont f = resolveBlkFont(b);
 				const qreal ls = qMax(1.0, QFontMetricsF(f).lineSpacing());
-				if( b.table )
-					return qMax(24.0, ls + 12.0);
+				if( b.table && b.table->rowCount > 0 && b.table->colCount > 0 ) {
+					const int bCols = (b.blockStyle.columnCountOverride > 0) ? qBound(1, b.blockStyle.columnCountOverride, 8) : m_columnCount;
+					const qreal bColW = calcColW(bCols);
+					const bool bSpanAll = (bCols > 1)
+						&& (b.blockStyle.spanAllColumns
+							|| shouldAutoSpanTableBlock(b, bColW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache));
+					const bool bCompact = (bCols > 1 && !bSpanAll);
+					const qreal bScale = bCompact ? 0.88 : 1.0;
+					const qreal bPad = bCompact ? qMin(b.table->cellPadding, 3.5) : b.table->cellPadding;
+					const qreal estH = estimateTableTotalHeight(
+						b, availW, bPad, bScale, baseFont, isDark,
+						m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
+					//	テーブル全体がページに収まる場合は丸ごと段送りされるため全体高さで見積もる
+					if( estH <= pageContentH )
+						return estH;
+					return qMax(24.0, (ls + bPad * 2.0) * qMin(2, b.table->rowCount));
+				}
 				if( b.box )
 					return qMax(32.0, ls + 16.0);
 				if( !fullBlock )
@@ -2517,6 +2871,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			qreal needH = blk.blockStyle.topMargin
 				+ estimateBlkH(blk, curRect.width(), true)
 				+ blk.blockStyle.bottomMargin;
+			bool nextIsSpanAll = false;
 			int chained = 0;
 			for( size_t ni = blkIdx + 1; ni < m_blocks.size() && chained < 3; ++ni ) {
 				const RichBlock &nb = m_blocks[ni];
@@ -2529,17 +2884,32 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					|| nb.blockStyle.listMarker != RichListMarker::None;
 				if( !nbHasContent )
 					continue;
-				const qreal nbAvailW = (m_columnCount > 1 && nb.blockStyle.spanAllColumns) ? pageContentW : curRect.width();
+				const int nbCols = (nb.blockStyle.columnCountOverride > 0) ? qBound(1, nb.blockStyle.columnCountOverride, 8) : m_columnCount;
+				const qreal nbColW = calcColW(nbCols);
+				const bool nbSpanAll = (nbCols > 1)
+					&& (nb.blockStyle.spanAllColumns
+						|| (nb.table != nullptr && shouldAutoSpanTableBlock(nb, nbColW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache)));
+				if( nbSpanAll || nbCols != activeColCount )
+					nextIsSpanAll = true;
+				const qreal nbAvailW = nbSpanAll ? pageContentW : nbColW;
 				needH += nb.blockStyle.topMargin;
 				if( nb.blockStyle.keepWithNext ) {
 					needH += estimateBlkH(nb, nbAvailW, true) + nb.blockStyle.bottomMargin;
 					++chained;
 				} else {
 					needH += estimateBlkH(nb, nbAvailW, false);
+					//	直後が段抜きブロックで現在位置より sectionMaxY が下にある場合、その分も見込む
+					if( (nbSpanAll || nbCols != activeColCount) && !isSpanAll && hasColumnContentInSection && sectionMaxY > curY )
+						needH = qMax(needH, (sectionMaxY - curY) + nb.blockStyle.topMargin + estimateBlkH(nb, nbAvailW, false));
 					break;
 				}
 			}
 			if( curY + needH > pageContentBottom(curPageIdx) ) {
+				//	直後が段抜きブロックの場合は右段へ送ってもテーブルが次ページへ飛ぶため、直接次ページへ送る
+				if( nextIsSpanAll && !isSpanAll && curColIdx + 1 < activeColCount ) {
+					sectionMaxY = qMax(sectionMaxY, curY);
+					curColIdx = activeColCount - 1;
+				}
 				if( advanceRectIfNeeded(needH) )
 					topAnchor = isSpanAll ? pageContentTop(curPageIdx) : sectionTopY;
 			}
@@ -2607,10 +2977,10 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			const qreal leftM = blk.blockStyle.leftMargin;
 			const qreal rightM = blk.blockStyle.rightMargin;
 			qreal availW = qMax(20.0, curRect.width() - leftM - rightM);
-			qreal boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark);
+			qreal boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 			if( advanceRectIfNeeded(boxH) ) {
 				availW = qMax(20.0, curRect.width() - leftM - rightM);
-				boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark);
+				boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 			}
 			blk.startColumnRect = curRect;
 			maxRight = qMax(maxRight, curRect.left() + leftM + availW);
@@ -2635,120 +3005,28 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			RichTableData &tbl = *blk.table;
 			const int nRows = tbl.rowCount;
 			const int nCols = tbl.colCount;
-			const qreal pad = tbl.cellPadding;
+			const bool compactInColumn = (m_pageColumnsEnabled && activeColCount > 1 && !isSpanAll);
+			const qreal tableFontScale = compactInColumn ? 0.88 : 1.0;
+			const qreal pad = compactInColumn ? qMin(tbl.cellPadding, 3.5) : tbl.cellPadding;
 			const qreal leftM = blk.blockStyle.leftMargin;
 			const qreal rightM = blk.blockStyle.rightMargin;
 
-			auto makeCellFont = [&](const RichCharStyle &cs) -> QFont {
-				QFont cf = baseFont;
-				if( cs.monospace ) {
-					cf = resolveMonospaceFont(cs.fontPointSize > 0.0 ? cs.fontPointSize : baseFont.pointSizeF());
-				} else {
-					if( !cs.fontFamily.isEmpty() )
-						cf.setFamily(cs.fontFamily);
-					if( cs.fontPointSize > 0.0 )
-						cf.setPointSizeF(cs.fontPointSize);
-				}
-				if( cs.bold ) cf.setBold(true);
-				if( cs.italic ) cf.setItalic(true);
-				if( cs.strikeOut ) cf.setStrikeOut(true);
-				if( cs.underline ) cf.setUnderline(true);
-				return cf;
-			};
-
 			auto layoutTableCellsForWidth = [&](qreal availW, QVector<qreal> &colWidths, QVector<qreal> &rowHeights) -> qreal {
-				colWidths.assign(nCols, 24.0);
-				//	1) 各セルの自然幅を計測（colSpan == 1 を先に計算）
-				QVector<qreal> prefW(static_cast<qsizetype>(tbl.cells.size()), 0.0);
-				for( size_t ci = 0; ci < tbl.cells.size(); ++ci ) {
-					RichTableCell &cell = tbl.cells[ci];
-					const QFont cf = makeCellFont(cell.baseCharStyle);
-					QTextLayout probe(cell.displayText, cf);
-					if( !cell.spans.empty() || !cell.inlineObjects.empty() ) {
-						QList<QTextLayout::FormatRange> fmts;
-						fmts.reserve(static_cast<qsizetype>(cell.spans.size() + cell.inlineObjects.size()));
-						for( const RichInlineSpan &sp : cell.spans ) {
-							if( sp.length <= 0 ) continue;
-							QTextLayout::FormatRange fr;
-							fr.start = sp.start;
-							fr.length = sp.length;
-							fr.format = toTextCharFormat(sp.style, cf, isDark);
-							fmts.append(fr);
-						}
-						QVector<qreal> cellSp;
-						if( !cell.baseCharStyle.monospace
-							&& computeJaEnQuarterSpacing(cell.displayText, cell.spans, cell.inlineObjects, cf, cellSp) )
-						{
-							appendSpacingFormatRanges(cellSp, fmts);
-						}
-						if( !fmts.isEmpty() )
-							probe.setFormats(fmts);
-					}
-					qreal maxLineW = 0.0;
-					probe.beginLayout();
-					for( ;; ) {
-						QTextLine ln = probe.createLine();
-						if( !ln.isValid() ) break;
-						ln.setLineWidth(1e6);
-						maxLineW = qMax(maxLineW, ln.naturalTextWidth());
-					}
-					probe.endLayout();
-					const qreal needW = maxLineW + pad * 2.0 + 4.0;
-					prefW[static_cast<qsizetype>(ci)] = needW;
-					if( cell.colSpan == 1 && cell.col >= 0 && cell.col < nCols )
-						colWidths[cell.col] = qMax(colWidths[cell.col], needW);
-				}
-				//	colSpan > 1 のセルが収まるよう担当列へ不足分を配分
-				for( size_t ci = 0; ci < tbl.cells.size(); ++ci ) {
-					const RichTableCell &cell = tbl.cells[ci];
-					if( cell.colSpan <= 1 || cell.col < 0 ) continue;
-					const int cEnd = qMin(nCols, cell.col + cell.colSpan);
-					const int spanCnt = cEnd - cell.col;
-					if( spanCnt <= 0 ) continue;
-					qreal sumW = 0.0;
-					for( int c = cell.col; c < cEnd; ++c ) sumW += colWidths[c];
-					const qreal needW = prefW[static_cast<qsizetype>(ci)];
-					if( needW > sumW ) {
-						const qreal extra = (needW - sumW) / spanCnt;
-						for( int c = cell.col; c < cEnd; ++c ) colWidths[c] += extra;
-					}
-				}
-
-				qreal sumColW = 0.0;
-				for( qreal w : colWidths ) sumColW += w;
-
-				//	widthSpec（% / px / pt / 単位なし）指定があれば目標幅へスケーリング
-				qreal targetW = 0.0;
-				if( !tbl.widthSpec.isEmpty() ) {
-					qreal parsedW = 0.0;
-					if( parseImgDimSpec(tbl.widthSpec, availW, availW, parsedW) )
-						targetW = qBound(24.0 * nCols, qMin(availW, parsedW), availW);
-				}
-				const qreal limitW = (targetW > 0.0) ? targetW : availW;
-				if( sumColW > limitW && sumColW > 0.0 ) {
-					const qreal minColW = qMin(20.0, limitW / qMax(1, nCols));
-					const qreal sc = limitW / sumColW;
-					for( qreal &w : colWidths )
-						w = qMax(minColW, w * sc);
-					qreal newSum = 0.0;
-					for( qreal w : colWidths ) newSum += w;
-					if( newSum > limitW && newSum > 0.0 ) {
-						const qreal sc2 = limitW / newSum;
-						for( qreal &w : colWidths ) w *= sc2;
-					}
-				} else if( targetW > 0.0 && sumColW < targetW && sumColW > 0.0 ) {
-					const qreal sc = targetW / sumColW;
-					for( qreal &w : colWidths ) w *= sc;
-				}
+				qreal sumMinW = 0.0;
+				qreal sumPrefW = 0.0;
+				computeTableColumnWidths(
+					tbl, availW, pad, tableFontScale, baseFont, isDark,
+					m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache,
+					colWidths, sumMinW, sumPrefW);
 
 				//	2) 確定した列幅で各セルの QTextLayout を折り返し、行高さを算出
-				rowHeights.assign(nRows, emptyLineH + pad * 2.0);
+				rowHeights.assign(nRows, emptyLineH * tableFontScale + pad * 2.0);
 				for( RichTableCell &cell : tbl.cells ) {
 					const int cEnd = qMin(nCols, cell.col + cell.colSpan);
 					qreal spanW = 0.0;
 					for( int c = cell.col; c < cEnd; ++c ) spanW += colWidths[c];
 					const qreal textW = qMax(6.0, spanW - pad * 2.0);
-					const QFont cf = makeCellFont(cell.baseCharStyle);
+					const QFont cf = makeTableCellFont(cell.baseCharStyle, baseFont, tableFontScale);
 					const QFontMetricsF cfm(cf);
 					const qreal cellMinH = qMax(1.0, cfm.lineSpacing());
 
@@ -2770,7 +3048,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 						}
 						QVector<qreal> cellSp;
 						if( !cell.baseCharStyle.monospace
-							&& computeJaEnQuarterSpacing(cell.displayText, cell.spans, cell.inlineObjects, cf, cellSp) )
+							&& computeJaEnQuarterSpacing(cell.displayText, cell.spans, cell.inlineObjects, cf, cellSp, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache) )
 						{
 							appendSpacingFormatRanges(cellSp, fmts);
 						}
@@ -2786,8 +3064,23 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 							QTextLine ln = cell.layout->createLine();
 							if( !ln.isValid() ) break;
 							ln.setLineWidth(textW);
+							const qreal lh = ln.height();
+							qreal extraTop = 0.0;
+							qreal extraBot = 0.0;
+							if( !cell.inlineObjects.empty() ) {
+								const int ls = ln.textStart();
+								const int le = ls + ln.textLength();
+								for( const RichInlineObject &obj : cell.inlineObjects ) {
+									if( obj.charIndex >= ls && obj.charIndex < le && obj.logicalHeight > lh ) {
+										const qreal halfExtra = (obj.logicalHeight - lh) * 0.5 + 1.0;
+										extraTop = qMax(extraTop, halfExtra);
+										extraBot = qMax(extraBot, halfExtra);
+									}
+								}
+							}
+							yOff += extraTop;
 							ln.setPosition(QPointF(0.0, yOff));
-							yOff += ln.height();
+							yOff += lh + extraBot;
 						}
 						if( yOff <= 0.0 ) yOff = cellMinH;
 					}
@@ -2828,15 +3121,29 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			QVector<qreal> rowY(nRows, curY);
 			QVector<QRectF> rowColRect(nRows, curRect);
 			QVector<bool> rowCoveredBySpan(nRows, false);
+			QVector<int> rowSpanEnd(nRows, 0);
+			for( int r = 0; r < nRows; ++r )
+				rowSpanEnd[r] = r + 1;
 			for( const RichTableCell &cell : tbl.cells ) {
-				if( cell.rowSpan > 1 ) {
-					for( int r = cell.row + 1; r < qMin(nRows, cell.row + cell.rowSpan); ++r )
+				if( cell.rowSpan > 1 && cell.row >= 0 && cell.row < nRows ) {
+					const int rEnd = qMin(nRows, cell.row + cell.rowSpan);
+					rowSpanEnd[cell.row] = qMax(rowSpanEnd[cell.row], rEnd);
+					for( int r = cell.row + 1; r < rEnd; ++r )
 						rowCoveredBySpan[r] = true;
 				}
 			}
 			for( int r = 0; r < nRows; ++r ) {
-				if( !rowCoveredBySpan[r] )
-					advanceRectIfNeeded(tbl.rowHeights[r]);
+				if( !rowCoveredBySpan[r] ) {
+					int groupEnd = rowSpanEnd[r];
+					for( int rr = r; rr < groupEnd; ++rr )
+						groupEnd = qMax(groupEnd, rowSpanEnd[rr]);
+					qreal groupH = 0.0;
+					for( int rr = r; rr < groupEnd; ++rr )
+						groupH += tbl.rowHeights[rr];
+					if( m_pageColumnsEnabled && pageContentH > 10.0 && groupH > pageContentH )
+						groupH = tbl.rowHeights[r];
+					advanceRectIfNeeded(groupH);
+				}
 				rowY[r] = curY;
 				rowColRect[r] = curRect;
 				curY += tbl.rowHeights[r];
@@ -2917,6 +3224,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		const bool wantUniformJustify = ((blk.blockStyle.alignment & Qt::AlignJustify) != 0);
 		blk.layout = std::make_unique<QTextLayout>(blk.displayText, blkFont);
 		blk.lineLayouts.clear();
+		blk.lineLayoutStarts.clear();
 		blk.lineHyphens.clear();
 		blk.bgRects.clear();
 		const bool hasBgBox = blk.blockStyle.bgColor.isValid()
@@ -2944,7 +3252,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		}
 		QVector<qreal> baseSpacing;
 		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth);
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )
@@ -2958,8 +3266,8 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		if( blk.blockStyle.listMarker == RichListMarker::Ordered && !blk.blockStyle.listMarkerText.isEmpty() ) {
 			const qreal numW = QFontMetricsF(blkFont).horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
-			blk.blockStyle.leftMargin = leftM;
 		}
+		blk.effectiveLeftMargin = leftM;
 		const qreal rightM = blk.blockStyle.rightMargin;
 		auto effWidth = [&]() -> qreal {
 			return qMax(10.0, curRect.width() - leftM - rightM);
@@ -3335,7 +3643,7 @@ void RichTextEdit::stepLayoutBlocks(qreal targetLogicalY, int targetBlockIndex, 
 			const bool reachedBlock = (targetBlockIndex < 0) || (m_layoutState.nextIndex > targetBlockIndex);
 			bool reachedY = (targetLogicalY < 0.0);
 			if( !reachedY ) {
-				if( m_pageColumnsEnabled && m_columnCount > 1 ) {
+				if( m_pageColumnsEnabled && (m_columnCount > 1 || m_layoutState.activeColumnCount > 1) ) {
 					//	多段組では対象Yを含むページの全段が埋まって次ページへ移るまで進める
 					const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
 					reachedY = (m_pageRects[pg].top() > targetLogicalY);
@@ -3406,7 +3714,7 @@ void RichTextEdit::finalizeLayout()
 	const qreal bodyLineSpacing = qMax(1.0, QFontMetricsF(baseFont).lineSpacing());
 
 	auto flushCurrentGuideSpan = [&]() {
-		if( !m_pageColumnsEnabled || m_columnCount <= 1 || !m_layoutState.hasColumnContentInSection || m_pageRects.isEmpty() )
+		if( !m_pageColumnsEnabled || m_layoutState.activeColumnCount <= 1 || !m_layoutState.hasColumnContentInSection || m_pageRects.isEmpty() )
 			return;
 		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
 		const qreal rawBot = m_pageRects[pg].bottom() - m_pageMargins.bottom();
@@ -3414,9 +3722,9 @@ void RichTextEdit::finalizeLayout()
 		const qreal pageTop = m_pageRects[pg].top() + m_pageMargins.top();
 		const qreal pageBot = qMax(pageTop + 40.0, rawBot - fnRes);
 		const qreal clampedTop = qMax(pageTop, m_layoutState.sectionTopY);
-		const qreal clampedBot = qMin(pageBot, pageBot);
+		const qreal clampedBot = qMin(pageBot, m_layoutState.sectionMaxY);
 		if( clampedBot > clampedTop + 4.0 )
-			m_pageGuideSpans.append({pg, clampedTop, clampedBot});
+			m_pageGuideSpans.append({pg, clampedTop, clampedBot, m_layoutState.activeColumnCount});
 	};
 	flushCurrentGuideSpan();
 
@@ -3453,7 +3761,7 @@ void RichTextEdit::finalizeLayout()
 					if( !srcBlk )
 						continue;
 					RichBlock tmp = cloneRichBlockForFootnote(*srcBlk);
-					sumH += layoutBlockInsideBox(tmp, 0.0, 0.0, fnTextW, baseFont, isDark) + 2.0;
+					sumH += layoutBlockInsideBox(tmp, 0.0, 0.0, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache) + 2.0;
 				}
 				sumH += 4.0;
 				nextReserve[it.key()] = qMin(maxFnReserve, sumH + 6.0);
@@ -3503,7 +3811,7 @@ void RichTextEdit::finalizeLayout()
 					if( !srcBlk )
 						continue;
 					RichBlock nb = cloneRichBlockForFootnote(*srcBlk);
-					totalTextH += layoutBlockInsideBox(nb, contentLeft + 4.0, 0.0, fnTextW, baseFont, isDark) + 2.0;
+					totalTextH += layoutBlockInsideBox(nb, contentLeft + 4.0, 0.0, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache) + 2.0;
 					fnBlocks.push_back(std::move(nb));
 				}
 				if( fnBlocks.empty() )
@@ -3513,7 +3821,7 @@ void RichTextEdit::finalizeLayout()
 				const qreal fnTop = qMax(pr.top() + m_pageMargins.top() + 40.0, rawBottom - areaH);
 				qreal fy = fnTop + 12.0;
 				for( RichBlock &nb : fnBlocks ) {
-					const qreal h = layoutBlockInsideBox(nb, contentLeft + 4.0, fy, fnTextW, baseFont, isDark);
+					const qreal h = layoutBlockInsideBox(nb, contentLeft + 4.0, fy, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 					fy += h + 2.0;
 				}
 				PageFootnoteArea area;
@@ -3539,7 +3847,7 @@ void RichTextEdit::finalizeLayout()
 			area.sepLineX2 = baseLeft + 4.0 + qMin(availW * 0.35, 160.0);
 			for( const RichFootnoteEntry &fe : m_footnotes ) {
 				RichBlock nb = cloneRichBlockForFootnote(fe.block);
-				const qreal h = layoutBlockInsideBox(nb, baseLeft + 4.0, fy, fnTextW, baseFont, isDark);
+				const qreal h = layoutBlockInsideBox(nb, baseLeft + 4.0, fy, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 				fy += h + 2.0;
 				area.blocks.push_back(std::move(nb));
 			}
@@ -3660,7 +3968,7 @@ void RichTextEdit::ensureLayoutToY(qreal targetLogicalY)
 		return;
 	if( !m_layoutState.initialized )
 		resetLayoutState();
-	if( m_pageColumnsEnabled && m_columnCount > 1 ) {
+	if( m_pageColumnsEnabled && (m_columnCount > 1 || m_layoutState.activeColumnCount > 1) ) {
 		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
 		if( m_pageRects[pg].top() > targetLogicalY )
 			return;
@@ -3797,23 +4105,30 @@ QRectF blockCursorLogicalRect(const RichBlock &blk, int charIndex, const QFont &
 {
 	const int ci = qBound(0, charIndex, static_cast<int>(blk.displayText.size()));
 	if( !blk.lineLayouts.empty() ) {
-		int charOff = 0;
+		int fallbackOff = 0;
 		const QTextLayout *lastLl = nullptr;
 		for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
 			const auto &ll = blk.lineLayouts[li];
 			if( !ll || ll->lineCount() <= 0 )
 				continue;
 			lastLl = ll.get();
+			const int charOff = (li < static_cast<size_t>(blk.lineLayoutStarts.size()))
+				? blk.lineLayoutStarts[static_cast<qsizetype>(li)]
+				: fallbackOff;
 			const int len = static_cast<int>(ll->text().size());
 			const bool isLast = (li + 1 == blk.lineLayouts.size());
-			if( ci < charOff + len || (ci == charOff + len && isLast) ) {
+			const int nextStart = (!isLast && (li + 1) < static_cast<size_t>(blk.lineLayoutStarts.size()))
+				? blk.lineLayoutStarts[static_cast<qsizetype>(li + 1)]
+				: (charOff + len);
+			if( ci < nextStart || (ci <= charOff + len && isLast) ) {
 				const QTextLine tl = ll->lineAt(0);
-				const qreal x = tl.cursorToX(ci - charOff);
+				const int localCi = qBound(0, ci - charOff, len);
+				const qreal x = tl.cursorToX(localCi);
 				const qreal y = tl.position().y();
 				const qreal h = qMax(12.0, tl.height());
 				return QRectF(x, y, 2.0, h);
 			}
-			charOff += len;
+			fallbackOff = charOff + len;
 		}
 		if( lastLl && lastLl->lineCount() > 0 ) {
 			const QTextLine tl = lastLl->lineAt(0);
@@ -3830,7 +4145,8 @@ QRectF blockCursorLogicalRect(const RichBlock &blk, int charIndex, const QFont &
 			return QRectF(x, y, 2.0, h);
 		}
 	}
-	const qreal x = blk.startColumnRect.left() + blk.blockStyle.leftMargin;
+	const qreal effLeftM = (blk.effectiveLeftMargin > 0.0) ? blk.effectiveLeftMargin : blk.blockStyle.leftMargin;
+	const qreal x = blk.startColumnRect.left() + effLeftM;
 	const qreal y = (blk.firstLineH > 0.0) ? blk.firstLineY : blk.minY;
 	const qreal h = (blk.firstLineH > 0.0) ? qMin(blk.firstLineH, 24.0) : qMax(14.0, QFontMetricsF(fallbackFont).lineSpacing());
 	return QRectF(x, y, 2.0, h);
@@ -3841,10 +4157,14 @@ void drawTextBlockSelection(QPainter &p, const RichBlock &blk, int from, int to,
 	if( from >= to )
 		return;
 	if( !blk.lineLayouts.empty() ) {
-		int charOff = 0;
-		for( const auto &ll : blk.lineLayouts ) {
+		int fallbackOff = 0;
+		for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+			const auto &ll = blk.lineLayouts[li];
 			if( !ll || ll->lineCount() <= 0 )
 				continue;
+			const int charOff = (li < static_cast<size_t>(blk.lineLayoutStarts.size()))
+				? blk.lineLayoutStarts[static_cast<qsizetype>(li)]
+				: fallbackOff;
 			const int lineLen = static_cast<int>(ll->text().size());
 			const int sf = qMax(from, charOff) - charOff;
 			const int st = qMin(to, charOff + lineLen) - charOff;
@@ -3854,7 +4174,7 @@ void drawTextBlockSelection(QPainter &p, const RichBlock &blk, int from, int to,
 				const qreal x2 = tl.cursorToX(st);
 				p.fillRect(QRectF(qMin(x1, x2), tl.position().y(), qAbs(x2 - x1), tl.height()), selCol);
 			}
-			charOff += lineLen;
+			fallbackOff = charOff + lineLen;
 		}
 	} else if( blk.layout ) {
 		const int lc = blk.layout->lineCount();
@@ -4103,10 +4423,14 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 
 	auto testBlockLayout = [&](const RichBlock &blk, int bi, int si) {
 		if( !blk.lineLayouts.empty() ) {
-			int charOff = 0;
-			for( const auto &ll : blk.lineLayouts ) {
+			int fallbackOff = 0;
+			for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+				const auto &ll = blk.lineLayouts[li];
 				if( !ll || ll->lineCount() <= 0 )
 					continue;
+				const int charOff = (li < static_cast<size_t>(blk.lineLayoutStarts.size()))
+					? blk.lineLayoutStarts[static_cast<qsizetype>(li)]
+					: fallbackOff;
 				const QTextLine tl = ll->lineAt(0);
 				const qreal ly = tl.position().y();
 				const qreal lh = qMax(1.0, tl.height());
@@ -4122,7 +4446,7 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 					const int localCh = tl.xToCursor(logPt.x(), QTextLine::CursorBetweenCharacters);
 					bestChar = qBound(0, charOff + localCh, static_cast<int>(blk.displayText.size()));
 				}
-				charOff += static_cast<int>(ll->text().size());
+				fallbackOff = charOff + static_cast<int>(ll->text().size());
 			}
 			return;
 		}
@@ -4160,11 +4484,19 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 		}
 	};
 
+	const bool monotonicY = !m_pageColumnsEnabled && m_layoutRects.isEmpty();
 	const int laidEnd = qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size()));
 	for( int bi = 0; bi < laidEnd; ++bi ) {
 		const RichBlock &blk = m_blocks[static_cast<size_t>(bi)];
 		if( blk.blockStyle.horizontalRule || blk.maxY < blk.minY )
 			continue;
+		const qreal blkDy = (logPt.y() < blk.minY) ? (blk.minY - logPt.y())
+			: (logPt.y() > blk.maxY ? (logPt.y() - blk.maxY) : 0.0);
+		if( blkDy * blkDy >= bestScore ) {
+			if( monotonicY && bestBlock >= 0 && logPt.y() < blk.minY )
+				break;
+			continue;
+		}
 
 		//	テーブルブロック：各セルの QTextLayout / cellRect をヒットテスト
 		if( blk.table && !blk.table->cells.empty() ) {
@@ -4459,18 +4791,18 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 			p.setPen(QPen(borderCol, 1.0));
 			p.drawRect(pr);
 
-			if( m_columnCount > 1 ) {
+			if( !m_pageGuideSpans.isEmpty() ) {
 				const qreal contentW = qMax(40.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right());
-				const qreal colW = qMax(20.0, (contentW - m_columnGap * (m_columnCount - 1)) / m_columnCount);
 				p.setPen(QPen(guideCol, 1.0, Qt::DashLine));
 				for( const PageGuideSpan &sp : m_pageGuideSpans ) {
-					if( sp.pageIndex != pi )
+					if( sp.pageIndex != pi || sp.columnCount <= 1 )
 						continue;
 					const qreal guideTop = qMax(pr.top() + m_pageMargins.top(), sp.topY);
 					const qreal guideBot = qMin(pr.bottom() - m_pageMargins.bottom(), sp.bottomY);
 					if( guideBot <= guideTop + 4.0 )
 						continue;
-					for( int c = 1; c < m_columnCount; ++c ) {
+					const qreal colW = qMax(20.0, (contentW - m_columnGap * (sp.columnCount - 1)) / sp.columnCount);
+					for( int c = 1; c < sp.columnCount; ++c ) {
 						const qreal midX = pr.left() + m_pageMargins.left() + c * colW + (c - 0.5) * m_columnGap;
 						p.drawLine(QPointF(midX, guideTop), QPointF(midX, guideBot));
 					}
@@ -4849,10 +5181,14 @@ QString hitTestLinkInBlock(const RichBlock &blk, const QPointF &logPt)
 		return QString();
 
 	if( !blk.lineLayouts.empty() ) {
-		int charOff = 0;
-		for( const auto &ll : blk.lineLayouts ) {
+		int fallbackOff = 0;
+		for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+			const auto &ll = blk.lineLayouts[li];
 			if( !ll || ll->lineCount() <= 0 )
 				continue;
+			const int charOff = (li < static_cast<size_t>(blk.lineLayoutStarts.size()))
+				? blk.lineLayoutStarts[static_cast<qsizetype>(li)]
+				: fallbackOff;
 			const QTextLine tl = ll->lineAt(0);
 			if( tl.naturalTextRect().contains(logPt) ) {
 				const int localCh = tl.xToCursor(logPt.x(), QTextLine::CursorOnCharacter);
@@ -4860,7 +5196,7 @@ QString hitTestLinkInBlock(const RichBlock &blk, const QPointF &logPt)
 				if( !href.isEmpty() )
 					return href;
 			}
-			charOff += static_cast<int>(ll->text().size());
+			fallbackOff = charOff + static_cast<int>(ll->text().size());
 		}
 		return QString();
 	}
@@ -4884,7 +5220,10 @@ bool RichTextEdit::hitTestCheckboxAt(const QPointF &logPt, int &outSrcLine, bool
 {
 	const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
 	for( size_t bi = 0; bi < laidEnd; ++bi ) {
-		if( hitTestCheckboxInBlock(m_blocks[bi], logPt, outSrcLine, outChecked) )
+		const RichBlock &blk = m_blocks[bi];
+		if( blk.maxY < blk.minY || logPt.y() < blk.minY - 6.0 || logPt.y() > blk.maxY + 6.0 )
+			continue;
+		if( hitTestCheckboxInBlock(blk, logPt, outSrcLine, outChecked) )
 			return true;
 	}
 	return false;
@@ -4894,7 +5233,10 @@ QString RichTextEdit::linkHrefAtLogicalPos(const QPointF &logPt) const
 {
 	const size_t laidEnd = static_cast<size_t>(qMin(m_layoutState.nextIndex, static_cast<int>(m_blocks.size())));
 	for( size_t bi = 0; bi < laidEnd; ++bi ) {
-		const QString href = hitTestLinkInBlock(m_blocks[bi], logPt);
+		const RichBlock &blk = m_blocks[bi];
+		if( blk.maxY < blk.minY || logPt.y() < blk.minY - 4.0 || logPt.y() > blk.maxY + 4.0 )
+			continue;
+		const QString href = hitTestLinkInBlock(blk, logPt);
 		if( !href.isEmpty() )
 			return href;
 	}
@@ -4991,10 +5333,118 @@ bool RichTextEdit::isLogicalPosInSelection(const QPointF &logPt) const
 	const RichCursorPos hit = hitTestLogicalPos(logPt);
 	if( !hit.isValid() || hit < a || !(hit < b) )
 		return false;
-	const QRectF hr = cursorLogicalRect(hit);
-	if( !hr.isValid() )
+	if( hit.blockIndex < 0 || hit.blockIndex >= static_cast<int>(m_blocks.size())
+		|| hit.blockIndex >= m_layoutState.nextIndex )
 		return false;
-	return logPt.y() >= hr.top() - 4.0 && logPt.y() <= hr.bottom() + 4.0;
+
+	auto pointInTextBlockSel = [&](const RichBlock &blk, int from, int to) -> bool {
+		if( from >= to )
+			return false;
+		if( !blk.lineLayouts.empty() ) {
+			int fallbackOff = 0;
+			for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+				const auto &ll = blk.lineLayouts[li];
+				if( !ll || ll->lineCount() <= 0 )
+					continue;
+				const int charOff = (li < static_cast<size_t>(blk.lineLayoutStarts.size()))
+					? blk.lineLayoutStarts[static_cast<qsizetype>(li)]
+					: fallbackOff;
+				const int lineLen = static_cast<int>(ll->text().size());
+				const int sf = qMax(from, charOff) - charOff;
+				const int st = qMin(to, charOff + lineLen) - charOff;
+				if( sf < st ) {
+					const QTextLine tl = ll->lineAt(0);
+					const qreal x1 = tl.cursorToX(sf);
+					const qreal x2 = tl.cursorToX(st);
+					const QRectF r(qMin(x1, x2), tl.position().y(), qAbs(x2 - x1), tl.height());
+					if( r.adjusted(-2.0, -2.0, 2.0, 2.0).contains(logPt) )
+						return true;
+				}
+				fallbackOff = charOff + lineLen;
+			}
+			return false;
+		}
+		if( blk.layout ) {
+			const int lc = blk.layout->lineCount();
+			for( int li = 0; li < lc; ++li ) {
+				const QTextLine tl = blk.layout->lineAt(li);
+				const int ls = tl.textStart();
+				const int le = ls + tl.textLength();
+				const int sf = qMax(from, ls);
+				const int st = qMin(to, le);
+				if( sf < st ) {
+					const qreal x1 = tl.cursorToX(sf);
+					const qreal x2 = tl.cursorToX(st);
+					const QRectF r(qMin(x1, x2), tl.position().y(), qAbs(x2 - x1), tl.height());
+					if( r.adjusted(-2.0, -2.0, 2.0, 2.0).contains(logPt) )
+						return true;
+				}
+			}
+		}
+		return false;
+	};
+
+	const RichBlock &blk = m_blocks[static_cast<size_t>(hit.blockIndex)];
+	if( blk.table && hit.subIndex >= 0 && hit.subIndex < static_cast<int>(blk.table->cells.size()) ) {
+		const RichTableCell &cell = blk.table->cells[static_cast<size_t>(hit.subIndex)];
+		if( !cell.cellRect.contains(logPt) || !cell.layout )
+			return false;
+		const int len = static_cast<int>(cell.displayText.size());
+		const int from = (hit.blockIndex == a.blockIndex && hit.subIndex == a.subIndex) ? a.charIndex : 0;
+		const int to = (hit.blockIndex == b.blockIndex && hit.subIndex == b.subIndex) ? b.charIndex : len;
+		if( from >= to )
+			return false;
+		const QPointF localPt = logPt - cell.textPos;
+		const int lc = cell.layout->lineCount();
+		for( int li = 0; li < lc; ++li ) {
+			const QTextLine tl = cell.layout->lineAt(li);
+			const int ls = tl.textStart();
+			const int le = ls + tl.textLength();
+			const int sf = qMax(from, ls);
+			const int st = qMin(to, le);
+			if( sf < st ) {
+				const qreal x1 = tl.cursorToX(sf);
+				const qreal x2 = tl.cursorToX(st);
+				const QRectF r(qMin(x1, x2), tl.position().y(), qAbs(x2 - x1), tl.height());
+				if( r.adjusted(-2.0, -2.0, 2.0, 2.0).contains(localPt) )
+					return true;
+			}
+		}
+		return false;
+	}
+	if( blk.box && hit.subIndex >= 0 ) {
+		if( const RichBlock *leaf = boxLeafBlockAt(blk, hit.subIndex) ) {
+			const int len = static_cast<int>(leaf->displayText.size());
+			const int from = (hit.blockIndex == a.blockIndex && hit.subIndex == a.subIndex) ? a.charIndex : 0;
+			const int to = (hit.blockIndex == b.blockIndex && hit.subIndex == b.subIndex) ? b.charIndex : len;
+			return pointInTextBlockSel(*leaf, from, to);
+		}
+		return false;
+	}
+	if( blk.keisen && !blk.keisen->rawLines.isEmpty() && blk.imageRect.isValid()
+		&& blk.keisen->imgWidth > 0 && blk.keisen->imgHeight > 0
+		&& hit.subIndex >= 0 && hit.subIndex < blk.keisen->rawLines.size() )
+	{
+		const RichKeisenData &kd = *blk.keisen;
+		const int row = hit.subIndex;
+		const int len = static_cast<int>(kd.rawLines[row].size());
+		const int from = (hit.blockIndex == a.blockIndex && row == a.subIndex) ? a.charIndex : 0;
+		const int to = (hit.blockIndex == b.blockIndex && row == b.subIndex) ? b.charIndex : len;
+		if( from >= to || row >= kd.lineCharX.size() || kd.lineCharX[row].isEmpty() )
+			return false;
+		const qreal sx = blk.imageRect.width() / static_cast<qreal>(kd.imgWidth);
+		const qreal sy = blk.imageRect.height() / static_cast<qreal>(kd.imgHeight);
+		const int maxIdx = static_cast<int>(kd.lineCharX[row].size()) - 1;
+		const qreal x1 = blk.imageRect.left() + kd.lineCharX[row][qBound(0, from, maxIdx)] * sx;
+		const qreal x2 = blk.imageRect.left() + kd.lineCharX[row][qBound(0, to, maxIdx)] * sx;
+		const qreal y1 = blk.imageRect.top() + row * kd.lineHeight * sy;
+		const QRectF r(qMin(x1, x2), y1, qAbs(x2 - x1), qMax(10.0, kd.lineHeight * sy));
+		return r.adjusted(-2.0, -2.0, 2.0, 2.0).contains(logPt);
+	}
+	const int len = static_cast<int>(blk.displayText.size());
+	const int from = (hit.blockIndex == a.blockIndex) ? a.charIndex : 0;
+	const int to = (hit.blockIndex == b.blockIndex) ? b.charIndex : len;
+	return pointInTextBlockSel(blk, from, to);
 }
 
 bool RichTextEdit::isPointOverContent(const QPointF &logPt) const
@@ -5595,7 +6045,9 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 		const QRectF cr = cursorLogicalRect(cur);
 		if( cr.isValid() ) {
 			const RichCursorPos up = hitTestLogicalPos(QPointF(cr.left() + 1.0, cr.top() - qMax(6.0, cr.height() * 0.5)));
-			if( up != cur ) {
+			const QRectF upR = cursorLogicalRect(up);
+			const bool movedLine = upR.isValid() && (upR.center().y() < cr.center().y() - 1.0 || up.blockIndex != cur.blockIndex || up.subIndex != cur.subIndex);
+			if( up != cur && movedLine ) {
 				setRichCursor(up, shift, true);
 				event->accept();
 				return;
@@ -5618,8 +6070,12 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 	case Qt::Key_Down: {
 		const QRectF cr = cursorLogicalRect(cur);
 		if( cr.isValid() ) {
-			const RichCursorPos dn = hitTestLogicalPos(QPointF(cr.left() + 1.0, cr.bottom() + qMax(6.0, cr.height() * 0.5)));
-			if( dn != cur ) {
+			const qreal probeY = cr.bottom() + qMax(6.0, cr.height() * 0.5);
+			ensureLayoutToY(probeY + qMax(64.0, cr.height() * 4.0));
+			const RichCursorPos dn = hitTestLogicalPos(QPointF(cr.left() + 1.0, probeY));
+			const QRectF dnR = cursorLogicalRect(dn);
+			const bool movedLine = dnR.isValid() && (dnR.center().y() > cr.center().y() + 1.0 || dn.blockIndex != cur.blockIndex || dn.subIndex != cur.subIndex);
+			if( dn != cur && movedLine ) {
 				setRichCursor(dn, shift, true);
 				event->accept();
 				return;
@@ -5632,6 +6088,7 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 			cur.charIndex = qMin(cur.charIndex, nt ? static_cast<int>(nt->size()) : 0);
 			setRichCursor(cur, shift, true);
 		} else if( cur.blockIndex + 1 < static_cast<int>(m_blocks.size()) ) {
+			ensureLayoutToBlock(cur.blockIndex + 1);
 			RichCursorPos next = firstCursorInBlock(cur.blockIndex + 1);
 			const QString *nt = cursorTextAt(next);
 			next.charIndex = qMin(cur.charIndex, nt ? static_cast<int>(nt->size()) : 0);
@@ -5668,6 +6125,8 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 		const QPointF targetPt = cr.isValid()
 			? QPointF(cr.left() + 1.0, cr.center().y() + dir * stepY)
 			: QPointF(m_margin, (dir > 0.0) ? m_contentHeight : 0.0);
+		if( dir > 0.0 )
+			ensureLayoutToY(targetPt.y() + stepY * 0.5);
 		const RichCursorPos next = hitTestLogicalPos(targetPt);
 		setRichCursor(next, shift, true);
 		event->accept();

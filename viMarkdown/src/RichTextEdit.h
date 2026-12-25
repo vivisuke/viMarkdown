@@ -95,6 +95,7 @@ struct RichBlockStyle {
 	bool horizontalRule = false;
 	bool keepWithNext = false;
 	bool spanAllColumns = false;
+	int columnCountOverride = 0;	//	0 = デフォルト段数, 1..4 = このブロック以降の段数上書き（ページレイアウト時のみ有効）
 	RichListMarker listMarker = RichListMarker::None;
 	int listIndent = 0;
 	QString listMarkerText;
@@ -157,6 +158,7 @@ struct RichKeisenData {
 struct RichLayoutCheckpoint {
 	int pageIdx = 0;
 	int colIdx = 0;
+	int activeColumnCount = 1;
 	int rectIdx = 0;
 	qreal curY = 0.0;
 	qreal sectionTopY = 0.0;
@@ -196,6 +198,8 @@ struct RichBlock {
 	//	レイアウト結果キャッシュ（RichTextEdit::relayout() が設定）
 	std::unique_ptr<QTextLayout> layout;
 	std::vector<std::unique_ptr<QTextLayout>> lineLayouts;	//	均等ジャスティファイ時など行単位レイアウトを使用する場合
+	QVector<int> lineLayoutStarts;	//	lineLayouts[i] の displayText 上の開始オフセット（LineSeparator 除去によるズレ防止）
+	qreal effectiveLeftMargin = 0.0;	//	番号付きリスト等で拡張された有効左マージン（blockStyle.leftMargin は不変）
 	struct LineHyphen {
 		QPointF baselinePos;
 		QRectF bgRect;
@@ -261,6 +265,14 @@ struct RichCursorPos {
 		if( subIndex != o.subIndex ) return subIndex < o.subIndex;
 		return charIndex < o.charIndex;
 	}
+};
+
+struct RichJaEnFontCache {
+	QFont font;
+	qreal spaceW = 0.0;
+	qreal emW = 0.0;
+	qreal nbspW = 0.0;
+	bool valid = false;
 };
 
 class RichTextEdit : public QAbstractScrollArea
@@ -406,6 +418,7 @@ protected:
 	int m_jaEnSpacingDiv = 4;	//	0=OFF, 2=二分(1/2em), 3=三分(1/3em), 4=四分(1/4em)
 	bool m_hangingPunctuation = true;
 	bool m_lineEndHalfWidth = true;
+	mutable RichJaEnFontCache m_jaEnFontCache;
 	RichCursorPos m_cursor;
 	RichCursorPos m_anchor;
 	bool m_draggingSelection = false;
@@ -441,6 +454,7 @@ protected:
 		int nextIndex = 0;
 		int curPageIdx = 0;
 		int curColIdx = 0;
+		int activeColumnCount = 1;
 		int rectIdx = 0;
 		qreal curY = 0.0;
 		qreal sectionTopY = 0.0;
@@ -471,6 +485,7 @@ protected:
 		int pageIndex = 0;
 		qreal topY = 0.0;
 		qreal bottomY = 0.0;
+		int columnCount = 2;
 	};
 	QVector<QRectF> m_pageRects;
 	QVector<PageGuideSpan> m_pageGuideSpans;

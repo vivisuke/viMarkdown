@@ -591,15 +591,25 @@ SPR# 状 P Open Close ver     Type  概要
 0587 ◎ C 12/24 12/24 04012│問題│Windowsで.mdファイルをダブルクリックして起動するとファイルが開かれない（mkogax）
 0588 ◎ C 12/25 12/25 04012│ToDo│見えてる部分だけをレイアウトして、残りはバックグラウンドで行う
 0589 ● C 12/25            │問題│1000行の文書をコピペすると処理が若干遅いと感じる
-0590 ● C 12/25            │ToDo│
-0591 ● C 12/25            │ToDo│
-0592 ● C 12/25            │ToDo│
-0593 ● C 12/25            │ToDo│
-0594 ● C 12/25            │ToDo│
-0595 ● C 12/25            │ToDo│
-0596 ● C 12/25            │ToDo│
-0597 ● C 12/25            │ToDo│
-0598 ● C 12/25            │ToDo│
-0599 ● C 12/25            │ToDo│
-0600 ● C 12/25            │ToDo│
+0590 ◎ C 12/25 12/24 04012│問題│RichTextEdit：均等割付ブロック内の強制改行（LineSeparator）による文字オフセットズレ（Gemini）
+0591 ◎ C 12/25 12/24 04012│問題│RichTextEdit：テーブルセル描画時の setClipRect が親クリッピング領域を上書き破壊（Gemini）
+0592 ◎ C 12/25 12/24 04012│問題│RichTextEdit：インプレース再レイアウトと通常レイアウトの不整合（Yシフト漏れ・headingSeparator 4pxズレ・属性/チェックボックス差異・純挿入/削除無視）（Gemini）
+0593 ◎ C 12/25 12/25 04012│問題│RichTextEdit：レイアウト処理が blk.blockStyle.leftMargin を破壊的に書き換えている（Gemini）
+0594 ◎ C 12/25 12/24 04012│問題│RichTextEdit：computeJaEnQuarterSpacing の static QFont キャッシュ・設定未反映・スペーシング上書き（Gemini）
+0595 ◎ C 12/25 12/24 04012│問題│RichTextEdit：遅延レイアウト未完了時の PageDown 停滞と Key_Up/Key_Down 誤動作（Gemini）
+0596 ◎ C 12/25 12/24 04012│問題│RichTextEdit：isLogicalPosInSelection に X 座標チェックがなく余白を選択範囲内と誤判定（Gemini）
+0597 ◎ C 12/25 12/24 04012│問題│RichTextEdit：テーブル rowSpan>1 ページはみ出し・ガイド線計算ミス・BOX/テーブル内インライン画像重なり（Gemini）
+0598 ◎ C 12/25 12/25 04012│問題│RichTextEdit：setReadOnly 時の IME 未更新・ヒットテスト全走査・replaceBlocksRange カーソル同期（Gemini）
+0599 ◎ C 12/25 12/25 04012│問題│２段組だと狭すぎて、表の表示が苦しくなる
+0600 ● C 12/25            │ToDo│文書全体の設定：YAML Front Matter（ファイル先頭）
+0601 ◎ C 12/25 12/25 04012│ToDo│<!-- pagelayout: ON/OFF -->
+0602 ◎ C 12/25 12/25 04012│ToDo│<!-- columns: 0, 1, ... 4 -->
+0603 ● C 12/25            │ToDo│
+0604 ● C 12/25            │ToDo│
+0605 ● C 12/25            │ToDo│
+0606 ● C 12/25            │ToDo│
+0607 ● C 12/25            │ToDo│
+0608 ● C 12/25            │ToDo│
+0609 ● C 12/25            │ToDo│
+0610 ● C 12/25            │ToDo│
 9999 ● C 12/25            │ToDo│

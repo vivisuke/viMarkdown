@@ -5163,6 +5163,17 @@ bool MainWindow::reloadTabFromDisk(int index)
                 preview->clear();
             }
         }
+        if (splitter->count() >= 6) {
+            if (auto *rich = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
+                if (isMarkdown) {
+                    rich->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
+                    rich->setMarkdown(edit->document());
+                    rich->setCursorFromSrcPos(static_cast<int>(edit->textCursor().position()), -1);
+                } else {
+                    rich->clear();
+                }
+            }
+        }
     }
     edit->updateSearchMarkers();
     edit->viewport()->update();
