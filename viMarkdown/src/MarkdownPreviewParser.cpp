@@ -3,6 +3,7 @@
 #include "TextDocument.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QDir>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
@@ -38,6 +39,31 @@
 extern ushort getKeisenConnectionBits(QChar ch);
 
 namespace mdpreview {
+
+static QString resolveLocalImagePath(const QString &src, const QTextDocument *doc)
+{
+	const QUrl rawUrl(src);
+	if( rawUrl.isLocalFile() )
+		return rawUrl.toLocalFile();
+	//	スキームなし（相対パス・Windows ドライブ絶対パス等）は QUrl パースによる # / ? 切り捨てを避けて直接解決
+	const bool isWinDrive = (src.size() >= 2 && src[1] == QChar(':') && src[0].isLetter());
+	if( rawUrl.scheme().isEmpty() || isWinDrive ) {
+		const QFileInfo fi(src);
+		if( fi.isAbsolute() )
+			return src;
+		if( doc && doc->baseUrl().isLocalFile() ) {
+			const QString baseLocal = doc->baseUrl().toLocalFile();
+			const QFileInfo baseFi(baseLocal);
+			const QDir baseDir = baseFi.isDir() ? QDir(baseLocal) : baseFi.dir();
+			return baseDir.filePath(src);
+		}
+		return src;
+	}
+	QUrl url = rawUrl;
+	if( url.isRelative() && doc && doc->baseUrl().isValid() )
+		url = doc->baseUrl().resolved(url);
+	return url.isLocalFile() ? url.toLocalFile() : src;
+}
 
 bool parseImgDimSpec(const QString &spec, qreal refPx, qreal origPx, qreal &outPx)
 {
@@ -114,11 +140,21 @@ void parseCssRules(const QString &cssText, QVector<CssRule> &outRules)
 	while( p < len ) {
 		const qsizetype openB = cleaned.indexOf(QChar('{'), p);
 		if( openB < 0 ) break;
-		const qsizetype closeB = cleaned.indexOf(QChar('}'), openB + 1);
-		if( closeB < 0 ) break;
+		int depth = 1;
+		qsizetype closeB = openB + 1;
+		while( closeB < len && depth > 0 ) {
+			if( cleaned[closeB] == QChar('{') )
+				++depth;
+			else if( cleaned[closeB] == QChar('}') )
+				--depth;
+			if( depth > 0 )
+				++closeB;
+		}
+		if( depth != 0 || closeB >= len ) break;
 		const QString selGroup = cleaned.mid(p, openB - p).trimmed();
 		const QString decls = cleaned.mid(openB + 1, closeB - (openB + 1)).trimmed();
-		if( !selGroup.isEmpty() && !decls.isEmpty() ) {
+		//	@media 等のネスト規則ブロックはバランス良くスキップし、後続ルールを壊さない
+		if( !selGroup.isEmpty() && !selGroup.startsWith(QChar('@')) && !decls.isEmpty() ) {
 			for( const QString &sel : selGroup.split(QChar(','), Qt::SkipEmptyParts) ) {
 				const QString s = sel.trimmed();
 				if( !s.isEmpty() )
@@ -182,9 +218,10 @@ void applyCssDeclarations(const QString &decls, DivStyle &ds, qreal basePt)
 		const QString pval = decl.mid(colon + 1).trimmed();
 		if( prop == QStringLiteral("text-align") ) {
 			const QString a = pval.toLower();
-			if( a == QStringLiteral("center") )      { ds.hasAlign = true; ds.align = Qt::AlignCenter; }
-			else if( a == QStringLiteral("right") )  { ds.hasAlign = true; ds.align = Qt::AlignRight; }
-			else if( a == QStringLiteral("left") )   { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+			if( a == QStringLiteral("center") )       { ds.hasAlign = true; ds.align = Qt::AlignCenter; }
+			else if( a == QStringLiteral("right") )   { ds.hasAlign = true; ds.align = Qt::AlignRight; }
+			else if( a == QStringLiteral("left") )    { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+			else if( a == QStringLiteral("justify") ) { ds.hasAlign = true; ds.align = Qt::AlignJustify; }
 		} else if( prop == QStringLiteral("color") ) {
 			const QColor c = QColor::fromString(pval);
 			if( c.isValid() ) ds.color = c;
@@ -324,12 +361,14 @@ DivStyle parseDivAttributes(const QString &attrStr, qreal basePt, const QVector<
 			if( key == QStringLiteral("id") ) {
 				ds.id = val.trimmed();
 			} else if( key == QStringLiteral("class") ) {
-				ds.classes = val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+				static const QRegularExpression wsRe(QStringLiteral("\\s+"));
+				ds.classes = val.split(wsRe, Qt::SkipEmptyParts);
 			} else if( key == QStringLiteral("align") ) {
 				const QString a = val.trimmed().toLower();
-				if( a == QStringLiteral("center") )      { ds.hasAlign = true; ds.align = Qt::AlignCenter; }
-				else if( a == QStringLiteral("right") )  { ds.hasAlign = true; ds.align = Qt::AlignRight; }
-				else if( a == QStringLiteral("left") )   { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+				if( a == QStringLiteral("center") )       { ds.hasAlign = true; ds.align = Qt::AlignCenter; }
+				else if( a == QStringLiteral("right") )   { ds.hasAlign = true; ds.align = Qt::AlignRight; }
+				else if( a == QStringLiteral("left") )    { ds.hasAlign = true; ds.align = Qt::AlignLeft; }
+				else if( a == QStringLiteral("justify") ) { ds.hasAlign = true; ds.align = Qt::AlignJustify; }
 			} else if( key == QStringLiteral("style") ) {
 				inlineStyle = val;
 			}
@@ -695,10 +734,7 @@ void insertInlineFormatted(
 						}
 					}
 					QTextDocument *doc = cursor.document();
-					QUrl url(src);
-					if( url.isRelative() && doc && doc->baseUrl().isValid() )
-						url = doc->baseUrl().resolved(url);
-					const QString localPath = url.isLocalFile() ? url.toLocalFile() : src;
+					const QString localPath = resolveLocalImagePath(src, doc);
 					QImage img(localPath);
 					const int prvPos = cursor.position();
 					if( !img.isNull() && doc ) {
@@ -717,16 +753,16 @@ void insertInlineFormatted(
 						if( outHasImages )
 							*outHasImages = true;
 						if( spans && srcBasePos >= 0 ) {
-							spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0});
-							spans->push_back({srcBasePos + static_cast<int>(nextIdx), cursor.position(), 0});
+							spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+							spans->push_back({srcBasePos + static_cast<int>(nextIdx), cursor.position(), 0, depth});
 						}
 					} else {
 						QTextCharFormat cf = baseFmt;
 						cf.setForeground(QColor(0x88, 0x88, 0x88));
 						cursor.insertText(alt.isEmpty() ? src : QStringLiteral("[%1]").arg(alt), cf);
 						if( spans && srcBasePos >= 0 ) {
-							spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0});
-							spans->push_back({srcBasePos + static_cast<int>(nextIdx), cursor.position(), 0});
+							spans->push_back({srcBasePos + static_cast<int>(i), prvPos, 0, depth});
+							spans->push_back({srcBasePos + static_cast<int>(nextIdx), cursor.position(), 0, depth});
 						}
 					}
 					i = nextIdx;
@@ -903,7 +939,8 @@ void insertInlineFormatted(
 								ds.id = val.trimmed();
 								hasValidAttr = true;
 							} else if( key == QStringLiteral("class") ) {
-								ds.classes.append(val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts));
+								static const QRegularExpression wsRe(QStringLiteral("\\s+"));
+								ds.classes.append(val.split(wsRe, Qt::SkipEmptyParts));
 								hasValidAttr = true;
 							}
 						}
@@ -976,14 +1013,19 @@ void insertInlineFormatted(
 			for( qsizetype pos = i + 1; pos < len; ++pos ) {
 				if( text[pos] == QChar('\\') ) { ++pos; continue; }
 				if( text[pos] == QChar('*') ) {
-					if( pos + 1 < len && text[pos + 1] == QChar('*') && text[pos - 1] != QChar('*') ) {
-						++pos;	//	内部の "**" をスキップ
+					qsizetype runLen = 1;
+					while( pos + runLen < len && text[pos + runLen] == QChar('*') )
+						++runLen;
+					if( runLen == 2 ) {
+						pos += 1;	//	内部の "**" をスキップ
 						continue;
 					}
 					if( text[pos - 1] != QChar(' ') ) {
-						closePos = pos;
+						//	単一 '*' または "*foo **bar***" のような同時閉じ（末尾の '*' で斜体を閉じる）
+						closePos = pos + runLen - 1;
 						break;
 					}
+					pos += runLen - 1;
 				}
 			}
 			if( closePos > i + 1 ) {
@@ -1184,7 +1226,8 @@ void insertInlineFormatted(
 					}
 					if( cssRules && !cssRules->isEmpty() ) {
 						DivStyle imgCss;
-						const QStringList clsList = imgClass.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+						static const QRegularExpression wsRe(QStringLiteral("\\s+"));
+						const QStringList clsList = imgClass.split(wsRe, Qt::SkipEmptyParts);
 						applyMatchingCssRules(cssRules, QStringLiteral("img"), imgId, clsList, imgCss, basePt);
 						if( widthSpec.isEmpty() && !imgCss.widthSpec.isEmpty() )
 							widthSpec = imgCss.widthSpec;
@@ -1194,10 +1237,7 @@ void insertInlineFormatted(
 					if( !src.isEmpty() ) {
 						flushPlain();
 						QTextDocument *doc = cursor.document();
-						QUrl url(src);
-						if( url.isRelative() && doc && doc->baseUrl().isValid() )
-							url = doc->baseUrl().resolved(url);
-						const QString localPath = url.isLocalFile() ? url.toLocalFile() : src;
+						const QString localPath = resolveLocalImagePath(src, doc);
 						QImage img(localPath);
 						const int prvPos = cursor.position();
 						if( !img.isNull() && doc ) {
@@ -1332,7 +1372,8 @@ void insertInlineFormatted(
 						QTextCharFormat cf = baseFmt;
 						if( (cssRules && !cssRules->isEmpty()) || !fontInlineStyle.isEmpty() ) {
 							DivStyle fds;
-							const QStringList clsList = fontClass.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+							static const QRegularExpression wsRe(QStringLiteral("\\s+"));
+							const QStringList clsList = fontClass.split(wsRe, Qt::SkipEmptyParts);
 							applyMatchingCssRules(cssRules, QStringLiteral("font"), fontId, clsList, fds, basePt);
 							if( !fontInlineStyle.isEmpty() )
 								applyCssDeclarations(fontInlineStyle, fds, basePt);
@@ -1810,17 +1851,20 @@ bool parseGfmTableSeparator(const QString &line, QVector<Qt::Alignment> &outAlig
 }
 
 //	RFC 4180 風 CSV 1行パース（ダブルクォート・"" エスケープ・複数行セル対応）。行が完了したら true
-bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField, QVector<int> *curFieldCols = nullptr, int lineOffset = 0, QVector<int> *curFieldRawEnds = nullptr)
+bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, QString &curField, QVector<int> *curFieldCols = nullptr, int lineOffset = 0, QVector<int> *curFieldRawEnds = nullptr, qsizetype *ioFieldStartCol = nullptr, bool *ioRecordedCol = nullptr)
 {
+	qsizetype fieldStartCol = lineOffset;
+	bool recordedCol = false;
 	if( !inQuotes ) {
 		curFields.clear();
 		curField.clear();
 		if( curFieldCols ) curFieldCols->clear();
 		if( curFieldRawEnds ) curFieldRawEnds->clear();
+	} else {
+		if( ioFieldStartCol ) fieldStartCol = *ioFieldStartCol;
+		if( ioRecordedCol ) recordedCol = *ioRecordedCol;
 	}
 	const qsizetype len = line.size();
-	qsizetype fieldStartCol = lineOffset;
-	bool recordedCol = false;
 	auto recordStart = [&](qsizetype col) {
 		if( !recordedCol ) {
 			fieldStartCol = lineOffset + col;
@@ -1866,6 +1910,8 @@ bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, Q
 	}
 	if( inQuotes ) {
 		curField.append(QChar('\n'));
+		if( ioFieldStartCol ) *ioFieldStartCol = fieldStartCol;
+		if( ioRecordedCol ) *ioRecordedCol = recordedCol;
 		return false;
 	}
 	curFields.append(curField.trimmed());
@@ -1873,6 +1919,8 @@ bool parseCsvLine(const QString &line, bool &inQuotes, QStringList &curFields, Q
 		curFieldCols->append(static_cast<int>(recordedCol ? fieldStartCol : (lineOffset + len)));
 	if( curFieldRawEnds )
 		curFieldRawEnds->append(static_cast<int>(lineOffset + len));
+	if( ioFieldStartCol ) *ioFieldStartCol = 0;
+	if( ioRecordedCol ) *ioRecordedCol = false;
 	return true;
 }
 //	見出し行（先頭 0〜3 個の空白 + #〜###### + 空白または行末）を判定し、レベル [1..6] と見出し本文を返す
@@ -2390,6 +2438,19 @@ void insertHighlightedCodeLine(
 			continue;
 		}
 
+		//	C++14 数値桁区切り（1'000 / 0x10'FF 等。u8'a' は文字リテラルとして除外）
+		if( ch == QChar('\'') && lang == CodeLang::Cpp && i > 0 && i + 1 < len
+			&& rawLine[i - 1].isDigit()
+			&& (rawLine[i + 1].isDigit()
+				|| (rawLine[i + 1] >= QChar('a') && rawLine[i + 1] <= QChar('f'))
+				|| (rawLine[i + 1] >= QChar('A') && rawLine[i + 1] <= QChar('F')))
+			&& !(i >= 2 && rawLine[i - 1] == QChar('8') && rawLine[i - 2] == QChar('u')
+				&& (i == 2 || !isIdentCont(rawLine[i - 3]))) )
+		{
+			++i;
+			continue;
+		}
+
 		//	文字列・文字リテラル（中のキーワードやコメント記号を誤検出しないようスキップ）
 		if( ch == QChar('"') || ch == QChar('\'') || (hasTemplateStr && ch == QChar('`')) ) {
 			const QChar quote = ch;
@@ -2429,10 +2490,14 @@ void insertHighlightedCodeLine(
 }
 
 //	HTML コメント（<!-- ... -->、複数行またぎ対応）を除去する。インラインコード内の `<!--` は保持する。
-QString stripHtmlComments(const QString &line, bool &inComment, bool &outCommentOnly, qsizetype *outLeadStrip = nullptr)
+QString stripHtmlComments(const QString &line, bool &inComment, bool &outCommentOnly, qsizetype *outLeadStrip = nullptr, QVector<int> *outSrcMap = nullptr)
 {
 	outCommentOnly = false;
 	if( outLeadStrip ) *outLeadStrip = 0;
+	if( outSrcMap ) {
+		outSrcMap->clear();
+		outSrcMap->reserve(line.size());
+	}
 	const qsizetype len = line.size();
 	QString out;
 	out.reserve(len);
@@ -2474,6 +2539,10 @@ QString stripHtmlComments(const QString &line, bool &inComment, bool &outComment
 			}
 			const qsizetype spanEnd = (closePos >= 0) ? closePos : (i + ticks);
 			out.append(QStringView(line).mid(i, spanEnd - i));
+			if( outSrcMap ) {
+				for( qsizetype k = i; k < spanEnd; ++k )
+					outSrcMap->append(static_cast<int>(k));
+			}
 			i = spanEnd;
 			continue;
 		}
@@ -2490,6 +2559,8 @@ QString stripHtmlComments(const QString &line, bool &inComment, bool &outComment
 			continue;
 		}
 		out.append(line[i]);
+		if( outSrcMap )
+			outSrcMap->append(static_cast<int>(i));
 		++i;
 	}
 	if( hadComment && out.trimmed().isEmpty() )
@@ -2497,7 +2568,7 @@ QString stripHtmlComments(const QString &line, bool &inComment, bool &outComment
 	return out;
 }
 
-//	行頭の <!-- align:left|center|right --> を判定して配置を返す（空白・大小文字許容）
+//	行頭の <!-- align:left|center|right|justify --> を判定して配置を返す（空白・大小文字許容）
 bool parseAlignDirective(const QString &rawLine, Qt::Alignment &outAlign)
 {
 	qsizetype i = 0;
@@ -2525,6 +2596,10 @@ bool parseAlignDirective(const QString &rawLine, Qt::Alignment &outAlign)
 	}
 	if( val.compare(u"right", Qt::CaseInsensitive) == 0 ) {
 		outAlign = Qt::AlignRight;
+		return true;
+	}
+	if( val.compare(u"justify", Qt::CaseInsensitive) == 0 ) {
+		outAlign = Qt::AlignJustify;
 		return true;
 	}
 	return false;
@@ -2735,13 +2810,67 @@ LineMgr::LineType parseAndAppendLine(
 
 	bool commentOnly = false;
 	qsizetype leadStrip = 0;
+	QVector<int> commentSrcMap;
 	const bool wasInComment = st.inHtmlComment;
-	QString line = stripHtmlComments(rawLine, st.inHtmlComment, commentOnly, &leadStrip);
+	QString line = stripHtmlComments(rawLine, st.inHtmlComment, commentOnly, &leadStrip, (spans && lineStartPos >= 0) ? &commentSrcMap : nullptr);
 	if( wasInComment || st.inHtmlComment || commentOnly || line.size() != rawLine.size() )
 		st.sawHtmlComment = true;
 	if( commentOnly )
 		return LineMgr::LT_BODY;
 	int strippedLineStart = (lineStartPos >= 0) ? (lineStartPos + static_cast<int>(leadStrip)) : -1;
+	//	行途中に HTML コメントが含まれる場合、終了時に新規追加 SyncSpan の srcPos を rawLine 基準へ再マッピング
+	const bool hasMidLineComment = (spans && lineStartPos >= 0 && !commentSrcMap.isEmpty()
+		&& (static_cast<qsizetype>(commentSrcMap.size()) + leadStrip != rawLine.size()
+			|| (commentSrcMap.back() - commentSrcMap.front() + 1 != commentSrcMap.size())));
+	struct MidCommentSpanRemapper {
+		QVector<MarkdownPreviewQ::SyncSpan> *spans = nullptr;
+		qsizetype startIdx = 0;
+		int lineStartPos = -1;
+		int strippedLineStart = -1;
+		int rawLineLen = 0;
+		const QVector<int> *srcMap = nullptr;
+		bool active = false;
+		~MidCommentSpanRemapper() {
+			if( !active || !spans || !srcMap || lineStartPos < 0 || strippedLineStart < 0 || startIdx >= spans->size() )
+				return;
+			const int mapSz = static_cast<int>(srcMap->size());
+			QVector<MarkdownPreviewQ::SyncSpan> remapped;
+			remapped.reserve(spans->size() - startIdx + 4);
+			for( qsizetype idx = startIdx; idx < spans->size(); ++idx ) {
+				const MarkdownPreviewQ::SyncSpan &sp = (*spans)[idx];
+				const int rel = sp.srcPos - strippedLineStart;
+				if( rel < 0 || rel > mapSz ) {
+					remapped.push_back(sp);
+					continue;
+				}
+				if( sp.len <= 0 ) {
+					const int rawCol = (rel < mapSz) ? (*srcMap)[rel] : rawLineLen;
+					remapped.push_back({lineStartPos + rawCol, sp.prvPos, sp.len, sp.depth});
+				} else {
+					int k = 0;
+					while( k < sp.len && rel + k < mapSz ) {
+						const int runRawStart = (*srcMap)[rel + k];
+						const int runPrvStart = sp.prvPos + k;
+						int runLen = 1;
+						while( k + runLen < sp.len && rel + k + runLen < mapSz
+							&& (*srcMap)[rel + k + runLen] == runRawStart + runLen )
+						{
+							++runLen;
+						}
+						remapped.push_back({lineStartPos + runRawStart, runPrvStart, runLen, sp.depth});
+						k += runLen;
+					}
+					if( k < sp.len ) {
+						const int rawCol = (rel + k < mapSz) ? (*srcMap)[rel + k] : rawLineLen;
+						remapped.push_back({lineStartPos + rawCol, sp.prvPos + k, sp.len - k, sp.depth});
+					}
+				}
+			}
+			spans->resize(startIdx);
+			for( const auto &r : remapped )
+				spans->push_back(r);
+		}
+	} midCommentRemapper{spans, spans ? spans->size() : 0, lineStartPos, strippedLineStart, static_cast<int>(rawLine.size()), &commentSrcMap, hasMidLineComment};
 
 	//	HTML <style> ... </style> または :::style ... ::: ブロック（非表示にし、中身を CSS ルールとして登録）
 	if( st.inStyleBlock ) {
@@ -3195,13 +3324,14 @@ LineMgr::LineType parseAndAppendLine(
 		finishQuoteIfNeeded();
 		beginEmittedBlock();
 		const int listIndent = indent + 1;
+		const int prevListIndent = st.activeListIndent;
 		st.activeListIndent = listIndent;
 		cursor.setBlockCharFormat(effectiveBodyCharFmt);
 		QTextList *curList = cursor.currentList();
 		const bool sameList = curList
 			&& curList->format().indent() == listIndent
 			&& curList->format().style() == QTextListFormat::ListDecimal;
-		const bool indentChanged = (st.activeListIndent > 0 && st.activeListIndent != listIndent);
+		const bool indentChanged = (prevListIndent > 0 && prevListIndent != listIndent);
 		const bool canContinue = (st.listNum > 0 && !indentChanged);
 		const int expectedNext = canContinue ? (st.listNum + 1) : 1;
 		const bool explicitJump = (listNum != 1 && listNum != expectedNext);
@@ -3570,23 +3700,48 @@ void insertTocBlock(
 	bool inCode = false;
 	bool inComment = false;
 	bool inStyle = false;
+	bool styleIsFence = false;
 	bool inMath = false;
 	int tocHeadingBase = 0;
 	int tocHeadingNums[6] = {0, 0, 0, 0, 0, 0};
 	for( int k = 0; k < nLines; ++k ) {
 		const QString &l = lines[k];
 		if( inStyle ) {
-			if( l.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) )
+			if( styleIsFence ) {
+				const QString trimmed = l.trimmed();
+				bool isClose = (trimmed.size() >= 3);
+				for( qsizetype ci = 0; isClose && ci < trimmed.size(); ++ci ) {
+					if( trimmed[ci] != QChar(':') )
+						isClose = false;
+				}
+				if( isClose ) {
+					inStyle = false;
+					styleIsFence = false;
+				}
+			} else if( l.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
 				inStyle = false;
+			}
 			continue;
 		}
 		if( !inCode && !inMath && !inComment ) {
 			const QString ts = l.trimmed();
+			if( ts.startsWith(QStringLiteral(":::")) ) {
+				qsizetype c = 0;
+				while( c < ts.size() && ts[c] == QChar(':') )
+					++c;
+				if( QStringView(ts).mid(c).trimmed().compare(u"style", Qt::CaseInsensitive) == 0 ) {
+					inStyle = true;
+					styleIsFence = true;
+					continue;
+				}
+			}
 			if( ts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
 				&& ts.size() >= 7 && (ts[6] == QChar('>') || ts[6].isSpace()) )
 			{
-				if( !ts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) )
+				if( !ts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
 					inStyle = true;
+					styleIsFence = false;
+				}
 				continue;
 			}
 		}
@@ -3961,219 +4116,13 @@ void insertKeisenBlock(
 	if( !doc )
 		return;
 
-	//	```keisen 以降のオプション（background-color: ...; color: ...;）を解析
-	qsizetype fencePos = 0;
-	while( fencePos < fenceLine.size() && fencePos < 3 && fenceLine[fencePos] == QChar(' ') )
-		++fencePos;
-	QStringView buf = QStringView(fenceLine).mid(fencePos + QStringLiteral("```keisen").size());
-	QColor bgcolor(0xF5, 0xF5, 0xF5);
-	QColor color(Qt::black);
-	for( ;; ) {
-		while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);
-		if( buf.startsWith(u"background-color:", Qt::CaseInsensitive) ) {
-			buf = buf.mid(QStringLiteral("background-color:").size());
-			while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);
-			const qsizetype ix = buf.indexOf(u';');
-			if( ix < 0 ) break;
-			const QColor c(buf.left(ix).trimmed().toString());
-			if( c.isValid() ) bgcolor = c;
-			buf = buf.mid(ix + 1);
-		} else if( buf.startsWith(u"color:", Qt::CaseInsensitive) ) {
-			buf = buf.mid(QStringLiteral("color:").size());
-			while( !buf.isEmpty() && buf[0] == u' ' ) buf = buf.mid(1);
-			const qsizetype ix = buf.indexOf(u';');
-			if( ix < 0 ) break;
-			const QColor c(buf.left(ix).trimmed().toString());
-			if( c.isValid() ) color = c;
-			buf = buf.mid(ix + 1);
-		} else {
-			break;
-		}
-	}
-
-	QFont font;
-	font.setFamilies({QStringLiteral("MS Gothic"), QStringLiteral("MS UI Gothic"),
-	                  QStringLiteral("Osaka-mono"), QStringLiteral("monospace")});
-	font.setFixedPitch(true);
-	font.setPointSizeF(st.basePt > 0.0 ? st.basePt * 1.2 : 12.0);
-	QFontMetrics fm(font);
-
-	//	タブを 4 スペース基準で展開し、横幅・連結ビット・描画座標のズレを防ぐ（同時に raw 文字→X 座標を記録）
-	QStringList expandedLines;
-	expandedLines.reserve(nLines);
+	int lineHeight = 1;
 	QVector<QVector<int>> lineCharX;
-	if( keisenBlocks )
-		lineCharX.reserve(nLines);
-	for( const QString &rawLine : lines ) {
-		QString exp;
-		exp.reserve(rawLine.size());
-		QVector<int> charX;
-		if( keisenBlocks )
-			charX.reserve(rawLine.size() + 1);
-		int col = 0;
-		int adv = 0;
-		for( qsizetype k = 0; k < rawLine.size(); ++k ) {
-			if( keisenBlocks )
-				charX.append(5 + adv);
-			if( rawLine[k] == QChar('\t') ) {
-				const int sp = 4 - (col % 4);
-				const QString spStr(sp, QChar(' '));
-				exp.append(spStr);
-				adv += fm.horizontalAdvance(spStr);
-				col += sp;
-			} else {
-				exp.append(rawLine[k]);
-				if( rawLine[k].isHighSurrogate() && k + 1 < rawLine.size() && rawLine[k + 1].isLowSurrogate() ) {
-					const QChar pair[2] = { rawLine[k], rawLine[k + 1] };
-					exp.append(rawLine[++k]);
-					if( keisenBlocks )
-						charX.append(5 + adv);
-					adv += fm.horizontalAdvance(QString(pair, 2));
-					col += 2;
-				} else {
-					adv += fm.horizontalAdvance(rawLine[k]);
-					col += (rawLine[k].unicode() >= 0x80) ? 2 : 1;
-				}
-			}
-		}
-		if( keisenBlocks ) {
-			charX.append(5 + adv);
-			lineCharX.append(std::move(charX));
-		}
-		expandedLines.append(std::move(exp));
-	}
-
-	int width = 100;
-	for( const QString &lineText : expandedLines )
-		width = qMax(width, fm.horizontalAdvance(lineText) + 10);
-	const int lineHeight = qMax(1, fm.lineSpacing());
-	width = qBound(1, width, 4096);
-	const int height = qBound(1, lineHeight * nLines, 4096);
-	const int halfW = qMax(1, fm.horizontalAdvance(u'A'));
-
-	//	各行の「表示列(vc) → 連結ビット」マップを構築（隣接セルとの太さ合わせ用・O(M)累積）
-	QVector<QHash<int, ushort>> rowBits(nLines);
-	for( int i = 0; i < nLines; ++i ) {
-		const QString &line = expandedLines[i];
-		int adv = 0;
-		for( int j = 0; j < line.size(); ++j ) {
-			if( line[j].isHighSurrogate() && j + 1 < line.size() && line[j + 1].isLowSurrogate() ) {
-				const QChar pair[2] = { line[j], line[j + 1] };
-				adv += fm.horizontalAdvance(QString(pair, 2));
-				++j;
-				continue;
-			}
-			const ushort b = getKeisenConnectionBits(line[j]);
-			if( b != 0 ) {
-				const int vc = adv / halfW;
-				rowBits[i].insert(vc, b);
-			}
-			adv += fm.horizontalAdvance(line[j]);
-		}
-	}
-
-	//	KeisenDir ビット定数（TextEdit.cpp の enum KeisenDir と同一）
-	constexpr ushort K_UP = 0x01, K_DN = 0x02, K_LT = 0x04, K_RT = 0x08;
-	constexpr int K_THICK = 4, K_DBL = 8;
-	auto armStyle = [](ushort b, ushort dir) -> int {
-		if( b & (dir << K_DBL) )   return 3;
-		if( b & (dir << K_THICK) ) return 2;
-		if( b & dir )              return 1;
-		return 0;
-	};
-
-	QImage img(width, height, QImage::Format_RGB32);
+	const QImage img = renderKeisenBlockImage(fenceLine, lines, st.basePt, &lineHeight, keisenBlocks ? &lineCharX : nullptr);
 	if( img.isNull() )
 		return;
-	img.fill(bgcolor);
-	QPainter painter(&img);
-	painter.setFont(font);
-	const QPen textPen(color);
-	const QPen thinPen(color, 1, Qt::SolidLine, Qt::FlatCap);
-	const QPen thickPen(color, 3, Qt::SolidLine, Qt::FlatCap);
-
-	for( int i = 0; i < nLines; ++i ) {
-		const QString &line = expandedLines[i];
-		const int yTop = lineHeight * i;
-		if( yTop >= height ) break;
-		const int yBot = yTop + lineHeight;
-		const int cy = yTop + lineHeight / 2;
-		const int yBaseline = yTop + (lineHeight + fm.ascent() - fm.descent()) / 2;
-
-		int adv0 = 0;
-		for( int j = 0; j < line.size(); ++j ) {
-			const QChar ch = line[j];
-			if( ch.isHighSurrogate() && j + 1 < line.size() && line[j + 1].isLowSurrogate() ) {
-				const QChar pair[2] = { ch, line[j + 1] };
-				const QString s(pair, 2);
-				const int chW = fm.horizontalAdvance(s);
-				const int xL = 5 + adv0;
-				adv0 += chW;
-				++j;
-				painter.setRenderHint(QPainter::Antialiasing, true);
-				painter.setPen(textPen);
-				painter.drawText(xL, yBaseline, s);
-				continue;
-			}
-			const int chW = fm.horizontalAdvance(ch);
-			const int adv1 = adv0 + chW;
-			if( ch == u' ' ) {
-				adv0 = adv1;
-				continue;
-			}
-			const int xL = 5 + adv0;
-			const int xR = 5 + adv1;
-			const int cx = (xL + xR) / 2;
-			const int vc = adv0 / halfW;
-			adv0 = adv1;
-			const ushort bits = getKeisenConnectionBits(ch);
-
-			if( bits == 0 ) {
-				painter.setRenderHint(QPainter::Antialiasing, true);
-				painter.setPen(textPen);
-				painter.drawText(xL, yBaseline, QString(ch));
-				continue;
-			}
-
-			int u = armStyle(bits, K_UP);
-			int d = armStyle(bits, K_DN);
-			int l = armStyle(bits, K_LT);
-			int r = armStyle(bits, K_RT);
-
-			//	隣接セルが細線で接続している場合、太線側の接続半辺を細線に合わせて段差を解消
-			if( u == 2 && i > 0 && armStyle(rowBits[i - 1].value(vc, 0), K_DN) == 1 ) u = 1;
-			if( d == 2 && i + 1 < nLines && armStyle(rowBits[i + 1].value(vc, 0), K_UP) == 1 ) d = 1;
-			if( l == 2 && armStyle(rowBits[i].value(vc - 2, 0), K_RT) == 1 ) l = 1;
-			if( r == 2 && armStyle(rowBits[i].value(vc + 2, 0), K_LT) == 1 ) r = 1;
-
-			painter.setRenderHint(QPainter::Antialiasing, false);
-			auto drawArm = [&](int style, int x1, int y1, int x2, int y2, bool vert) {
-				if( style == 0 ) return;
-				if( style == 3 ) {
-					painter.setPen(thinPen);
-					if( vert ) {
-						painter.drawLine(x1 - 1, y1, x2 - 1, y2);
-						painter.drawLine(x1 + 1, y1, x2 + 1, y2);
-					} else {
-						painter.drawLine(x1, y1 - 1, x2, y2 - 1);
-						painter.drawLine(x1, y1 + 1, x2, y2 + 1);
-					}
-					return;
-				}
-				painter.setPen(style == 2 ? thickPen : thinPen);
-				painter.drawLine(x1, y1, x2, y2);
-			};
-			const int extU = (u == 2) ? 1 : 0;
-			const int extD = (d == 2) ? 1 : 0;
-			const int extL = (l == 2) ? 1 : 0;
-			const int extR = (r == 2) ? 1 : 0;
-			drawArm(u, cx, yTop, cx, cy + extU, true);
-			drawArm(d, cx, cy - extD, cx, yBot, true);
-			drawArm(l, xL, cy, cx + extL, cy, false);
-			drawArm(r, cx - extR, cy, xR, cy, false);
-		}
-	}
-	painter.end();
+	const int width = img.width();
+	const int height = img.height();
 
 	if( st.hasEmittedBlock )
 		cursor.insertBlock();
@@ -4903,6 +4852,7 @@ void renderBoxNode(
 		QTextCursor cellCur = cell.firstCursorPosition();
 		ParseState cellSt = st;
 		cellSt.activeListIndent = 0;
+		cellSt.listNum = 0;
 		cellSt.inQuote = false;
 		cellSt.inCodeBlock = false;
 		cellSt.codeHasLines = false;
@@ -5010,6 +4960,7 @@ void renderBoxNode(
 							QTextCursor colCur = colCell.firstCursorPosition();
 							ParseState colSt = cellSt;
 							colSt.activeListIndent = 0;
+							colSt.listNum = 0;
 							colSt.inQuote = false;
 							colSt.inCodeBlock = false;
 							colSt.codeHasLines = false;
@@ -5042,7 +4993,6 @@ void renderBoxNode(
 								finishBlockMarginIfNeeded(colCur, kBlockCode);
 							if( colSt.hasImages )
 								cellSt.hasImages = true;
-							cellSt.listNum = colSt.listNum;
 						}
 						if( withArrows && c + 1 < colCount ) {
 							QTextTableCell arrowCell = rowTable->cellAt(0, tc + 1);
@@ -5104,7 +5054,6 @@ void renderBoxNode(
 			finishBlockMarginIfNeeded(cellCur, kBlockCode);
 		if( cellSt.hasImages )
 			st.hasImages = true;
-		st.listNum = cellSt.listNum;
 	}
 
 	cursor.setPosition(table->lastPosition());
@@ -5224,12 +5173,13 @@ int parseAndInsertBoxBlock(
 	boxDoc->setDefaultFont(doc->defaultFont());
 	boxDoc->setBaseUrl(doc->baseUrl());
 	boxDoc->setDocumentMargin(4.0);
-	const qreal renderWidth = (st.maxImgWidth > 0.0) ? qBound(320.0, st.maxImgWidth, 960.0) : 640.0;
+	const qreal renderWidth = (st.maxImgWidth > 0.0) ? qBound(80.0, st.maxImgWidth, 960.0) : 640.0;
 	boxDoc->setTextWidth(renderWidth);
 
 	QTextCursor boxCur(boxDoc.get());
 	ParseState boxSt = st;
 	boxSt.activeListIndent = 0;
+	boxSt.listNum = 0;
 	boxSt.inQuote = false;
 	boxSt.inCodeBlock = false;
 	boxSt.codeHasLines = false;
@@ -5237,7 +5187,7 @@ int parseAndInsertBoxBlock(
 	boxSt.hasEmittedBlock = false;
 	boxSt.lastLineEmitted = false;
 	boxSt.hasImages = false;
-	boxSt.maxImgWidth = qMax(120.0, renderWidth - 32.0);
+	boxSt.maxImgWidth = qMax(48.0, renderWidth - 32.0);
 	const qsizetype boxFnBefore = st.footnotes() ? st.footnotes()->size() : 0;
 	boxSt.ownedFootnotes.clear();
 	boxSt.externalFootnotes = st.footnotes();
@@ -5276,7 +5226,8 @@ int parseAndInsertBoxBlock(
 
 	QImage img(pxW, pxH, QImage::Format_ARGB32_Premultiplied);
 	if( !img.isNull() ) {
-		img.fill(Qt::white);
+		const QColor baseBg = st.isDarkTheme ? QColor(0x1E, 0x1E, 0x1E) : QColor(Qt::white);
+		img.fill(Qt::transparent);
 		QPainter p(&img);
 		p.setRenderHint(QPainter::Antialiasing, true);
 		p.setRenderHint(QPainter::TextAntialiasing, true);
@@ -5286,6 +5237,9 @@ int parseAndInsertBoxBlock(
 		drawCustomBlockDecorations(p, boxDoc.get(), QPointF(0.0, 0.0), cropRect, st.quoteBgColor, st.codeBlockBgColor, QTextBlock(), true);
 		QAbstractTextDocumentLayout::PaintContext ctx;
 		ctx.clip = cropRect;
+		ctx.palette.setColor(QPalette::Text, st.textColor);
+		ctx.palette.setColor(QPalette::WindowText, st.textColor);
+		ctx.palette.setColor(QPalette::Base, baseBg);
 		if( boxLayout )
 			boxLayout->draw(&p, ctx);
 		p.end();
@@ -5297,7 +5251,7 @@ int parseAndInsertBoxBlock(
 		finishBlockMarginIfNeeded(cursor, kBlockQuote);
 	}
 	st.activeListIndent = 0;
-	st.listNum = boxSt.listNum;
+	st.listNum = 0;
 
 	if( st.hasEmittedBlock )
 		cursor.insertBlock();
@@ -5419,6 +5373,7 @@ int appendMarkdownLinesRange(
 		int csvHeaderRows = 1;
 		QString csvWidthSpec;
 		if( !st.inCodeBlock && !st.inHtmlComment && isCsvFence(line, &csvHeaderRows, &csvWidthSpec) ) {
+			const int csvStartFenceLn = ln;
 			if( mgr ) mgr->setLineType(ln, LineMgr::LT_CODE_FENCE);
 			QList<QStringList> rows;
 			QVector<int> rowSrcLines;
@@ -5431,18 +5386,22 @@ int appendMarkdownLinesRange(
 			QVector<int> curCols;
 			QVector<int> curRawEnds;
 			QString curField;
+			qsizetype csvFieldStartCol = 0;
+			bool csvRecordedCol = false;
 			int rowStartLine = ln + 1;
 			while( ++ln < nLines && !isCodeFence(lines[ln]) ) {
 				if( mgr ) mgr->setLineType(ln, LineMgr::LT_TABLE);
 				bool commentOnly = false;
-				const QString cleaned = inQuotes ? lines[ln] : stripHtmlComments(lines[ln], csvInComment, commentOnly);
+				qsizetype leadStrip = 0;
+				const QString cleaned = inQuotes ? lines[ln] : stripHtmlComments(lines[ln], csvInComment, commentOnly, &leadStrip);
 				if( !inQuotes && (commentOnly || cleaned.trimmed().isEmpty()) ) {
 					rowStartLine = ln + 1;
 					continue;
 				}
 				if( !inQuotes )
 					rowStartLine = ln;
-				if( parseCsvLine(cleaned, inQuotes, curFields, curField, &curCols, lineStarts[ln] - lineStarts[rowStartLine], &curRawEnds) ) {
+				const int csvLineOff = (lineStarts[ln] - lineStarts[rowStartLine]) + static_cast<int>(leadStrip);
+				if( parseCsvLine(cleaned, inQuotes, curFields, curField, &curCols, csvLineOff, &curRawEnds, &csvFieldStartCol, &csvRecordedCol) ) {
 					rows.append(curFields);
 					rowSrcLines.append(rowStartLine);
 					rowStartPos.append(lineStarts[rowStartLine]);
@@ -5450,7 +5409,8 @@ int appendMarkdownLinesRange(
 					rowCellRawEnds.append(curRawEnds);
 				}
 			}
-			if( ln < nLines && isCodeFence(lines[ln]) )
+			const int csvEndFenceLn = (ln < nLines && isCodeFence(lines[ln])) ? ln : -1;
+			if( csvEndFenceLn >= 0 )
 				if( mgr ) mgr->setLineType(ln, LineMgr::LT_CODE_FENCE);
 			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
 				curFields.append(curField.trimmed());
@@ -5470,6 +5430,14 @@ int appendMarkdownLinesRange(
 			int footCol = 0;
 			const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
 			insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, {}, st, srcLineToBlock, blockToSrcLine, &syncSpans, csvHeaderRows, csvWidthSpec, hasTopCap, hasFooter);
+			if( !rowSrcLines.isEmpty() ) {
+				const int firstBn = (rowSrcLines.front() >= 0 && rowSrcLines.front() < srcLineToBlock.size()) ? srcLineToBlock[rowSrcLines.front()] : -1;
+				const int lastBn = (rowSrcLines.back() >= 0 && rowSrcLines.back() < srcLineToBlock.size()) ? srcLineToBlock[rowSrcLines.back()] : firstBn;
+				if( firstBn >= 0 && csvStartFenceLn < srcLineToBlock.size() )
+					srcLineToBlock[csvStartFenceLn] = firstBn;
+				if( lastBn >= 0 && csvEndFenceLn >= 0 && csvEndFenceLn < srcLineToBlock.size() )
+					srcLineToBlock[csvEndFenceLn] = lastBn;
+			}
 			if( hasFooter ) {
 				++ln;
 				if( mgr ) mgr->setLineType(ln, LineMgr::LT_BODY);
@@ -5578,21 +5546,40 @@ int appendMarkdownLinesRange(
 				}
 				if( mgr ) mgr->setLineType(sepLn, LineMgr::LT_TABLE);
 				ln = sepLn;	//	区切り行を消費
-				bool tblComment = false;
 				while( ln + 1 < nLines ) {
-					bool commentOnly = false;
-					const QString cleaned = stripHtmlComments(lines[ln + 1], tblComment, commentOnly);
-					if( commentOnly ) {
-						++ln;
-						if( mgr ) mgr->setLineType(ln, LineMgr::LT_TABLE);
-						continue;
-					}
+					//	テーブル直後の単独コメント行（<!-- align:... --> 等）を誤消費しないよう先読みで確認する
+					int probe = ln + 1;
+					bool probeComment = st.inHtmlComment;
+					bool foundRow = false;
 					QStringList rowCells;
 					QVector<int> rowCols;
 					QVector<int> rowRawEnds;
-					if( !parseGfmTableRow(cleaned, rowCells, &rowCols, &rowRawEnds) )
+					qsizetype leadStrip = 0;
+					while( probe < nLines ) {
+						bool commentOnly = false;
+						leadStrip = 0;
+						const QString cleaned = stripHtmlComments(lines[probe], probeComment, commentOnly, &leadStrip);
+						if( commentOnly ) {
+							++probe;
+							continue;
+						}
+						if( parseGfmTableRow(cleaned, rowCells, &rowCols, &rowRawEnds) )
+							foundRow = true;
 						break;
-					++ln;
+					}
+					if( !foundRow )
+						break;
+					for( int cLn = ln + 1; cLn < probe; ++cLn ) {
+						if( mgr ) mgr->setLineType(cLn, LineMgr::LT_TABLE);
+						st.sawHtmlComment = true;
+					}
+					if( leadStrip > 0 ) {
+						st.sawHtmlComment = true;
+						for( int &col : rowCols ) col += static_cast<int>(leadStrip);
+						for( int &re : rowRawEnds ) re += static_cast<int>(leadStrip);
+					}
+					st.inHtmlComment = probeComment;
+					ln = probe;
 					if( mgr ) mgr->setLineType(ln, LineMgr::LT_TABLE);
 					rows.append(rowCells);
 					rowSrcLines.append(ln);
@@ -5606,6 +5593,8 @@ int appendMarkdownLinesRange(
 				int footCol = 0;
 				const bool hasFooter = (ln + 1 < nLines && parseTableCaptionLine(lines[ln + 1], footText, &footCol));
 				insertStyledTable(cursor, rows, rowSrcLines, rowStartPos, rowCellCols, rowCellRawEnds, aligns, st, srcLineToBlock, blockToSrcLine, &syncSpans, gfmHeaderRows, QString(), hasTopCap, hasFooter);
+				if( sepLn > 0 && sepLn < srcLineToBlock.size() && srcLineToBlock[sepLn - 1] >= 0 )
+					srcLineToBlock[sepLn] = srcLineToBlock[sepLn - 1];
 				if( hasFooter ) {
 					++ln;
 					if( mgr ) mgr->setLineType(ln, LineMgr::LT_BODY);
@@ -5623,6 +5612,8 @@ int appendMarkdownLinesRange(
 			if( blockToSrcLine.size() <= bn )
 				blockToSrcLine.resize(bn + 1, ln);
 			blockToSrcLine[bn] = ln;
+		} else if( type == LineMgr::LT_CODE_FENCE && st.hasEmittedBlock && ln < srcLineToBlock.size() ) {
+			srcLineToBlock[ln] = cursor.block().blockNumber();
 		}
 	}
 	return ln;

@@ -604,12 +604,17 @@ SPR# 状 P Open Close ver     Type  概要
 0600 ● C 12/25            │ToDo│文書全体の設定：YAML Front Matter（ファイル先頭）
 0601 ◎ C 12/25 12/25 04012│ToDo│<!-- pagelayout: ON/OFF -->
 0602 ◎ C 12/25 12/25 04012│ToDo│<!-- columns: 0, 1, ... 4 -->
-0603 ● C 12/25            │ToDo│
-0604 ● C 12/25            │ToDo│
-0605 ● C 12/25            │ToDo│
-0606 ● C 12/25            │ToDo│
-0607 ● C 12/25            │ToDo│
-0608 ● C 12/25            │ToDo│
-0609 ● C 12/25            │ToDo│
-0610 ● C 12/25            │ToDo│
+0603 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：番号付きリストのインデント変更判定が常に false・BOX 内外への listNum 引き継ぎ（Gemini）
+0604 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：BOX ブロック画像化の白背景固定によるダークテーマ破綻・最小幅 320px 強制（Gemini）
+0605 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：GFM テーブル直後の HTML コメント誤消費・tblComment 分離・leadStrip 未反映（Gemini）
+0606 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：insertTocBlock が :::style ... ::: ブロックを未考慮（Gemini）
+0607 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：画像パス解決で QUrl(src) を直接使用し #/? を含むローカルファイルが読めない（Gemini）
+0608 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：*foo **bar*** 崩れ・C++14 桁区切り・複数行 CSV セル位置・![alt] depth・行途中コメント SyncSpan ズレ（Gemini）
+0609 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：insertKeisenBlock と renderKeisenBlockImage の約 160 行重複を統合（Gemini）
+0610 ◎ C 12/25 12/25 04012│問題│MarkdownPreviewParser：QRegularExpression("\\s+") static 化・justify 対応・ネスト CSS・フェンス/区切り行 srcLineToBlock 設定（Gemini）
+0611 ● C 12/25            │ToDo│
+0612 ● C 12/25            │ToDo│
+0613 ● C 12/25            │ToDo│
+0614 ● C 12/25            │ToDo│
+0615 ● C 12/25            │ToDo│
 9999 ● C 12/25            │ToDo│
