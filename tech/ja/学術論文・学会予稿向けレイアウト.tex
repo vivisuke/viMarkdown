@@ -8,6 +8,7 @@
 \usepackage{multicol}
 \usepackage[normalem]{ulem}
 \usepackage[colorlinks=true,urlcolor=blue,linkcolor=black]{hyperref}
+\setlength{\parindent}{0pt}
 
 \title{viMarkdownにおける\\学術論文・学会予稿向けレイアウト機能の実装 \\[0.4em] \large ―本稿の作成を例として―}
 \author{vivisuke\textsuperscript{\dag} Gemini\textsuperscript{\dag\dag} ChatGPT\textsuperscript{\dag\dag\dag} Claude\textsuperscript{\dag\dag\dag\dag} \\[0.5em] \small \textsuperscript{\dag}~Visual Software Laboratory \quad \textsuperscript{\dag\dag}~Google \quad \textsuperscript{\dag\dag\dag}~OpenAI \quad \textsuperscript{\dag\dag\dag\dag}~Anthropic}
@@ -18,7 +19,7 @@
 \maketitle
 
 \begin{abstract}
-Markdown\textsuperscript{[1]} エディタである viMarkdown に対し、学術論文・学会予稿向けのレイアウト機能を実装した。タイトルや著者・アブストラクト等の文書情報に加え、段組み、見出し自動連番、図表・数式・脚注、および日本語向け組版機能を一通り備えたことで、本稿のような 2 段組予稿を容易に作成できるようになった。
+Markdown エディタである viMarkdown に対し、学術論文・学会予稿向けのレイアウト機能を実装した。タイトルや著者・アブストラクト等の文書情報に加え、段組み、見出し自動連番、図表・数式・脚注、および日本語向け組版機能を一通り備えたことで、本稿のような 2 段組予稿を容易に作成できるようになった。
 \end{abstract}
 
 \begin{multicols}{2}
@@ -26,14 +27,16 @@ Markdown\textsuperscript{[1]} エディタである viMarkdown に対し、学�
 
 　学術論文や学会予稿の作成には、従来 LaTeX やワープロソフトが広く用いられてきた。しかし、LaTeX は高品質な組版が可能である一方、記法や環境構築の習得コストが高いという課題がある。また、ワープロソフトは直感的に操作できる反面、独自のバイナリ形式や複雑なファイル構造を持つため普遍性が低く、grep 等による横断検索や Git を用いたバージョン管理・差分比較が行いにくい。
 
-　これに対し、Markdown はプレーンテキストベースの軽量マークアップ言語であり、見出しや箇条書きなどの構造化文書を簡潔に記述できるため、学術論文や学会予稿の執筆にも適している。テキストファイルゆえに検索性やバージョン管理との親和性も高い。
+　これに対し、Markdown\textsuperscript{[1]} はプレーンテキストベースの軽量マークアップ言語であり、見出しや箇条書きなどの構造化文書を簡潔に記述できるため、学術論文や学会予稿の執筆にも適している。テキストファイルゆえに検索性やバージョン管理との親和性も高い。
 
 　そこで本稿では、自作の Markdown エディタである viMarkdown に、段組みや日本語組版をはじめとする学術論文・学会予稿向けレイアウト機能を実装したので、その概要と実装について報告する。
 
 　表1に、学術文書作成における従来ツールと viMarkdown の比較を示す。
 
 \begin{center}
-\captionof{table}{表1. 従来ツールと viMarkdown の比較}
+\small
+\captionof*{table}{表1. 従来ツールと viMarkdown の比較}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
 \begin{tabular}{|l|c|c|c|}
 \hline
 \textbf{比較項目} & \textbf{LaTeX} & \textbf{ワープロ} & \textbf{viMarkdown} \\
@@ -46,7 +49,8 @@ Markdown\textsuperscript{[1]} エディタである viMarkdown に対し、学�
 \hline
 リアルタイム性 & △ & ◎ & ◎ \\
 \hline
-\end{tabular}
+\end{tabular}%
+}
 \end{center}
 
 \section{レイアウト機能}
@@ -76,7 +80,9 @@ Markdown\textsuperscript{[1]} エディタである viMarkdown に対し、学�
 　viMarkdown における主な拡張記法を表2に示す。
 
 \begin{center}
-\captionof{table}{表2. 主な拡張記法一覧}
+\small
+\captionof*{table}{表2. 主な拡張記法一覧}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
 \begin{tabular}{|l|l|}
 \hline
 \textbf{機能} & \textbf{記法} \\
@@ -95,12 +101,13 @@ Markdown\textsuperscript{[1]} エディタである viMarkdown に対し、学�
 \hline
 脚注 & \textasciicircum{}[補足テキスト] \\
 \hline
-\end{tabular}
+\end{tabular}%
+}
 \end{center}
 
-\subsection{日本語向け組版機能\textsuperscript{[2][3]}}
+\subsection{日本語向け組版機能}
 
-　学術論文としての視認性と紙面の美しさを高めるため、日本語特有の組版機能として、両端揃え、句読点ぶら下げ、行末連続約物半角、および和欧間空白を実装した。
+　学術論文としての視認性と紙面の美しさを高めるため、日本語特有の組版機能\textsuperscript{[2][3]}として、両端揃え、句読点ぶら下げ、行末連続約物半角、および和欧間空白を実装した。
 
 　両端揃えにより各行の左右の端を整然と揃え、行末に収まりきらない句読点は欄外へ配置する「句読点ぶら下げ」によって不自然な行頭禁則や文字詰まりを防いでいる。また、行末に閉じ括弧や句読点などの約物が連続する場合には「行末連続約物半角」により幅を詰めて不自然な空きを抑え、さらに日本語と英数字の間に自動で適度な間隔を空ける「和欧間空白」により、和欧混植文書の可読性を向上させている。
 
@@ -128,19 +135,16 @@ Markdown\textsuperscript{[1]} エディタである viMarkdown に対し、学�
 
 \section*{参考文献}
 
-[1] John Gruber: Markdown,
+[1] John Gruber: Markdown, \\
+\url{https://daringfireball.net/projects/markdown/}
 
-   \url{https://daringfireball.net/projects/markdown/}
-
-[2] W3C: 日本語組版処理の要件（Requirements for Japanese Text Layout）,
-
-  \url{https://www.w3.org/TR/jlreq/}
+[2] W3C: 日本語組版処理の要件（Requirements for Japanese Text Layout）, \\
+\url{https://www.w3.org/TR/jlreq/}
 
 [3] JIS X 4051:2004: 日本語文書の組版方法（2004）.
 
-[4] The Qt Company: QTextLayout Class, Qt Documentation,
-
-  \url{https://doc.qt.io/qt-6/qtextlayout.html}
+[4] The Qt Company: QTextLayout Class, Qt Documentation, \\
+\url{https://doc.qt.io/qt-6/qtextlayout.html}
 
 \end{multicols}
 \end{document}
