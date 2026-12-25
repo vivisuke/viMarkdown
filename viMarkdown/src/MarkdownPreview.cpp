@@ -6363,6 +6363,1103 @@ bool MarkdownPreview::exportOdt(const QString &fileName) const
 	return writer.write(&doc);
 }
 
+namespace {
+
+QString escapeLaTeXText(const QString &s)
+{
+	QString out;
+	out.reserve(s.size() + s.size() / 8);
+	for( const QChar ch : s ) {
+		switch( ch.unicode() ) {
+		case '\\': out += QStringLiteral(R"(\textbackslash{})"); break;
+		case '{':  out += QStringLiteral(R"(\{)"); break;
+		case '}':  out += QStringLiteral(R"(\})"); break;
+		case '$':  out += QStringLiteral("\\$"); break;
+		case '&':  out += QStringLiteral(R"(\&)"); break;
+		case '%':  out += QStringLiteral(R"(\%)"); break;
+		case '#':  out += QStringLiteral(R"(\#)"); break;
+		case '_':  out += QStringLiteral(R"(\_)"); break;
+		case '~':  out += QStringLiteral(R"(\textasciitilde{})"); break;
+		case '^':  out += QStringLiteral(R"(\textasciicircum{})"); break;
+		default:   out.append(ch); break;
+		}
+	}
+	return out;
+}
+
+QString escapeLaTeXUrl(const QString &url)
+{
+	QString out;
+	out.reserve(url.size() + 8);
+	for( const QChar ch : url ) {
+		if( ch == QChar('%') || ch == QChar('#') || ch == QChar('{') || ch == QChar('}') ) {
+			out.append(QChar('\\'));
+		}
+		out.append(ch);
+	}
+	return out;
+}
+
+QString latexWidthOptFromSpec(const QString &widthSpec)
+{
+	const QString w = widthSpec.trimmed().toLower();
+	if( w.isEmpty() )
+		return QStringLiteral(R"(width=\linewidth)");
+	if( w.endsWith(QChar('%')) ) {
+		bool ok = false;
+		const double pct = w.left(w.size() - 1).trimmed().toDouble(&ok);
+		if( ok && pct > 0.0 ) {
+			const double frac = qBound(0.05, pct / 100.0, 1.0);
+			return QStringLiteral(R"(width=%1\linewidth)").arg(frac, 0, 'f', 2);
+		}
+	}
+	if( w.endsWith(QStringLiteral("px")) ) {
+		bool ok = false;
+		const double px = w.left(w.size() - 2).trimmed().toDouble(&ok);
+		if( ok && px > 0.0 )
+			return QStringLiteral("width=%1pt").arg(px * 0.75, 0, 'f', 1);
+	}
+	if( w.endsWith(QStringLiteral("mm")) || w.endsWith(QStringLiteral("cm"))
+		|| w.endsWith(QStringLiteral("pt")) || w.endsWith(QStringLiteral("in")) )
+	{
+		return QStringLiteral("width=") + w;
+	}
+	return QStringLiteral(R"(width=\linewidth)");
+}
+
+QString convertInlineToLaTeX(const QString &text, int depth = 0)
+{
+	if( depth >= 24 )
+		return escapeLaTeXText(text);
+	const qsizetype len = text.size();
+	QString out;
+	out.reserve(len + len / 4);
+	qsizetype i = 0;
+	bool prevWasSuper = false;
+
+	while( i < len ) {
+		const bool afterSuper = prevWasSuper;
+		prevWasSuper = false;
+		const QChar ch = text[i];
+
+		//	バックスラッシュエスケープ
+		if( ch == QChar('\\') && i + 1 < len && isEscapablePunct(text[i + 1]) ) {
+			out += escapeLaTeXText(QString(text[i + 1]));
+			i += 2;
+			continue;
+		}
+
+		//	HTML 文字実体参照
+		if( ch == QChar('&') ) {
+			const QStringView rest = QStringView(text).mid(i);
+			if( rest.startsWith(u"&nbsp;", Qt::CaseInsensitive) )      { out += QChar('~'); i += 6; continue; }
+			if( rest.startsWith(u"&amp;", Qt::CaseInsensitive) )       { out += QStringLiteral(R"(\&)"); i += 5; continue; }
+			if( rest.startsWith(u"&lt;", Qt::CaseInsensitive) )        { out += QChar('<'); i += 4; continue; }
+			if( rest.startsWith(u"&gt;", Qt::CaseInsensitive) )        { out += QChar('>'); i += 4; continue; }
+			if( rest.startsWith(u"&quot;", Qt::CaseInsensitive) )      { out += QChar('"'); i += 6; continue; }
+			if( rest.startsWith(u"&apos;", Qt::CaseInsensitive) )      { out += QChar('\''); i += 6; continue; }
+		}
+
+		//	インラインコード（`...` / ``...``）
+		if( ch == QChar('`') ) {
+			qsizetype ticks = 0;
+			while( i + ticks < len && text[i + ticks] == QChar('`') )
+				++ticks;
+			qsizetype closePos = -1;
+			for( qsizetype pos = i + ticks; pos < len; ) {
+				if( text[pos] == QChar('`') ) {
+					qsizetype run = 0;
+					while( pos + run < len && text[pos + run] == QChar('`') )
+						++run;
+					if( run == ticks ) {
+						closePos = pos;
+						break;
+					}
+					pos += run;
+				} else {
+					++pos;
+				}
+			}
+			if( closePos > i + ticks ) {
+				QString code = text.mid(i + ticks, closePos - (i + ticks));
+				if( code.size() >= 2 && code.startsWith(QChar(' ')) && code.endsWith(QChar(' ')) )
+					code = code.mid(1, code.size() - 2);
+				out += QStringLiteral(R"(\texttt{)") + escapeLaTeXText(code) + QChar('}');
+				i = closePos + ticks;
+				continue;
+			}
+		}
+
+		//	インライン数式（$...$）※元の TeX ソースをそのまま出力
+		if( ch == QChar('$') && i + 1 < len && text[i + 1] != QChar('$') && text[i + 1] != QChar(' ') ) {
+			qsizetype closePos = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
+				if( text[pos] == QChar('$') ) {
+					if( pos > i + 1 && text[pos - 1] != QChar(' ') && (pos + 1 >= len || text[pos + 1] != QChar('$')) ) {
+						closePos = pos;
+						break;
+					}
+				}
+			}
+			if( closePos > i + 1 ) {
+				out += QChar('$') + text.mid(i + 1, closePos - (i + 1)).trimmed() + QChar('$');
+				i = closePos + 1;
+				continue;
+			}
+		}
+
+		//	インライン画像（![alt](src){width=...}）
+		if( ch == QChar('!') && i + 1 < len && text[i + 1] == QChar('[') ) {
+			const qsizetype closeB = text.indexOf(QChar(']'), i + 2);
+			if( closeB > i + 1 && closeB + 1 < len && text[closeB + 1] == QChar('(') ) {
+				const qsizetype closeP = text.indexOf(QChar(')'), closeB + 2);
+				if( closeP > closeB + 2 ) {
+					const QString src = text.mid(closeB + 2, closeP - (closeB + 2)).trimmed();
+					QString widthSpec;
+					qsizetype nextIdx = closeP + 1;
+					if( nextIdx < len && text[nextIdx] == QChar('{') ) {
+						const qsizetype closeBrace = text.indexOf(QChar('}'), nextIdx + 1);
+						if( closeBrace > nextIdx ) {
+							static const QRegularExpression reW(QStringLiteral(R"(width\s*=\s*["']?([^\s"'\}]+))"), QRegularExpression::CaseInsensitiveOption);
+							if( const auto m = reW.match(text.mid(nextIdx + 1, closeBrace - nextIdx - 1)); m.hasMatch() )
+								widthSpec = m.captured(1);
+							nextIdx = closeBrace + 1;
+						}
+					}
+					out += QStringLiteral(R"(\includegraphics[%1]{%2})").arg(latexWidthOptFromSpec(widthSpec), src);
+					i = nextIdx;
+					continue;
+				}
+			}
+		}
+
+		//	インライン脚注（^[脚注テキスト]）
+		if( ch == QChar('^') && i + 1 < len && text[i + 1] == QChar('[') ) {
+			int bdepth = 1;
+			qsizetype closeB = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
+				if( text[pos] == QChar('[') ) ++bdepth;
+				else if( text[pos] == QChar(']') ) {
+					if( --bdepth == 0 ) { closeB = pos; break; }
+				}
+			}
+			if( closeB > i + 2 ) {
+				const QString fnBody = text.mid(i + 2, closeB - (i + 2)).trimmed();
+				if( !fnBody.isEmpty() ) {
+					out += QStringLiteral(R"(\footnote{)") + convertInlineToLaTeX(fnBody, depth + 1) + QChar('}');
+					i = closeB + 1;
+					continue;
+				}
+			}
+		}
+
+		//	リンク（[text](url)）および Pandoc スパン（[text]{...}）
+		if( ch == QChar('[') ) {
+			int bdepth = 1;
+			qsizetype closeB = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') && pos + 1 < len ) { ++pos; continue; }
+				if( text[pos] == QChar('[') ) ++bdepth;
+				else if( text[pos] == QChar(']') ) {
+					if( --bdepth == 0 ) { closeB = pos; break; }
+				}
+			}
+			if( closeB > i + 1 && closeB + 1 < len ) {
+				if( text[closeB + 1] == QChar('(') ) {
+					const qsizetype closeP = text.indexOf(QChar(')'), closeB + 2);
+					if( closeP > closeB + 2 ) {
+						const QString label = text.mid(i + 1, closeB - (i + 1));
+						const QString href = text.mid(closeB + 2, closeP - (closeB + 2)).trimmed();
+						out += QStringLiteral(R"(\href{%1}{%2})").arg(escapeLaTeXUrl(href), convertInlineToLaTeX(label, depth + 1));
+						i = closeP + 1;
+						continue;
+					}
+				} else if( text[closeB + 1] == QChar('{') ) {
+					const qsizetype closeBrace = text.indexOf(QChar('}'), closeB + 2);
+					if( closeBrace > closeB + 2 ) {
+						const QString label = text.mid(i + 1, closeB - (i + 1));
+						const QString attrs = text.mid(closeB + 2, closeBrace - (closeB + 2));
+						QString inner = convertInlineToLaTeX(label, depth + 1);
+						if( attrs.contains(QStringLiteral("font-weight"), Qt::CaseInsensitive) && attrs.contains(QStringLiteral("bold"), Qt::CaseInsensitive) )
+							inner = QStringLiteral(R"(\textbf{)") + inner + QChar('}');
+						if( attrs.contains(QStringLiteral("font-style"), Qt::CaseInsensitive) && attrs.contains(QStringLiteral("italic"), Qt::CaseInsensitive) )
+							inner = QStringLiteral(R"(\textit{)") + inner + QChar('}');
+						out += inner;
+						i = closeBrace + 1;
+						continue;
+					}
+				}
+			}
+		}
+
+		//	太字＋斜体（***...***）
+		if( ch == QChar('*') && i + 3 < len && text[i + 1] == QChar('*') && text[i + 2] == QChar('*') && text[i + 3] != QChar(' ') ) {
+			const qsizetype closePos = findClosingDelim(text, i + 3, QStringLiteral("***"));
+			if( closePos > i + 3 ) {
+				out += QStringLiteral(R"(\textbf{\textit{)") + convertInlineToLaTeX(text.mid(i + 3, closePos - (i + 3)), depth + 1) + QStringLiteral("}}");
+				i = closePos + 3;
+				continue;
+			}
+		}
+
+		//	太字（**...**）
+		if( ch == QChar('*') && i + 2 < len && text[i + 1] == QChar('*') && text[i + 2] != QChar(' ') ) {
+			const qsizetype closePos = findClosingDelim(text, i + 2, QStringLiteral("**"));
+			if( closePos > i + 2 ) {
+				out += QStringLiteral(R"(\textbf{)") + convertInlineToLaTeX(text.mid(i + 2, closePos - (i + 2)), depth + 1) + QChar('}');
+				i = closePos + 2;
+				continue;
+			}
+		}
+
+		//	打ち消し線（~~...~~）
+		if( ch == QChar('~') && i + 2 < len && text[i + 1] == QChar('~') && text[i + 2] != QChar(' ') ) {
+			const qsizetype closePos = findClosingDelim(text, i + 2, QStringLiteral("~~"));
+			if( closePos > i + 2 ) {
+				out += QStringLiteral(R"(\sout{)") + convertInlineToLaTeX(text.mid(i + 2, closePos - (i + 2)), depth + 1) + QChar('}');
+				i = closePos + 2;
+				continue;
+			}
+		}
+
+		//	斜体（*...*）
+		if( ch == QChar('*') && i + 1 < len && text[i + 1] != QChar(' ') && text[i + 1] != QChar('*') ) {
+			qsizetype closePos = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') ) { ++pos; continue; }
+				if( text[pos] == QChar('*') ) {
+					qsizetype run = 1;
+					while( pos + run < len && text[pos + run] == QChar('*') ) ++run;
+					if( run == 2 ) { pos += 1; continue; }
+					if( text[pos - 1] != QChar(' ') ) {
+						closePos = pos + run - 1;
+						break;
+					}
+					pos += run - 1;
+				}
+			}
+			if( closePos > i + 1 ) {
+				out += QStringLiteral(R"(\textit{)") + convertInlineToLaTeX(text.mid(i + 1, closePos - (i + 1)), depth + 1) + QChar('}');
+				i = closePos + 1;
+				continue;
+			}
+		}
+
+		//	上付き文字（^{...} / ^[+-]?[0-9]+）
+		if( !afterSuper && ch == QChar('^') && i + 1 < len ) {
+			if( text[i + 1] == QChar('{') ) {
+				int bdepth = 1;
+				qsizetype closeBrace = -1;
+				for( qsizetype pos = i + 2; pos < len; ++pos ) {
+					if( text[pos] == QChar('\\') ) { ++pos; continue; }
+					if( text[pos] == QChar('{') ) ++bdepth;
+					else if( text[pos] == QChar('}') ) {
+						if( --bdepth == 0 ) { closeBrace = pos; break; }
+					}
+				}
+				if( closeBrace > i + 2 ) {
+					out += QStringLiteral(R"(\textsuperscript{)") + convertInlineToLaTeX(text.mid(i + 2, closeBrace - (i + 2)), depth + 1) + QChar('}');
+					i = closeBrace + 1;
+					prevWasSuper = true;
+					continue;
+				}
+			}
+			if( i > 0 && !text[i - 1].isSpace() && text[i - 1] != QChar('[') ) {
+				qsizetype numStart = i + 1;
+				if( (text[numStart] == QChar('-') || text[numStart] == QChar('+')) && numStart + 1 < len && text[numStart + 1].isDigit() )
+					++numStart;
+				if( numStart < len && text[numStart].isDigit() ) {
+					qsizetype numEnd = numStart;
+					while( numEnd < len && text[numEnd].isDigit() ) ++numEnd;
+					out += QStringLiteral(R"(\textsuperscript{)") + escapeLaTeXText(text.mid(i + 1, numEnd - (i + 1))) + QChar('}');
+					i = numEnd;
+					prevWasSuper = true;
+					continue;
+				}
+			}
+		}
+
+		//	下付き文字（_{...}）
+		if( ch == QChar('_') && i + 1 < len && text[i + 1] == QChar('{') ) {
+			int bdepth = 1;
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('\\') ) { ++pos; continue; }
+				if( text[pos] == QChar('{') ) ++bdepth;
+				else if( text[pos] == QChar('}') ) {
+					if( --bdepth == 0 ) { closeBrace = pos; break; }
+				}
+			}
+			if( closeBrace > i + 2 ) {
+				out += QStringLiteral(R"(\textsubscript{)") + convertInlineToLaTeX(text.mid(i + 2, closeBrace - (i + 2)), depth + 1) + QChar('}');
+				i = closeBrace + 1;
+				continue;
+			}
+		}
+
+		//	ソフト改行（:br:）
+		if( ch == QChar(':') && i + 4 <= len && QStringView(text).mid(i, 4) == u":br:" ) {
+			out += QStringLiteral(R"(\\)");
+			i += 4;
+			continue;
+		}
+
+		//	HTML <br> / <sup> / <sub>
+		if( ch == QChar('<') && i + 4 <= len ) {
+			const QStringView rest = QStringView(text).mid(i);
+			if( rest.startsWith(u"<br", Qt::CaseInsensitive) ) {
+				qsizetype p = i + 3;
+				while( p < len && (text[p] == QChar(' ') || text[p] == QChar('\t')) ) ++p;
+				if( p < len && text[p] == QChar('/') ) {
+					++p;
+					while( p < len && (text[p] == QChar(' ') || text[p] == QChar('\t')) ) ++p;
+				}
+				if( p < len && text[p] == QChar('>') ) {
+					out += QStringLiteral(R"(\\)");
+					i = p + 1;
+					continue;
+				}
+			}
+			if( i + 5 <= len && (rest.startsWith(u"<sup>", Qt::CaseInsensitive) || rest.startsWith(u"<sub>", Qt::CaseInsensitive)) ) {
+				const bool isSup = rest.startsWith(u"<sup>", Qt::CaseInsensitive);
+				const QString closeTag = isSup ? QStringLiteral("</sup>") : QStringLiteral("</sub>");
+				const qsizetype closeIdx = text.indexOf(closeTag, i + 5, Qt::CaseInsensitive);
+				if( closeIdx > i + 5 ) {
+					out += (isSup ? QStringLiteral(R"(\textsuperscript{)") : QStringLiteral(R"(\textsubscript{)"))
+						+ convertInlineToLaTeX(text.mid(i + 5, closeIdx - (i + 5)), depth + 1) + QChar('}');
+					i = closeIdx + closeTag.size();
+					continue;
+				}
+			}
+		}
+
+		//	裸の URL（http:// / https://）
+		if( ch == QChar('h') || ch == QChar('H') ) {
+			const QStringView rest = QStringView(text).mid(i);
+			const qsizetype schemeLen = rest.startsWith(u"https://", Qt::CaseInsensitive) ? 8
+				: (rest.startsWith(u"http://", Qt::CaseInsensitive) ? 7 : 0);
+			if( schemeLen > 0 && i + schemeLen < len ) {
+				qsizetype urlEnd = i + schemeLen;
+				int parenDepth = 0;
+				while( urlEnd < len ) {
+					const QChar uc = text[urlEnd];
+					if( uc.isSpace() || uc.unicode() >= 0x80 || uc == QChar('<') || uc == QChar('>')
+						|| uc == QChar('"') || uc == QChar('\'') || uc == QChar('`') )
+						break;
+					if( uc == QChar('(') ) ++parenDepth;
+					else if( uc == QChar(')') ) { if( parenDepth == 0 ) break; --parenDepth; }
+					++urlEnd;
+				}
+				while( urlEnd > i + schemeLen ) {
+					const QChar last = text[urlEnd - 1];
+					if( last == QChar('.') || last == QChar(',') || last == QChar(';')
+						|| last == QChar(':') || last == QChar('!') || last == QChar('?')
+						|| last == QChar(']') || last == QChar('}') )
+						--urlEnd;
+					else
+						break;
+				}
+				if( urlEnd > i + schemeLen ) {
+					out += QStringLiteral(R"(\url{)") + escapeLaTeXUrl(text.mid(i, urlEnd - i)) + QChar('}');
+					i = urlEnd;
+					continue;
+				}
+			}
+		}
+
+		out += escapeLaTeXText(QString(ch));
+		++i;
+	}
+	return out;
+}
+
+QString formatLaTeXAuthor(const QString &rawAuthor)
+{
+	if( !rawAuthor.contains(QStringLiteral("@[")) )
+		return convertInlineToLaTeX(rawAuthor);
+
+	QStringList affiliations;
+	QString authorsPart;
+	const qsizetype plen = rawAuthor.size();
+	qsizetype segStart = 0;
+	bool prevWasAff = false;
+	auto daggersTex = [](int count) -> QString {
+		QString d;
+		for( int k = 0; k < count; ++k )
+			d += QStringLiteral(R"(\dag)");
+		return QStringLiteral(R"(\textsuperscript{)") + d + QChar('}');
+	};
+	for( qsizetype pos = 0; pos < plen; ) {
+		if( rawAuthor[pos] == QChar('\\') && pos + 1 < plen ) { pos += 2; continue; }
+		if( rawAuthor[pos] == QChar('@') && pos + 1 < plen && rawAuthor[pos + 1] == QChar('[') ) {
+			const qsizetype closeB = rawAuthor.indexOf(QChar(']'), pos + 2);
+			if( closeB > pos + 2 ) {
+				const QString aff = rawAuthor.mid(pos + 2, closeB - (pos + 2)).trimmed();
+				if( !aff.isEmpty() ) {
+					if( pos > segStart ) {
+						authorsPart += convertInlineToLaTeX(rawAuthor.mid(segStart, pos - segStart));
+						prevWasAff = false;
+					}
+					int affIdx = static_cast<int>(affiliations.indexOf(aff));
+					if( affIdx < 0 ) {
+						affIdx = static_cast<int>(affiliations.size());
+						affiliations.append(aff);
+					}
+					if( prevWasAff )
+						authorsPart += QStringLiteral(R"(\textsuperscript{,})");
+					authorsPart += daggersTex(affIdx + 1);
+					pos = closeB + 1;
+					segStart = pos;
+					prevWasAff = true;
+					continue;
+				}
+			}
+		}
+		++pos;
+	}
+	if( segStart < plen )
+		authorsPart += convertInlineToLaTeX(rawAuthor.mid(segStart));
+	if( affiliations.isEmpty() )
+		return authorsPart;
+
+	QString affLine;
+	for( int ai = 0; ai < affiliations.size(); ++ai ) {
+		if( ai > 0 )
+			affLine += QStringLiteral(R"( \quad )");
+		affLine += daggersTex(ai + 1) + QChar('~') + convertInlineToLaTeX(affiliations[ai]);
+	}
+	return authorsPart + QStringLiteral(R"( \\[0.5em] \small )") + affLine;
+}
+
+QString renderTableToLaTeX(
+	const QList<QStringList> &rows,
+	const QVector<Qt::Alignment> &aligns,
+	int headerRows,
+	const QString &topCaption,
+	const QString &bottomCaption,
+	bool inMulticols = false)
+{
+	if( rows.isEmpty() )
+		return QString();
+	int nCols = 0;
+	for( const QStringList &r : rows )
+		nCols = qMax(nCols, static_cast<int>(r.size()));
+	if( nCols <= 0 )
+		return QString();
+
+	const int nRows = static_cast<int>(rows.size());
+	QVector<QVector<QString>> grid(nRows, QVector<QString>(nCols));
+	for( int r = 0; r < nRows; ++r ) {
+		for( int c = 0; c < rows[r].size() && c < nCols; ++c )
+			grid[r][c] = rows[r][c].trimmed();
+	}
+
+	QString colSpec = QStringLiteral("|");
+	for( int c = 0; c < nCols; ++c ) {
+		const Qt::Alignment al = (c < aligns.size()) ? aligns[c] : Qt::AlignLeft;
+		if( (al & Qt::AlignHCenter) != 0 ) colSpec += QStringLiteral("c|");
+		else if( (al & Qt::AlignRight) != 0 ) colSpec += QStringLiteral("r|");
+		else colSpec += QStringLiteral("l|");
+	}
+
+	auto formatTableCaption = [](const QString &cap) -> QString {
+		static const QRegularExpression kNumberedCap(
+			QStringLiteral(R"(^\s*(?:表|Table)\s*[0-9０-９])"),
+			QRegularExpression::CaseInsensitiveOption);
+		const bool alreadyNumbered = kNumberedCap.match(cap).hasMatch();
+		return QStringLiteral("%1{table}{%2}\n")
+			.arg(alreadyNumbered ? QStringLiteral("\\captionof*") : QStringLiteral("\\captionof"),
+				 convertInlineToLaTeX(cap));
+	};
+
+	QString out;
+	out += QStringLiteral("\\begin{center}\n");
+	if( inMulticols )
+		out += QStringLiteral("\\small\n");
+	if( !topCaption.isEmpty() )
+		out += formatTableCaption(topCaption);
+	if( inMulticols )
+		out += QStringLiteral("\\resizebox{\\ifdim\\width>\\linewidth\\linewidth\\else\\width\\fi}{!}{%\n");
+	out += QStringLiteral("\\begin{tabular}{%1}\n\\hline\n").arg(colSpec);
+
+	for( int r = 0; r < nRows; ++r ) {
+		const bool isHdr = (r < headerRows);
+		QStringList cellStrs;
+		for( int c = 0; c < nCols; ) {
+			if( grid[r][c] == QStringLiteral("^") && r > 0 ) {
+				cellStrs.append(QString());
+				++c;
+				continue;
+			}
+			int colSpan = 1;
+			while( c + colSpan < nCols && grid[r][c + colSpan] == QStringLiteral("<") )
+				++colSpan;
+			int rowSpan = 1;
+			while( r + rowSpan < nRows && grid[r + rowSpan][c] == QStringLiteral("^") )
+				++rowSpan;
+			QString content = convertInlineToLaTeX(grid[r][c]);
+			if( isHdr && !content.isEmpty() )
+				content = QStringLiteral(R"(\textbf{)") + content + QChar('}');
+			if( rowSpan > 1 )
+				content = QStringLiteral(R"(\multirow{%1}{*}{%2})").arg(rowSpan).arg(content);
+			if( colSpan > 1 ) {
+				const Qt::Alignment al = (c < aligns.size()) ? aligns[c] : Qt::AlignLeft;
+				const QString alCh = ((al & Qt::AlignHCenter) != 0) ? QStringLiteral("c")
+					: (((al & Qt::AlignRight) != 0) ? QStringLiteral("r") : QStringLiteral("l"));
+				const QString mcSpec = (c == 0) ? (QStringLiteral("|") + alCh + QStringLiteral("|")) : (alCh + QStringLiteral("|"));
+				content = QStringLiteral(R"(\multicolumn{%1}{%2}{%3})").arg(colSpan).arg(mcSpec, content);
+			}
+			cellStrs.append(content);
+			c += colSpan;
+		}
+		out += cellStrs.join(QStringLiteral(" & ")) + QStringLiteral(" \\\\\n\\hline\n");
+	}
+	if( inMulticols )
+		out += QStringLiteral("\\end{tabular}%\n}\n");
+	else
+		out += QStringLiteral("\\end{tabular}\n");
+	if( !bottomCaption.isEmpty() )
+		out += formatTableCaption(bottomCaption);
+	out += QStringLiteral("\\end{center}\n\n");
+	return out;
+}
+
+} // namespace
+
+QString MarkdownPreview::toLaTeX(const QString &docTitle) const
+{
+	QString normalized = currentMarkdown();
+	normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	normalized.replace(QChar('\r'), QChar('\n'));
+	const QStringList lines = normalized.split(QChar('\n'));
+
+	//	用紙サイズ・余白・フォントサイズ
+	QString paperOpt = QStringLiteral("a4paper");
+	if( m_printPageSizeId == static_cast<int>(QPageSize::A3) ) paperOpt = QStringLiteral("a3paper");
+	else if( m_printPageSizeId == static_cast<int>(QPageSize::A5) ) paperOpt = QStringLiteral("a5paper");
+	else if( m_printPageSizeId == static_cast<int>(QPageSize::B4) ) paperOpt = QStringLiteral("b4paper");
+	else if( m_printPageSizeId == static_cast<int>(QPageSize::B5) ) paperOpt = QStringLiteral("b5paper");
+	else if( m_printPageSizeId == static_cast<int>(QPageSize::Letter) ) paperOpt = QStringLiteral("letterpaper");
+	const int basePt = qBound(8, qRound(font().pointSizeF() > 0.0 ? font().pointSizeF() : 10.0), 12);
+	QStringList clsOpts;
+	clsOpts << paperOpt << QStringLiteral("%1pt").arg(basePt);
+	if( m_printLandscape )
+		clsOpts << QStringLiteral("landscape");
+
+	QString docTitleTex;
+	QString docSubtitleTex;
+	QString docAuthorTex;
+	bool hasTitleMeta = false;
+	bool emittedMaketitle = false;
+
+	int desiredCols = qBound(1, m_printColumns, 4);
+	int docPageLayoutOverride = -1;
+	int activeMulticols = 0;
+	bool usedMulticols = false;
+
+	QString body;
+	QVector<QString> listStack;	//	"itemize" / "enumerate"
+	QVector<int> listIndentStack;
+	bool inParagraph = false;
+
+	auto endParagraph = [&]() {
+		if( inParagraph ) {
+			body += QStringLiteral("\n\n");
+			inParagraph = false;
+		}
+	};
+	auto closeListsTo = [&](int targetIndent) {
+		while( !listStack.isEmpty() && listIndentStack.back() >= targetIndent ) {
+			body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+			listStack.pop_back();
+			listIndentStack.pop_back();
+		}
+	};
+	auto closeAllLists = [&]() {
+		if( !listStack.isEmpty() ) {
+			closeListsTo(0);
+			body += QChar('\n');
+		}
+	};
+	auto flushMaketitleIfNeeded = [&]() {
+		if( hasTitleMeta && !emittedMaketitle ) {
+			body += QStringLiteral("\\maketitle\n\n");
+			emittedMaketitle = true;
+		}
+	};
+	auto syncColumnsForBody = [&]() {
+		const int target = (desiredCols >= 2) ? desiredCols : 0;
+		if( target == activeMulticols )
+			return;
+		endParagraph();
+		closeAllLists();
+		if( activeMulticols >= 2 )
+			body += QStringLiteral("\\end{multicols}\n\n");
+		activeMulticols = target;
+		if( activeMulticols >= 2 ) {
+			body += QStringLiteral("\\begin{multicols}{%1}\n").arg(activeMulticols);
+			usedMulticols = true;
+		}
+	};
+
+	bool inHtmlComment = false;
+	bool inStyleBlock = false;
+	bool styleIsFence = false;
+	QString pendingTopCaption;
+
+	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
+		const QString &rawLine = lines[ln];
+		if( inStyleBlock ) {
+			if( styleIsFence ) {
+				if( isStyleFenceClose(rawLine) ) { inStyleBlock = false; styleIsFence = false; }
+			} else if( rawLine.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+				inStyleBlock = false;
+			}
+			continue;
+		}
+		if( !inHtmlComment ) {
+			int colTmp = (desiredCols == m_printColumns) ? 0 : desiredCols;
+			parseHtmlCommentDirectives(rawLine, colTmp, docPageLayoutOverride);
+			desiredCols = (colTmp > 0) ? qBound(1, colTmp, 4) : qBound(1, m_printColumns, 4);
+		}
+		bool commentOnly = false;
+		const QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
+		if( commentOnly )
+			continue;
+		{
+			int colTmp = (desiredCols == m_printColumns) ? 0 : desiredCols;
+			if( parseColonLayoutDirective(line, colTmp, docPageLayoutOverride) ) {
+				desiredCols = (colTmp > 0) ? qBound(1, colTmp, 4) : qBound(1, m_printColumns, 4);
+				continue;
+			}
+		}
+
+		//	:::style / <style> スキップ
+		if( isStyleFenceOpen(line) ) {
+			inStyleBlock = true;
+			styleIsFence = true;
+			continue;
+		}
+		{
+			const QString ts = line.trimmed();
+			if( ts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
+				&& ts.size() >= 7 && (ts[6] == QChar('>') || ts[6].isSpace()) )
+			{
+				if( !ts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+					inStyleBlock = true;
+					styleIsFence = false;
+				}
+				continue;
+			}
+		}
+
+		//	:::abstract / :::abstruct ... :::
+		if( isAbstractFenceOpen(line) ) {
+			endParagraph();
+			closeAllLists();
+			flushMaketitleIfNeeded();
+			if( activeMulticols >= 2 ) {
+				body += QStringLiteral("\\end{multicols}\n\n");
+				activeMulticols = 0;
+			}
+			body += QStringLiteral("\\begin{abstract}\n");
+			while( ++ln < lines.size() ) {
+				if( isStyleFenceClose(lines[ln]) )
+					break;
+				bool absCmt = false;
+				const QString inner = stripHtmlComments(lines[ln], inHtmlComment, absCmt);
+				if( absCmt ) continue;
+				if( inner.trimmed().isEmpty() )
+					body += QChar('\n');
+				else
+					body += convertInlineToLaTeX(inner) + QChar('\n');
+			}
+			body += QStringLiteral("\\end{abstract}\n\n");
+			continue;
+		}
+
+		//	::subtitle / ::author
+		QString parsedText;
+		if( const int metaKind = parseTitleMetaDirective(line, parsedText); metaKind > 0 ) {
+			if( !emittedMaketitle ) {
+				hasTitleMeta = true;
+				if( metaKind == 1 )
+					docSubtitleTex = convertInlineToLaTeX(parsedText);
+				else
+					docAuthorTex = formatLaTeXAuthor(parsedText);
+			} else {
+				endParagraph();
+				syncColumnsForBody();
+				body += QStringLiteral("\\begin{center}%1\\end{center}\n\n").arg(convertInlineToLaTeX(parsedText));
+			}
+			continue;
+		}
+
+		//	::toc
+		if( parseTocDirectiveLine(line) ) {
+			endParagraph();
+			closeAllLists();
+			flushMaketitleIfNeeded();
+			body += QStringLiteral("\\tableofcontents\n\n");
+			continue;
+		}
+
+		//	Table: キャプション（直後が表の場合）
+		{
+			QString capText;
+			if( ln + 1 < lines.size() && parseTableCaption(line, capText)
+				&& (isCsvFenceLine(lines[ln + 1]) || findGfmSepLine(lines, static_cast<int>(ln + 1)) > static_cast<int>(ln + 1)) )
+			{
+				endParagraph();
+				pendingTopCaption = capText;
+				continue;
+			}
+		}
+
+		//	CSV テーブル
+		int csvHeaderRows = 1;
+		QString csvWidthSpec;
+		if( isCsvFenceLine(line, &csvHeaderRows, &csvWidthSpec) ) {
+			endParagraph();
+			closeAllLists();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			QList<QStringList> rows;
+			bool inQuotes = false;
+			bool csvInCmt = false;
+			QStringList curFields;
+			QString curField;
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {
+				bool cmtOnly = false;
+				const QString cleaned = inQuotes ? lines[ln] : stripHtmlComments(lines[ln], csvInCmt, cmtOnly);
+				if( !inQuotes && (cmtOnly || cleaned.trimmed().isEmpty()) )
+					continue;
+				if( parseCsvRowLine(cleaned, inQuotes, curFields, curField) )
+					rows.append(curFields);
+			}
+			if( inQuotes && (!curFields.isEmpty() || !curField.isEmpty()) ) {
+				curFields.append(curField.trimmed());
+				rows.append(curFields);
+			}
+			QString footCap;
+			if( ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footCap) )
+				++ln;
+			body += renderTableToLaTeX(rows, {}, csvHeaderRows, pendingTopCaption, footCap, activeMulticols >= 2);
+			pendingTopCaption.clear();
+			continue;
+		}
+
+		//	SVG / Keisen / コードブロック
+		if( isSvgFenceLine(line) ) {
+			endParagraph();
+			closeAllLists();
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {}
+			body += QStringLiteral("% [SVG block omitted in LaTeX export]\n\n");
+			continue;
+		}
+		if( mdpreview::isKeisenFence(line) || isCodeFenceLine(line) ) {
+			endParagraph();
+			closeAllLists();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			body += QStringLiteral("\\begin{verbatim}\n");
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) )
+				body += lines[ln] + QChar('\n');
+			body += QStringLiteral("\\end{verbatim}\n\n");
+			continue;
+		}
+
+		//	ディスプレイ数式（$$ ... $$）
+		{
+			QString firstMath;
+			bool singleLineMath = false;
+			if( isMathFenceStartLine(line, &firstMath, &singleLineMath) ) {
+				endParagraph();
+				closeAllLists();
+				flushMaketitleIfNeeded();
+				syncColumnsForBody();
+				QStringList mathLines;
+				if( !firstMath.isEmpty() )
+					mathLines.append(firstMath);
+				if( !singleLineMath ) {
+					while( ++ln < lines.size() ) {
+						QString beforeClose;
+						if( isMathFenceEndLine(lines[ln], &beforeClose) ) {
+							if( !beforeClose.isEmpty() )
+								mathLines.append(beforeClose);
+							break;
+						}
+						mathLines.append(lines[ln]);
+					}
+				}
+				body += QStringLiteral("\\[\n") + mathLines.join(QChar('\n')).trimmed() + QStringLiteral("\n\\]\n\n");
+				continue;
+			}
+		}
+
+		//	水平線（--- / *** / ___）
+		{
+			const QString tr = line.trimmed();
+			if( tr.size() >= 3 && (tr[0] == QChar('-') || tr[0] == QChar('*') || tr[0] == QChar('_')) ) {
+				int cnt = 0;
+				bool hrOk = true;
+				for( const QChar c : tr ) {
+					if( c == tr[0] ) ++cnt;
+					else if( c != QChar(' ') && c != QChar('\t') ) { hrOk = false; break; }
+				}
+				if( hrOk && cnt >= 3 ) {
+					endParagraph();
+					closeAllLists();
+					flushMaketitleIfNeeded();
+					if( activeMulticols >= 2 )
+						body += QStringLiteral("\\columnbreak\n\n");
+					else
+						body += QStringLiteral("\\noindent\\hrulefill\n\n");
+					continue;
+				}
+			}
+		}
+
+		//	GFM テーブル
+		if( ln + 1 < lines.size() ) {
+			QVector<Qt::Alignment> aligns;
+			const int sepLn = findGfmSepLine(lines, static_cast<int>(ln), &aligns);
+			if( sepLn > static_cast<int>(ln) ) {
+				endParagraph();
+				closeAllLists();
+				flushMaketitleIfNeeded();
+				syncColumnsForBody();
+				const int gfmHeaderRows = sepLn - static_cast<int>(ln);
+				QList<QStringList> rows;
+				for( int hln = static_cast<int>(ln); hln < sepLn; ++hln ) {
+					QStringList hCells;
+					parseGfmRow(lines[hln], hCells);
+					rows.append(hCells);
+				}
+				ln = sepLn;
+				bool tblCmt = false;
+				while( ln + 1 < lines.size() ) {
+					bool cmtOnly = false;
+					const QString cleaned = stripHtmlComments(lines[ln + 1], tblCmt, cmtOnly);
+					if( cmtOnly ) { ++ln; continue; }
+					QStringList rowCells;
+					if( !parseGfmRow(cleaned, rowCells) )
+						break;
+					++ln;
+					rows.append(rowCells);
+				}
+				QString footCap;
+				if( ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footCap) )
+					++ln;
+				body += renderTableToLaTeX(rows, aligns, gfmHeaderRows, pendingTopCaption, footCap, activeMulticols >= 2);
+				pendingTopCaption.clear();
+				continue;
+			}
+		}
+
+		//	見出し（# .. ######）
+		if( const int lv = parseHeadingLine(line, parsedText); lv > 0 ) {
+			endParagraph();
+			closeAllLists();
+			if( lv == 1 && !emittedMaketitle && docTitleTex.isEmpty() ) {
+				docTitleTex = convertInlineToLaTeX(parsedText.trimmed());
+				hasTitleMeta = true;
+				continue;
+			}
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			QString numRest;
+			const bool numbered = stripAutoHeadingPrefix(parsedText, numRest);
+			const QString titleTex = convertInlineToLaTeX((numbered ? numRest : parsedText).trimmed());
+			QString cmd;
+			if( lv <= 2 ) cmd = numbered ? QStringLiteral("\\section") : QStringLiteral("\\section*");
+			else if( lv == 3 ) cmd = numbered ? QStringLiteral("\\subsection") : QStringLiteral("\\subsection*");
+			else if( lv == 4 ) cmd = numbered ? QStringLiteral("\\subsubsection") : QStringLiteral("\\subsubsection*");
+			else cmd = numbered ? QStringLiteral("\\paragraph") : QStringLiteral("\\paragraph*");
+			body += QStringLiteral("%1{%2}\n\n").arg(cmd, titleTex);
+			continue;
+		}
+
+		//	引用（> ...）
+		QString quoteText;
+		if( parseQuoteLine(line, quoteText) ) {
+			endParagraph();
+			closeAllLists();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			body += QStringLiteral("\\begin{quote}\n");
+			body += convertInlineToLaTeX(quoteText) + QChar('\n');
+			while( ln + 1 < lines.size() ) {
+				bool qCmt = inHtmlComment;
+				bool qCmtOnly = false;
+				const QString nextClean = stripHtmlComments(lines[ln + 1], qCmt, qCmtOnly);
+				if( qCmtOnly ) { inHtmlComment = qCmt; ++ln; continue; }
+				if( !parseQuoteLine(nextClean, quoteText) ) break;
+				inHtmlComment = qCmt;
+				++ln;
+				body += convertInlineToLaTeX(quoteText) + QChar('\n');
+			}
+			body += QStringLiteral("\\end{quote}\n\n");
+			continue;
+		}
+
+		//	チェックボックス・箇条書き・番号付きリスト
+		int indent = 0;
+		bool checked = false;
+		int parsedNum = 1;
+		if( parseCheckboxLine(line, indent, checked, parsedText) ) {
+			endParagraph();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			while( !listStack.isEmpty() && listIndentStack.back() > indent ) {
+				body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+				listStack.pop_back();
+				listIndentStack.pop_back();
+			}
+			if( listStack.isEmpty() || listIndentStack.back() < indent || listStack.back() != QStringLiteral("itemize") ) {
+				if( !listStack.isEmpty() && listIndentStack.back() == indent ) {
+					body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+					listStack.pop_back();
+					listIndentStack.pop_back();
+				}
+				body += QStringLiteral("\\begin{itemize}\n");
+				listStack.append(QStringLiteral("itemize"));
+				listIndentStack.append(indent);
+			}
+			body += QStringLiteral("  \\item[%1] %2\n").arg(checked ? QStringLiteral("$\\boxtimes$") : QStringLiteral("$\\square$"), convertInlineToLaTeX(parsedText));
+			continue;
+		}
+		if( parseListLine(line, indent, parsedText) ) {
+			endParagraph();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			while( !listStack.isEmpty() && listIndentStack.back() > indent ) {
+				body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+				listStack.pop_back();
+				listIndentStack.pop_back();
+			}
+			if( listStack.isEmpty() || listIndentStack.back() < indent || listStack.back() != QStringLiteral("itemize") ) {
+				if( !listStack.isEmpty() && listIndentStack.back() == indent ) {
+					body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+					listStack.pop_back();
+					listIndentStack.pop_back();
+				}
+				body += QStringLiteral("\\begin{itemize}\n");
+				listStack.append(QStringLiteral("itemize"));
+				listIndentStack.append(indent);
+			}
+			body += QStringLiteral("  \\item %1\n").arg(convertInlineToLaTeX(parsedText));
+			continue;
+		}
+		if( parseNumListLine(line, indent, parsedNum, parsedText) ) {
+			endParagraph();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			while( !listStack.isEmpty() && listIndentStack.back() > indent ) {
+				body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+				listStack.pop_back();
+				listIndentStack.pop_back();
+			}
+			if( listStack.isEmpty() || listIndentStack.back() < indent || listStack.back() != QStringLiteral("enumerate") ) {
+				if( !listStack.isEmpty() && listIndentStack.back() == indent ) {
+					body += QStringLiteral("\\end{%1}\n").arg(listStack.back());
+					listStack.pop_back();
+					listIndentStack.pop_back();
+				}
+				body += QStringLiteral("\\begin{enumerate}\n");
+				listStack.append(QStringLiteral("enumerate"));
+				listIndentStack.append(indent);
+			}
+			body += QStringLiteral("  \\item %1\n").arg(convertInlineToLaTeX(parsedText));
+			continue;
+		}
+
+		//	単独画像行
+		QString imgAlt, imgSrc, imgWSpec, imgHSpec;
+		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
+			endParagraph();
+			closeAllLists();
+			flushMaketitleIfNeeded();
+			syncColumnsForBody();
+			body += QStringLiteral("\\begin{center}\n\\includegraphics[%1]{%2}\n\\end{center}\n\n")
+				.arg(latexWidthOptFromSpec(imgWSpec), imgSrc);
+			continue;
+		}
+
+		//	空行
+		const QString trimmed = line.trimmed();
+		if( trimmed.isEmpty() ) {
+			endParagraph();
+			closeAllLists();
+			continue;
+		}
+
+		//	<div> / </div> タグのみの行はスキップ
+		if( trimmed.compare(QStringLiteral("</div>"), Qt::CaseInsensitive) == 0
+			|| (trimmed.startsWith(QStringLiteral("<div"), Qt::CaseInsensitive) && trimmed.endsWith(QChar('>'))) )
+		{
+			continue;
+		}
+
+		//	通常段落（空行なしのインデント／URL 継続行は同一段落内改行 \\ とする）
+		closeAllLists();
+		flushMaketitleIfNeeded();
+		syncColumnsForBody();
+		const bool isIndentedCont = !line.isEmpty() && (line[0] == QChar(' ') || line[0] == QChar('\t'));
+		const bool isUrlCont = trimmed.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+			|| trimmed.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive);
+		if( inParagraph ) {
+			if( isIndentedCont || isUrlCont ) {
+				body += QStringLiteral(" \\\\\n") + convertInlineToLaTeX(trimmed);
+			} else {
+				body += QStringLiteral("\n\n") + convertInlineToLaTeX(line);
+			}
+		} else {
+			body += convertInlineToLaTeX(line);
+			inParagraph = true;
+		}
+	}
+
+	endParagraph();
+	closeAllLists();
+	flushMaketitleIfNeeded();
+	if( activeMulticols >= 2 )
+		body += QStringLiteral("\\end{multicols}\n");
+
+	//	プリアンブル構築（LuaLaTeX / ltjsarticle 準拠）
+	QString tex;
+	tex += QStringLiteral("% Generated by viMarkdown (compile with lualatex)\n");
+	tex += QStringLiteral("\\documentclass[%1]{ltjsarticle}\n").arg(clsOpts.join(QChar(',')));
+	tex += QStringLiteral("\\usepackage[top=%1mm,bottom=%2mm,left=%3mm,right=%4mm]{geometry}\n")
+		.arg(m_printMarginTopMm).arg(m_printMarginBottomMm).arg(m_printMarginLeftMm).arg(m_printMarginRightMm);
+	tex += QStringLiteral("\\usepackage{amsmath,amssymb}\n");
+	tex += QStringLiteral("\\usepackage{graphicx}\n");
+	tex += QStringLiteral("\\usepackage{array,multirow}\n");
+	tex += QStringLiteral("\\usepackage{caption}\n");
+	if( usedMulticols )
+		tex += QStringLiteral("\\usepackage{multicol}\n");
+	tex += QStringLiteral("\\usepackage[normalem]{ulem}\n");
+	tex += QStringLiteral("\\usepackage[colorlinks=true,urlcolor=blue,linkcolor=black]{hyperref}\n");
+	tex += QStringLiteral("\\setlength{\\parindent}{0pt}\n\n");
+
+	if( hasTitleMeta ) {
+		QString fullTitle = !docTitleTex.isEmpty() ? docTitleTex : escapeLaTeXText(docTitle);
+		if( !docSubtitleTex.isEmpty() )
+			fullTitle += QStringLiteral(R"( \\[0.4em] \large )") + docSubtitleTex;
+		tex += QStringLiteral("\\title{%1}\n").arg(fullTitle);
+		if( !docAuthorTex.isEmpty() )
+			tex += QStringLiteral("\\author{%1}\n").arg(docAuthorTex);
+		tex += QStringLiteral("\\date{}\n\n");
+	}
+
+	tex += QStringLiteral("\\begin{document}\n\n");
+	tex += body;
+	tex += QStringLiteral("\\end{document}\n");
+	return tex;
+}
+
 void MarkdownPreview::paintEvent(QPaintEvent *event)
 {
 	RichTextEdit::paintEvent(event);

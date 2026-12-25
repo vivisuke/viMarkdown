@@ -127,6 +127,7 @@ private:
     void onExportPDF();
     void onExportHTML();
     void onExportODT();
+    void onExportTeX();
     void configureDefaultPrinter(QPrinter &printer) const;
     void onPrint();
     void onPrintPreview();

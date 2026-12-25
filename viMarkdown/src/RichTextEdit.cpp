@@ -2577,7 +2577,10 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 	auto pageContentBottom = [&](int pageIdx) -> qreal {
 		const qreal rawBot = m_pageRects[pageIdx].bottom() - m_pageMargins.bottom();
 		const qreal fnRes = pageFnReserve.value(pageIdx, 0.0);
-		return qMax(pageContentTop(pageIdx) + 40.0, rawBot - fnRes);
+		qreal bot = qMax(pageContentTop(pageIdx) + 40.0, rawBot - fnRes);
+		if( m_layoutState.balancePageIdx == pageIdx && m_layoutState.balancePageBotY > 0.0 )
+			bot = qMin(bot, m_layoutState.balancePageBotY);
+		return bot;
 	};
 	auto pageFullRect = [&](int pageIdx, qreal topY) -> QRectF {
 		const qreal bot = pageContentBottom(pageIdx);
@@ -2609,6 +2612,11 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			: m_columnCount;
 		if( targetCols != activeColCount ) {
 			if( hasColumnContentInSection ) {
+				if( activeColCount > 1 && blkIdx > 0 ) {
+					balanceCurrentMultiColumnSection(static_cast<int>(blkIdx) - 1, baseFont, bodyLineSpacing, isDark,
+					                                 pageContentW, pageContentH, calcColW(m_columnCount));
+					blk.startCheckpoint = captureLayoutCheckpoint();
+				}
 				curY = qMax(curY, sectionMaxY);
 				flushGuideSpan(curY);
 				sectionTopY = curY;
@@ -2704,6 +2712,11 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		if( m_pageColumnsEnabled ) {
 			if( isSpanAll ) {
 				if( hasColumnContentInSection ) {
+					if( activeColCount > 1 && blkIdx > 0 ) {
+						balanceCurrentMultiColumnSection(static_cast<int>(blkIdx) - 1, baseFont, bodyLineSpacing, isDark,
+						                                 pageContentW, pageContentH, calcColW(m_columnCount));
+						blk.startCheckpoint = captureLayoutCheckpoint();
+					}
 					curY = qMax(curY, sectionMaxY);
 					flushGuideSpan(curY);
 					sectionTopY = curY;
@@ -3643,6 +3656,93 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 		}
 }
 
+void RichTextEdit::balanceCurrentMultiColumnSection(int lastIncludedBlkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
+                                                    qreal pageContentW, qreal pageContentH, qreal pageColW)
+{
+	if( !m_pageColumnsEnabled || m_blocks.empty() || m_pageRects.isEmpty()
+		|| m_layoutState.balancePageIdx >= 0
+		|| m_layoutState.activeColumnCount <= 1
+		|| !m_layoutState.hasColumnContentInSection
+		|| lastIncludedBlkIdx < 0 || lastIncludedBlkIdx >= static_cast<int>(m_blocks.size()) )
+	{
+		return;
+	}
+	const int lastPg = m_layoutState.curPageIdx;
+	const int cols = m_layoutState.activeColumnCount;
+	const qreal secTopY = m_layoutState.sectionTopY;
+	if( lastPg < 0 || lastPg >= m_pageRects.size() )
+		return;
+	const qreal pageTop = m_pageRects[lastPg].top() + m_pageMargins.top();
+	const qreal rawBot = m_pageRects[lastPg].bottom() - m_pageMargins.bottom();
+	const qreal fnRes = m_layoutState.pageFnReserve.value(lastPg, 0.0);
+	const qreal naturalPageBot = qMax(pageTop + 40.0, rawBot - fnRes);
+	const bool hasRoomToBalance = (m_layoutState.curColIdx < cols - 1)
+		|| (m_layoutState.curY < m_layoutState.sectionMaxY - bodyLineSpacing * 1.5);
+	if( !hasRoomToBalance || m_layoutState.sectionMaxY <= secTopY + bodyLineSpacing * 1.5 )
+		return;
+
+	const qreal activeColW = qMax(20.0, (pageContentW - m_columnGap * (cols - 1)) / cols);
+	int secStartIdx = -1;
+	bool hasManualBreak = false;
+	for( int i = lastIncludedBlkIdx; i >= 0; --i ) {
+		const RichBlock &b = m_blocks[static_cast<size_t>(i)];
+		if( !b.hasStartCheckpoint ) {
+			secStartIdx = -1;
+			break;
+		}
+		if( b.startColumnRect.width() > activeColW + 4.0 )
+			break;
+		if( b.blockStyle.horizontalRule ) {
+			hasManualBreak = true;
+			break;
+		}
+		secStartIdx = i;
+		const RichLayoutCheckpoint &cp = b.startCheckpoint;
+		if( cp.pageIdx < lastPg )
+			break;
+		if( !cp.hasColumnContentInSection && cp.colIdx == 0 )
+			break;
+		if( cp.activeColumnCount != cols )
+			break;
+	}
+	if( hasManualBreak || secStartIdx < 0 )
+		return;
+
+	const RichLayoutCheckpoint startCp = m_blocks[static_cast<size_t>(secStartIdx)].startCheckpoint;
+	auto runBalanceTrial = [&](qreal limitBotY) -> bool {
+		restoreLayoutCheckpoint(startCp, secStartIdx);
+		m_layoutState.balancePageIdx = lastPg;
+		m_layoutState.balancePageBotY = limitBotY;
+		for( int bi = secStartIdx; bi <= lastIncludedBlkIdx; ++bi ) {
+			layoutOneBlock(static_cast<size_t>(bi), baseFont, bodyLineSpacing, isDark, pageContentW, pageContentH, pageColW);
+			m_layoutState.nextIndex = bi + 1;
+			if( m_layoutState.curPageIdx > lastPg )
+				return false;
+		}
+		return (m_layoutState.curPageIdx <= lastPg);
+	};
+
+	qreal lo = secTopY + bodyLineSpacing;
+	qreal hi = qMin(naturalPageBot, m_layoutState.sectionMaxY);
+	if( hi <= lo + bodyLineSpacing * 0.5 )
+		return;
+	qreal bestBot = naturalPageBot;
+	for( int iter = 0; iter < 8; ++iter ) {
+		const qreal mid = (lo + hi) * 0.5;
+		if( runBalanceTrial(mid) ) {
+			bestBot = mid;
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+		if( hi - lo < qMax(2.0, bodyLineSpacing * 0.25) )
+			break;
+	}
+	runBalanceTrial(bestBot);
+	m_layoutState.balancePageIdx = -1;
+	m_layoutState.balancePageBotY = 0.0;
+}
+
 void RichTextEdit::stepLayoutBlocks(qreal targetLogicalY, int targetBlockIndex, int maxDurationMs)
 {
 	if( !m_layoutState.initialized )
@@ -3759,7 +3859,6 @@ void RichTextEdit::finalizeLayout()
 		if( clampedBot > clampedTop + 4.0 )
 			m_pageGuideSpans.append({pg, clampedTop, clampedBot, m_layoutState.activeColumnCount});
 	};
-	flushCurrentGuideSpan();
 
 	QMap<int, const RichBlock *> fnByNum;
 	for( const RichFootnoteEntry &fe : m_footnotes )
@@ -3777,7 +3876,6 @@ void RichTextEdit::finalizeLayout()
 					layoutOneBlock(bi, baseFont, bodyLineSpacing, isDark, pageContentW, pageContentH, pageColW);
 					m_layoutState.nextIndex = static_cast<int>(bi) + 1;
 				}
-				flushCurrentGuideSpan();
 			}
 			QMap<int, QVector<int>> perPageNums;
 			for( const RichBlock &blk : m_blocks )
@@ -3821,6 +3919,14 @@ void RichTextEdit::finalizeLayout()
 		}
 		m_layoutState.inFootnotePass = false;
 	}
+
+	//	最終ページの多段組カラムバランシング（余白がある場合に各段の高さを均等化）
+	if( !m_blocks.empty() ) {
+		balanceCurrentMultiColumnSection(static_cast<int>(m_blocks.size()) - 1, baseFont, bodyLineSpacing, isDark,
+		                                 pageContentW, pageContentH, pageColW);
+	}
+
+	flushCurrentGuideSpan();
 
 	//	脚注エリアの最終配置（ページレイアウト ON：各ページ最下部、OFF：文書末尾）
 	qreal maxRight = m_layoutState.maxRight;

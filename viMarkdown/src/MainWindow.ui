@@ -46,6 +46,7 @@
      <addaction name="action_ExportPDF"/>
      <addaction name="action_ExportHTML"/>
      <addaction name="action_ExportODT"/>
+     <addaction name="action_ExportTeX"/>
     </widget>
     <addaction name="action_NewWindow"/>
     <addaction name="action_NewTab"/>
@@ -391,6 +392,11 @@
   <action name="action_ExportODT">
    <property name="text">
     <string>&amp;ODT</string>
+   </property>
+  </action>
+  <action name="action_ExportTeX">
+   <property name="text">
+    <string>&amp;LaTeX</string>
    </property>
   </action>
   <action name="action_Print">

@@ -1295,6 +1295,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_ExportPDF, &QAction::triggered, this, &MainWindow::onExportPDF);
     connect(ui->action_ExportHTML, &QAction::triggered, this, &MainWindow::onExportHTML);
     connect(ui->action_ExportODT, &QAction::triggered, this, &MainWindow::onExportODT);
+    connect(ui->action_ExportTeX, &QAction::triggered, this, &MainWindow::onExportTeX);
     connect(ui->action_Print, &QAction::triggered, this, &MainWindow::onPrint);
     connect(ui->action_PrintPreview, &QAction::triggered, this, &MainWindow::onPrintPreview);
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
@@ -5518,6 +5519,65 @@ void MainWindow::onExportODT()
         return;
     }
     statusBar()->showMessage(tr("ODT exported: %1").arg(fileName), 5000);
+}
+
+void MainWindow::onExportTeX()
+{
+    TextEdit *edit = currentTextEdit();
+    MarkdownPreview *richPreview = currentRichPreview();
+    if (!edit && !richPreview)
+        return;
+
+    QString defaultPath;
+    if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
+        const QString filePath = curTab->property(PROP_FILE_PATH).toString();
+        if (!filePath.isEmpty()) {
+            const QFileInfo fi(filePath);
+            defaultPath = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral(".tex");
+        } else if (m_tabWidget) {
+            QString title = curTab->property(PROP_BASE_TITLE).toString();
+            if (title.isEmpty())
+                title = QStringLiteral("Untitled");
+            defaultPath = QDir::currentPath() + QLatin1Char('/') + title + QStringLiteral(".tex");
+        }
+    }
+
+    QString fileName = QFileDialog::getSaveFileName(
+        this,
+        tr("Export as LaTeX"),
+        defaultPath,
+        tr("LaTeX Files (*.tex)"));
+    if (fileName.isEmpty())
+        return;
+    if (!fileName.endsWith(QStringLiteral(".tex"), Qt::CaseInsensitive))
+        fileName += QStringLiteral(".tex");
+
+    const QString docTitle = QFileInfo(fileName).completeBaseName();
+    QString tex;
+    if (richPreview && m_useRichTextEditPreview) {
+        tex = richPreview->toLaTeX(docTitle);
+    } else {
+        MarkdownPreview tmp;
+        tmp.setFont(QFont(m_previewFontFamily, m_previewFontSize));
+        tmp.setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
+        tmp.setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+        tmp.setPrintColumns(m_printColumns);
+        tmp.setMarkdown(edit ? edit->toPlainText() : QString());
+        tex = tmp.toLaTeX(docTitle);
+    }
+
+    QSaveFile file(fileName);
+    file.setDirectWriteFallback(true);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("Export as LaTeX"), tr("Cannot write file:\n%1").arg(fileName));
+        return;
+    }
+    const QByteArray utf8 = tex.toUtf8();
+    if (file.write(utf8) != utf8.size() || !file.commit()) {
+        QMessageBox::warning(this, tr("Export as LaTeX"), tr("Cannot write file:\n%1").arg(fileName));
+        return;
+    }
+    statusBar()->showMessage(tr("LaTeX exported: %1").arg(fileName), 5000);
 }
 
 void MainWindow::onPrint()

@@ -394,6 +394,8 @@ protected:
 	RichLayoutCheckpoint captureLayoutCheckpoint() const;
 	void layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
 	                    qreal pageContentW, qreal pageContentH, qreal pageColW);
+	void balanceCurrentMultiColumnSection(int lastIncludedBlkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
+	                                      qreal pageContentW, qreal pageContentH, qreal pageColW);
 	void stepLayoutBlocks(qreal targetLogicalY, int targetBlockIndex, int maxDurationMs);
 	void updateEstimatedContentHeight();
 	void finalizeLayout();
@@ -468,6 +470,8 @@ protected:
 		QRectF curRect;
 		QVector<QRectF> activeRects;
 		QMap<int, qreal> pageFnReserve;
+		int balancePageIdx = -1;
+		qreal balancePageBotY = 0.0;
 		bool initialized = false;
 		bool finalized = false;
 		bool inFootnotePass = false;
