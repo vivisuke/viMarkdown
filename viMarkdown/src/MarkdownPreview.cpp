@@ -452,6 +452,18 @@ bool isStyleFenceOpen(const QString &line)
 	return QStringView(t).mid(c).trimmed().compare(u"style", Qt::CaseInsensitive) == 0;
 }
 
+bool isAbstractFenceOpen(const QString &line)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral(":::")) )
+		return false;
+	qsizetype c = 0;
+	while( c < t.size() && t[c] == QChar(':') ) ++c;
+	const QStringView name = QStringView(t).mid(c).trimmed();
+	return name.compare(u"abstract", Qt::CaseInsensitive) == 0
+		|| name.compare(u"abstruct", Qt::CaseInsensitive) == 0;
+}
+
 bool isStyleFenceClose(const QString &line)
 {
 	const QString t = line.trimmed();
@@ -3051,6 +3063,40 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 		}
 
+		//	:::abstract / :::abstruct ... ::: ブロック（本文フォント・ページエリア 75% 幅・中央配置）
+		if( isAbstractFenceOpen(line) ) {
+			activeListIndent = -1;
+			resetOrderedNums();
+			const Qt::Alignment absAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
+			const QVector<ProtoCssAncestor> *absAnc = divAncestors.isEmpty() ? nullptr : &divAncestors;
+			bool firstAbsLine = true;
+			const size_t absStartBlock = blocks.size();
+			while( ++ln < lines.size() ) {
+				if( isStyleFenceClose(lines[ln]) )
+					break;
+				bool absCmtOnly = false;
+				const QString innerClean = stripHtmlComments(lines[ln], inHtmlComment, absCmtOnly);
+				if( absCmtOnly )
+					continue;
+				RichBlock blk;
+				blk.srcStartLine = static_cast<int>(ln);
+				blk.srcEndLine = static_cast<int>(ln);
+				blk.blockStyle.alignment = absAlign;
+				blk.blockStyle.spanAllColumns = true;
+				blk.blockStyle.widthRatio = 0.75;
+				blk.blockStyle.topMargin = firstAbsLine ? 8.0 : 0.0;
+				blk.blockStyle.bottomMargin = 4.0;
+				applyDivStackToBlock(blk, divStack);
+				const int srcOff = (innerClean == lines[ln]) ? m_srcLineStarts[ln] : -1;
+				parseInlineFormatted(innerClean, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, absAnc, srcOff, &blk.syncSpans);
+				blocks.push_back(std::move(blk));
+				firstAbsLine = false;
+			}
+			if( blocks.size() > absStartBlock )
+				blocks.back().blockStyle.bottomMargin = 10.0;
+			continue;
+		}
+
 		//	:::style ... ::: / <style> ... </style> ブロック
 		if( isStyleFenceOpen(line) ) {
 			inStyleBlock = true;
@@ -3959,6 +4005,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		if( b.table || b.box || !b.image.isNull()
 			|| b.blockStyle.horizontalRule
 			|| b.blockStyle.spanAllColumns
+			|| b.blockStyle.widthRatio > 0.0
 			|| b.blockStyle.leftBarWidth > 0.0
 			|| b.blockStyle.bgColor.isValid()
 			|| b.blockStyle.listMarker == RichListMarker::Ordered

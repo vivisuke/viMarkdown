@@ -759,18 +759,20 @@ public:
 			QStringLiteral("::pagelayout=ON"),
 			QStringLiteral("::pagelayout=OFF"),
 			QStringLiteral("::columns=|"),
+			QStringLiteral(R"(:::abstract\n|\n:::\n)"),
 			QStringLiteral(R"(:::style\n  |\n:::\n)"),
 		};
 		static const QStringList kColonDirectiveDispList = {
-			QStringLiteral(":br:              : soft line break"),
-			QStringLiteral("::toc             : table of contents (depth=2)"),
-			QStringLiteral("::toc depth=      : table of contents (custom depth)"),
-			QStringLiteral("::subtitle        : centered subtitle"),
-			QStringLiteral("::author          : centered author name"),
-			QStringLiteral("::pagelayout=ON   : enable page layout mode"),
-			QStringLiteral("::pagelayout=OFF  : disable page layout mode"),
-			QStringLiteral("::columns=        : column count (0=default, 1-4)"),
-			QStringLiteral(":::style ... :::  : CSS style block"),
+			QStringLiteral(":br:                 : soft line break"),
+			QStringLiteral("::toc                : table of contents (depth=2)"),
+			QStringLiteral("::toc depth=         : table of contents (custom depth)"),
+			QStringLiteral("::subtitle           : centered subtitle"),
+			QStringLiteral("::author             : centered author name"),
+			QStringLiteral("::pagelayout=ON      : enable page layout mode"),
+			QStringLiteral("::pagelayout=OFF     : disable page layout mode"),
+			QStringLiteral("::columns=           : column count (0=default, 1-4)"),
+			QStringLiteral(":::abstract ... :::  : abstract block (75% width)"),
+			QStringLiteral(":::style ... :::     : CSS style block"),
 		};
 		static const QStringList kColonInlineList = {
 			QStringLiteral(":br:"),
@@ -2871,9 +2873,9 @@ void TextEdit::checkSvgCompleter(bool force)
 			if( colonCount == 2 )
 				initialCurIx = 1;	//	::toc
 			else if( colonCount >= 3 )
-				initialCurIx = 8;	//	:::style
-			popupW = 500;
-			popupH = 240;
+				initialCurIx = 8;	//	:::abstract
+			popupW = 520;
+			popupH = 260;
 		} else {
 			mode = CompleterMode::ColonInline;
 			customReplaceBefore = 1;

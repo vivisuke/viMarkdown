@@ -95,6 +95,7 @@ struct RichBlockStyle {
 	bool horizontalRule = false;
 	bool keepWithNext = false;
 	bool spanAllColumns = false;
+	qreal widthRatio = 0.0;			//	0 = 全幅(100%), (0, 1) = コンテナ幅に対する割合で中央配置（例: 0.75）
 	int columnCountOverride = 0;	//	0 = デフォルト段数, 1..4 = このブロック以降の段数上書き（ページレイアウト時のみ有効）
 	RichListMarker listMarker = RichListMarker::None;
 	int listIndent = 0;

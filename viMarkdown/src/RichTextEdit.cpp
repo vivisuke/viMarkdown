@@ -2070,8 +2070,13 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 			const qreal numW = QFontMetricsF(blkFont).horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
 		}
+		qreal rightM = blk.blockStyle.rightMargin;
+		if( blk.blockStyle.widthRatio > 0.0 && blk.blockStyle.widthRatio < 1.0 ) {
+			const qreal sidePad = curRect.width() * (1.0 - blk.blockStyle.widthRatio) * 0.5;
+			leftM += sidePad;
+			rightM += sidePad;
+		}
 		blk.effectiveLeftMargin = leftM;
-		const qreal rightM = blk.blockStyle.rightMargin;
 		const qreal lineW = qMax(10.0, curRect.width() - leftM - rightM);
 
 		QVector<JustifyLineSnapshot> justifySnapshots;
@@ -3267,8 +3272,13 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			const qreal numW = QFontMetricsF(blkFont).horizontalAdvance(blk.blockStyle.listMarkerText) + 10.0;
 			leftM = qMax(leftM, blk.blockStyle.listIndent * 20.0 + numW);
 		}
+		qreal rightM = blk.blockStyle.rightMargin;
+		if( blk.blockStyle.widthRatio > 0.0 && blk.blockStyle.widthRatio < 1.0 ) {
+			const qreal sidePad = curRect.width() * (1.0 - blk.blockStyle.widthRatio) * 0.5;
+			leftM += sidePad;
+			rightM += sidePad;
+		}
 		blk.effectiveLeftMargin = leftM;
-		const qreal rightM = blk.blockStyle.rightMargin;
 		auto effWidth = [&]() -> qreal {
 			return qMax(10.0, curRect.width() - leftM - rightM);
 		};
