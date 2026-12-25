@@ -3413,19 +3413,24 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					RichCharStyle supSt = blk.baseCharStyle;
 					supSt.verticalAlign = +1;
 					RichCharStyle tightSupSt = supSt;
+					RichCharStyle affLastSupSt = supSt;
+					bool fullWidthDag = false;
 					{
 						QFont supFont = font();
 						supFont.setPointSizeF(blk.baseCharStyle.fontPointSize * 0.67);
 						const QFontMetricsF supFm(supFont);
 						const qreal dagAdv = supFm.horizontalAdvance(QChar(0x2020));
-						tightSupSt.letterSpacingPct = (dagAdv > supFm.height() * 0.65) ? 50.0 : 80.0;
+						fullWidthDag = (dagAdv > supFm.height() * 0.65);
+						tightSupSt.letterSpacingPct = fullWidthDag ? 50.0 : 80.0;
+						if( fullWidthDag )
+							affLastSupSt.letterSpacingPct = 75.0;
 					}
-					auto appendDaggers = [&](int count) {
+					auto appendDaggers = [&](int count, bool forAff = false) {
 						if( count <= 0 )
 							return;
 						if( count > 1 )
 							appendStyledText(blk.displayText, blk.spans, QString(count - 1, QChar(0x2020)), tightSupSt, true);
-						appendStyledText(blk.displayText, blk.spans, QString(QChar(0x2020)), supSt, true);
+						appendStyledText(blk.displayText, blk.spans, QString(QChar(0x2020)), forAff ? affLastSupSt : supSt, true);
 					};
 					for( qsizetype pos = 0; pos < plen; ) {
 						if( parsedText[pos] == QChar('\\') && pos + 1 < plen ) { pos += 2; continue; }
@@ -3462,8 +3467,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 						for( int ai = 0; ai < affiliations.size(); ++ai ) {
 							if( ai > 0 )
 								blk.displayText.append(QStringLiteral("   "));
-							appendDaggers(ai + 1);
-							blk.displayText.append(QChar(0x00A0));
+							appendDaggers(ai + 1, true);
+							if( !fullWidthDag )
+								blk.displayText.append(QChar(0x2009));
 							parseInlineFormatted(affiliations[ai], blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules);
 						}
 					}
@@ -6828,7 +6834,7 @@ QString formatLaTeXAuthor(const QString &rawAuthor)
 	for( int ai = 0; ai < affiliations.size(); ++ai ) {
 		if( ai > 0 )
 			affLine += QStringLiteral(R"( \quad )");
-		affLine += daggersTex(ai + 1) + QChar('~') + convertInlineToLaTeX(affiliations[ai]);
+		affLine += daggersTex(ai + 1) + QStringLiteral(R"(\,)") + convertInlineToLaTeX(affiliations[ai]);
 	}
 	return authorsPart + QStringLiteral(R"( \\[0.5em] \small )") + affLine;
 }
