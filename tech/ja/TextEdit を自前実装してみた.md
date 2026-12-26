@@ -154,7 +154,7 @@ https://github.com/vivisuke/viMarkdown
   <text x="478" y="425" font-family="MS Gothic" font-size="10" fill="#334155">参照・下位レイヤ利用</text>
 </svg>
 ```
-Figure: 図1. 全体校正図
+Figure: 全体校正図
 ### 1. バッファデータ構造とgap_buffer
 　テキストエディタにおいてテキストデータを保持・管理する部分を「バッファ」と呼び、`0` 〜 `size()-1` のインデックスで位置を指定して文字列の挿入・削除を行う 1 次元データとして扱う。データ構造の選択肢には配列、ギャップバッファ、ピーステーブル、ロープがあるが、連続メモリによるキャッシュ局所性の高さ、カーソル近傍での $O(1)$ の挿入・削除性能、さらに実装・デバッグの簡潔さと他用途への流用性を重視し、ギャップバッファ（`gap_buffer`）を採用した。
 　`gap_buffer` は配列の途中に空き領域（ギャップ）を保持するテンプレートコンテナであり、`m_gapIndex`・`m_gapSize`・`m_size` で状態を管理する。編集位置へギャップを移動（`move_gap`）してから挿入・削除を行い、容量不足時はバッファを拡張する（Windows では `VirtualAlloc` を使用）。また、テキスト本体（`gap_buffer<QChar>`）だけでなく、論理行開始位置や表示行開始番号の管理にも同じ `gap_buffer` を利用している。
@@ -279,7 +279,7 @@ Figure: 図1. 全体校正図
   <text x="522" y="343" text-anchor="middle" font-family="MS Gothic" font-size="11" fill="#475569">表示行の開始番号管理</text>
 </svg>
 ```
-Figure: 図2. gep_vector
+Figure: gep_vector
 ### 1. TextEdit
 　`TextEdit` は、`QPlainTextEdit` の代替として `QAbstractScrollArea` を継承して実装した自前のテキストエディタウィジェットである。`TextDocument` と `TextCursor` を保持し、画面に見えている可視行のみをオンデマンドで描画および Markdown シンタックスハイライトする。また、行間（`m_lineSpacing`）の自由なピクセル指定や、行番号エリアにおける編集状態（未編集・未保存・保存済み）の行強調、折り畳み記号（`▼`/`▶`）の表示も直接制御している。
 　Diff 表示時には、文書本体へダミー行を挿入せず、`DiffDisplayRow` による仮想表示行マップを介して左右ペインの行合わせを実現した。これにより、文書データに影響を与えることなく差分比較表示が可能となっている。

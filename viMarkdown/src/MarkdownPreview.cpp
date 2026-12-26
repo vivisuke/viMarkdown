@@ -2801,6 +2801,34 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	qreal activeListLeftMargin = 0.0;
 	bool pendingTableCaption = false;
 	bool pendingFigureCaption = false;
+	const bool isJapaneseUi = []() {
+		const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+		return (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+	}();
+	int tableAutoNum = 0;
+	int figureAutoNum = 0;
+	auto nextTableCaptionPrefix = [&](const QString &capText) -> QString {
+		++tableAutoNum;
+		static const QRegularExpression kAlreadyNumberedTbl(
+			QStringLiteral(R"(^\s*(?:表|Table)\s*[0-9０-９])"),
+			QRegularExpression::CaseInsensitiveOption);
+		if( kAlreadyNumberedTbl.match(capText).hasMatch() )
+			return QString();
+		return isJapaneseUi
+			? QStringLiteral("表%1. ").arg(tableAutoNum)
+			: QStringLiteral("Table %1. ").arg(tableAutoNum);
+	};
+	auto nextFigureCaptionPrefix = [&](const QString &capText) -> QString {
+		++figureAutoNum;
+		static const QRegularExpression kAlreadyNumberedFig(
+			QStringLiteral(R"(^\s*(?:図|Figure|Fig\.?)\s*[0-9０-９])"),
+			QRegularExpression::CaseInsensitiveOption);
+		if( kAlreadyNumberedFig.match(capText).hasMatch() )
+			return QString();
+		return isJapaneseUi
+			? QStringLiteral("図%1. ").arg(figureAutoNum)
+			: QStringLiteral("Figure %1. ").arg(figureAutoNum);
+	};
 	auto isFigureStartLine = [](const QString &l) -> bool {
 		if( isSvgFenceLine(l) || mdpreview::isKeisenFence(l) )
 			return true;
@@ -2812,7 +2840,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		QString bt;
 		return parseProtoBoxLine(l, bi, bo, bt);
 	};
-	auto makeFigureCaptionBlock = [&](int srcLn, const QString &rawL, const QString &capText, bool isTop, Qt::Alignment align) -> RichBlock {
+	auto makeFigureCaptionBlock = [&](int srcLn, const QString &rawL, const QString &capText, bool isTop, Qt::Alignment align, bool autoNumber = true) -> RichBlock {
 		RichBlock capBlk;
 		capBlk.srcStartLine = srcLn;
 		capBlk.srcEndLine = srcLn;
@@ -2823,6 +2851,11 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		capBlk.baseCharStyle.bold = true;
 		capBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
 		applyDivStackToBlock(capBlk, divStack);
+		if( autoNumber ) {
+			const QString figPrefix = nextFigureCaptionPrefix(capText);
+			if( !figPrefix.isEmpty() )
+				capBlk.displayText.append(figPrefix);
+		}
 		const int srcOff = (srcLn >= 0 && srcLn < m_srcLineStarts.size() && rawL == lines[srcLn])
 			? (m_srcLineStarts[srcLn] + static_cast<int>(rawL.size() - capText.size()))
 			: -1;
@@ -2920,7 +2953,13 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				capBlk.blockStyle.keepWithNext = true;
 				capBlk.baseCharStyle.bold = true;
 				capBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
-				parseInlineFormatted(capText, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans, capBlk.baseCharStyle.fontPointSize, &cssRules);
+				const QString tblPrefix = nextTableCaptionPrefix(capText);
+				if( !tblPrefix.isEmpty() )
+					capBlk.displayText.append(tblPrefix);
+				const int capSrcOff = (line == lines[ln])
+					? (m_srcLineStarts[ln] + static_cast<int>(line.size() - capText.size()))
+					: -1;
+				parseInlineFormatted(capText, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans, capBlk.baseCharStyle.fontPointSize, &cssRules, 0, &capBlk.inlineObjects, dpr, defaultFg, &capBlk.footnoteRefs, &fnCollector, divAncestors.isEmpty() ? nullptr : &divAncestors, capSrcOff, &capBlk.syncSpans);
 				blocks.push_back(std::move(capBlk));
 				pendingTableCaption = true;
 				continue;
@@ -2976,9 +3015,18 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				fBlk.srcEndLine = static_cast<int>(ln);
 				fBlk.blockStyle.topMargin = 2.0;
 				fBlk.blockStyle.bottomMargin = 6.0;
-				fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.88);
-				fBlk.baseCharStyle.foreground = QColor(0x70, 0x70, 0x70);
-				parseInlineFormatted(footText, fBlk.baseCharStyle, false, fBlk.displayText, fBlk.spans, fBlk.baseCharStyle.fontPointSize, &cssRules);
+				if( !hasTopCap ) {
+					fBlk.baseCharStyle.bold = true;
+					fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
+					const QString tblPrefix = nextTableCaptionPrefix(footText);
+					if( !tblPrefix.isEmpty() )
+						fBlk.displayText.append(tblPrefix);
+				} else {
+					fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.88);
+					fBlk.baseCharStyle.foreground = QColor(0x70, 0x70, 0x70);
+				}
+				const int fSrcOff = m_srcLineStarts[ln] + static_cast<int>(lines[ln].size() - footText.size());
+				parseInlineFormatted(footText, fBlk.baseCharStyle, false, fBlk.displayText, fBlk.spans, fBlk.baseCharStyle.fontPointSize, &cssRules, 0, &fBlk.inlineObjects, dpr, defaultFg, &fBlk.footnoteRefs, &fnCollector, divAncestors.isEmpty() ? nullptr : &divAncestors, fSrcOff, &fBlk.syncSpans);
 				blocks.push_back(std::move(fBlk));
 			}
 			continue;
@@ -3017,7 +3065,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blocks.push_back(std::move(blk));
 			if( hasBotFigCap ) {
 				++ln;
-				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter));
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter, !hasTopFigCap));
 			}
 			continue;
 		}
@@ -3061,7 +3109,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blocks.push_back(std::move(blk));
 				if( hasBotFigCap ) {
 					++ln;
-					blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignLeft));
+					blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignLeft, !hasTopFigCap));
 				}
 			}
 			continue;
@@ -3779,7 +3827,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			ln = lastConsumedLn;
 			if( hasBotFigCap ) {
 				++ln;
-				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter));
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter, !hasTopFigCap));
 			}
 			continue;
 		}
@@ -3878,7 +3926,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blocks.push_back(std::move(blk));
 			if( hasBotFigCap ) {
 				++ln;
-				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, imgAlign));
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, imgAlign, !hasTopFigCap));
 			}
 			continue;
 		}
@@ -4242,7 +4290,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		const int bi = findUniqueBlockForLine(hintSrcLine);
 		if( bi >= 0 && isSimpleBlock(curBlocks[static_cast<size_t>(bi)], hintSrcLine) ) {
 			const QString newLine = getRawLine(hintSrcLine);
-			if( isSafeSimpleLine(newLine) ) {
+			if( isSafeSimpleLine(newLine) && isSafeSimpleLine(m_srcLines[hintSrcLine]) ) {
 				const bool oldWasHeading = (curBlocks[static_cast<size_t>(bi)].blockStyle.headingLevel > 0);
 				if( !(oldWasHeading && (m_hasToc || m_hasHeadingAutoNum)) ) {
 					const int deltaChars = newTotalChars - m_srcTotalChars;
