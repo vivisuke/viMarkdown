@@ -1924,8 +1924,12 @@ QImage renderSvgToImage(const QString &svgSource)
 		return QImage();
 	img.fill(Qt::white);
 	img.setDevicePixelRatio(dpr);
+	const float docW = svgDoc->width();
+	const float docH = svgDoc->height();
+	const float sx = (docW > 0.0f) ? (static_cast<float>(pxW) / docW) : static_cast<float>(dpr);
+	const float sy = (docH > 0.0f) ? (static_cast<float>(pxH) / docH) : static_cast<float>(dpr);
 	lunasvg::Bitmap bitmap(img.bits(), img.width(), img.height(), img.bytesPerLine());
-	svgDoc->render(bitmap);
+	svgDoc->render(bitmap, lunasvg::Matrix::scaled(sx, sy));
 	return img;
 }
 
