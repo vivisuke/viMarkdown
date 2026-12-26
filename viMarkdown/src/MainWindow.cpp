@@ -1056,6 +1056,8 @@ MainWindow::MainWindow(QWidget *parent)
     actZoomOut->setShortcuts({
         QKeySequence(Qt::CTRL | Qt::Key_Minus),
     });
+    auto *actResetZoom = ui->menuView->addAction(tr("Reset &Zoom"));
+    actResetZoom->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     auto applyActiveZoom = [this](int dir) {
         QWidget *fw = QApplication::focusWidget();
         bool onPreview = false;
@@ -1074,12 +1076,12 @@ MainWindow::MainWindow(QWidget *parent)
             onMindMap->zoomStep(dir);
             statusBar()->showMessage(tr("MindMap Zoom: %1%").arg(onMindMap->zoomPercent()), 5000);
         } else if (onPreview) {
-            const int newZoom = qBound(10, m_previewZoomPercent + dir * 10, 300);
+            const int newZoom = (dir == 0) ? 100 : qBound(10, m_previewZoomPercent + dir * 10, 300);
             if (newZoom != m_previewZoomPercent)
                 applyPreviewZoom(newZoom);
             statusBar()->showMessage(tr("Preview Zoom: %1%").arg(m_previewZoomPercent), 5000);
         } else if (activeTextEdit()) {
-            const int newSize = qBound(3, m_editorFontSize + dir, 64);
+            const int newSize = (dir == 0) ? 10 : qBound(3, m_editorFontSize + dir, 64);
             if (newSize != m_editorFontSize) {
                 applyEditorFont(m_editorFontFamily, newSize);
                 QSettings settings;
@@ -1090,6 +1092,7 @@ MainWindow::MainWindow(QWidget *parent)
     };
     connect(actZoomIn, &QAction::triggered, this, [applyActiveZoom]() { applyActiveZoom(+1); });
     connect(actZoomOut, &QAction::triggered, this, [applyActiveZoom]() { applyActiveZoom(-1); });
+    connect(actResetZoom, &QAction::triggered, this, [applyActiveZoom]() { applyActiveZoom(0); });
 
     connect(ui->action_JumpBack, &QAction::triggered, this, &MainWindow::onJumpBack);
     connect(ui->action_JumpForward, &QAction::triggered, this, &MainWindow::onJumpForward);

@@ -282,6 +282,9 @@
    <addaction name="action_SaveAs"/>
    <addaction name="action_Close"/>
    <addaction name="separator"/>
+   <addaction name="action_Print"/>
+   <addaction name="action_PrintPreview"/>
+   <addaction name="separator"/>
    <addaction name="action_Settings"/>
    <addaction name="action_AboutViMarkdown"/>
   </widget>
@@ -412,6 +415,10 @@
    </property>
   </action>
   <action name="action_PrintPreview">
+   <property name="icon">
+    <iconset resource="MainWindow.qrc">
+     <normaloff>:/MainWindow/images/print_preview.png</normaloff>:/MainWindow/images/print_preview.png</iconset>
+   </property>
    <property name="text">
     <string>Print Pre&amp;view...</string>
    </property>

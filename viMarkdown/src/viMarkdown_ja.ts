@@ -1272,6 +1272,18 @@ Do you want to save your changes?</source>
         <source>Diff with Clipboard</source>
         <translation>クリップボードと比較</translation>
     </message>
+    <message>
+        <source>Zoom &amp;In</source>
+        <translation>拡大(&amp;I)</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;Out</source>
+        <translation>縮小(&amp;O)</translation>
+    </message>
+    <message>
+        <source>Reset &amp;Zoom</source>
+        <translation>倍率リセット(&amp;Z)</translation>
+    </message>
 </context>
 <context>
     <name>MainWindowClass</name>
