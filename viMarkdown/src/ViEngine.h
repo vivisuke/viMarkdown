@@ -43,6 +43,7 @@ public:
 	ViMode mode() const { return m_mode; }
 	bool isKeisenThick() const { return m_keisenThick; }
 	void setMode(ViMode m, TextEdit *edit = nullptr);
+	void enterInsertFromIme(TextEdit *edit);
 	void setKeisenMode(bool enabled, bool thick, TextEdit *edit = nullptr);
 	QString modeLabel() const;
 	TextDocument::pos_t visualAnchor() const { return m_visualAnchor; }
@@ -159,6 +160,7 @@ private:
 	int m_insertRepeatCount = 1;
 	int m_preferredCol = -1;
 	bool m_recordingInsert = false;
+	bool m_imeImplicitInsert = false;
 	bool m_replayingDot = false;
 	int m_macroDepth = 0;
 	int m_macroSteps = 0;

@@ -850,6 +850,7 @@ void ViEngine::setEnabled(bool enabled, TextEdit *edit)
 	m_changeUndoOpen = false;
 	m_blockInsertActive = false;
 	m_recordingInsert = false;
+	m_imeImplicitInsert = false;
 	m_preferredCol = -1;
 	m_lastVisualMode = ViMode::Normal;
 	m_lastVisualAnchor = -1;
@@ -865,8 +866,10 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 		edit->document()->undoMgr().closeBlock();
 		m_changeUndoOpen = false;
 	}
-	if( m != ViMode::Insert )
+	if( m != ViMode::Insert ) {
 		m_blockInsertActive = false;
+		m_imeImplicitInsert = false;
+	}
 	const ViMode prevMode = m_mode;
 	auto isVisual = [](ViMode vm) {
 		return vm == ViMode::Visual || vm == ViMode::VisualLine || vm == ViMode::VisualBlock;
@@ -926,6 +929,18 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 		}
 		notifyMode(edit);
 	}
+}
+
+void ViEngine::enterInsertFromIme(TextEdit *edit)
+{
+	if( !m_enabled || m_mode == ViMode::Insert )
+		return;
+	if( !m_replayingDot ) {
+		m_curCmdKeys.clear();
+		m_curCmdKeys.push_back({Qt::Key_I, Qt::NoModifier, QStringLiteral("i"), false});
+		m_imeImplicitInsert = true;
+	}
+	setMode(ViMode::Insert, edit);
 }
 
 void ViEngine::setKeisenMode(bool enabled, bool thick, TextEdit *edit)
@@ -1046,6 +1061,8 @@ void ViEngine::replayDot(TextEdit *edit, int overrideCount)
 			TextCursor c = edit->textCursor();
 			c.insertText(rk.text);
 			edit->setTextCursor(c);
+			if( m_mode == ViMode::Insert )
+				m_insertSessionKeys.push_back(rk);
 		} else {
 			QKeyEvent ev(QEvent::KeyPress, rk.key, rk.modifiers, rk.text);
 			edit->replayKeyEvent(&ev);
@@ -2101,9 +2118,12 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 					edit->notifyTextChanged();
 			}
 			if( !m_replayingDot && m_recordingInsert ) {
-				m_curCmdKeys.push_back({Qt::Key_Escape, Qt::NoModifier, QString(), false});
-				m_lastEditKeys = m_curCmdKeys;
+				if( !m_imeImplicitInsert || m_curCmdKeys.size() > 1 ) {
+					m_curCmdKeys.push_back({Qt::Key_Escape, Qt::NoModifier, QString(), false});
+					m_lastEditKeys = m_curCmdKeys;
+				}
 				m_recordingInsert = false;
+				m_imeImplicitInsert = false;
 				m_curCmdKeys.clear();
 			}
 			const bool wasInsert = (m_mode == ViMode::Insert);

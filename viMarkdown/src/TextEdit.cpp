@@ -4261,7 +4261,7 @@ void TextEdit::enterInsertModeFromIme()
 	updateImeCursorPos();
 	if( !m_vi.isEnabled() || m_vi.mode() == ViMode::Insert )
 		return;
-	m_vi.setMode(ViMode::Insert, this);
+	m_vi.enterInsertFromIme(this);
 	m_caretVisible = true;
 	if( hasFocus() && m_blinkTimer )
 		m_blinkTimer->start();
