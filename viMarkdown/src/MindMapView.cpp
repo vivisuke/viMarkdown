@@ -2276,6 +2276,21 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 			event->accept();
 			return;
 		}
+		if( event->key() == Qt::Key_Plus || event->key() == Qt::Key_Equal ) {
+			zoomStep(+1);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_Minus ) {
+			zoomStep(-1);
+			event->accept();
+			return;
+		}
+		if( event->key() == Qt::Key_0 ) {
+			zoomStep(0);
+			event->accept();
+			return;
+		}
 	}
 
 	switch( event->key() ) {
@@ -2549,6 +2564,22 @@ void MindMapView::focusOutEvent(QFocusEvent *event)
 	m_pendingZ = false;
 	QWidget::focusOutEvent(event);
 	update();
+}
+
+void MindMapView::zoomStep(int dir)
+{
+	if( m_inlineEdit && m_inlineEdit->isVisible() )
+		finishInlineEdit(true);
+	const qreal newZoom = (dir == 0)
+		? 1.0
+		: qBound(0.10, m_zoom * ((dir > 0) ? 1.12 : (1.0 / 1.12)), 3.0);
+	const QPointF center(width() * 0.5, height() * 0.5);
+	const QPointF sceneBefore = (center - m_pan) / m_zoom;
+	m_zoom = newZoom;
+	m_pan = center - sceneBefore * m_zoom;
+	update();
+	if( m_onStatusMessage )
+		m_onStatusMessage(QStringLiteral("MindMap Zoom: %1%").arg(zoomPercent()));
 }
 
 void MindMapView::wheelEvent(QWheelEvent *event)

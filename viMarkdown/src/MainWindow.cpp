@@ -1059,13 +1059,21 @@ MainWindow::MainWindow(QWidget *parent)
     auto applyActiveZoom = [this](int dir) {
         QWidget *fw = QApplication::focusWidget();
         bool onPreview = false;
+        MindMapView *onMindMap = nullptr;
         for (QWidget *w = fw; w; w = w->parentWidget()) {
+            if (auto *mm = dynamic_cast<MindMapView *>(w)) {
+                onMindMap = mm;
+                break;
+            }
             if (dynamic_cast<MarkdownPreview *>(w) || dynamic_cast<MarkdownPreviewQ *>(w)) {
                 onPreview = true;
                 break;
             }
         }
-        if (onPreview) {
+        if (onMindMap) {
+            onMindMap->zoomStep(dir);
+            statusBar()->showMessage(tr("MindMap Zoom: %1%").arg(onMindMap->zoomPercent()), 5000);
+        } else if (onPreview) {
             const int newZoom = qBound(10, m_previewZoomPercent + dir * 10, 300);
             if (newZoom != m_previewZoomPercent)
                 applyPreviewZoom(newZoom);

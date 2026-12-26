@@ -26,6 +26,8 @@ public:
 	void setActiveLine(int srcLine);
 	void focusWithLine(int srcLine);
 	void resetView();
+	void zoomStep(int dir);
+	int zoomPercent() const { return qRound(m_zoom * 100.0); }
 	static QString cheatSheet(bool isJapanese);
 	void setViKeybind(bool enabled) { m_viKeybind = enabled; }
 	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }

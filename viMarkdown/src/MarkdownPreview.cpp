@@ -2277,6 +2277,17 @@ bool parseTableCaption(const QString &line, QString &outText)
 	return !outText.isEmpty();
 }
 
+bool parseFigureCaption(const QString &line, QString &outText)
+{
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') ) ++i;
+	const QStringView rest = QStringView(line).mid(i);
+	if( !rest.startsWith(u"Figure:", Qt::CaseInsensitive) )
+		return false;
+	outText = rest.mid(7).trimmed().toString();
+	return !outText.isEmpty();
+}
+
 RichBlock buildRichTableBlock(
 	const QList<QStringList> &rows,
 	const QVector<Qt::Alignment> &aligns,
@@ -2789,6 +2800,38 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	int activeListIndent = -1;
 	qreal activeListLeftMargin = 0.0;
 	bool pendingTableCaption = false;
+	bool pendingFigureCaption = false;
+	auto isFigureStartLine = [](const QString &l) -> bool {
+		if( isSvgFenceLine(l) || mdpreview::isKeisenFence(l) )
+			return true;
+		QString a, s, w, h;
+		if( parseStandaloneImageLine(l, a, s, w, h) )
+			return true;
+		int bi = 0;
+		ProtoBoxOptions bo;
+		QString bt;
+		return parseProtoBoxLine(l, bi, bo, bt);
+	};
+	auto makeFigureCaptionBlock = [&](int srcLn, const QString &rawL, const QString &capText, bool isTop, Qt::Alignment align) -> RichBlock {
+		RichBlock capBlk;
+		capBlk.srcStartLine = srcLn;
+		capBlk.srcEndLine = srcLn;
+		capBlk.blockStyle.alignment = align;
+		capBlk.blockStyle.topMargin = isTop ? 6.0 : 2.0;
+		capBlk.blockStyle.bottomMargin = isTop ? 2.0 : 6.0;
+		capBlk.blockStyle.keepWithNext = isTop;
+		capBlk.baseCharStyle.bold = true;
+		capBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
+		applyDivStackToBlock(capBlk, divStack);
+		const int srcOff = (srcLn >= 0 && srcLn < m_srcLineStarts.size() && rawL == lines[srcLn])
+			? (m_srcLineStarts[srcLn] + static_cast<int>(rawL.size() - capText.size()))
+			: -1;
+		parseInlineFormatted(capText, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans,
+		                     capBlk.baseCharStyle.fontPointSize, &cssRules, 0, &capBlk.inlineObjects,
+		                     dpr, defaultFg, &capBlk.footnoteRefs, &fnCollector,
+		                     divAncestors.isEmpty() ? nullptr : &divAncestors, srcOff, &capBlk.syncSpans);
+		return capBlk;
+	};
 	auto resetOrderedNums = [&]() {
 		for( int &n : orderedNums ) n = 0;
 	};
@@ -2845,6 +2888,22 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				}
 			}
 		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride };
+		//	図キャプション（Figure: ...）が直後の図（SVG / Keisen / 画像 / BOX）に先行、または単独配置される場合
+		if( !inCodeBlock ) {
+			QString figCapText;
+			if( parseFigureCaption(line, figCapText) ) {
+				activeListIndent = -1;
+				resetOrderedNums();
+				const bool nextIsFig = (ln + 1 < lines.size()) && isFigureStartLine(lines[ln + 1]);
+				const bool nextIsSvg = (ln + 1 < lines.size()) && isSvgFenceLine(lines[ln + 1]);
+				const Qt::Alignment figAlign = nextIsSvg
+					? Qt::AlignCenter
+					: ((!blocks.empty() && !blocks.back().image.isNull()) ? blocks.back().blockStyle.alignment : Qt::AlignCenter);
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), line, figCapText, nextIsFig, figAlign));
+				pendingFigureCaption = nextIsFig;
+				continue;
+			}
+		}
 		//	表キャプション（Table: ...）が直後の表（CSV / GFM）に先行する場合
 		if( !inCodeBlock && ln + 1 < lines.size() ) {
 			QString capText;
@@ -2933,12 +2992,17 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) )
 				svgLines.append(lines[ln]);
 			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
+			const bool hasTopFigCap = pendingFigureCaption;
+			pendingFigureCaption = false;
+			QString figBotCap;
+			const bool hasBotFigCap = (ln + 1 < lines.size() && parseFigureCaption(lines[ln + 1], figBotCap));
 			RichBlock blk;
 			blk.srcStartLine = startLn;
 			blk.srcEndLine = endLn;
 			blk.blockStyle.alignment = Qt::AlignCenter;
-			blk.blockStyle.topMargin = 6.0;
-			blk.blockStyle.bottomMargin = 6.0;
+			blk.blockStyle.topMargin = hasTopFigCap ? 2.0 : 6.0;
+			blk.blockStyle.bottomMargin = hasBotFigCap ? 2.0 : 6.0;
+			blk.blockStyle.keepWithNext = hasBotFigCap;
 			const QString svgSrc = svgLines.join(QChar('\n'));
 			QImage img = renderSvgToImage(svgSrc);
 			if( !img.isNull() ) {
@@ -2951,6 +3015,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					: QStringLiteral("[SVG: invalid markup]");
 			}
 			blocks.push_back(std::move(blk));
+			if( hasBotFigCap ) {
+				++ln;
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter));
+			}
 			continue;
 		}
 		//	罫線フェンスブロック（```keisen ... ```）
@@ -2966,6 +3034,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				keisenLineStarts.append(m_srcLineStarts[ln]);
 			}
 			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
+			const bool hasTopFigCap = pendingFigureCaption;
+			pendingFigureCaption = false;
+			QString figBotCap;
+			const bool hasBotFigCap = (ln + 1 < lines.size() && parseFigureCaption(lines[ln + 1], figBotCap));
 			int lineH = 16;
 			QVector<QVector<int>> lineCharX;
 			QImage img = mdpreview::renderKeisenBlockImage(fenceLine, keisenLines, basePt, &lineH, &lineCharX);
@@ -2974,8 +3046,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.srcStartLine = startLn;
 				blk.srcEndLine = endLn;
 				blk.blockStyle.leftMargin = 8.0;
-				blk.blockStyle.topMargin = lineH * 0.5;
-				blk.blockStyle.bottomMargin = 6.0;
+				blk.blockStyle.topMargin = hasTopFigCap ? 2.0 : (lineH * 0.5);
+				blk.blockStyle.bottomMargin = hasBotFigCap ? 2.0 : 6.0;
+				blk.blockStyle.keepWithNext = hasBotFigCap;
 				auto kd = std::make_shared<RichKeisenData>();
 				kd->rawLines = std::move(keisenLines);
 				kd->lineStartSrcPos = std::move(keisenLineStarts);
@@ -2986,6 +3059,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.keisen = std::move(kd);
 				blk.image = std::move(img);
 				blocks.push_back(std::move(blk));
+				if( hasBotFigCap ) {
+					++ln;
+					blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignLeft));
+				}
 			}
 			continue;
 		}
@@ -3689,8 +3766,21 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 			RichBlock boxBlk = buildRichBoxBlock(*root, basePt, QColor(), baseUrl(), &cssRules, orderedNums, 0, dpr, defaultFg);
 			boxBlk.srcEndLine = static_cast<int>(lastConsumedLn);
+			const bool hasTopFigCap = pendingFigureCaption;
+			pendingFigureCaption = false;
+			QString figBotCap;
+			const bool hasBotFigCap = (lastConsumedLn + 1 < lines.size() && parseFigureCaption(lines[lastConsumedLn + 1], figBotCap));
+			if( hasTopFigCap ) boxBlk.blockStyle.topMargin = 2.0;
+			if( hasBotFigCap ) {
+				boxBlk.blockStyle.bottomMargin = 2.0;
+				boxBlk.blockStyle.keepWithNext = true;
+			}
 			blocks.push_back(std::move(boxBlk));
 			ln = lastConsumedLn;
+			if( hasBotFigCap ) {
+				++ln;
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter));
+			}
 			continue;
 		}
 
@@ -3760,11 +3850,17 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
 			activeListIndent = -1;
 			resetOrderedNums();
+			const bool hasTopFigCap = pendingFigureCaption;
+			pendingFigureCaption = false;
+			QString figBotCap;
+			const bool hasBotFigCap = (ln + 1 < lines.size() && parseFigureCaption(lines[ln + 1], figBotCap));
 			RichBlock blk;
 			blk.srcStartLine = static_cast<int>(ln);
 			blk.srcEndLine = static_cast<int>(ln);
-			blk.blockStyle.topMargin = 4.0;
-			blk.blockStyle.bottomMargin = 6.0;
+			blk.blockStyle.topMargin = hasTopFigCap ? 2.0 : 4.0;
+			blk.blockStyle.bottomMargin = hasBotFigCap ? 2.0 : 6.0;
+			blk.blockStyle.keepWithNext = hasBotFigCap;
+			applyDivStackToBlock(blk, divStack);
 			QUrl url(imgSrc);
 			if( url.isRelative() && baseUrl().isValid() )
 				url = baseUrl().resolved(url);
@@ -3778,7 +3874,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.displayText = imgAlt.isEmpty() ? imgSrc : QStringLiteral("[%1]").arg(imgAlt);
 				blk.baseCharStyle.foreground = QColor(0x88, 0x88, 0x88);
 			}
+			const Qt::Alignment imgAlign = blk.blockStyle.alignment;
 			blocks.push_back(std::move(blk));
+			if( hasBotFigCap ) {
+				++ln;
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, imgAlign));
+			}
 			continue;
 		}
 
@@ -3884,9 +3985,18 @@ void MarkdownPreview::setMarkdown(TextDocument *srcDoc)
 		const int eLn = qBound(sLn, (blk.srcEndLine >= blk.srcStartLine) ? blk.srcEndLine : blk.srcStartLine, nLines - 1);
 		const RichBlockStyle &bs = blk.blockStyle;
 
+		const QString firstRaw = srcDoc->findBlockByNumber(sLn).text().trimmed();
+		const bool startsWithFence = firstRaw.startsWith(QStringLiteral("```")) || firstRaw.startsWith(QStringLiteral("~~~"));
 		if( bs.headingLevel >= 1 ) {
 			for( int ln = sLn; ln <= eLn; ++ln )
 				mgr.setLineType(ln, LineMgr::LT_HEADING);
+		} else if( startsWithFence ) {
+			mgr.setLineType(sLn, LineMgr::LT_CODE_FENCE);
+			for( int ln = sLn + 1; ln <= eLn; ++ln ) {
+				const QString raw = srcDoc->findBlockByNumber(ln).text().trimmed();
+				const bool isCloseFence = (ln == eLn) && (raw.startsWith(QStringLiteral("```")) || raw.startsWith(QStringLiteral("~~~")));
+				mgr.setLineType(ln, isCloseFence ? LineMgr::LT_CODE_FENCE : LineMgr::LT_CODE_BLOCK);
+			}
 		} else if( bs.listMarker == RichListMarker::CheckboxUnchecked || bs.listMarker == RichListMarker::CheckboxChecked ) {
 			for( int ln = sLn; ln <= eLn; ++ln )
 				mgr.setLineType(ln, LineMgr::LT_CHECKBOX);
@@ -3960,6 +4070,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 			|| trimmed.startsWith(QStringLiteral("::"))
 			|| trimmed.startsWith(QStringLiteral(">"))
 			|| trimmed.startsWith(QStringLiteral("Table:"), Qt::CaseInsensitive)
+			|| trimmed.startsWith(QStringLiteral("Figure:"), Qt::CaseInsensitive)
 			|| trimmed.startsWith(QStringLiteral("|")) )
 			return false;
 		if( line.contains(QStringLiteral("^["))
@@ -7018,6 +7129,16 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
 	QString pendingTopCaption;
+	QString pendingFigureCaption;
+	auto formatFigureCaptionLaTeX = [](const QString &cap) -> QString {
+		static const QRegularExpression kNumberedFigCap(
+			QStringLiteral(R"(^\s*(?:図|Fig\.?|Figure)\s*[0-9０-９])"),
+			QRegularExpression::CaseInsensitiveOption);
+		const bool alreadyNumbered = kNumberedFigCap.match(cap).hasMatch();
+		return QStringLiteral("%1{figure}{%2}\n")
+			.arg(alreadyNumbered ? QStringLiteral("\\captionof*") : QStringLiteral("\\captionof"),
+				 convertInlineToLaTeX(cap));
+	};
 
 	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
 		const QString &rawLine = lines[ln];
@@ -7116,6 +7237,26 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			continue;
 		}
 
+		//	Figure: キャプション
+		{
+			QString figCap;
+			if( parseFigureCaption(line, figCap) ) {
+				endParagraph();
+				closeAllLists();
+				QString a, s, w, h;
+				const bool nextIsImg = (ln + 1 < lines.size())
+					&& (isSvgFenceLine(lines[ln + 1]) || parseStandaloneImageLine(lines[ln + 1], a, s, w, h));
+				if( nextIsImg ) {
+					pendingFigureCaption = figCap;
+				} else {
+					flushMaketitleIfNeeded();
+					syncColumnsForBody();
+					body += QStringLiteral("\\begin{center}\n") + formatFigureCaptionLaTeX(figCap) + QStringLiteral("\\end{center}\n\n");
+				}
+				continue;
+			}
+		}
+
 		//	Table: キャプション（直後が表の場合）
 		{
 			QString capText;
@@ -7166,7 +7307,22 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			endParagraph();
 			closeAllLists();
 			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) ) {}
-			body += QStringLiteral("% [SVG block omitted in LaTeX export]\n\n");
+			QString botFigCap;
+			if( ln + 1 < lines.size() && parseFigureCaption(lines[ln + 1], botFigCap) )
+				++ln;
+			body += QStringLiteral("% [SVG block omitted in LaTeX export]\n");
+			if( !pendingFigureCaption.isEmpty() || !botFigCap.isEmpty() ) {
+				flushMaketitleIfNeeded();
+				syncColumnsForBody();
+				body += QStringLiteral("\\begin{center}\n");
+				if( !pendingFigureCaption.isEmpty() )
+					body += formatFigureCaptionLaTeX(pendingFigureCaption);
+				if( !botFigCap.isEmpty() )
+					body += formatFigureCaptionLaTeX(botFigCap);
+				body += QStringLiteral("\\end{center}\n");
+				pendingFigureCaption.clear();
+			}
+			body += QChar('\n');
 			continue;
 		}
 		if( mdpreview::isKeisenFence(line) || isCodeFenceLine(line) ) {
@@ -7393,8 +7549,18 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			closeAllLists();
 			flushMaketitleIfNeeded();
 			syncColumnsForBody();
-			body += QStringLiteral("\\begin{center}\n\\includegraphics[%1]{%2}\n\\end{center}\n\n")
-				.arg(latexWidthOptFromSpec(imgWSpec), imgSrc);
+			QString botFigCap;
+			if( ln + 1 < lines.size() && parseFigureCaption(lines[ln + 1], botFigCap) )
+				++ln;
+			body += QStringLiteral("\\begin{center}\n");
+			if( !pendingFigureCaption.isEmpty() ) {
+				body += formatFigureCaptionLaTeX(pendingFigureCaption);
+				pendingFigureCaption.clear();
+			}
+			body += QStringLiteral("\\includegraphics[%1]{%2}\n").arg(latexWidthOptFromSpec(imgWSpec), imgSrc);
+			if( !botFigCap.isEmpty() )
+				body += formatFigureCaptionLaTeX(botFigCap);
+			body += QStringLiteral("\\end{center}\n\n");
 			continue;
 		}
 
