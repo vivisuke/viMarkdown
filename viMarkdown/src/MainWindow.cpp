@@ -415,6 +415,7 @@ public:
 
     void clearDayInfo() {
         m_dayInfo.clear();
+        setDateTextFormat(QDate(), QTextCharFormat());
         updateCells();
     }
     void setDayInfo(const QDate &date, const DiaryDayInfo &di) {
@@ -431,23 +432,41 @@ protected:
         }
         const DiaryDayInfo &di = it.value();
         painter->save();
+        QColor bg;
         if (di.totalTodo > 0) {
             if (di.openTodo == 0) {
-                painter->fillRect(rect, QColor(0xC0, 0xF0, 0xC0));	//	全ToDo完了（淡緑）
+                bg = QColor(0xC8, 0xF2, 0xC8);	//	全ToDo完了（淡いグリーン）
             } else {
-                painter->fillRect(rect, QColor(0xF0, 0xC0, 0xC0));	//	未完ToDo有り（淡赤）
-                const int closedCount = di.totalTodo - di.openTodo;
-                const int fillH = rect.height() * closedCount / di.totalTodo;
-                if (fillH > 0) {
-                    painter->fillRect(QRect(rect.left(), rect.top() + rect.height() - fillH, rect.width(), fillH),
-                                      QColor(0xC0, 0xF0, 0xC0));
-                }
+                bg = QColor(0xFF, 0xD6, 0xE0);	//	未完ToDo有り（淡いピンク）
             }
         } else {
-            painter->fillRect(rect, QColor(0xC0, 0xC0, 0xF0));		//	Notesのみ（淡青）
+            bg = QColor(0xC8, 0xD8, 0xF8);		//	Notesのみ（淡い青）
         }
+        painter->fillRect(rect, bg);
+
+        const bool isSelected = (date == selectedDate());
+        const bool inShownMonth = (date.year() == yearShown() && date.month() == monthShown());
+        QColor fg(0x18, 0x18, 0x18);
+        if (date.dayOfWeek() == Qt::Sunday)
+            fg = QColor(0xC0, 0x20, 0x20);
+        else if (date.dayOfWeek() == Qt::Saturday)
+            fg = QColor(0x20, 0x40, 0xB8);
+        if (!inShownMonth)
+            fg.setAlpha(128);
+
+        if (isSelected) {
+            QFont f = painter->font();
+            f.setBold(true);
+            painter->setFont(f);
+            QPen selPen(palette().color(QPalette::Highlight), 2);
+            painter->setPen(selPen);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRect(rect.adjusted(1, 1, -1, -1));
+        }
+
+        painter->setPen(fg);
+        painter->drawText(rect, Qt::AlignCenter, QString::number(date.day()));
         painter->restore();
-        QCalendarWidget::paintCell(painter, rect, date);
     }
 
 private:
@@ -6654,9 +6673,6 @@ void MainWindow::onCalendarPageChanged(int year, int month)
     QDir dir(dirPath);
     if (!dir.exists()) return;
 
-    QTextCharFormat transparentFmt;
-    transparentFmt.setBackground(Qt::transparent);
-
     const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.md")}, QDir::Files);
     for (const QFileInfo &fi : files) {
         const QDate date = QDate::fromString(fi.baseName(), QStringLiteral("yyyyMMdd"));
@@ -6669,14 +6685,21 @@ void MainWindow::onCalendarPageChanged(int year, int month)
         int nUndone = 0, nDone = 0;
         for (const QString &line : content.split(QChar('\n'))) {
             const QString t = line.trimmed();
-            if (t.startsWith(QStringLiteral("- [ ] "))) ++nUndone;
-            else if (t.startsWith(QStringLiteral("- [x] "), Qt::CaseInsensitive)) ++nDone;
+            if (t.size() > 5
+                && (t[0] == QChar('-') || t[0] == QChar('*') || t[0] == QChar('+'))
+                && t[1] == QChar(' ') && t[2] == QChar('[') && t[4] == QChar(']')
+                && (t[5] == QChar(' ') || t[5] == QChar('\t')))
+            {
+                if (t[3] == QChar(' '))
+                    ++nUndone;
+                else if (t[3] == QChar('x') || t[3] == QChar('X'))
+                    ++nDone;
+            }
         }
         DiaryDayInfo di;
         di.totalTodo = nUndone + nDone;
         di.openTodo = nUndone;
         cal->setDayInfo(date, di);
-        cal->setDateTextFormat(date, transparentFmt);
     }
 }
 
