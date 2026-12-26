@@ -4562,6 +4562,10 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 
 	auto testBlockLayout = [&](const RichBlock &blk, int bi, int si) {
 		if( !blk.lineLayouts.empty() ) {
+			const qreal effLeftM = (blk.effectiveLeftMargin > 0.0) ? blk.effectiveLeftMargin : blk.blockStyle.leftMargin;
+			const qreal colAvailW = (blk.startColumnRect.isValid() && blk.startColumnRect.width() > 0.0)
+				? qMax(1.0, blk.startColumnRect.width() - effLeftM - blk.blockStyle.rightMargin)
+				: 0.0;
 			int fallbackOff = 0;
 			for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
 				const auto &ll = blk.lineLayouts[li];
@@ -4574,10 +4578,11 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 				const qreal ly = tl.position().y();
 				const qreal lh = qMax(1.0, tl.height());
 				const qreal lx = tl.position().x();
-				const qreal lw = qMax(1.0, tl.width());
+				//	lineLayouts は NoWrap 用に setLineWidth(1e6) しているため tl.width() ではなく段幅／自然幅を使う
+				const qreal lw = (colAvailW > 0.0) ? colAvailW : qMax(1.0, tl.naturalTextWidth());
 				const qreal dy = (logPt.y() < ly) ? (ly - logPt.y()) : (logPt.y() > ly + lh ? (logPt.y() - (ly + lh)) : 0.0);
 				const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > lx + lw ? (logPt.x() - (lx + lw)) : 0.0);
-				const qreal score = dy * dy + dx * dx * 4.0;
+				const qreal score = dy * dy + dx * dx * 16.0;
 				if( score < bestScore ) {
 					bestScore = score;
 					bestBlock = bi;
@@ -4599,7 +4604,7 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 				const qreal lw = qMax(1.0, tl.width());
 				const qreal dy = (logPt.y() < ly) ? (ly - logPt.y()) : (logPt.y() > ly + lh ? (logPt.y() - (ly + lh)) : 0.0);
 				const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > lx + lw ? (logPt.x() - (lx + lw)) : 0.0);
-				const qreal score = dy * dy + dx * dx * 4.0;
+				const qreal score = dy * dy + dx * dx * 16.0;
 				if( score < bestScore ) {
 					bestScore = score;
 					bestBlock = bi;
@@ -4614,7 +4619,7 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 		const qreal rx = blk.startColumnRect.right();
 		const qreal dy = (logPt.y() < blk.minY) ? (blk.minY - logPt.y()) : (logPt.y() > blk.maxY ? (logPt.y() - blk.maxY) : 0.0);
 		const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > rx ? (logPt.x() - rx) : 0.0);
-		const qreal score = dy * dy + dx * dx * 4.0;
+		const qreal score = dy * dy + dx * dx * 16.0;
 		if( score < bestScore ) {
 			bestScore = score;
 			bestBlock = bi;
@@ -4655,7 +4660,7 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 						const qreal lw = qMax(1.0, cr.width());
 						const qreal dy = (logPt.y() < ly) ? (ly - logPt.y()) : (logPt.y() > ly + lh ? (logPt.y() - (ly + lh)) : 0.0);
 						const qreal dx = (logPt.x() < lx) ? (lx - logPt.x()) : (logPt.x() > lx + lw ? (logPt.x() - (lx + lw)) : 0.0);
-						const qreal score = dy * dy + dx * dx * 4.0;
+						const qreal score = dy * dy + dx * dx * 16.0;
 						if( score < bestScore ) {
 							bestScore = score;
 							bestBlock = bi;
@@ -4667,7 +4672,7 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 				} else {
 					const qreal dy = (logPt.y() < cr.top()) ? (cr.top() - logPt.y()) : (logPt.y() > cr.bottom() ? (logPt.y() - cr.bottom()) : 0.0);
 					const qreal dx = (logPt.x() < cr.left()) ? (cr.left() - logPt.x()) : (logPt.x() > cr.right() ? (logPt.x() - cr.right()) : 0.0);
-					const qreal score = dy * dy + dx * dx * 4.0;
+					const qreal score = dy * dy + dx * dx * 16.0;
 					if( score < bestScore ) {
 						bestScore = score;
 						bestBlock = bi;
@@ -4694,7 +4699,7 @@ RichCursorPos RichTextEdit::hitTestLogicalPos(const QPointF &logPt) const
 			const QRectF &ir = blk.imageRect;
 			const qreal dy = (logPt.y() < ir.top()) ? (ir.top() - logPt.y()) : (logPt.y() > ir.bottom() ? (logPt.y() - ir.bottom()) : 0.0);
 			const qreal dx = (logPt.x() < ir.left()) ? (ir.left() - logPt.x()) : (logPt.x() > ir.right() ? (logPt.x() - ir.right()) : 0.0);
-			const qreal score = dy * dy + dx * dx * 4.0;
+			const qreal score = dy * dy + dx * dx * 16.0;
 			if( score < bestScore ) {
 				bestScore = score;
 				bestBlock = bi;
@@ -4860,10 +4865,11 @@ void RichTextEdit::paintPage(QPainter &painter, int pageIndex, bool forPrint, qr
 	if( !m_pageColumnsEnabled || pageIndex < 0 || pageIndex >= m_pageRects.size() )
 		return;
 	const QRectF &pr = m_pageRects[pageIndex];
+	//	句読点ぶら下げ・行末約物半角で右余白へはみ出す文字が切れないよう、右端は用紙端まで許容する
 	const QRectF contentClip(
 		m_pageMargins.left(),
 		m_pageMargins.top(),
-		qMax(1.0, m_pageSize.width() - m_pageMargins.left() - m_pageMargins.right()),
+		qMax(1.0, m_pageSize.width() - m_pageMargins.left()),
 		qMax(1.0, m_pageSize.height() - m_pageMargins.top() - m_pageMargins.bottom()));
 
 	painter.save();
@@ -6186,7 +6192,7 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 			const RichCursorPos up = hitTestLogicalPos(QPointF(cr.left() + 1.0, cr.top() - qMax(6.0, cr.height() * 0.5)));
 			const QRectF upR = cursorLogicalRect(up);
 			const bool movedLine = upR.isValid() && (upR.center().y() < cr.center().y() - 1.0 || up.blockIndex != cur.blockIndex || up.subIndex != cur.subIndex);
-			if( up != cur && movedLine ) {
+			if( up < cur && movedLine ) {
 				setRichCursor(up, shift, true);
 				event->accept();
 				return;
@@ -6214,7 +6220,7 @@ void RichTextEdit::keyPressEvent(QKeyEvent *event)
 			const RichCursorPos dn = hitTestLogicalPos(QPointF(cr.left() + 1.0, probeY));
 			const QRectF dnR = cursorLogicalRect(dn);
 			const bool movedLine = dnR.isValid() && (dnR.center().y() > cr.center().y() + 1.0 || dn.blockIndex != cur.blockIndex || dn.subIndex != cur.subIndex);
-			if( dn != cur && movedLine ) {
+			if( cur < dn && movedLine ) {
 				setRichCursor(dn, shift, true);
 				event->accept();
 				return;
