@@ -187,6 +187,7 @@ const QStringView KEY_LINE_SPACING_PERCENT(u"editor/lineSpacingPercent");
 const QStringView KEY_HEADING_COLOR(u"editor/headingColor");
 const QStringView KEY_EMPHASIS_COLOR(u"editor/emphasisColor");
 const QStringView KEY_SEARCH_MATCH_COLOR(u"editor/searchMatchColor");
+const QStringView KEY_CONTROL_MARK_COLOR(u"editor/controlMarkColor");
 const QStringView KEY_LINENUM_BG_COLOR(u"editor/lineNumBgColor");
 const QStringView KEY_SAVED_LINE_COLOR(u"editor/savedLineColor");
 const QStringView KEY_MODIFIED_LINE_COLOR(u"editor/modifiedLineColor");
@@ -205,6 +206,7 @@ const QStringView KEY_QUOTE_BG_COLOR(u"preview/quoteBgColor");
 const QStringView KEY_DARK_HEADING_COLOR(u"editor/dark/headingColor");
 const QStringView KEY_DARK_EMPHASIS_COLOR(u"editor/dark/emphasisColor");
 const QStringView KEY_DARK_SEARCH_MATCH_COLOR(u"editor/dark/searchMatchColor");
+const QStringView KEY_DARK_CONTROL_MARK_COLOR(u"editor/dark/controlMarkColor");
 const QStringView KEY_DARK_LINENUM_BG_COLOR(u"editor/dark/lineNumBgColor");
 const QStringView KEY_DARK_SAVED_LINE_COLOR(u"editor/dark/savedLineColor");
 const QStringView KEY_DARK_MODIFIED_LINE_COLOR(u"editor/dark/modifiedLineColor");
@@ -721,6 +723,7 @@ MainWindow::ThemeColors MainWindow::ThemeColors::defaultLight()
     c.heading      = QColor(0x80, 0x00, 0x00);
     c.emphasis     = QColor(0x00, 0x33, 0xAA);
     c.searchMatch  = QColor(0xFF, 0xF5, 0x9D);
+    c.controlMark  = QColor(0x8A, 0xB7, 0xE5);
     c.lineNumBg    = QColor(0xDC, 0xDC, 0xDC);
     c.savedLine    = QColor(0xC0, 0xE0, 0xC0);
     c.modifiedLine = QColor(0xFF, 0xFF, 0xFF);
@@ -738,6 +741,7 @@ MainWindow::ThemeColors MainWindow::ThemeColors::defaultDark()
     c.heading      = QColor(0xFF, 0x8A, 0x80);
     c.emphasis     = QColor(0x82, 0xB1, 0xFF);
     c.searchMatch  = QColor(0x66, 0x55, 0x00);
+    c.controlMark  = QColor(0x64, 0xA0, 0xDC);
     c.lineNumBg    = QColor(0x2D, 0x2D, 0x30);
     c.savedLine    = QColor(0x2E, 0x4A, 0x36);
     c.modifiedLine = QColor(0x4A, 0x4A, 0x52);
@@ -778,6 +782,7 @@ MainWindow::MainWindow(QWidget *parent)
         loadColor(KEY_HEADING_COLOR, m_lightColors.heading);
         loadColor(KEY_EMPHASIS_COLOR, m_lightColors.emphasis);
         loadColor(KEY_SEARCH_MATCH_COLOR, m_lightColors.searchMatch);
+        loadColor(KEY_CONTROL_MARK_COLOR, m_lightColors.controlMark);
         loadColor(KEY_LINENUM_BG_COLOR, m_lightColors.lineNumBg);
         loadColor(KEY_SAVED_LINE_COLOR, m_lightColors.savedLine);
         loadColor(KEY_MODIFIED_LINE_COLOR, m_lightColors.modifiedLine);
@@ -790,6 +795,7 @@ MainWindow::MainWindow(QWidget *parent)
         loadColor(KEY_DARK_HEADING_COLOR, m_darkColors.heading);
         loadColor(KEY_DARK_EMPHASIS_COLOR, m_darkColors.emphasis);
         loadColor(KEY_DARK_SEARCH_MATCH_COLOR, m_darkColors.searchMatch);
+        loadColor(KEY_DARK_CONTROL_MARK_COLOR, m_darkColors.controlMark);
         loadColor(KEY_DARK_LINENUM_BG_COLOR, m_darkColors.lineNumBg);
         loadColor(KEY_DARK_SAVED_LINE_COLOR, m_darkColors.savedLine);
         loadColor(KEY_DARK_MODIFIED_LINE_COLOR, m_darkColors.modifiedLine);
@@ -1742,6 +1748,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setHeadingColor(tc.heading);
     edit->setEmphasisColor(tc.emphasis);
     edit->setSearchMatchColor(tc.searchMatch);
+    edit->setControlMarkColor(tc.controlMark);
     edit->setLineNumBgColor(tc.lineNumBg);
     edit->setSavedLineColor(tc.savedLine);
     edit->setModifiedLineColor(tc.modifiedLine);
@@ -1787,6 +1794,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     diffEdit->setHeadingColor(tc.heading);
     diffEdit->setEmphasisColor(tc.emphasis);
     diffEdit->setSearchMatchColor(tc.searchMatch);
+    diffEdit->setControlMarkColor(tc.controlMark);
     diffEdit->setLineNumBgColor(tc.lineNumBg);
     diffEdit->setSavedLineColor(tc.savedLine);
     diffEdit->setModifiedLineColor(tc.modifiedLine);
@@ -3197,7 +3205,7 @@ void MainWindow::applyLineSpacing(int percent)
 void MainWindow::applyActiveThemeColors()
 {
     const ThemeColors &tc = activeColors();
-    applyColors(tc.heading, tc.emphasis, tc.searchMatch);
+    applyColors(tc.heading, tc.emphasis, tc.searchMatch, tc.controlMark);
     applyLineNumColors(tc.lineNumBg, tc.savedLine, tc.modifiedLine);
     if (m_tabWidget) {
         const bool dark = isSystemDarkMode();
@@ -3250,12 +3258,13 @@ void MainWindow::applyThemeIcons()
     }
 }
 
-void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch)
+void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch, const QColor &controlMark)
 {
     ThemeColors &tc = activeColors();
     if (heading.isValid()) tc.heading = heading;
     if (emphasis.isValid()) tc.emphasis = emphasis;
     if (searchMatch.isValid()) tc.searchMatch = searchMatch;
+    if (controlMark.isValid()) tc.controlMark = controlMark;
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
@@ -3263,11 +3272,13 @@ void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, cons
             edit->setHeadingColor(tc.heading);
             edit->setEmphasisColor(tc.emphasis);
             edit->setSearchMatchColor(tc.searchMatch);
+            edit->setControlMarkColor(tc.controlMark);
         }
         if (TextEdit *de = diffEditAt(i)) {
             de->setHeadingColor(tc.heading);
             de->setEmphasisColor(tc.emphasis);
             de->setSearchMatchColor(tc.searchMatch);
+            de->setControlMarkColor(tc.controlMark);
         }
     }
 }
@@ -3691,7 +3702,7 @@ void MainWindow::onSettings(int initialTab)
     addLightDarkHeader(editorForm, editorGroup);
     auto applyEditorColorsNow = [this]() {
         const ThemeColors &tc = activeColors();
-        applyColors(tc.heading, tc.emphasis, tc.searchMatch);
+        applyColors(tc.heading, tc.emphasis, tc.searchMatch, tc.controlMark);
     };
     auto applyLineNumColorsNow = [this]() {
         const ThemeColors &tc = activeColors();
@@ -3701,6 +3712,8 @@ void MainWindow::onSettings(int initialTab)
         m_lightColors.heading, m_darkColors.heading, applyEditorColorsNow);
     addColorPairRow(editorForm, editorGroup, tr("Emphasis Color:"), tr("Select Emphasis Color"),
         m_lightColors.emphasis, m_darkColors.emphasis, applyEditorColorsNow);
+    addColorPairRow(editorForm, editorGroup, tr("Newline / EOF Color:"), tr("Select Newline / EOF Color"),
+        m_lightColors.controlMark, m_darkColors.controlMark, applyEditorColorsNow);
     addColorPairRow(editorForm, editorGroup, tr("Search Match Color:"), tr("Select Search Match Color"),
         m_lightColors.searchMatch, m_darkColors.searchMatch, applyEditorColorsNow);
     addColorPairRow(editorForm, editorGroup, tr("Line Number Bg Color:"), tr("Select Line Number Background Color"),
@@ -3755,7 +3768,7 @@ void MainWindow::onSettings(int initialTab)
     fontColorLayout->addLayout(groupsRow);
 
     auto *outputGroup = new QGroupBox(tr("Output"), fontColorPage);
-    auto *outputForm = new QFormLayout(outputGroup);
+    auto *outputRow = new QHBoxLayout(outputGroup);
     auto *outputFontCombo = new QFontComboBox(outputGroup);
     outputFontCombo->setFontFilters(QFontComboBox::MonospacedFonts);
     if (!m_outputFontFamily.isEmpty())
@@ -3763,7 +3776,9 @@ void MainWindow::onSettings(int initialTab)
     connect(outputFontCombo, &QFontComboBox::currentFontChanged, this, [this](const QFont &f) {
         applyOutputFont(f.family(), m_outputFontSize);
     });
-    outputForm->addRow(tr("Font:"), outputFontCombo);
+    outputRow->addWidget(new QLabel(tr("Font:"), outputGroup));
+    outputRow->addWidget(outputFontCombo, 1);
+    outputRow->addSpacing(12);
 
     auto *outputFontSizeSpin = new QSpinBox(outputGroup);
     outputFontSizeSpin->setRange(3, 64);
@@ -3773,7 +3788,8 @@ void MainWindow::onSettings(int initialTab)
     connect(outputFontSizeSpin, &QSpinBox::valueChanged, this, [this](int val) {
         applyOutputFont(m_outputFontFamily, val);
     });
-    outputForm->addRow(tr("Font Size:"), outputFontSizeSpin);
+    outputRow->addWidget(new QLabel(tr("Font Size:"), outputGroup));
+    outputRow->addWidget(outputFontSizeSpin);
     fontColorLayout->addWidget(outputGroup);
     fontColorLayout->addStretch();
     tabs->addTab(fontColorPage, tr("Font / Color"));
@@ -4397,6 +4413,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_HEADING_COLOR, m_lightColors.heading);
         settings.setValue(KEY_EMPHASIS_COLOR, m_lightColors.emphasis);
         settings.setValue(KEY_SEARCH_MATCH_COLOR, m_lightColors.searchMatch);
+        settings.setValue(KEY_CONTROL_MARK_COLOR, m_lightColors.controlMark);
         settings.setValue(KEY_LINENUM_BG_COLOR, m_lightColors.lineNumBg);
         settings.setValue(KEY_SAVED_LINE_COLOR, m_lightColors.savedLine);
         settings.setValue(KEY_MODIFIED_LINE_COLOR, m_lightColors.modifiedLine);
@@ -4409,6 +4426,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_DARK_HEADING_COLOR, m_darkColors.heading);
         settings.setValue(KEY_DARK_EMPHASIS_COLOR, m_darkColors.emphasis);
         settings.setValue(KEY_DARK_SEARCH_MATCH_COLOR, m_darkColors.searchMatch);
+        settings.setValue(KEY_DARK_CONTROL_MARK_COLOR, m_darkColors.controlMark);
         settings.setValue(KEY_DARK_LINENUM_BG_COLOR, m_darkColors.lineNumBg);
         settings.setValue(KEY_DARK_SAVED_LINE_COLOR, m_darkColors.savedLine);
         settings.setValue(KEY_DARK_MODIFIED_LINE_COLOR, m_darkColors.modifiedLine);

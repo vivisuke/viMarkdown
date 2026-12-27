@@ -884,6 +884,16 @@ Do you want to save your changes?</source>
         <translation>検索一致色を選択</translation>
     </message>
     <message>
+        <location filename="MainWindow.cpp" line="3712"/>
+        <source>Newline / EOF Color:</source>
+        <translation>改行 / EOF 色:</translation>
+    </message>
+    <message>
+        <location filename="MainWindow.cpp" line="3712"/>
+        <source>Select Newline / EOF Color</source>
+        <translation>改行 / EOF 色を選択</translation>
+    </message>
+    <message>
         <location filename="MainWindow.cpp" line="2850"/>
         <source>Line Number Bg Color:</source>
         <translation>行番号背景色:</translation>

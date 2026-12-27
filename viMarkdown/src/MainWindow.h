@@ -149,6 +149,7 @@ private:
         QColor heading;
         QColor emphasis;
         QColor searchMatch;
+        QColor controlMark;
         QColor lineNumBg;
         QColor savedLine;
         QColor modifiedLine;
@@ -167,7 +168,7 @@ private:
     void applyActiveThemeColors();
     void applyThemeIcons();
     void applyLineSpacing(int percent);
-    void applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch);
+    void applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch, const QColor &controlMark);
     void applyLineNumColors(const QColor &bg, const QColor &saved, const QColor &modified);
     void applyTableColors(const QColor &header, const QColor &zebra1, const QColor &zebra2);
     void applyPreviewBlockBgColors(const QColor &codeBg, const QColor &quoteBg);

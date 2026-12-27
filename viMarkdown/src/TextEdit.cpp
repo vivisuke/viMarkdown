@@ -190,7 +190,8 @@ struct HighlightSpan {
 
 //	論理行 1 行を解析して Markdown の強調スパンを返す（オンデマンド解析）
 QVector<HighlightSpan> highlightMarkdownLine(const QString &lineText, LineMgr::LineType lineType,
-                                             const QColor &headingColor, const QColor &emphColor)
+                                             const QColor &headingColor, const QColor &emphColor,
+                                             const QColor &controlMarkColor)
 {
 	QVector<HighlightSpan> spans;
 	if( lineText.isEmpty() )
@@ -204,7 +205,7 @@ QVector<HighlightSpan> highlightMarkdownLine(const QString &lineText, LineMgr::L
 		return spans;
 	}
 
-	static const QColor kBrColor(100, 160, 220, 0xc0);	//	改行マーク・EOF と同色
+	const QColor &kBrColor = controlMarkColor;	//	改行マーク・EOF と同色
 	//	インラインコード（`...` / ``...``）範囲を収集し、強調ハイライト対象から除外する
 	auto collectCodeRanges = [&](qsizetype from) {
 		QVector<QPair<qsizetype, qsizetype>> ranges;
@@ -1147,6 +1148,13 @@ void TextEdit::setEmphasisColor(const QColor &color)
 {
 	if( !color.isValid() || m_emphasisColor == color ) return;
 	m_emphasisColor = color;
+	viewport()->update();
+}
+
+void TextEdit::setControlMarkColor(const QColor &color)
+{
+	if( !color.isValid() || m_controlMarkColor == color ) return;
+	m_controlMarkColor = color;
 	viewport()->update();
 }
 
@@ -3951,7 +3959,7 @@ void TextEdit::paintEvent(QPaintEvent *event)
 		};
 		qsizetype pos = 0;
 		const qsizetype n = subText.size();
-		const QColor wsColor(100, 160, 220, 0xc0);
+		const QColor &wsColor = m_controlMarkColor;
 		while( pos < n ) {
 			if( subText[pos] == QChar(0x3000) ) {
 				const int zw = fm.horizontalAdvance(QChar(0x3000));
@@ -4043,7 +4051,7 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				QString logicalText = m_doc.findBlockByNumber(ln).text();
 				if( logicalText.endsWith(QChar('\n')) ) logicalText.chop(1);
 				if( mdHL )
-					cachedSpans = highlightMarkdownLine(logicalText, mgr.lineType(ln), m_headingColor, m_emphasisColor);
+					cachedSpans = highlightMarkdownLine(logicalText, mgr.lineType(ln), m_headingColor, m_emphasisColor, m_controlMarkColor);
 				if( hasSearchHL && !logicalText.isEmpty() ) {
 					auto it = m_searchHighlightRe.globalMatch(logicalText);
 					while( it.hasNext() ) {
@@ -4124,7 +4132,7 @@ void TextEdit::paintEvent(QPaintEvent *event)
 			const int yStart = yTop + 2;
 			const int yMid = yTop + (h * 3) / 4;
 			const int head = qMax(2, h / 6);
-			painter.setPen(QColor(100, 160, 220, 0xc0));
+			painter.setPen(m_controlMarkColor);
 			painter.drawLine(xRight, yStart, xRight, yMid);
 			painter.drawLine(xStart, yMid, xRight, yMid);
 			painter.drawLine(xStart, yMid, xStart + head, yMid - head);
@@ -4146,7 +4154,7 @@ void TextEdit::paintEvent(QPaintEvent *event)
 			if( hasNewline ) {
 				drawReturnMark(xEnd + 1);
 			} else if( viewLine == mgr.viewLineCount() - 1 ) {
-				painter.setPen(QColor(100, 160, 220, 0xc0));
+				painter.setPen(m_controlMarkColor);
 				painter.drawText(xEnd + 2, yBase, QStringLiteral("EOF"));
 			}
 		} else {
@@ -4165,7 +4173,7 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				}
 			}
 			if( !hasNewline && viewLine == mgr.viewLineCount() - 1 && m_doc.characterCount() > 0 ) {
-				painter.setPen(QColor(100, 160, 220, 0xc0));
+				painter.setPen(m_controlMarkColor);
 				painter.drawText(xEnd + 2, yBase, QStringLiteral("EOF"));
 			}
 		}
