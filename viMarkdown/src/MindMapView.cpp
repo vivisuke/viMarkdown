@@ -574,6 +574,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	bool inCodeBlock = false;
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
+	Node *abstractParent = nullptr;
 	int headingNumBase = 0;
 	int headingNums[6] = {0, 0, 0, 0, 0, 0};
 	QChar codeFenceChar;
@@ -689,15 +690,49 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			}
 			continue;
 		}
+		if( abstractParent ) {
+			const QString t = line.trimmed();
+			bool isClose = (t.size() >= 3);
+			for( qsizetype k = 0; isClose && k < t.size(); ++k ) {
+				if( t[k] != QChar(':') )
+					isClose = false;
+			}
+			if( isClose ) {
+				abstractParent = nullptr;
+				continue;
+			}
+			if( t.isEmpty() || (t.startsWith(QStringLiteral("<!--")) && t.endsWith(QStringLiteral("-->"))) )
+				continue;
+			auto n = std::make_shared<Node>();
+			n->text = cleanInlineMarkdown(t);
+			if( n->text.isEmpty() )
+				n->text = t;
+			n->rawContent = line;
+			n->srcLine = ln;
+			abstractParent->children.append(n);
+			continue;
+		}
 		{
 			const QString t = line.trimmed();
 			if( t.startsWith(QStringLiteral(":::")) ) {
 				qsizetype c = 0;
 				while( c < t.size() && t[c] == QChar(':') )
 					++c;
-				if( QStringView(t).mid(c).trimmed().compare(u"style", Qt::CaseInsensitive) == 0 ) {
+				const QStringView after = QStringView(t).mid(c).trimmed();
+				if( after.compare(u"style", Qt::CaseInsensitive) == 0 ) {
 					inStyleBlock = true;
 					styleIsFence = true;
+					continue;
+				}
+				if( after.compare(u"abstract", Qt::CaseInsensitive) == 0
+					|| after.compare(u"abstruct", Qt::CaseInsensitive) == 0 )
+				{
+					listStack.clear();
+					auto n = std::make_shared<Node>();
+					n->text = QStringLiteral("Abstract");
+					n->srcLine = ln;
+					currentHeadingParent()->children.append(n);
+					abstractParent = n.get();
 					continue;
 				}
 			} else if( t.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
@@ -720,6 +755,20 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		}
 		if( trimmed.startsWith(QStringLiteral("<!--")) && trimmed.endsWith(QStringLiteral("-->")) )
 			continue;
+		//	レイアウト制御ディレクティブ（::pagelayout / ::columns / ::justify / ::toc）はマインドマップ非表示
+		if( trimmed.startsWith(QStringLiteral("::")) && !trimmed.startsWith(QStringLiteral(":::")) ) {
+			const QString low = trimmed.toLower();
+			if( low.startsWith(QStringLiteral("::pagelayout="))
+				|| low.startsWith(QStringLiteral("::page-layout="))
+				|| low.startsWith(QStringLiteral("::page_layout="))
+				|| low.startsWith(QStringLiteral("::columns="))
+				|| low.startsWith(QStringLiteral("::justify="))
+				|| low == QStringLiteral("::toc")
+				|| low.startsWith(QStringLiteral("::toc ")) )
+			{
+				continue;
+			}
+		}
 
 		QString parsed;
 		QString rawPref;

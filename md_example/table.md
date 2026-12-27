@@ -1,10 +1,11 @@
 Table:表１ なんとか
-| xxxxx | < | zzzzzz |
-| xxxxx | XXX | zzzzzz |
-| --- | --- | --- |
-| r   | c   | 1   |
-| ^ | 漢字カナ | < |
-| r | c | xx1592653 |
+```csv{header=2}
+xxxxx,<,zzzzzz
+xxxxx,XXX,zzzzzz
+r,c,1
+^,漢字カナ,<
+r,c,xx1592653
+```
 Table:※
 
 Table:表２ なんとか
