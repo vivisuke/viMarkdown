@@ -4928,10 +4928,77 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 		const int totalPages = static_cast<int>(m_pageRects.size());
 		QFont badgeFont = font();
 		badgeFont.setPointSizeF(9.0);
+		auto drawPageGaussianShadow = [&](const QRectF &pageR) {
+			constexpr qreal r = 12.0;
+			const QRectF sr = pageR.translated(1.5, 3.5);
+			const QColor baseCol = isDark ? QColor(0, 0, 0) : QColor(15, 23, 42);
+			const qreal maxAlpha = isDark ? 120.0 : 48.0;
+			static constexpr qreal kStops[6][2] = {
+				{ 0.00, 1.00 },
+				{ 0.20, 0.78 },
+				{ 0.42, 0.44 },
+				{ 0.65, 0.17 },
+				{ 0.85, 0.04 },
+				{ 1.00, 0.00 },
+			};
+			auto applyStops = [&](QGradient &g) {
+				for( const auto &st : kStops ) {
+					QColor c = baseCol;
+					c.setAlpha(qRound(maxAlpha * st[1]));
+					g.setColorAt(st[0], c);
+				}
+			};
+			p.save();
+			p.setPen(Qt::NoPen);
+			//	中央（ページ矩形の下敷き＋オフセット露出部）
+			{
+				QColor c = baseCol;
+				c.setAlpha(qRound(maxAlpha));
+				p.fillRect(sr, c);
+			}
+			//	上下左右の 4 辺（リニアグラデーション）
+			{
+				QLinearGradient gTop(0.0, sr.top(), 0.0, sr.top() - r);
+				applyStops(gTop);
+				p.fillRect(QRectF(sr.left(), sr.top() - r, sr.width(), r), gTop);
+
+				QLinearGradient gBot(0.0, sr.bottom(), 0.0, sr.bottom() + r);
+				applyStops(gBot);
+				p.fillRect(QRectF(sr.left(), sr.bottom(), sr.width(), r), gBot);
+
+				QLinearGradient gLeft(sr.left(), 0.0, sr.left() - r, 0.0);
+				applyStops(gLeft);
+				p.fillRect(QRectF(sr.left() - r, sr.top(), r, sr.height()), gLeft);
+
+				QLinearGradient gRight(sr.right(), 0.0, sr.right() + r, 0.0);
+				applyStops(gRight);
+				p.fillRect(QRectF(sr.right(), sr.top(), r, sr.height()), gRight);
+			}
+			//	4 隅（ラジアルグラデーション）
+			{
+				QRadialGradient gTL(QPointF(sr.left(), sr.top()), r);
+				applyStops(gTL);
+				p.fillRect(QRectF(sr.left() - r, sr.top() - r, r, r), gTL);
+
+				QRadialGradient gTR(QPointF(sr.right(), sr.top()), r);
+				applyStops(gTR);
+				p.fillRect(QRectF(sr.right(), sr.top() - r, r, r), gTR);
+
+				QRadialGradient gBL(QPointF(sr.left(), sr.bottom()), r);
+				applyStops(gBL);
+				p.fillRect(QRectF(sr.left() - r, sr.bottom(), r, r), gBL);
+
+				QRadialGradient gBR(QPointF(sr.right(), sr.bottom()), r);
+				applyStops(gBR);
+				p.fillRect(QRectF(sr.right(), sr.bottom(), r, r), gBR);
+			}
+			p.restore();
+		};
 		for( int pi = 0; pi < totalPages; ++pi ) {
 			const QRectF &pr = m_pageRects[pi];
-			if( pr.bottom() < visTop || pr.top() > visBottom )
+			if( pr.bottom() + 18.0 < visTop || pr.top() - 18.0 > visBottom )
 				continue;
+			drawPageGaussianShadow(pr);
 			p.fillRect(pr, palette().base());
 			p.setPen(QPen(borderCol, 1.0));
 			p.drawRect(pr);
