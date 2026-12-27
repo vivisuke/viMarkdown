@@ -204,7 +204,62 @@ QVector<HighlightSpan> highlightMarkdownLine(const QString &lineText, LineMgr::L
 		return spans;
 	}
 
+	static const QColor kBrColor(100, 160, 220, 0xc0);	//	改行マーク・EOF と同色
+	//	インラインコード（`...` / ``...``）範囲を収集し、強調ハイライト対象から除外する
+	auto collectCodeRanges = [&](qsizetype from) {
+		QVector<QPair<qsizetype, qsizetype>> ranges;
+		for( qsizetype i = from; i < lineText.size(); ) {
+			if( lineText[i] == QChar('`') ) {
+				qsizetype ticks = 0;
+				while( i + ticks < lineText.size() && lineText[i + ticks] == QChar('`') )
+					++ticks;
+				qsizetype closePos = -1;
+				for( qsizetype pos = i + ticks; pos < lineText.size(); ) {
+					if( lineText[pos] == QChar('`') ) {
+						qsizetype run = 0;
+						while( pos + run < lineText.size() && lineText[pos + run] == QChar('`') )
+							++run;
+						if( run == ticks ) {
+							closePos = pos + ticks;
+							break;
+						}
+						pos += run;
+					} else {
+						++pos;
+					}
+				}
+				if( closePos > i ) {
+					ranges.push_back({i, closePos});
+					i = closePos;
+					continue;
+				}
+				i += ticks;
+				continue;
+			}
+			++i;
+		}
+		return ranges;
+	};
+	auto overlapsAny = [](const QVector<QPair<qsizetype, qsizetype>> &ranges, qsizetype s, qsizetype len) -> bool {
+		const qsizetype e = s + len;
+		for( const auto &cr : ranges ) {
+			if( s < cr.second && e > cr.first )
+				return true;
+		}
+		return false;
+	};
+	auto collectBrSpans = [&](qsizetype from, const QVector<QPair<qsizetype, qsizetype>> &codeRanges) {
+		qsizetype pos = from;
+		while( (pos = lineText.indexOf(QStringLiteral(":br:"), pos)) >= 0 ) {
+			if( !overlapsAny(codeRanges, pos, 4) )
+				spans.push_back({pos, 4, kBrColor});
+			pos += 4;
+		}
+	};
+
 	if( lineType == LineMgr::LT_HEADING ) {
+		if( lineText.contains(QStringLiteral(":br:")) )
+			collectBrSpans(0, collectCodeRanges(0));
 		spans.push_back({0, lineText.size(), headingColor});
 		return spans;
 	}
@@ -232,46 +287,9 @@ QVector<HighlightSpan> highlightMarkdownLine(const QString &lineText, LineMgr::L
 			inlineStart += 2;	//	番号付きリストマーカー（"1. " 等）をスキップ
 	}
 
-	//	インラインコード（`...` / ``...``）範囲を収集し、強調ハイライト対象から除外する
-	QVector<QPair<qsizetype, qsizetype>> codeRanges;
-	for( qsizetype i = inlineStart; i < lineText.size(); ) {
-		if( lineText[i] == QChar('`') ) {
-			qsizetype ticks = 0;
-			while( i + ticks < lineText.size() && lineText[i + ticks] == QChar('`') )
-				++ticks;
-			qsizetype closePos = -1;
-			for( qsizetype pos = i + ticks; pos < lineText.size(); ) {
-				if( lineText[pos] == QChar('`') ) {
-					qsizetype run = 0;
-					while( pos + run < lineText.size() && lineText[pos + run] == QChar('`') )
-						++run;
-					if( run == ticks ) {
-						closePos = pos + ticks;
-						break;
-					}
-					pos += run;
-				} else {
-					++pos;
-				}
-			}
-			if( closePos > i ) {
-				codeRanges.push_back({i, closePos});
-				i = closePos;
-				continue;
-			}
-			i += ticks;
-			continue;
-		}
-		++i;
-	}
-	auto overlapsCode = [&](qsizetype s, qsizetype len) -> bool {
-		const qsizetype e = s + len;
-		for( const auto &cr : codeRanges ) {
-			if( s < cr.second && e > cr.first )
-				return true;
-		}
-		return false;
-	};
+	const QVector<QPair<qsizetype, qsizetype>> codeRanges = collectCodeRanges(inlineStart);
+	if( lineText.contains(QStringLiteral(":br:")) )
+		collectBrSpans(inlineStart, codeRanges);
 
 	static const QRegularExpression reBoldItalic(QStringLiteral(R"(\*\*\*([^\*]+)\*\*\*)"));
 	static const QRegularExpression reBold(QStringLiteral(R"((?<![\*\\])\*\*([^\\\*]+)\*\*)"));
@@ -282,7 +300,7 @@ QVector<HighlightSpan> highlightMarkdownLine(const QString &lineText, LineMgr::L
 		auto it = re.globalMatch(lineText, inlineStart);
 		while( it.hasNext() ) {
 			auto m = it.next();
-			if( !overlapsCode(m.capturedStart(), m.capturedLength()) )
+			if( !overlapsAny(codeRanges, m.capturedStart(), m.capturedLength()) )
 				spans.push_back({m.capturedStart(), m.capturedLength(), emphColor});
 		}
 	};
