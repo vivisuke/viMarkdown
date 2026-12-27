@@ -592,8 +592,8 @@ void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inO
 	}
 }
 
-//	行頭の ::pagelayout=ON/OFF および ::columns=0..4 ディレクティブを判定・適用する
-bool parseColonLayoutDirective(const QString &line, int &inOutColumns, int &inOutPageLayout)
+//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF ディレクティブを判定・適用する
+bool parseColonLayoutDirective(const QString &line, int &inOutColumns, int &inOutPageLayout, int *inOutJustify = nullptr)
 {
 	const QString t = line.trimmed();
 	if( !t.startsWith(QStringLiteral("::")) || t.startsWith(QStringLiteral(":::")) )
@@ -620,6 +620,21 @@ bool parseColonLayoutDirective(const QString &line, int &inOutColumns, int &inOu
 			inOutColumns = 0;
 		else
 			inOutColumns = qBound(1, val.toInt(), 4);
+		return true;
+	}
+	static const QRegularExpression reJustify(
+		QStringLiteral(R"(^::justify\s*=\s*(on|off|true|false|1|0|default|reset|auto)$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reJustify.match(t); m.hasMatch() ) {
+		if( inOutJustify ) {
+			const QString val = m.captured(1).toLower();
+			if( val == QStringLiteral("on") || val == QStringLiteral("true") || val == QStringLiteral("1") )
+				*inOutJustify = 1;
+			else if( val == QStringLiteral("off") || val == QStringLiteral("false") || val == QStringLiteral("0") )
+				*inOutJustify = 0;
+			else
+				*inOutJustify = -1;
+		}
 		return true;
 	}
 	return false;
@@ -2848,6 +2863,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	bool styleIsFence = false;
 	int activeColumnsOverride = 0;
 	int docPageLayoutOverride = -1;
+	int activeJustifyOverride = -1;
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
 	QVector<ProtoDivStyle> divStack;
@@ -3106,7 +3122,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
-		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride) ) {
+		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride) ) {
 			m_hasLayoutDirectives = true;
 			activeListIndent = -1;
 			resetOrderedNums();
@@ -3405,7 +3421,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		if( isAbstractFenceOpen(line) ) {
 			activeListIndent = -1;
 			resetOrderedNums();
-			const Qt::Alignment absAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
+			const bool effJustify = (activeJustifyOverride < 0) ? m_justifyBody : (activeJustifyOverride != 0);
+			const Qt::Alignment absAlign = effJustify ? Qt::AlignJustify : Qt::AlignLeft;
 			const QVector<ProtoCssAncestor> *absAnc = divAncestors.isEmpty() ? nullptr : &divAncestors;
 			bool firstAbsLine = true;
 			const size_t absStartBlock = blocks.size();
@@ -3819,7 +3836,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			continue;
 		}
 
-		const Qt::Alignment bodyAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
+		const bool effJustify = (activeJustifyOverride < 0) ? m_justifyBody : (activeJustifyOverride != 0);
+		const Qt::Alignment bodyAlign = effJustify ? Qt::AlignJustify : Qt::AlignLeft;
 		int indent = 0;
 		bool checked = false;
 		if( parseCheckboxLine(line, indent, checked, parsedText) ) {

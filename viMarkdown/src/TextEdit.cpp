@@ -759,6 +759,8 @@ public:
 			QStringLiteral("::pagelayout=ON"),
 			QStringLiteral("::pagelayout=OFF"),
 			QStringLiteral("::columns=|"),
+			QStringLiteral("::justify=ON"),
+			QStringLiteral("::justify=OFF"),
 			QStringLiteral(R"(:::abstract\n|\n:::\n)"),
 			QStringLiteral(R"(:::style\n  |\n:::\n)"),
 		};
@@ -771,6 +773,8 @@ public:
 			QStringLiteral("::pagelayout=ON      : enable page layout mode"),
 			QStringLiteral("::pagelayout=OFF     : disable page layout mode"),
 			QStringLiteral("::columns=           : column count (0=default, 1-4)"),
+			QStringLiteral("::justify=ON         : enable body text justification"),
+			QStringLiteral("::justify=OFF        : disable body text justification"),
 			QStringLiteral(":::abstract ... :::  : abstract block (75% width)"),
 			QStringLiteral(":::style ... :::     : CSS style block"),
 		};
