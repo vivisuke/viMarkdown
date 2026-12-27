@@ -868,6 +868,35 @@ struct ProtoFootnoteCollector {
 	QVector<QPair<int, QString>> entries;
 };
 
+thread_local const QHash<QString, QString> *s_activeRefLabels = nullptr;
+
+struct ScopedRefLabels {
+	const QHash<QString, QString> *prev = nullptr;
+	explicit ScopedRefLabels(const QHash<QString, QString> *labels) : prev(s_activeRefLabels) {
+		s_activeRefLabels = labels;
+	}
+	~ScopedRefLabels() {
+		s_activeRefLabels = prev;
+	}
+};
+
+QString extractCaptionLabel(const QString &capText, QString *outLabelKey = nullptr)
+{
+	if( outLabelKey )
+		outLabelKey->clear();
+	static const QRegularExpression kLabelRe(
+		QStringLiteral(R"(\s*\{\s*#((?:tbl|fig):[^\s\}]+)\s*\})"),
+		QRegularExpression::CaseInsensitiveOption);
+	const QRegularExpressionMatch m = kLabelRe.match(capText);
+	if( !m.hasMatch() )
+		return capText;
+	if( outLabelKey )
+		*outLabelKey = m.captured(1).toLower();
+	QString cleaned = capText;
+	cleaned.remove(m.capturedStart(0), m.capturedLength(0));
+	return cleaned.trimmed();
+}
+
 void parseInlineFormatted(
 	const QString &text,
 	const RichCharStyle &curStyle,
@@ -898,6 +927,7 @@ void parseInlineFormatted(
 	if( len == 0 )
 		return;
 	//	プレーンテキスト高速パス：インライン記法トリガー文字が無ければ一括追加
+	const bool checkRefLabels = (s_activeRefLabels && !s_activeRefLabels->isEmpty());
 	bool hasSpecial = false;
 	const QChar *rawData = text.constData();
 	for( qsizetype k = 0; k < len; ++k ) {
@@ -908,6 +938,10 @@ void parseInlineFormatted(
 			case '!':  case '^': case '[': case '<':
 			case '*':  case '~': case '_': case ':':
 				hasSpecial = true;
+				break;
+			case '{':
+				if( checkRefLabels )
+					hasSpecial = true;
 				break;
 			default:
 				break;
@@ -956,6 +990,31 @@ void parseInlineFormatted(
 				outSyncSpans->push_back({srcBasePos + static_cast<int>(i + 1), dispStart, 1, depth});
 			i += 2;
 			continue;
+		}
+
+		//	図表相互参照（{@tbl:name} / {@fig:name}）
+		if( checkRefLabels && ch == QChar('{') && i + 4 < len && text[i + 1] == QChar('@') ) {
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('}') ) { closeBrace = pos; break; }
+				if( text[pos].isSpace() || text[pos] == QChar('{') ) break;
+			}
+			if( closeBrace > i + 2 ) {
+				const QString key = text.mid(i + 2, closeBrace - (i + 2)).toLower();
+				const auto it = s_activeRefLabels->constFind(key);
+				if( it != s_activeRefLabels->constEnd() ) {
+					flushPlain();
+					const QString &resolved = it.value();
+					const int dispStart = static_cast<int>(outText.size());
+					appendStyledText(outText, outSpans, resolved, curStyle, hasCustomStyle);
+					if( outSyncSpans && srcBasePos >= 0 ) {
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, 0, depth});
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(closeBrace + 1), dispStart + static_cast<int>(resolved.size()), 0, depth});
+					}
+					i = closeBrace + 1;
+					continue;
+				}
+			}
 		}
 
 		//	HTML 文字実体参照
@@ -2851,20 +2910,164 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		capBlk.baseCharStyle.bold = true;
 		capBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
 		applyDivStackToBlock(capBlk, divStack);
+		const QString cleanCap = extractCaptionLabel(capText);
 		if( autoNumber ) {
-			const QString figPrefix = nextFigureCaptionPrefix(capText);
+			const QString figPrefix = nextFigureCaptionPrefix(cleanCap);
 			if( !figPrefix.isEmpty() )
 				capBlk.displayText.append(figPrefix);
 		}
-		const int srcOff = (srcLn >= 0 && srcLn < m_srcLineStarts.size() && rawL == lines[srcLn])
-			? (m_srcLineStarts[srcLn] + static_cast<int>(rawL.size() - capText.size()))
-			: -1;
-		parseInlineFormatted(capText, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans,
+		int srcOff = -1;
+		if( srcLn >= 0 && srcLn < m_srcLineStarts.size() && rawL == lines[srcLn] ) {
+			const qsizetype capIdx = rawL.indexOf(cleanCap);
+			if( capIdx >= 0 )
+				srcOff = m_srcLineStarts[srcLn] + static_cast<int>(capIdx);
+		}
+		parseInlineFormatted(cleanCap, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans,
 		                     capBlk.baseCharStyle.fontPointSize, &cssRules, 0, &capBlk.inlineObjects,
 		                     dpr, defaultFg, &capBlk.footnoteRefs, &fnCollector,
 		                     divAncestors.isEmpty() ? nullptr : &divAncestors, srcOff, &capBlk.syncSpans);
 		return capBlk;
 	};
+	//	相互参照ラベル（{#tbl:name} / {#fig:name}）を事前収集（前方参照対応）
+	QHash<QString, QString> refLabels;
+	{
+		bool preInStyle = false;
+		bool preStyleFence = false;
+		bool preInHtmlCmt = false;
+		int preTblNum = 0;
+		int preFigNum = 0;
+		bool prePendingTblCap = false;
+		bool prePendingFigCap = false;
+		auto regTblLabel = [&](const QString &cap) {
+			++preTblNum;
+			QString key;
+			extractCaptionLabel(cap, &key);
+			if( !key.isEmpty() ) {
+				refLabels.insert(key, isJapaneseUi
+					? QStringLiteral("表%1.").arg(preTblNum)
+					: QStringLiteral("Table %1.").arg(preTblNum));
+			}
+		};
+		auto regFigLabel = [&](const QString &cap) {
+			++preFigNum;
+			QString key;
+			extractCaptionLabel(cap, &key);
+			if( !key.isEmpty() ) {
+				refLabels.insert(key, isJapaneseUi
+					? QStringLiteral("図%1.").arg(preFigNum)
+					: QStringLiteral("Figure %1.").arg(preFigNum));
+			}
+		};
+		for( qsizetype pln = 0; pln < lines.size(); ++pln ) {
+			const QString &rawL = lines[pln];
+			if( preInStyle ) {
+				if( preStyleFence ) {
+					if( isStyleFenceClose(rawL) ) { preInStyle = false; preStyleFence = false; }
+				} else if( rawL.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+					preInStyle = false;
+				}
+				continue;
+			}
+			bool cmtOnly = false;
+			const QString pl = stripHtmlComments(rawL, preInHtmlCmt, cmtOnly);
+			if( cmtOnly ) continue;
+			if( isStyleFenceOpen(pl) ) { preInStyle = true; preStyleFence = true; continue; }
+			const QString pts = pl.trimmed();
+			if( pts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
+				&& pts.size() >= 7 && (pts[6] == QChar('>') || pts[6].isSpace()) ) {
+				if( !pts.contains(QStringLiteral("</style>"), Qt::CaseInsensitive) ) {
+					preInStyle = true;
+					preStyleFence = false;
+				}
+				continue;
+			}
+			if( isAbstractFenceOpen(pl) ) {
+				while( ++pln < lines.size() && !isStyleFenceClose(lines[pln]) ) {}
+				continue;
+			}
+			QString figCap;
+			if( parseFigureCaption(pl, figCap) ) {
+				regFigLabel(figCap);
+				prePendingFigCap = (pln + 1 < lines.size()) && isFigureStartLine(lines[pln + 1]);
+				continue;
+			}
+			QString tblCap;
+			if( pln + 1 < lines.size() && parseTableCaption(pl, tblCap)
+				&& (isCsvFenceLine(lines[pln + 1]) || findGfmSepLine(lines, static_cast<int>(pln + 1)) > static_cast<int>(pln + 1)) )
+			{
+				regTblLabel(tblCap);
+				prePendingTblCap = true;
+				continue;
+			}
+			if( isCsvFenceLine(pl) ) {
+				while( ++pln < lines.size() && !isCodeFenceLine(lines[pln]) ) {}
+				const bool hadTop = prePendingTblCap;
+				prePendingTblCap = false;
+				QString footCap;
+				if( pln + 1 < lines.size() && parseTableCaption(lines[pln + 1], footCap) ) {
+					++pln;
+					if( !hadTop )
+						regTblLabel(footCap);
+				}
+				continue;
+			}
+			if( isSvgFenceLine(pl) || mdpreview::isKeisenFence(pl) ) {
+				while( ++pln < lines.size() && !isCodeFenceLine(lines[pln]) ) {}
+				const bool hadTop = prePendingFigCap;
+				prePendingFigCap = false;
+				QString botFig;
+				if( pln + 1 < lines.size() && parseFigureCaption(lines[pln + 1], botFig) ) {
+					++pln;
+					if( !hadTop )
+						regFigLabel(botFig);
+				}
+				continue;
+			}
+			if( isCodeFenceLine(pl) ) {
+				while( ++pln < lines.size() && !isCodeFenceLine(lines[pln]) ) {}
+				continue;
+			}
+			if( pln + 1 < lines.size() ) {
+				const int sepLn = findGfmSepLine(lines, static_cast<int>(pln));
+				if( sepLn > static_cast<int>(pln) ) {
+					pln = sepLn;
+					bool tc = false;
+					while( pln + 1 < lines.size() ) {
+						bool tco = false;
+						const QString cl = stripHtmlComments(lines[pln + 1], tc, tco);
+						if( tco ) { ++pln; continue; }
+						QStringList dummyC;
+						if( !parseGfmRow(cl, dummyC) ) break;
+						++pln;
+					}
+					const bool hadTop = prePendingTblCap;
+					prePendingTblCap = false;
+					QString footCap;
+					if( pln + 1 < lines.size() && parseTableCaption(lines[pln + 1], footCap) ) {
+						++pln;
+						if( !hadTop )
+							regTblLabel(footCap);
+					}
+					continue;
+				}
+			}
+			QString ia, is, iw, ih;
+			if( parseStandaloneImageLine(pl, ia, is, iw, ih) ) {
+				const bool hadTop = prePendingFigCap;
+				prePendingFigCap = false;
+				QString botFig;
+				if( pln + 1 < lines.size() && parseFigureCaption(lines[pln + 1], botFig) ) {
+					++pln;
+					if( !hadTop )
+						regFigLabel(botFig);
+				}
+				continue;
+			}
+			prePendingTblCap = false;
+			prePendingFigCap = false;
+		}
+	}
+	ScopedRefLabels refLabelsGuard(&refLabels);
 	auto resetOrderedNums = [&]() {
 		for( int &n : orderedNums ) n = 0;
 	};
@@ -2953,13 +3156,17 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				capBlk.blockStyle.keepWithNext = true;
 				capBlk.baseCharStyle.bold = true;
 				capBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
-				const QString tblPrefix = nextTableCaptionPrefix(capText);
+				const QString cleanCap = extractCaptionLabel(capText);
+				const QString tblPrefix = nextTableCaptionPrefix(cleanCap);
 				if( !tblPrefix.isEmpty() )
 					capBlk.displayText.append(tblPrefix);
-				const int capSrcOff = (line == lines[ln])
-					? (m_srcLineStarts[ln] + static_cast<int>(line.size() - capText.size()))
-					: -1;
-				parseInlineFormatted(capText, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans, capBlk.baseCharStyle.fontPointSize, &cssRules, 0, &capBlk.inlineObjects, dpr, defaultFg, &capBlk.footnoteRefs, &fnCollector, divAncestors.isEmpty() ? nullptr : &divAncestors, capSrcOff, &capBlk.syncSpans);
+				int capSrcOff = -1;
+				if( line == lines[ln] ) {
+					const qsizetype capIdx = line.indexOf(cleanCap);
+					if( capIdx >= 0 )
+						capSrcOff = m_srcLineStarts[ln] + static_cast<int>(capIdx);
+				}
+				parseInlineFormatted(cleanCap, capBlk.baseCharStyle, false, capBlk.displayText, capBlk.spans, capBlk.baseCharStyle.fontPointSize, &cssRules, 0, &capBlk.inlineObjects, dpr, defaultFg, &capBlk.footnoteRefs, &fnCollector, divAncestors.isEmpty() ? nullptr : &divAncestors, capSrcOff, &capBlk.syncSpans);
 				blocks.push_back(std::move(capBlk));
 				pendingTableCaption = true;
 				continue;
@@ -3015,18 +3222,20 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				fBlk.srcEndLine = static_cast<int>(ln);
 				fBlk.blockStyle.topMargin = 2.0;
 				fBlk.blockStyle.bottomMargin = 6.0;
+				const QString cleanFoot = extractCaptionLabel(footText);
 				if( !hasTopCap ) {
 					fBlk.baseCharStyle.bold = true;
 					fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.92);
-					const QString tblPrefix = nextTableCaptionPrefix(footText);
+					const QString tblPrefix = nextTableCaptionPrefix(cleanFoot);
 					if( !tblPrefix.isEmpty() )
 						fBlk.displayText.append(tblPrefix);
 				} else {
 					fBlk.baseCharStyle.fontPointSize = qMax(7.5, basePt * 0.88);
 					fBlk.baseCharStyle.foreground = QColor(0x70, 0x70, 0x70);
 				}
-				const int fSrcOff = m_srcLineStarts[ln] + static_cast<int>(lines[ln].size() - footText.size());
-				parseInlineFormatted(footText, fBlk.baseCharStyle, false, fBlk.displayText, fBlk.spans, fBlk.baseCharStyle.fontPointSize, &cssRules, 0, &fBlk.inlineObjects, dpr, defaultFg, &fBlk.footnoteRefs, &fnCollector, divAncestors.isEmpty() ? nullptr : &divAncestors, fSrcOff, &fBlk.syncSpans);
+				const qsizetype fIdx = lines[ln].indexOf(cleanFoot);
+				const int fSrcOff = (fIdx >= 0) ? (m_srcLineStarts[ln] + static_cast<int>(fIdx)) : -1;
+				parseInlineFormatted(cleanFoot, fBlk.baseCharStyle, false, fBlk.displayText, fBlk.spans, fBlk.baseCharStyle.fontPointSize, &cssRules, 0, &fBlk.inlineObjects, dpr, defaultFg, &fBlk.footnoteRefs, &fnCollector, divAncestors.isEmpty() ? nullptr : &divAncestors, fSrcOff, &fBlk.syncSpans);
 				blocks.push_back(std::move(fBlk));
 			}
 			continue;
@@ -4131,6 +4340,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 			|| line.contains(QStringLiteral("<img"), Qt::CaseInsensitive)
 			|| line.contains(QStringLiteral("!["))
 			|| line.contains(QChar('|'))
+			|| line.contains(QStringLiteral("{@"))
+			|| line.contains(QStringLiteral("{#"))
 			|| line.contains(QStringLiteral(":br:"), Qt::CaseInsensitive) )
 			return false;
 		if( trimmed.size() >= 3 && (trimmed[0] == QChar('-') || trimmed[0] == QChar('*') || trimmed[0] == QChar('_')) ) {
@@ -6703,6 +6914,30 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 			}
 		}
 
+		//	図表相互参照（{@tbl:name} / {@fig:name}）
+		if( ch == QChar('{') && i + 4 < len && text[i + 1] == QChar('@') ) {
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('}') ) { closeBrace = pos; break; }
+				if( text[pos].isSpace() || text[pos] == QChar('{') ) break;
+			}
+			if( closeBrace > i + 2 ) {
+				const QString key = text.mid(i + 2, closeBrace - (i + 2));
+				const QString lowerKey = key.toLower();
+				if( lowerKey.startsWith(QStringLiteral("tbl:")) || lowerKey.startsWith(QStringLiteral("fig:")) ) {
+					const bool isTbl = lowerKey.startsWith(QStringLiteral("tbl:"));
+					const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+					const bool isJa = (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+					const QString pref = isTbl
+						? (isJa ? QStringLiteral("表") : QStringLiteral("Table~"))
+						: (isJa ? QStringLiteral("図") : QStringLiteral("Figure~"));
+					out += pref + QStringLiteral("\\ref{%1}.").arg(lowerKey);
+					i = closeBrace + 1;
+					continue;
+				}
+			}
+		}
+
 		//	インライン脚注（^[脚注テキスト]）
 		if( ch == QChar('^') && i + 1 < len && text[i + 1] == QChar('[') ) {
 			int bdepth = 1;
@@ -7034,13 +7269,18 @@ QString renderTableToLaTeX(
 	}
 
 	auto formatTableCaption = [](const QString &cap) -> QString {
+		QString lblKey;
+		const QString cleanCap = extractCaptionLabel(cap, &lblKey);
 		static const QRegularExpression kNumberedCap(
 			QStringLiteral(R"(^\s*(?:表|Table)\s*[0-9０-９])"),
 			QRegularExpression::CaseInsensitiveOption);
-		const bool alreadyNumbered = kNumberedCap.match(cap).hasMatch();
-		return QStringLiteral("%1{table}{%2}\n")
+		const bool alreadyNumbered = kNumberedCap.match(cleanCap).hasMatch();
+		QString res = QStringLiteral("%1{table}{%2}\n")
 			.arg(alreadyNumbered ? QStringLiteral("\\captionof*") : QStringLiteral("\\captionof"),
-				 convertInlineToLaTeX(cap));
+				 convertInlineToLaTeX(cleanCap));
+		if( !lblKey.isEmpty() )
+			res += QStringLiteral("\\label{%1}\n").arg(lblKey);
+		return res;
 	};
 
 	QString out;
@@ -7179,13 +7419,18 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	QString pendingTopCaption;
 	QString pendingFigureCaption;
 	auto formatFigureCaptionLaTeX = [](const QString &cap) -> QString {
+		QString lblKey;
+		const QString cleanCap = extractCaptionLabel(cap, &lblKey);
 		static const QRegularExpression kNumberedFigCap(
 			QStringLiteral(R"(^\s*(?:図|Fig\.?|Figure)\s*[0-9０-９])"),
 			QRegularExpression::CaseInsensitiveOption);
-		const bool alreadyNumbered = kNumberedFigCap.match(cap).hasMatch();
-		return QStringLiteral("%1{figure}{%2}\n")
+		const bool alreadyNumbered = kNumberedFigCap.match(cleanCap).hasMatch();
+		QString res = QStringLiteral("%1{figure}{%2}\n")
 			.arg(alreadyNumbered ? QStringLiteral("\\captionof*") : QStringLiteral("\\captionof"),
-				 convertInlineToLaTeX(cap));
+				 convertInlineToLaTeX(cleanCap));
+		if( !lblKey.isEmpty() )
+			res += QStringLiteral("\\label{%1}\n").arg(lblKey);
+		return res;
 	};
 
 	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
