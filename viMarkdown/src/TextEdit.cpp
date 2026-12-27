@@ -4225,9 +4225,9 @@ void TextEdit::paintEvent(QPaintEvent *event)
 					}
 				}
 			} else {
-				painter.fillRect(x, y0, 2, caretH, Qt::black);
-				painter.fillRect(x - 2, y0, 6, 2, Qt::black);
-				painter.fillRect(x - 2, y0 + caretH - 2, 6, 2, Qt::black);
+				const int w = qMax(4, fm.horizontalAdvance(QChar(' ')));
+				const QColor ic = isDarkBg ? QColor(0xFF, 0x60, 0x60, 110) : QColor(0xE8, 0x40, 0x40, 100);
+				painter.fillRect(x, y0, w, caretH, ic);
 			}
 		}
 	}

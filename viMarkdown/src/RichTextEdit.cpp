@@ -1088,7 +1088,24 @@ void drawRichBlock(
 	if( !blk.image.isNull() && blk.imageRect.isValid() ) {
 		p.save();
 		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-		p.drawImage(blk.imageRect, blk.image);
+		if( forPrint ) {
+			p.drawImage(blk.imageRect, blk.image);
+		} else {
+			const QTransform tx = p.worldTransform();
+			const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
+			const int devW = qMax(1, qRound(blk.imageRect.width() * qAbs(tx.m11()) * dpr));
+			const int devH = qMax(1, qRound(blk.imageRect.height() * qAbs(tx.m22()) * dpr));
+			const QSize targetDevSize(devW, devH);
+			if( blk.cachedPixmap.isNull() || blk.cachedPixmapSize != targetDevSize ) {
+				QImage scaled = (blk.image.size() == targetDevSize)
+					? blk.image
+					: blk.image.scaled(targetDevSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+				scaled.setDevicePixelRatio(dpr);
+				blk.cachedPixmap = QPixmap::fromImage(scaled);
+				blk.cachedPixmapSize = targetDevSize;
+			}
+			p.drawPixmap(blk.imageRect, blk.cachedPixmap, QRectF(blk.cachedPixmap.rect()));
+		}
 		p.restore();
 		return;
 	}
@@ -5265,10 +5282,9 @@ void RichTextEdit::paintEvent(QPaintEvent *event)
 				if( m_caretVisible )
 					p.fillRect(QRectF(cx, cy, 2.0, ch), QColor(0xE0, 0x20, 0x20));
 			} else {
-				const QColor ic = isDark ? QColor(0xE8, 0xEC, 0xF0) : QColor(0x20, 0x20, 0x20);
-				p.fillRect(QRectF(cx, cy, 2.0, ch), ic);
-				p.fillRect(QRectF(cx - 2.0, cy, 6.0, 1.5), ic);
-				p.fillRect(QRectF(cx - 2.0, cy + ch - 1.5, 6.0, 1.5), ic);
+				const qreal w = qMax(4.0, QFontMetricsF(cursorFontAt(caretPos)).horizontalAdvance(QChar(' ')));
+				const QColor ic = isDark ? QColor(0xFF, 0x60, 0x60, 110) : QColor(0xE8, 0x40, 0x40, 100);
+				p.fillRect(QRectF(cx, cy, w, ch), ic);
 			}
 		}
 	}

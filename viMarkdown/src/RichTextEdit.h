@@ -6,6 +6,7 @@
 #include <QInputMethodEvent>
 #include <QMap>
 #include <QMarginsF>
+#include <QPixmap>
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
@@ -186,6 +187,8 @@ struct RichBlock {
 	QImage image;
 	QString imageWidthSpec;
 	QString imageHeightSpec;
+	mutable QPixmap cachedPixmap;
+	mutable QSize cachedPixmapSize;
 
 	//	テーブルブロック用（table != nullptr のときテーブルとしてレイアウト・描画）
 	std::shared_ptr<RichTableData> table;

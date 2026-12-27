@@ -2131,14 +2131,15 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                     ? edit->editedLineHint()
                     : edit->document()->lineMgr().lineAtPos(tc.position());
                 headingsChanged = true;
+                const bool prevSyncing = *syncingCursor;
+                *syncingCursor = true;
                 if (m_useRichTextEditPreview && splitter->count() >= 6) {
                     if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
                         proto->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 } else {
                     preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 }
-                if (!*syncingCursor) {
-                    *syncingCursor = true;
+                if (!prevSyncing) {
                     ScrollSyncGuard scrollGuard(splitter);
                     const int srcPos = static_cast<int>(tc.position());
                     const int srcAnc = tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1;
@@ -2148,8 +2149,8 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                     } else {
                         preview->setCursorFromSrcPos(srcPos, srcAnc);
                     }
-                    *syncingCursor = false;
                 }
+                *syncingCursor = prevSyncing;
             }
             if (headingsChanged)
                 updateOutlineForTab(splitter);
