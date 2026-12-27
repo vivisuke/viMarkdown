@@ -4129,9 +4129,9 @@ void TextEdit::paintEvent(QPaintEvent *event)
 			const int yTop = y + yOff;
 			const int xStart = xLeft + 3;
 			const int xRight = xLeft + w - 3;
-			const int yStart = yTop + 2;
-			const int yMid = yTop + (h * 3) / 4;
-			const int head = qMax(2, h / 6);
+			const int head = qMax(3, h / 5);
+			const int yMid = yTop + (h * 2) / 3;
+			const int yStart = yMid - head;
 			painter.setPen(m_controlMarkColor);
 			painter.drawLine(xRight, yStart, xRight, yMid);
 			painter.drawLine(xStart, yMid, xRight, yMid);
