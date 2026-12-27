@@ -1540,8 +1540,8 @@ void ViEngine::storeRegister(QChar reg, const QString &text, bool linewise, bool
 		m_deleteRegs[0] = {text, linewise, boxwise};
 	} else {
 		m_yankReg = {text, linewise, boxwise};
+		writeClipboard(text, boxwise);
 	}
-	writeClipboard(text, boxwise);
 }
 
 bool ViEngine::resolveRegister(QChar reg, QString &outText, bool &outLinewise, bool *outBoxwise) const
