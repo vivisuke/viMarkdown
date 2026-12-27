@@ -2217,6 +2217,7 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
             const int srcPos = preview->currentSrcPos();
             const int srcAnchor = pc.hasSelection() ? preview->prvToSrcPos(pc.anchor()) : -1;
             edit->setCursorPosition(srcPos, srcAnchor);
+            edit->ensureCursorVisible();
         }
         *syncingCursor = false;
     });
@@ -2232,6 +2233,7 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                     const int srcPos = proto->currentSrcPos();
                     const int srcAnchor = proto->hasSelection() ? proto->currentSrcAnchor() : -1;
                     edit->setCursorPosition(srcPos, srcAnchor);
+                    edit->ensureCursorVisible();
                 }
                 *syncingCursor = false;
             });
