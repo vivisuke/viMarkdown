@@ -157,6 +157,7 @@ public:
 	void makeLink();
 	void makeNote();
 	void setCursorPosition(int pos, int anchor = -1);
+	void ensureCursorVisible();
 	void applyPreviewEdit(int srcStart, int srcEnd, const QString &text);
 	void applyRawEdit(int srcStart, int srcEnd, const QString &text);
 	void notifyTextChanged();
@@ -244,7 +245,6 @@ private:
 	void wordBoundsAt(TextDocument::pos_t pos, TextDocument::pos_t &outStart, TextDocument::pos_t &outEnd) const;
 	void updateScrollBars();
 	void updateWrapWidth();
-	void ensureCursorVisible();
 	void updateLineNumberAreaGeometry();
 	void updateImeCursorPos() const;
 	void afterChange(bool textChanged = false);	//	編集・移動後のスクロール追随と再描画

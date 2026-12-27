@@ -2958,11 +2958,17 @@ void MainWindow::onSwitchPane()
     MindMapView *mindMap = currentMindMapView();
     QWidget *fw = QApplication::focusWidget();
     const bool focusInEdit = edit && fw && (fw == edit || edit->isAncestorOf(fw));
+    auto focusEditorAndReveal = [this](TextEdit *te) {
+        if (!te) return;
+        te->setFocus();
+        ScrollSyncGuard syncGuard(m_tabWidget ? m_tabWidget->currentWidget() : nullptr);
+        te->ensureCursorVisible();
+    };
     if (diffEdit && diffEdit->isVisible()) {
         if (focusInEdit)
-            diffEdit->setFocus();
+            focusEditorAndReveal(diffEdit);
         else if (edit)
-            edit->setFocus();
+            focusEditorAndReveal(edit);
         return;
     }
     if (mindMap && mindMap->isVisible()) {
@@ -2970,7 +2976,7 @@ void MainWindow::onSwitchPane()
             const int ln = edit ? edit->document()->lineMgr().lineAtPos(edit->textCursor().position()) : -1;
             mindMap->focusWithLine(ln);
         } else if (edit) {
-            edit->setFocus();
+            focusEditorAndReveal(edit);
         }
         return;
     }
@@ -2981,8 +2987,12 @@ void MainWindow::onSwitchPane()
         return;
     if (focusInEdit && activePreview && activePreview->isVisible()) {
         activePreview->setFocus();
+        if (auto *rp = dynamic_cast<MarkdownPreview *>(activePreview)) {
+            ScrollSyncGuard syncGuard(m_tabWidget ? m_tabWidget->currentWidget() : nullptr);
+            rp->ensureCursorVisible();
+        }
     } else if (edit) {
-        edit->setFocus();
+        focusEditorAndReveal(edit);
     } else if (activePreview) {
         activePreview->setFocus();
     }
