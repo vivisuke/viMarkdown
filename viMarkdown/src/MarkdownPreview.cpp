@@ -8,9 +8,11 @@
 #include <QCache>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QImage>
@@ -38,6 +40,12 @@
 #include <algorithm>
 #include <limits>
 #include "lunasvg.h"
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 constexpr qreal kHeadingBarGap = 8.0;
@@ -925,6 +933,168 @@ bool isRubyKanjiChar(QChar c)
 		|| u == 0x30F6;	//	ヶ
 }
 
+const QHash<quint32, QString> &jisX0213ExternalTable()
+{
+	static bool s_loaded = false;
+	static QHash<quint32, QString> s_table;
+	if( !s_loaded ) {
+		s_loaded = true;
+		const QString appDir = QCoreApplication::applicationDirPath();
+		const QStringList candidates = {
+			appDir + QStringLiteral("/res/jisx0213-2004-std.txt"),
+			appDir + QStringLiteral("/jisx0213-2004-std.txt"),
+		};
+		for( const QString &path : candidates ) {
+			QFile f(path);
+			if( !f.open(QIODevice::ReadOnly | QIODevice::Text) )
+				continue;
+			while( !f.atEnd() ) {
+				const QByteArray raw = f.readLine().trimmed();
+				if( raw.isEmpty() || raw.startsWith('#') )
+					continue;
+				const QList<QByteArray> cols = raw.split('\t');
+				if( cols.size() < 2 )
+					continue;
+				const QByteArray jisCol = cols[0].trimmed();
+				const QByteArray uniCol = cols[1].trimmed();
+				if( jisCol.size() < 6 || jisCol[1] != '-' || !uniCol.startsWith("U+") )
+					continue;
+				const int plane = (jisCol[0] == '3') ? 1 : ((jisCol[0] == '4') ? 2 : 0);
+				if( plane == 0 )
+					continue;
+				bool okHex = false;
+				const uint jisCode = jisCol.mid(2, 4).toUInt(&okHex, 16);
+				if( !okHex )
+					continue;
+				const int ku = static_cast<int>((jisCode >> 8) & 0xFF) - 0x20;
+				const int ten = static_cast<int>(jisCode & 0xFF) - 0x20;
+				if( ku < 1 || ku > 94 || ten < 1 || ten > 94 )
+					continue;
+				const QList<QByteArray> cps = uniCol.mid(2).split('+');
+				QVector<char32_t> u32;
+				bool allOk = !cps.isEmpty();
+				for( const QByteArray &cpHex : cps ) {
+					bool okCp = false;
+					const uint cp = cpHex.toUInt(&okCp, 16);
+					if( !okCp || cp == 0 || cp > 0x10FFFF ) { allOk = false; break; }
+					u32.append(static_cast<char32_t>(cp));
+				}
+				if( allOk ) {
+					const quint32 key = (static_cast<quint32>(plane) << 16) | (static_cast<quint32>(ku) << 8) | static_cast<quint32>(ten);
+					s_table.insert(key, QString::fromUcs4(u32.constData(), u32.size()));
+				}
+			}
+			break;
+		}
+	}
+	return s_table;
+}
+
+QString decodeJisX0213MenKuTen(int plane, int ku, int ten)
+{
+	if( (plane != 1 && plane != 2) || ku < 1 || ku > 94 || ten < 1 || ten > 94 )
+		return QString();
+	const quint32 key = (static_cast<quint32>(plane) << 16) | (static_cast<quint32>(ku) << 8) | static_cast<quint32>(ten);
+
+	//	1. 外部公式マッピング表（res/jisx0213-2004-std.txt）があれば全第3・第4水準を完全解決
+	const auto &ext = jisX0213ExternalTable();
+	if( auto it = ext.constFind(key); it != ext.constEnd() )
+		return it.value();
+
+	//	2. 青空文庫頻出の JIS X 0213 記号・第3水準ビルトイン表
+	switch( key ) {
+	case (1u << 16) | (1u << 8) | 25u:  return QString(QChar(0x3005));	//	々
+	case (1u << 16) | (2u << 8) | 22u:  return QString(QChar(0x303B));	//	〻 (二の字点)
+	case (1u << 16) | (2u << 8) | 23u:  return QString(QChar(0x303C));	//	〼
+	case (1u << 16) | (2u << 8) | 24u:  return QString(QChar(0x303E));	//	〾
+	case (1u << 16) | (88u << 8) | 85u: return QString(QChar(0x775C));	//	睜 (目＋爭)
+	default: break;
+	}
+
+	//	3. 1面 1〜84区（JIS X 0208 領域）を Shift_JIS (CP932) 経由で変換
+#ifdef Q_OS_WIN
+	if( plane == 1 && ku >= 1 && ku <= 84 ) {
+		const int j1 = ku + 0x20;
+		const int j2 = ten + 0x20;
+		char sjis[2];
+		sjis[0] = static_cast<char>(((j1 - 0x21) >> 1) + ((j1 <= 0x5E) ? 0x81 : 0xC1));
+		sjis[1] = static_cast<char>((j1 & 1)
+			? (j2 + ((j2 <= 0x5F) ? 0x1F : 0x20))
+			: (j2 + 0x7E));
+		wchar_t wbuf[4] = {};
+		const int wn = MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, sjis, 2, wbuf, 4);
+		if( wn > 0 )
+			return QString::fromWCharArray(wbuf, wn);
+	}
+#endif
+	return QString();
+}
+
+//	青空文庫外字注記（例: ※［＃「目＋爭」、第3水準1-88-85］ / ※［＃「...」、U+775C、...］）を実文字へ解決
+bool tryParseAozoraGaiji(const QString &text, qsizetype pos, qsizetype &outNextPos, QString &outResolved)
+{
+	const qsizetype len = text.size();
+	if( pos + 4 >= len || text[pos] != QChar(0x203B) || text[pos + 1] != QChar(0xFF3B) || text[pos + 2] != QChar(0xFF03) )
+		return false;
+	const qsizetype closeIdx = text.indexOf(QChar(0xFF3D), pos + 3);
+	if( closeIdx <= pos + 3 )
+		return false;
+	const QString inner = text.mid(pos + 3, closeIdx - (pos + 3));
+	if( inner.contains(QChar('\n')) )
+		return false;
+
+	//	1) Unicode コードポイント指定（U+XXXX / U+XXXXX）
+	static const QRegularExpression reUni(QStringLiteral(R"(U\+([0-9A-Fa-f]{4,6}))"), QRegularExpression::CaseInsensitiveOption);
+	const QRegularExpressionMatch um = reUni.match(inner);
+	if( um.hasMatch() ) {
+		bool ok = false;
+		const uint cp = um.captured(1).toUInt(&ok, 16);
+		if( ok && cp > 0 && cp <= 0x10FFFF ) {
+			const char32_t u32 = static_cast<char32_t>(cp);
+			outResolved = QString::fromUcs4(&u32, 1);
+			outNextPos = closeIdx + 1;
+			return true;
+		}
+	}
+
+	//	2) JIS X 0213 面-区-点指定（1-88-85 / 2-12-34）
+	static const QRegularExpression reMkt(QStringLiteral(R"(([12])-([0-9]{1,2})-([0-9]{1,2}))"));
+	const QRegularExpressionMatch mm = reMkt.match(inner);
+	if( mm.hasMatch() ) {
+		const int plane = mm.captured(1).toInt();
+		const int ku = mm.captured(2).toInt();
+		const int ten = mm.captured(3).toInt();
+		const QString decoded = decodeJisX0213MenKuTen(plane, ku, ten);
+		if( !decoded.isEmpty() ) {
+			outResolved = decoded;
+			outNextPos = closeIdx + 1;
+			return true;
+		}
+	}
+	return false;
+}
+
+QString resolveAozoraGaijiInString(const QString &s)
+{
+	if( !s.contains(QChar(0x203B)) )
+		return s;
+	QString out;
+	out.reserve(s.size());
+	const qsizetype len = s.size();
+	for( qsizetype i = 0; i < len; ) {
+		qsizetype nextPos = i;
+		QString resolved;
+		if( tryParseAozoraGaiji(s, i, nextPos, resolved) ) {
+			out.append(resolved);
+			i = nextPos;
+		} else {
+			out.append(s[i]);
+			++i;
+		}
+	}
+	return out;
+}
+
 void parseInlineFormatted(
 	const QString &text,
 	const RichCharStyle &curStyle,
@@ -978,7 +1148,7 @@ void parseInlineFormatted(
 			}
 			if( hasSpecial )
 				break;
-		} else if( (u == 0xFF5C || u == 0x300A) && outRubySpans != nullptr ) {
+		} else if( u == 0x203B || ((u == 0xFF5C || u == 0x300A) && outRubySpans != nullptr) ) {
 			hasSpecial = true;
 			break;
 		}
@@ -1076,7 +1246,7 @@ void parseInlineFormatted(
 				}
 			}
 			if( barPos > i + 1 && closeBrace > barPos + 1 ) {
-				const QString baseStr = text.mid(i + 1, barPos - (i + 1));
+				const QString baseStr = resolveAozoraGaijiInString(text.mid(i + 1, barPos - (i + 1)));
 				const QString rubyStr = text.mid(barPos + 1, closeBrace - (barPos + 1)).trimmed();
 				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
 					flushPlain();
@@ -1122,7 +1292,7 @@ void parseInlineFormatted(
 				}
 			}
 			if( openAng > i + 1 && closeAng > openAng + 1 ) {
-				const QString baseStr = text.mid(i + 1, openAng - (i + 1));
+				const QString baseStr = resolveAozoraGaijiInString(text.mid(i + 1, openAng - (i + 1)));
 				const QString rubyStr = text.mid(openAng + 1, closeAng - (openAng + 1)).trimmed();
 				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
 					flushPlain();
@@ -1184,6 +1354,66 @@ void parseInlineFormatted(
 						continue;
 					}
 				}
+			}
+		}
+
+		//	青空文庫外字注記（※［＃「目＋爭」、第3水準1-88-85］ / ※［＃...、U+XXXX］）
+		if( ch == QChar(0x203B) ) {
+			qsizetype nextPos = i;
+			QString resolved;
+			if( tryParseAozoraGaiji(text, i, nextPos, resolved) ) {
+				//	直後に《ルビ》が続く場合は直前の漢字列＋外字文字をまとめてルビ親文字にする
+				if( outRubySpans && nextPos + 2 < len && text[nextPos] == QChar(0x300A) ) {
+					qsizetype closeAng = -1;
+					for( qsizetype pos = nextPos + 1; pos < len; ++pos ) {
+						const QChar c = text[pos];
+						if( c == QChar('\n') || c == QChar(0x300A) )
+							break;
+						if( c == QChar(0x300B) ) {
+							closeAng = pos;
+							break;
+						}
+					}
+					if( closeAng > nextPos + 1 ) {
+						const QString rubyStr = text.mid(nextPos + 1, closeAng - (nextPos + 1)).trimmed();
+						if( !rubyStr.isEmpty() ) {
+							qsizetype kanjiCount = 0;
+							const qsizetype plen = plainBuf.size();
+							while( kanjiCount < plen && isRubyKanjiChar(plainBuf[plen - 1 - kanjiCount]) )
+								++kanjiCount;
+							const QString prefixKanji = (kanjiCount > 0) ? plainBuf.right(kanjiCount) : QString();
+							if( kanjiCount > 0 )
+								plainBuf.chop(kanjiCount);
+							if( !plainBuf.isEmpty() )
+								flushPlain();
+							else
+								plainSrcStart = -1;
+							const QString baseStr = prefixKanji + resolved;
+							const int dispStart = static_cast<int>(outText.size());
+							appendStyledText(outText, outSpans, baseStr, curStyle, hasCustomStyle);
+							RichRubySpan rs;
+							rs.start = dispStart;
+							rs.length = static_cast<int>(baseStr.size());
+							rs.rubyText = rubyStr;
+							outRubySpans->push_back(std::move(rs));
+							if( outSyncSpans && srcBasePos >= 0 ) {
+								outSyncSpans->push_back({srcBasePos + static_cast<int>(i - kanjiCount), dispStart, 0, depth});
+								outSyncSpans->push_back({srcBasePos + static_cast<int>(closeAng + 1), dispStart + static_cast<int>(baseStr.size()), 0, depth});
+							}
+							i = closeAng + 1;
+							continue;
+						}
+					}
+				}
+				flushPlain();
+				const int dispStart = static_cast<int>(outText.size());
+				appendStyledText(outText, outSpans, resolved, curStyle, hasCustomStyle);
+				if( outSyncSpans && srcBasePos >= 0 ) {
+					outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, 0, depth});
+					outSyncSpans->push_back({srcBasePos + static_cast<int>(nextPos), dispStart + static_cast<int>(resolved.size()), 0, depth});
+				}
+				i = nextPos;
+				continue;
 			}
 		}
 
@@ -6300,6 +6530,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	printView.setJaEnSpacingDiv(jaEnSpacingDiv());
 	printView.setHangingPunctuation(hangingPunctuation());
 	printView.setLineEndHalfWidth(lineEndHalfWidth());
+	printView.setLineSpacingPercent(lineSpacingPercent());
 	printView.setPrintHeaderFooter(m_printHF);
 
 	const int printCols = qBound(1, m_printColumns, 4);
@@ -6991,13 +7222,14 @@ QString MarkdownPreview::toHtml(const QString &docTitle) const
 	html += QStringLiteral("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\"/>\n");
 	if( !title.isEmpty() )
 		html += QStringLiteral("<title>%1</title>\n").arg(title.toHtmlEscaped());
+	const qreal cssLineHeight = 1.6 + lineSpacingPercent() / 100.0;
 	html += QStringLiteral(
 		"<style>\n"
-		"body { max-width: 960px; margin: 24px auto; padding: 0 16px; color: #111; background: #fff; font-family: '%1', sans-serif; font-size: %2pt; line-height: 1.6; }\n"
+		"body { max-width: 960px; margin: 24px auto; padding: 0 16px; color: #111; background: #fff; font-family: '%1', sans-serif; font-size: %2pt; line-height: %3; }\n"
 		"img { max-width: 100%; height: auto; }\n"
 		"a { color: #0969da; }\n"
 		"</style>\n"
-		"</head>\n<body>\n").arg(fontFam).arg(basePt, 0, 'f', 1);
+		"</head>\n<body>\n").arg(fontFam).arg(basePt, 0, 'f', 1).arg(cssLineHeight, 0, 'f', 2);
 	html += bodyHtml;
 	html += QStringLiteral("</body>\n</html>\n");
 	return html;
@@ -7193,7 +7425,7 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 				}
 			}
 			if( barPos > i + 1 && closeBrace > barPos + 1 ) {
-				const QString baseStr = text.mid(i + 1, barPos - (i + 1));
+				const QString baseStr = resolveAozoraGaijiInString(text.mid(i + 1, barPos - (i + 1)));
 				const QString rubyStr = text.mid(barPos + 1, closeBrace - (barPos + 1)).trimmed();
 				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
 					out += QStringLiteral("\\ruby{%1}{%2}").arg(escapeLaTeXText(baseStr), escapeLaTeXText(rubyStr));
@@ -7228,7 +7460,7 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 				}
 			}
 			if( openAng > i + 1 && closeAng > openAng + 1 ) {
-				const QString baseStr = text.mid(i + 1, openAng - (i + 1));
+				const QString baseStr = resolveAozoraGaijiInString(text.mid(i + 1, openAng - (i + 1)));
 				const QString rubyStr = text.mid(openAng + 1, closeAng - (openAng + 1)).trimmed();
 				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
 					out += QStringLiteral("\\ruby{%1}{%2}").arg(escapeLaTeXText(baseStr), escapeLaTeXText(rubyStr));
@@ -7265,6 +7497,44 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 						continue;
 					}
 				}
+			}
+		}
+
+		//	青空文庫外字注記（※［＃「目＋爭」、第3水準1-88-85］ / ※［＃...、U+XXXX］）
+		if( ch == QChar(0x203B) ) {
+			qsizetype nextPos = i;
+			QString resolved;
+			if( tryParseAozoraGaiji(text, i, nextPos, resolved) ) {
+				if( nextPos + 2 < len && text[nextPos] == QChar(0x300A) ) {
+					qsizetype closeAng = -1;
+					for( qsizetype pos = nextPos + 1; pos < len; ++pos ) {
+						const QChar c = text[pos];
+						if( c == QChar('\n') || c == QChar(0x300A) )
+							break;
+						if( c == QChar(0x300B) ) {
+							closeAng = pos;
+							break;
+						}
+					}
+					if( closeAng > nextPos + 1 ) {
+						const QString rubyStr = text.mid(nextPos + 1, closeAng - (nextPos + 1)).trimmed();
+						if( !rubyStr.isEmpty() ) {
+							qsizetype kanjiCount = 0;
+							const qsizetype olen = out.size();
+							while( kanjiCount < olen && isRubyKanjiChar(out[olen - 1 - kanjiCount]) )
+								++kanjiCount;
+							const QString prefixKanji = (kanjiCount > 0) ? out.right(kanjiCount) : QString();
+							if( kanjiCount > 0 )
+								out.chop(kanjiCount);
+							out += QStringLiteral("\\ruby{%1}{%2}").arg(prefixKanji + escapeLaTeXText(resolved), escapeLaTeXText(rubyStr));
+							i = closeAng + 1;
+							continue;
+						}
+					}
+				}
+				out += escapeLaTeXText(resolved);
+				i = nextPos;
+				continue;
 			}
 		}
 

@@ -957,7 +957,8 @@ void shiftRichBlockY(RichBlock &blk, qreal dy)
 
 qreal layoutBlockInsideBox(
 	RichBlock &blk, qreal x, qreal y, qreal availW, const QFont &baseFont, bool isDark,
-	int jaEnSpacingDiv = 4, bool lineEndHalfWidth = true, RichJaEnFontCache *fontCache = nullptr)
+	int jaEnSpacingDiv = 4, bool lineEndHalfWidth = true, RichJaEnFontCache *fontCache = nullptr,
+	int lineSpacingPercent = 0)
 {
 	const QRectF colRect(x, y, qMax(10.0, availW), 0.0);
 	blk.startColumnRect = colRect;
@@ -980,7 +981,7 @@ qreal layoutBlockInsideBox(
 			RichBlock &hb = box.headerBlocks[i];
 			if( hasContent && hb.blockStyle.topMargin > 0.0 )
 				curY += hb.blockStyle.topMargin;
-			const qreal h = layoutBlockInsideBox(hb, innerX, curY, innerW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
+			const qreal h = layoutBlockInsideBox(hb, innerX, curY, innerW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache, lineSpacingPercent);
 			curY += h;
 			if( i + 1 < box.headerBlocks.size() || !box.children.empty() )
 				curY += hb.blockStyle.bottomMargin;
@@ -1015,7 +1016,7 @@ qreal layoutBlockInsideBox(
 						RichBlock &cb = colBlocks[bi];
 						if( bi > 0 && cb.blockStyle.topMargin > 0.0 )
 							cy += cb.blockStyle.topMargin;
-						const qreal h = layoutBlockInsideBox(cb, colX, cy, colW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
+						const qreal h = layoutBlockInsideBox(cb, colX, cy, colW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache, lineSpacingPercent);
 						cy += h;
 						if( bi + 1 < colBlocks.size() )
 							cy += cb.blockStyle.bottomMargin;
@@ -1050,7 +1051,7 @@ qreal layoutBlockInsideBox(
 						RichBlock &cb = group[bi];
 						if( (gi > 0 || bi > 0) && cb.blockStyle.topMargin > 0.0 )
 							curY += cb.blockStyle.topMargin;
-						const qreal h = layoutBlockInsideBox(cb, innerX, curY, innerW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
+						const qreal h = layoutBlockInsideBox(cb, innerX, curY, innerW, baseFont, isDark, jaEnSpacingDiv, lineEndHalfWidth, fontCache, lineSpacingPercent);
 						curY += h;
 						const bool isLast = (gi + 1 == box.children.size() && bi + 1 == group.size());
 						if( !isLast )
@@ -1152,13 +1153,15 @@ qreal layoutBlockInsideBox(
 		}
 	} else {
 		bool first = true;
+		qreal prevLineGap = 0.0;
 		for( ;; ) {
 			QTextLine line = blk.layout->createLine();
 			if( !line.isValid() ) break;
 			line.setLineWidth(effW);
 			preventRubyLineSplit(line, blk.rubySpans, static_cast<int>(blk.displayText.size()));
 			const qreal lh = line.height();
-			qreal extraTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+			const qreal rubyNeed = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+			qreal extraTop = qMax(0.0, rubyNeed - prevLineGap);
 			qreal extraBot = 0.0;
 			if( !blk.inlineObjects.empty() ) {
 				const int ls = line.textStart();
@@ -1171,6 +1174,8 @@ qreal layoutBlockInsideBox(
 					}
 				}
 			}
+			const qreal lineGap = (lineSpacingPercent > 0) ? (lh * lineSpacingPercent / 100.0) : 0.0;
+			extraBot += lineGap;
 			curY += extraTop;
 			line.setPosition(QPointF(x + leftM, curY));
 			if( first ) {
@@ -1179,6 +1184,7 @@ qreal layoutBlockInsideBox(
 				first = false;
 			}
 			curY += lh + extraBot;
+			prevLineGap = lineGap;
 		}
 	}
 	blk.layout->endLayout();
@@ -1234,7 +1240,8 @@ void drawRichBlock(
 {
 	if( !blk.layout && blk.image.isNull() && !blk.table && !blk.box && !blk.blockStyle.horizontalRule )
 		return;
-	if( blk.maxY + 4.0 < visTop || blk.minY - 4.0 > visBottom )
+	const qreal rubyCullPad = blk.rubySpans.empty() ? 4.0 : 24.0;
+	if( blk.maxY + 4.0 < visTop || blk.minY - rubyCullPad > visBottom )
 		return;
 
 	if( blk.blockStyle.horizontalRule ) {
@@ -1958,6 +1965,15 @@ void RichTextEdit::setLineEndHalfWidth(bool enabled)
 	relayout();
 }
 
+void RichTextEdit::setLineSpacingPercent(int percent)
+{
+	const int normalized = qBound(0, percent, 100);
+	if( m_lineSpacingPercent == normalized )
+		return;
+	m_lineSpacingPercent = normalized;
+	relayout();
+}
+
 void RichTextEdit::setPlainText(const QString &text)
 {
 	QString normalized = text;
@@ -2372,6 +2388,8 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 				}
 			};
 			bool recordedStartRect = false;
+			qreal prevLineGap = (m_lineSpacingPercent > 0 && !hasBgBox && curY > m_margin + 0.5)
+				? (emptyLineH * m_lineSpacingPercent / 100.0) : 0.0;
 			for( ;; ) {
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
@@ -2517,7 +2535,8 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 					});
 				}
 				const qreal lh = line.height();
-				qreal extraTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+				const qreal rubyNeed = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+				qreal extraTop = qMax(0.0, rubyNeed - prevLineGap);
 				qreal extraBot = 0.0;
 				if( !blk.inlineObjects.empty() ) {
 					const int ls = line.textStart();
@@ -2530,6 +2549,8 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 						}
 					}
 				}
+				const qreal lineGap = (m_lineSpacingPercent > 0) ? (lh * m_lineSpacingPercent / 100.0) : 0.0;
+				extraBot += lineGap;
 				if( extraTop > 0.0 ) {
 					curY += extraTop;
 					line.setPosition(QPointF(curRect.left() + leftM, curY));
@@ -2541,6 +2562,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 				blk.maxY = qMax(blk.maxY, curY + lh + extraBot);
 				recordBgSegment(curY - extraTop, curY + lh + extraBot);
 				curY += lh + extraBot;
+				prevLineGap = lineGap;
 			}
 		}
 		blk.layout->endLayout();
@@ -3232,10 +3254,10 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			const qreal leftM = blk.blockStyle.leftMargin;
 			const qreal rightM = blk.blockStyle.rightMargin;
 			qreal availW = qMax(20.0, curRect.width() - leftM - rightM);
-			qreal boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
+			qreal boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache, m_lineSpacingPercent);
 			if( advanceRectIfNeeded(boxH) ) {
 				availW = qMax(20.0, curRect.width() - leftM - rightM);
-				boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
+				boxH = layoutBlockInsideBox(blk, curRect.left() + leftM, curY, availW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache, m_lineSpacingPercent);
 			}
 			blk.startColumnRect = curRect;
 			maxRight = qMax(maxRight, curRect.left() + leftM + availW);
@@ -3622,6 +3644,8 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					}
 				}
 			};
+			qreal prevLineGap = (m_lineSpacingPercent > 0 && !hasBgBox && curY > curRect.top() + 0.5)
+				? (emptyLineH * m_lineSpacingPercent / 100.0) : 0.0;
 			for( ;; ) {
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
@@ -3629,8 +3653,11 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				qreal lineW = effWidth();
 				line.setLineWidth(lineW);
 				preventRubyLineSplit(line, blk.rubySpans, textLen);
-				const qreal preRubyTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
-				if( advanceRectIfNeeded(line.height() + preRubyTop + (hasBgBox ? blk.blockStyle.padBottom : 0.0)) ) {
+				const qreal preRubyNeed = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+				const qreal preRubyTop = qMax(0.0, preRubyNeed - prevLineGap);
+				const qreal preLineGap = (m_lineSpacingPercent > 0) ? (line.height() * m_lineSpacingPercent / 100.0) : 0.0;
+				if( advanceRectIfNeeded(line.height() + preRubyTop + preLineGap + (hasBgBox ? blk.blockStyle.padBottom : 0.0)) ) {
+					prevLineGap = 0.0;
 					if( hasBgBox && blk.blockStyle.padTop > 0.0 )
 						curY += blk.blockStyle.padTop;
 					lineW = effWidth();
@@ -3789,7 +3816,8 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					});
 				}
 				const qreal lh = line.height();
-				qreal extraTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+				const qreal rubyNeed = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+				qreal extraTop = qMax(0.0, rubyNeed - prevLineGap);
 				qreal extraBot = 0.0;
 				if( !blk.inlineObjects.empty() ) {
 					const int ls = line.textStart();
@@ -3802,6 +3830,8 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 						}
 					}
 				}
+				const qreal lineGap = (m_lineSpacingPercent > 0) ? (lh * m_lineSpacingPercent / 100.0) : 0.0;
+				extraBot += lineGap;
 				if( extraTop > 0.0 ) {
 					curY += extraTop;
 					line.setPosition(QPointF(curRect.left() + leftM, curY));
@@ -3814,6 +3844,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				recordBgSegment(curRect, curY - extraTop, curY + lh + extraBot);
 				maxRight = qMax(maxRight, curRect.left() + leftM + qMin(lineW, bodyNatW));
 				curY += lh + extraBot;
+				prevLineGap = lineGap;
 				if( m_pageColumnsEnabled && !isSpanAll && hasVisibleContent ) {
 					hasColumnContentInSection = true;
 					sectionMaxY = qMax(sectionMaxY, curY);

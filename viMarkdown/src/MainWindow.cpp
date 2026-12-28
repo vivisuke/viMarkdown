@@ -195,6 +195,7 @@ const QStringView KEY_EDITOR_FONT_FAMILY(u"editor/fontFamily");
 const QStringView KEY_EDITOR_FONT_SIZE(u"editor/fontSize");
 const QStringView KEY_PREVIEW_FONT_FAMILY(u"preview/fontFamily");
 const QStringView KEY_PREVIEW_FONT_SIZE(u"preview/fontSize");
+const QStringView KEY_PREVIEW_LINE_SPACING_PERCENT(u"preview/lineSpacingPercent");
 const QStringView KEY_PRINT_FONT_SIZE(u"print/fontSize");
 const QStringView KEY_OUTPUT_FONT_FAMILY(u"output/fontFamily");
 const QStringView KEY_OUTPUT_FONT_SIZE(u"output/fontSize");
@@ -809,6 +810,8 @@ MainWindow::MainWindow(QWidget *parent)
         m_editorFontSize = qBound(3, settings.value(KEY_EDITOR_FONT_SIZE, 10).toInt(), 64);
         m_previewFontFamily = settings.value(KEY_PREVIEW_FONT_FAMILY).toString();
         m_previewFontSize = qBound(3, settings.value(KEY_PREVIEW_FONT_SIZE, 10).toInt(), 64);
+        int previewPct = settings.value(KEY_PREVIEW_LINE_SPACING_PERCENT, 0).toInt();
+        m_previewLineSpacingPercent = qBound(0, (previewPct / 10) * 10, 100);
         m_outputFontFamily = settings.value(KEY_OUTPUT_FONT_FAMILY, QStringLiteral("Courier New")).toString();
         if (m_outputFontFamily.trimmed().isEmpty())
             m_outputFontFamily = QStringLiteral("Courier New");
@@ -1905,6 +1908,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setJaEnSpacingDiv(m_jaEnSpacingDiv);
     previewProto->setHangingPunctuation(m_hangingPunctuation);
     previewProto->setLineEndHalfWidth(m_lineEndHalfWidth);
+    previewProto->setLineSpacingPercent(m_previewLineSpacingPercent);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -3450,6 +3454,21 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
     }
 }
 
+void MainWindow::applyPreviewLineSpacing(int percent)
+{
+    m_previewLineSpacingPercent = qBound(0, (percent / 10) * 10, 100);
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+            if (splitter->count() >= 6) {
+                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
+                    proto->setLineSpacingPercent(m_previewLineSpacingPercent);
+            }
+        }
+    }
+}
+
 void MainWindow::applyPreviewZoom(int percent)
 {
     m_previewZoomPercent = qBound(10, percent, 300);
@@ -3592,6 +3611,7 @@ void MainWindow::onSettings(int initialTab)
     const int origFontSize = m_editorFontSize;
     const QString origPreviewFontFamily = m_previewFontFamily;
     const int origPreviewFontSize = m_previewFontSize;
+    const int origPreviewLineSpacingPercent = m_previewLineSpacingPercent;
     const MarkdownPreview::PrintHeaderFooter origPrintHF = m_printHF;
     const MarkdownPreview::HeadingStyle origHeadingStyle = m_headingStyle;
     const QString origOutputFontFamily = m_outputFontFamily;
@@ -3769,6 +3789,20 @@ void MainWindow::onSettings(int initialTab)
         applyPreviewFont(m_previewFontFamily, val);
     });
     previewForm->addRow(tr("Font Size:"), previewFontSizeSpin);
+
+    auto *previewLineSpacingSpin = new QSpinBox(previewGroup);
+    previewLineSpacingSpin->setRange(0, 100);
+    previewLineSpacingSpin->setSingleStep(10);
+    previewLineSpacingSpin->setSuffix(QStringLiteral("%"));
+    previewLineSpacingSpin->setValue(m_previewLineSpacingPercent);
+    if (QLineEdit *le = previewLineSpacingSpin->findChild<QLineEdit *>()) {
+        le->setReadOnly(true);
+        le->setFocusPolicy(Qt::NoFocus);
+    }
+    connect(previewLineSpacingSpin, &QSpinBox::valueChanged, this, [this](int val) {
+        applyPreviewLineSpacing(val);
+    });
+    previewForm->addRow(tr("Line Spacing:"), previewLineSpacingSpin);
 
     addLightDarkHeader(previewForm, previewGroup);
     auto applyTableColorsNow = [this]() {
@@ -4405,6 +4439,7 @@ void MainWindow::onSettings(int initialTab)
         }
         applyEditorFont(fontCombo->currentFont().family(), fontSizeSpin->value());
         applyPreviewFont(previewFontCombo->currentFont().family(), previewFontSizeSpin->value());
+        applyPreviewLineSpacing(previewLineSpacingSpin->value());
         applyOutputFont(outputFontCombo->currentFont().family(), outputFontSizeSpin->value());
         applyLineSpacing(lineSpacingSpin->value());
         QSettings settings;
@@ -4435,6 +4470,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_EDITOR_FONT_SIZE, m_editorFontSize);
         settings.setValue(KEY_PREVIEW_FONT_FAMILY, m_previewFontFamily);
         settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
+        settings.setValue(KEY_PREVIEW_LINE_SPACING_PERCENT, m_previewLineSpacingPercent);
         settings.setValue(KEY_LINE_SPACING_PERCENT, m_lineSpacingPercent);
         settings.setValue(KEY_HEADING_COLOR, m_lightColors.heading);
         settings.setValue(KEY_EMPHASIS_COLOR, m_lightColors.emphasis);
@@ -4468,6 +4504,7 @@ void MainWindow::onSettings(int initialTab)
     } else {
         applyEditorFont(origFontFamily, origFontSize);
         applyPreviewFont(origPreviewFontFamily, origPreviewFontSize);
+        applyPreviewLineSpacing(origPreviewLineSpacingPercent);
         m_printHF = origPrintHF;
         applyPrintHeaderFooter();
         applyOutputFont(origOutputFontFamily, origOutputFontSize);

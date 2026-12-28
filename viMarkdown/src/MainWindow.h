@@ -175,6 +175,7 @@ private:
     void applyHeadingStyle(const MarkdownPreview::HeadingStyle &style);
     void applyEditorFont(const QString &family, int pointSize);
     void applyPreviewFont(const QString &family, int pointSize);
+    void applyPreviewLineSpacing(int percent);
     void applyPreviewZoom(int percent);
     void applyPrintHeaderFooter();
     QString currentPrintDocFileName() const;
@@ -232,6 +233,7 @@ private:
     int m_editorFontSize = 10;
     QString m_previewFontFamily;
     int m_previewFontSize = 10;
+    int m_previewLineSpacingPercent = 0;
     int m_previewZoomPercent = 100;
     MarkdownPreview::PrintHeaderFooter m_printHF;
     MarkdownPreview::HeadingStyle m_headingStyle = MarkdownPreview::HeadingStyle::defaults();
