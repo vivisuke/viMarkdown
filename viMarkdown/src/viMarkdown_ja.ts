@@ -2466,14 +2466,34 @@ Do you want to save your changes?</source>
         <translation>ここに Markdown を入力...</translation>
     </message>
     <message>
-        <location filename="TextEdit.cpp" line="5143"/>
-        <source>Reflect &quot;%1&quot; to Left Pane (≪)</source>
-        <translation>&quot;%1&quot; を左ペインへ反映 (≪)</translation>
+        <location filename="TextEdit.cpp" line="5973"/>
+        <source>Copy Word &apos;%1&apos; to Right (≫)</source>
+        <translation>単語 &apos;%1&apos; を右にコピー (≫)</translation>
     </message>
     <message>
-        <location filename="TextEdit.cpp" line="5144"/>
-        <source>Reflect &quot;%1&quot; to Right Pane (≫)</source>
-        <translation>&quot;%1&quot; を右ペインへ反映 (≫)</translation>
+        <location filename="TextEdit.cpp" line="5972"/>
+        <source>Delete Word &apos;%1&apos; to Match Left (≫)</source>
+        <translation>単語 &apos;%1&apos; を削除して左に合わせる (≫)</translation>
+    </message>
+    <message>
+        <location filename="TextEdit.cpp" line="5984"/>
+        <source>Copy Word &apos;%1&apos; to Left (≪)</source>
+        <translation>単語 &apos;%1&apos; を左にコピー (≪)</translation>
+    </message>
+    <message>
+        <location filename="TextEdit.cpp" line="5983"/>
+        <source>Delete Word &apos;%1&apos; to Match Right (≪)</source>
+        <translation>単語 &apos;%1&apos; を削除して右に合わせる (≪)</translation>
+    </message>
+    <message>
+        <location filename="TextEdit.cpp" line="5998"/>
+        <source>Copy Block Left to Right (≫)</source>
+        <translation>ブロックを左から右にコピー (≫)</translation>
+    </message>
+    <message>
+        <location filename="TextEdit.cpp" line="6003"/>
+        <source>Copy Block Right to Left (≪)</source>
+        <translation>ブロックを右から左にコピー (≪)</translation>
     </message>
     <message>
         <location filename="TextEdit.cpp" line="5158"/>

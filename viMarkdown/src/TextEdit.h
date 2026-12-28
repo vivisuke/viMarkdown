@@ -193,8 +193,9 @@ public:
 	const QVector<DiffDisplayRow>& diffRows() const { return m_diffRows; }
 	const QVector<DiffLineInfo>& diffLineInfos() const { return m_diffLineInfos; }
 	bool isDiffHunkStartRow(int r) const;
-	void setApplyDiffHunkCallback(std::function<void(int)> cb) { m_onApplyDiffHunk = std::move(cb); }
-	void setReflectDiffWordCallback(std::function<void(int, int)> cb) { m_onReflectDiffWord = std::move(cb); }
+	void setApplyDiffHunkCallback(std::function<void(bool, int)> cb) { m_onApplyDiffHunk = std::move(cb); }
+	void setReflectDiffWordCallback(std::function<void(int, int, bool)> cb) { m_onReflectDiffWord = std::move(cb); }
+	void setPeerDiffWordCallback(std::function<QString(int, int, int)> cb) { m_onGetPeerDiffWord = std::move(cb); }
 	int diffDisplayRowForLine(int line) const;
 	int visibleLineCount() const { return pageLines(); }
 	void syncImeToViMode();
@@ -318,8 +319,9 @@ private:
 	std::function<void()> m_onCursorChanged;
 	std::function<void(int)> m_onFontSizeChange;
 	std::function<void()> m_onLayoutChanged;
-	std::function<void(int)> m_onApplyDiffHunk;
-	std::function<void(int, int)> m_onReflectDiffWord;
+	std::function<void(bool, int)> m_onApplyDiffHunk;
+	std::function<void(int, int, bool)> m_onReflectDiffWord;
+	std::function<QString(int, int, int)> m_onGetPeerDiffWord;
 };
 
 //----------------------------------------------------------------------

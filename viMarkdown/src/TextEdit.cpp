@@ -3701,7 +3701,7 @@ void TextEdit::lineNumberAreaMousePressEvent(QMouseEvent *event)
 			const int markEndX = 2 + fontMetrics().horizontalAdvance(mark) + 4;
 			if( event->pos().x() <= markEndX && isDiffHunkStartRow(r) ) {
 				if( m_onApplyDiffHunk )
-					m_onApplyDiffHunk(r);
+					m_onApplyDiffHunk(m_diffRightPane, r);
 				return;
 			}
 		}
@@ -5942,38 +5942,95 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 {
 	QMenu menu(this);
 
-	//	diff 表示中：変更行の差分単語を右クリックした場合は相手文書への反映メニューを先頭に追加
-	if( m_diffMode && m_onReflectDiffWord ) {
+	//	diff 表示中：差分単語の反映メニュー、および差分行（挿入・削除・更新）でのブロックコピーメニューを先頭に追加
+	if( m_diffMode ) {
 		const QPoint vpPos = viewport()->mapFromGlobal(event->globalPos());
 		if( viewport()->rect().contains(vpPos) ) {
-			const ViewLineMgr &mgr = m_doc.lineMgr();
-			const TextDocument::pos_t docPos = posFromPoint(vpPos);
-			const int ln = mgr.lineAtPos(docPos);
-			if( ln >= 0 && ln < m_diffLineInfos.size() && m_diffLineInfos[ln].flag == DIFF_MODIFIED ) {
-				const int col = static_cast<int>(docPos - mgr.lineStartPos(ln));
-				const auto &ranges = m_diffLineInfos[ln].ranges;
-				for( int ri = 0; ri < ranges.size(); ++ri ) {
-					const DiffWordRange &r = ranges[ri];
-					if( r.peerLine >= 0 && col >= r.start && col <= r.start + r.length ) {
-						QString lineText = m_doc.findBlockByNumber(ln).text();
-						if( lineText.endsWith(QChar('\n')) ) lineText.chop(1);
-						if( lineText.endsWith(QChar('\r')) ) lineText.chop(1);
-						QString wordPreview = lineText.mid(r.start, r.length);
-						if( wordPreview.size() > 30 )
-							wordPreview = wordPreview.left(30) + QStringLiteral("...");
-						const QString label = m_diffRightPane
-							? tr("Reflect \"%1\" to Left Pane (\u226A)").arg(wordPreview)
-							: tr("Reflect \"%1\" to Right Pane (\u226B)").arg(wordPreview);
-						QAction *actReflect = menu.addAction(label);
-						connect(actReflect, &QAction::triggered, this, [this, ln, ri]() {
-							if( m_onReflectDiffWord )
-								m_onReflectDiffWord(ln, ri);
-						});
-						menu.addSeparator();
-						break;
+			bool addedDiffMenu = false;
+			if( m_onReflectDiffWord ) {
+				const ViewLineMgr &mgr = m_doc.lineMgr();
+				const TextDocument::pos_t docPos = posFromPoint(vpPos);
+				const int ln = mgr.lineAtPos(docPos);
+				if( ln >= 0 && ln < m_diffLineInfos.size() && m_diffLineInfos[ln].flag == DIFF_MODIFIED ) {
+					const int col = static_cast<int>(docPos - mgr.lineStartPos(ln));
+					const auto &ranges = m_diffLineInfos[ln].ranges;
+					for( int ri = 0; ri < ranges.size(); ++ri ) {
+						const DiffWordRange &r = ranges[ri];
+						if( r.peerLine >= 0 && col >= r.start && col <= r.start + r.length ) {
+							auto ellipsize = [](QString s) -> QString {
+								if( s.size() > 30 )
+									s = s.left(30) + QStringLiteral("...");
+								return s;
+							};
+							QString lineText = m_doc.findBlockByNumber(ln).text();
+							if( lineText.endsWith(QChar('\n')) ) lineText.chop(1);
+							if( lineText.endsWith(QChar('\r')) ) lineText.chop(1);
+							const QString selfWord = ellipsize(lineText.mid(r.start, r.length));
+							const QString peerWord = (r.peerLength > 0 && m_onGetPeerDiffWord)
+								? ellipsize(m_onGetPeerDiffWord(r.peerLine, r.peerStart, r.peerLength))
+								: QString();
+
+							//	左→右（左ペイン時は自単語を右へ、右ペイン時は左単語を右へ合わせてコピー/削除）
+							const bool revLtoR = m_diffRightPane;
+							const QString leftWord = m_diffRightPane ? peerWord : selfWord;
+							const QString labelLtoR = leftWord.isEmpty()
+								? tr("Delete Word '%1' to Match Left (\u226B)").arg(selfWord)
+								: tr("Copy Word '%1' to Right (\u226B)").arg(leftWord);
+							QAction *actWordLtoR = menu.addAction(labelLtoR);
+							connect(actWordLtoR, &QAction::triggered, this, [this, ln, ri, revLtoR]() {
+								if( m_onReflectDiffWord )
+									m_onReflectDiffWord(ln, ri, revLtoR);
+							});
+
+							//	右→左（右ペイン時は自単語を左へ、左ペイン時は右単語を左へ合わせてコピー/削除）
+							const bool revRtoL = !m_diffRightPane;
+							const QString rightWord = m_diffRightPane ? selfWord : peerWord;
+							const QString labelRtoL = rightWord.isEmpty()
+								? tr("Delete Word '%1' to Match Right (\u226A)").arg(selfWord)
+								: tr("Copy Word '%1' to Left (\u226A)").arg(rightWord);
+							QAction *actWordRtoL = menu.addAction(labelRtoL);
+							connect(actWordRtoL, &QAction::triggered, this, [this, ln, ri, revRtoL]() {
+								if( m_onReflectDiffWord )
+									m_onReflectDiffWord(ln, ri, revRtoL);
+							});
+							addedDiffMenu = true;
+							break;
+						}
 					}
 				}
 			}
+			if( m_onApplyDiffHunk && !m_diffRows.isEmpty() ) {
+				const int lh = lineHeight();
+				const int dispRow = verticalScrollBar()->value() + (vpPos.y() >= 0 ? vpPos.y() / lh : -1);
+				if( dispRow >= 0 && dispRow < m_diffRows.size() ) {
+					int targetRow = dispRow;
+					uchar f = m_diffRows[dispRow].flag;
+					if( f == DIFF_PADDING ) {
+						int prev = dispRow - 1;
+						while( prev >= 0 && m_diffRows[prev].flag == DIFF_PADDING )
+							--prev;
+						if( prev >= 0 && m_diffRows[prev].flag == DIFF_MODIFIED ) {
+							f = DIFF_MODIFIED;
+							targetRow = prev;
+						}
+					}
+					if( f == DIFF_ADDED || f == DIFF_DELETED || f == DIFF_MODIFIED ) {
+						QAction *actLtoR = menu.addAction(tr("Copy Block Left to Right (\u226B)"));
+						connect(actLtoR, &QAction::triggered, this, [this, targetRow]() {
+							if( m_onApplyDiffHunk )
+								m_onApplyDiffHunk(false, targetRow);
+						});
+						QAction *actRtoL = menu.addAction(tr("Copy Block Right to Left (\u226A)"));
+						connect(actRtoL, &QAction::triggered, this, [this, targetRow]() {
+							if( m_onApplyDiffHunk )
+								m_onApplyDiffHunk(true, targetRow);
+						});
+						addedDiffMenu = true;
+					}
+				}
+			}
+			if( addedDiffMenu )
+				menu.addSeparator();
 		}
 	}
 

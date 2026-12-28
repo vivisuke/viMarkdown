@@ -2173,11 +2173,24 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
         if (edit->isDiffMode())
             scheduleDiffUpdate(splitter);
     });
-    edit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
-        applyDiffHunk(splitter, false, dispRow);
+    edit->setApplyDiffHunkCallback([this, splitter](bool fromRight, int dispRow) {
+        applyDiffHunk(splitter, fromRight, dispRow);
     });
-    edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
-        reflectDiffWord(splitter, false, srcLine, rangeIdx);
+    edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx, bool reverse) {
+        reflectDiffWord(splitter, false, srcLine, rangeIdx, reverse);
+    });
+    edit->setPeerDiffWordCallback([diffEdit](int peerLine, int peerStart, int peerLen) -> QString {
+        if (!diffEdit || !diffEdit->document() || peerLine < 0 || peerStart < 0 || peerLen <= 0)
+            return QString();
+        const ViewLineMgr &mgr = diffEdit->document()->lineMgr();
+        if (peerLine >= mgr.lineCount())
+            return QString();
+        QString s = diffEdit->document()->findBlockByNumber(peerLine).text();
+        if (s.endsWith(QChar('\n'))) s.chop(1);
+        if (s.endsWith(QChar('\r'))) s.chop(1);
+        if (peerStart + peerLen > s.size())
+            return QString();
+        return s.mid(peerStart, peerLen);
     });
     edit->setCursorChangedCallback([this, splitter, edit, preview, syncingCursor]() {
         if (*syncingCursor)
@@ -2272,11 +2285,24 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
         if (diffEdit->isDiffMode())
             scheduleDiffUpdate(splitter);
     });
-    diffEdit->setApplyDiffHunkCallback([this, splitter](int dispRow) {
-        applyDiffHunk(splitter, true, dispRow);
+    diffEdit->setApplyDiffHunkCallback([this, splitter](bool fromRight, int dispRow) {
+        applyDiffHunk(splitter, fromRight, dispRow);
     });
-    diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx) {
-        reflectDiffWord(splitter, true, srcLine, rangeIdx);
+    diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx, bool reverse) {
+        reflectDiffWord(splitter, true, srcLine, rangeIdx, reverse);
+    });
+    diffEdit->setPeerDiffWordCallback([edit](int peerLine, int peerStart, int peerLen) -> QString {
+        if (!edit || !edit->document() || peerLine < 0 || peerStart < 0 || peerLen <= 0)
+            return QString();
+        const ViewLineMgr &mgr = edit->document()->lineMgr();
+        if (peerLine >= mgr.lineCount())
+            return QString();
+        QString s = edit->document()->findBlockByNumber(peerLine).text();
+        if (s.endsWith(QChar('\n'))) s.chop(1);
+        if (s.endsWith(QChar('\r'))) s.chop(1);
+        if (peerStart + peerLen > s.size())
+            return QString();
+        return s.mid(peerStart, peerLen);
     });
     diffEdit->setCursorChangedCallback([this, edit, diffEdit, syncingCursor]() {
         if (*syncingCursor || !diffEdit->isDiffMode() || (m_diffTimer && m_diffTimer->isActive()))

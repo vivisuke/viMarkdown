@@ -2910,6 +2910,63 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 						edit->setTextCursor(c);
 					}
 				}
+			} else if( effCh == QChar('w') && edit->isDiffMode() && !edit->diffLineInfos().isEmpty() ) {
+				TextDocument *doc = edit->document();
+				const ViewLineMgr &mgr = doc->lineMgr();
+				const int totalLines = mgr.lineCount();
+				const QVector<DiffLineInfo> &infos = edit->diffLineInfos();
+				const int nInfo = qMin(totalLines, static_cast<int>(infos.size()));
+				const bool forward = (pref == QChar(']'));
+				const TextDocument::pos_t curPos = (m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock)
+					? m_visualCursor : edit->textCursor().position();
+
+				QVector<TextDocument::pos_t> positions;
+				for( int ln = 0; ln < nInfo; ++ln ) {
+					if( infos[ln].flag != DIFF_MODIFIED )
+						continue;
+					const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+					const TextDocument::pos_t lineEnd = mgr.lineEndPos(ln);
+					for( const DiffWordRange &r : infos[ln].ranges ) {
+						if( r.length > 0 )
+							positions.append(qBound(lineStart, lineStart + r.start, lineEnd));
+					}
+					for( int gapCol : infos[ln].gaps )
+						positions.append(qBound(lineStart, lineStart + gapCol, lineEnd));
+				}
+				std::sort(positions.begin(), positions.end());
+				positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+
+				if( !positions.isEmpty() ) {
+					int targetIdx = -1;
+					if( forward ) {
+						auto it = std::upper_bound(positions.begin(), positions.end(), curPos);
+						if( it != positions.end() ) {
+							const int base = static_cast<int>(it - positions.begin());
+							targetIdx = qMin(static_cast<int>(positions.size()) - 1, base + cnt - 1);
+						}
+					} else {
+						auto it = std::lower_bound(positions.begin(), positions.end(), curPos);
+						if( it != positions.begin() ) {
+							const int base = static_cast<int>(it - positions.begin()) - 1;
+							targetIdx = qMax(0, base - (cnt - 1));
+						}
+					}
+					if( targetIdx >= 0 ) {
+						const TextDocument::pos_t target = positions[targetIdx];
+						m_preferredCol = -1;
+						if( !op.isNull() ) {
+							applyOperatorRange(edit, op, curPos, target, false, false, reg);
+						} else if( m_mode == ViMode::Visual || m_mode == ViMode::VisualLine || m_mode == ViMode::VisualBlock ) {
+							m_visualCursor = target;
+							syncBlockCursorFromPos(doc, target);
+							updateVisualSelection(edit);
+						} else {
+							TextCursor c = edit->textCursor();
+							c.setPosition(target);
+							edit->setTextCursor(c);
+						}
+					}
+				}
 			}
 			discardCurrentCmd();
 			return true;
@@ -4335,8 +4392,8 @@ MOTION
   t/T{c}   till char fwd/bwd (+full-width)   ;/,         repeat f/F/t/T fwd/rev
   +/-      next/prev line (nonblank)         %           matching bracket (+full-width)
   gj/gk    down/up by display line           g0/g^/g$    display line start/nonblank/end
-  ]c/[c    next/prev diff hunk (diff mode)   gt/gT/{n}gt next/prev/n-th tab
-  gf       open file path under cursor
+  ]c/[c    next/prev diff hunk (diff mode)   ]w/[w       next/prev diff word (diff mode)
+  gt/gT/{n}gt next/prev/n-th tab             gf          open file path under cursor
  
 EDIT
   x/X      del char at/before                r{c}/R      replace char / mode

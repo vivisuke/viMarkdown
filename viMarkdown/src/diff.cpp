@@ -744,7 +744,7 @@ void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
     recomputeDiffForTab(splitter);
 }
 
-void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int rangeIdx)
+void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int rangeIdx, bool reverse)
 {
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
@@ -771,37 +771,46 @@ void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int 
     if (r.peerLine < 0 || r.peerStart < 0)
         return;
 
-    TextDocument *srcDoc = srcEdit->document();
-    TextDocument *dstDoc = dstEdit->document();
-    const ViewLineMgr &srcMgr = srcDoc->lineMgr();
-    const ViewLineMgr &dstMgr = dstDoc->lineMgr();
-    if (srcLine >= srcMgr.lineCount() || r.peerLine >= dstMgr.lineCount())
+    TextEdit *copyFromEdit = reverse ? dstEdit : srcEdit;
+    TextEdit *copyToEdit = reverse ? srcEdit : dstEdit;
+    const int fromLine = reverse ? r.peerLine : srcLine;
+    const int fromStart = reverse ? r.peerStart : r.start;
+    const int fromLen = reverse ? r.peerLength : r.length;
+    const int toLine = reverse ? srcLine : r.peerLine;
+    const int toStart = reverse ? r.start : r.peerStart;
+    const int toLen = reverse ? r.length : r.peerLength;
+
+    TextDocument *fromDoc = copyFromEdit->document();
+    TextDocument *toDoc = copyToEdit->document();
+    const ViewLineMgr &fromMgr = fromDoc->lineMgr();
+    const ViewLineMgr &toMgr = toDoc->lineMgr();
+    if (fromLine >= fromMgr.lineCount() || toLine >= toMgr.lineCount())
         return;
 
-    QString srcLineText = srcDoc->findBlockByNumber(srcLine).text();
-    if (srcLineText.endsWith(QChar('\n'))) srcLineText.chop(1);
-    if (srcLineText.endsWith(QChar('\r'))) srcLineText.chop(1);
-    if (r.start < 0 || r.start + r.length > srcLineText.size())
+    QString fromLineText = fromDoc->findBlockByNumber(fromLine).text();
+    if (fromLineText.endsWith(QChar('\n'))) fromLineText.chop(1);
+    if (fromLineText.endsWith(QChar('\r'))) fromLineText.chop(1);
+    if (fromStart < 0 || fromStart + fromLen > fromLineText.size())
         return;
-    const QString wordText = srcLineText.mid(r.start, r.length);
+    const QString wordText = fromLineText.mid(fromStart, fromLen);
 
-    const TextDocument::pos_t dstLineStart = dstMgr.lineStartPos(r.peerLine);
-    const TextDocument::pos_t dstLineEnd = dstMgr.lineEndPos(r.peerLine);
-    const TextDocument::pos_t dstStartPos = qBound(dstLineStart, dstLineStart + r.peerStart, dstLineEnd);
-    const TextDocument::pos_t dstEndPos = qBound(dstStartPos, dstStartPos + r.peerLength, dstLineEnd);
+    const TextDocument::pos_t dstLineStart = toMgr.lineStartPos(toLine);
+    const TextDocument::pos_t dstLineEnd = toMgr.lineEndPos(toLine);
+    const TextDocument::pos_t dstStartPos = qBound(dstLineStart, dstLineStart + toStart, dstLineEnd);
+    const TextDocument::pos_t dstEndPos = qBound(dstStartPos, dstStartPos + toLen, dstLineEnd);
 
-    dstDoc->undoMgr().openBlock();
+    toDoc->undoMgr().openBlock();
     if (dstEndPos > dstStartPos)
-        dstDoc->erase(dstStartPos, dstEndPos);
+        toDoc->erase(dstStartPos, dstEndPos);
     if (!wordText.isEmpty())
-        dstDoc->insert(dstStartPos, wordText);
-    dstDoc->undoMgr().closeBlock();
-    dstDoc->undoMgr().prohibitMergeUndo();
+        toDoc->insert(dstStartPos, wordText);
+    toDoc->undoMgr().closeBlock();
+    toDoc->undoMgr().prohibitMergeUndo();
 
-    TextCursor cur = dstEdit->textCursor();
-    cur.setPosition(qBound(static_cast<TextDocument::pos_t>(0), dstStartPos + static_cast<TextDocument::pos_t>(wordText.size()), dstDoc->characterCount()));
-    dstEdit->setTextCursor(cur);
-    dstEdit->notifyTextChanged();
+    TextCursor cur = copyToEdit->textCursor();
+    cur.setPosition(qBound(static_cast<TextDocument::pos_t>(0), dstStartPos + static_cast<TextDocument::pos_t>(wordText.size()), toDoc->characterCount()));
+    copyToEdit->setTextCursor(cur);
+    copyToEdit->notifyTextChanged();
     recomputeDiffForTab(splitter);
 }
 
