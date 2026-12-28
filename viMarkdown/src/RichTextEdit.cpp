@@ -581,8 +581,12 @@ qreal rubyExtraTopForLine(
 			QFont baseCharFont;
 			QColor baseCharColor;
 			resolveRubyBaseStyle(rs.start, spans, blkFont, blkFg, isDark, baseCharFont, baseCharColor);
+			const QFontMetricsF baseFm(baseCharFont);
 			const QFont rubyFont = makeRubyFont(baseCharFont);
-			extra = qMax(extra, QFontMetricsF(rubyFont).height() + 1.0);
+			const QFontMetricsF rubyFm(rubyFont);
+			const qreal rubyDrop = (rubyFm.descent() + qMax(0.0, (baseFm.ascent() - baseFm.capHeight()) * 0.45)) * 0.5;
+			const qreal needTop = qMax(2.0, rubyFm.height() - rubyDrop + 1.0);
+			extra = qMax(extra, needTop);
 		}
 	}
 	return extra;
@@ -606,11 +610,13 @@ void finalizeBlockRubyRects(
 		resolveRubyBaseStyle(rs.start, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark, baseCharFont, baseCharColor);
 		rs.font = makeRubyFont(baseCharFont);
 		rs.color = baseCharColor;
+		const QFontMetricsF baseFm(baseCharFont);
 		const QFontMetricsF rubyFm(rs.font);
 		const qreal rubyW = rubyFm.horizontalAdvance(rs.rubyText);
 		const qreal rubyH = rubyFm.height();
+		const qreal rubyDrop = (rubyFm.descent() + qMax(0.0, (baseFm.ascent() - baseFm.capHeight()) * 0.45)) * 0.5;
 		const int lastIdx = rs.start + rs.length - 1;
-		const qreal lastCharW = QFontMetricsF(baseCharFont).horizontalAdvance(blk.displayText[lastIdx]);
+		const qreal lastCharW = baseFm.horizontalAdvance(blk.displayText[lastIdx]);
 
 		auto placeOnLine = [&](const QTextLine &ln, int localStart, int localEnd, qreal lineRight) {
 			if( !ln.isValid() || localEnd <= localStart )
@@ -625,8 +631,8 @@ void finalizeBlockRubyRects(
 				rx = lineLeft;
 			if( lineRight > lineLeft + rubyW && rx + rubyW > lineRight )
 				rx = lineRight - rubyW;
-			const qreal ry = ln.position().y() - rubyH - 0.5;
-			rs.drawRect = QRectF(rx, ry, rubyW + 1.0, rubyH + 0.5);
+			const qreal ry = ln.position().y() - rubyH + rubyDrop;
+			rs.drawRect = QRectF(rx, ry, rubyW + 1.0, rubyH);
 		};
 
 		if( !blk.lineLayouts.empty() && justifySnapshots && blk.lineLayouts.size() == static_cast<size_t>(justifySnapshots->size()) ) {

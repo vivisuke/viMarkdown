@@ -914,6 +914,17 @@ QString extractCaptionLabel(const QString &capText, QString *outLabelKey = nullp
 	return cleaned.trimmed();
 }
 
+bool isRubyKanjiChar(QChar c)
+{
+	const ushort u = c.unicode();
+	return (u >= 0x4E00 && u <= 0x9FFF)
+		|| (u >= 0x3400 && u <= 0x4DBF)
+		|| (u >= 0xF900 && u <= 0xFAFF)
+		|| u == 0x3005	//	々
+		|| u == 0x3006	//	〆
+		|| u == 0x30F6;	//	ヶ
+}
+
 void parseInlineFormatted(
 	const QString &text,
 	const RichCharStyle &curStyle,
@@ -967,7 +978,7 @@ void parseInlineFormatted(
 			}
 			if( hasSpecial )
 				break;
-		} else if( u == 0xFF5C && outRubySpans != nullptr ) {
+		} else if( (u == 0xFF5C || u == 0x300A) && outRubySpans != nullptr ) {
 			hasSpecial = true;
 			break;
 		}
@@ -1128,6 +1139,50 @@ void parseInlineFormatted(
 					}
 					i = closeAng + 1;
 					continue;
+				}
+			}
+		}
+
+		//	ルビ（漢字《ルビ》：親文字漢字列の直前が非漢字なら | / ｜ 省略可）
+		if( outRubySpans && ch == QChar(0x300A) && !plainBuf.isEmpty() && i + 2 < len ) {
+			qsizetype kanjiCount = 0;
+			const qsizetype plen = plainBuf.size();
+			while( kanjiCount < plen && isRubyKanjiChar(plainBuf[plen - 1 - kanjiCount]) )
+				++kanjiCount;
+			if( kanjiCount > 0 ) {
+				qsizetype closeAng = -1;
+				for( qsizetype pos = i + 1; pos < len; ++pos ) {
+					const QChar c = text[pos];
+					if( c == QChar('\n') || c == QChar(0x300A) )
+						break;
+					if( c == QChar(0x300B) ) {
+						closeAng = pos;
+						break;
+					}
+				}
+				if( closeAng > i + 1 ) {
+					const QString rubyStr = text.mid(i + 1, closeAng - (i + 1)).trimmed();
+					if( !rubyStr.isEmpty() ) {
+						const QString baseStr = plainBuf.right(kanjiCount);
+						plainBuf.chop(kanjiCount);
+						if( !plainBuf.isEmpty() )
+							flushPlain();
+						else
+							plainSrcStart = -1;
+						const int dispStart = static_cast<int>(outText.size());
+						appendStyledText(outText, outSpans, baseStr, curStyle, hasCustomStyle);
+						RichRubySpan rs;
+						rs.start = dispStart;
+						rs.length = static_cast<int>(baseStr.size());
+						rs.rubyText = rubyStr;
+						outRubySpans->push_back(std::move(rs));
+						if( outSyncSpans && srcBasePos >= 0 ) {
+							outSyncSpans->push_back({srcBasePos + static_cast<int>(i - kanjiCount), dispStart, static_cast<int>(baseStr.size()), depth});
+							outSyncSpans->push_back({srcBasePos + static_cast<int>(closeAng + 1), dispStart + static_cast<int>(baseStr.size()), 0, depth});
+						}
+						i = closeAng + 1;
+						continue;
+					}
 				}
 			}
 		}
@@ -7179,6 +7234,36 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 					out += QStringLiteral("\\ruby{%1}{%2}").arg(escapeLaTeXText(baseStr), escapeLaTeXText(rubyStr));
 					i = closeAng + 1;
 					continue;
+				}
+			}
+		}
+
+		//	ルビ（漢字《ルビ》：| / ｜ 省略形式）
+		if( ch == QChar(0x300A) && !out.isEmpty() && i + 2 < len ) {
+			qsizetype kanjiCount = 0;
+			const qsizetype olen = out.size();
+			while( kanjiCount < olen && isRubyKanjiChar(out[olen - 1 - kanjiCount]) )
+				++kanjiCount;
+			if( kanjiCount > 0 ) {
+				qsizetype closeAng = -1;
+				for( qsizetype pos = i + 1; pos < len; ++pos ) {
+					const QChar c = text[pos];
+					if( c == QChar('\n') || c == QChar(0x300A) )
+						break;
+					if( c == QChar(0x300B) ) {
+						closeAng = pos;
+						break;
+					}
+				}
+				if( closeAng > i + 1 ) {
+					const QString rubyStr = text.mid(i + 1, closeAng - (i + 1)).trimmed();
+					if( !rubyStr.isEmpty() ) {
+						const QString baseStr = out.right(kanjiCount);
+						out.chop(kanjiCount);
+						out += QStringLiteral("\\ruby{%1}{%2}").arg(baseStr, escapeLaTeXText(rubyStr));
+						i = closeAng + 1;
+						continue;
+					}
 				}
 			}
 		}
