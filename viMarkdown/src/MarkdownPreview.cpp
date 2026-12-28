@@ -1014,8 +1014,9 @@ void parseInlineFormatted(
 			continue;
 		}
 
-		//	図表相互参照（{@tbl:name} / {@fig:name}）
-		if( checkRefLabels && ch == QChar('{') && i + 4 < len && text[i + 1] == QChar('@') ) {
+		//	図表・参考文献相互参照（{@tbl:name} / {@fig:name} / {@ref:name}）および参考文献定義（{#ref:name}）
+		if( checkRefLabels && ch == QChar('{') && i + 4 < len && (text[i + 1] == QChar('@') || text[i + 1] == QChar('#')) ) {
+			const bool isDef = (text[i + 1] == QChar('#'));
 			qsizetype closeBrace = -1;
 			for( qsizetype pos = i + 2; pos < len; ++pos ) {
 				if( text[pos] == QChar('}') ) { closeBrace = pos; break; }
@@ -1023,18 +1024,26 @@ void parseInlineFormatted(
 			}
 			if( closeBrace > i + 2 ) {
 				const QString key = text.mid(i + 2, closeBrace - (i + 2)).toLower();
-				const auto it = s_activeRefLabels->constFind(key);
-				if( it != s_activeRefLabels->constEnd() ) {
-					flushPlain();
-					const QString &resolved = it.value();
-					const int dispStart = static_cast<int>(outText.size());
-					appendStyledText(outText, outSpans, resolved, curStyle, hasCustomStyle);
-					if( outSyncSpans && srcBasePos >= 0 ) {
-						outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, 0, depth});
-						outSyncSpans->push_back({srcBasePos + static_cast<int>(closeBrace + 1), dispStart + static_cast<int>(resolved.size()), 0, depth});
+				if( !isDef || key.startsWith(QStringLiteral("ref:")) ) {
+					const auto it = s_activeRefLabels->constFind(key);
+					if( it != s_activeRefLabels->constEnd() ) {
+						flushPlain();
+						const QString &resolved = it.value();
+						const int dispStart = static_cast<int>(outText.size());
+						if( !isDef && key.startsWith(QStringLiteral("ref:")) ) {
+							RichCharStyle refSt = curStyle;
+							refSt.verticalAlign = +1;
+							appendStyledText(outText, outSpans, resolved, refSt, true);
+						} else {
+							appendStyledText(outText, outSpans, resolved, curStyle, hasCustomStyle);
+						}
+						if( outSyncSpans && srcBasePos >= 0 ) {
+							outSyncSpans->push_back({srcBasePos + static_cast<int>(i), dispStart, 0, depth});
+							outSyncSpans->push_back({srcBasePos + static_cast<int>(closeBrace + 1), dispStart + static_cast<int>(resolved.size()), 0, depth});
+						}
+						i = closeBrace + 1;
+						continue;
 					}
-					i = closeBrace + 1;
-					continue;
 				}
 			}
 		}
@@ -3132,7 +3141,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		                     divAncestors.isEmpty() ? nullptr : &divAncestors, srcOff, &capBlk.syncSpans);
 		return capBlk;
 	};
-	//	相互参照ラベル（{#tbl:name} / {#fig:name}）を事前収集（前方参照対応）
+	//	相互参照ラベル（{#tbl:name} / {#fig:name} / {#ref:name}）を事前収集（前方参照対応）
 	QHash<QString, QString> refLabels;
 	{
 		bool preInStyle = false;
@@ -3140,8 +3149,58 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		bool preInHtmlCmt = false;
 		int preTblNum = 0;
 		int preFigNum = 0;
+		int preRefNum = 0;
 		bool prePendingTblCap = false;
 		bool prePendingFigCap = false;
+		auto scanRefDefsInLine = [&](const QString &srcLine) {
+			const qsizetype slen = srcLine.size();
+			for( qsizetype p = 0; p < slen; ++p ) {
+				const QChar c = srcLine[p];
+				if( c == QChar('\\') && p + 1 < slen ) {
+					++p;
+					continue;
+				}
+				if( c == QChar('`') ) {
+					qsizetype ticks = 0;
+					while( p + ticks < slen && srcLine[p + ticks] == QChar('`') )
+						++ticks;
+					qsizetype closeTick = -1;
+					for( qsizetype q = p + ticks; q < slen; ) {
+						if( srcLine[q] == QChar('`') ) {
+							qsizetype run = 0;
+							while( q + run < slen && srcLine[q + run] == QChar('`') )
+								++run;
+							if( run == ticks ) { closeTick = q; break; }
+							q += run;
+						} else {
+							++q;
+						}
+					}
+					if( closeTick >= 0 )
+						p = closeTick + ticks - 1;
+					else
+						p += ticks - 1;
+					continue;
+				}
+				if( c == QChar('{') && p + 6 < slen && srcLine[p + 1] == QChar('#') ) {
+					qsizetype closeB = -1;
+					for( qsizetype q = p + 2; q < slen; ++q ) {
+						if( srcLine[q] == QChar('}') ) { closeB = q; break; }
+						if( srcLine[q].isSpace() || srcLine[q] == QChar('{') ) break;
+					}
+					if( closeB > p + 6 ) {
+						const QString key = srcLine.mid(p + 2, closeB - (p + 2)).toLower();
+						if( key.startsWith(QStringLiteral("ref:")) && key.size() > 4 ) {
+							if( !refLabels.contains(key) ) {
+								++preRefNum;
+								refLabels.insert(key, QStringLiteral("[%1]").arg(preRefNum));
+							}
+							p = closeB;
+						}
+					}
+				}
+			}
+		};
 		auto regTblLabel = [&](const QString &cap) {
 			++preTblNum;
 			QString key;
@@ -3269,6 +3328,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 			prePendingTblCap = false;
 			prePendingFigCap = false;
+			scanRefDefsInLine(pl);
 		}
 	}
 	ScopedRefLabels refLabelsGuard(&refLabels);
@@ -7038,6 +7098,29 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 			continue;
 		}
 
+		//	参考文献定義・参照（{#ref:name} / {@ref:name}）
+		if( s_activeRefLabels && ch == QChar('{') && i + 6 < len && (text[i + 1] == QChar('#') || text[i + 1] == QChar('@')) ) {
+			const bool isRefCite = (text[i + 1] == QChar('@'));
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 2; pos < len; ++pos ) {
+				if( text[pos] == QChar('}') ) { closeBrace = pos; break; }
+				if( text[pos].isSpace() || text[pos] == QChar('{') ) break;
+			}
+			if( closeBrace > i + 6 ) {
+				const QString key = text.mid(i + 2, closeBrace - (i + 2)).toLower();
+				if( key.startsWith(QStringLiteral("ref:")) ) {
+					const auto it = s_activeRefLabels->constFind(key);
+					if( it != s_activeRefLabels->constEnd() ) {
+						out += isRefCite
+							? QStringLiteral("\\textsuperscript{%1}").arg(it.value())
+							: it.value();
+						i = closeBrace + 1;
+						continue;
+					}
+				}
+			}
+		}
+
 		//	ルビ（{漢字|ルビ}）
 		if( ch == QChar('{') && i + 4 < len ) {
 			qsizetype barPos = -1;
@@ -7614,6 +7697,39 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 	normalized.replace(QChar('\r'), QChar('\n'));
 	const QStringList lines = normalized.split(QChar('\n'));
+
+	//	参考文献定義（{#ref:name}）を事前収集（前方参照対応）
+	QHash<QString, QString> latexRefLabels;
+	{
+		bool inFence = false;
+		int refNum = 0;
+		for( const QString &l : lines ) {
+			if( isCodeFenceLine(l) ) { inFence = !inFence; continue; }
+			if( inFence ) continue;
+			const qsizetype slen = l.size();
+			for( qsizetype p = 0; p < slen; ++p ) {
+				if( l[p] == QChar('\\') && p + 1 < slen ) { ++p; continue; }
+				if( l[p] == QChar('{') && p + 6 < slen && l[p + 1] == QChar('#') ) {
+					qsizetype closeB = -1;
+					for( qsizetype q = p + 2; q < slen; ++q ) {
+						if( l[q] == QChar('}') ) { closeB = q; break; }
+						if( l[q].isSpace() || l[q] == QChar('{') ) break;
+					}
+					if( closeB > p + 6 ) {
+						const QString key = l.mid(p + 2, closeB - (p + 2)).toLower();
+						if( key.startsWith(QStringLiteral("ref:")) && key.size() > 4 ) {
+							if( !latexRefLabels.contains(key) ) {
+								++refNum;
+								latexRefLabels.insert(key, QStringLiteral("[%1]").arg(refNum));
+							}
+							p = closeB;
+						}
+					}
+				}
+			}
+		}
+	}
+	ScopedRefLabels latexRefGuard(&latexRefLabels);
 
 	//	用紙サイズ・余白・フォントサイズ
 	QString paperOpt = QStringLiteral("a4paper");
