@@ -462,6 +462,195 @@ bool setExactLineLength(QTextLine &line, int targetLen, int totalTextLen = -1)
 	return line.textLength() == targetLen;
 }
 
+QFont makeRubyFont(const QFont &baseFont)
+{
+	QFont f = baseFont;
+	const qreal basePt = (f.pointSizeF() > 0.0) ? f.pointSizeF() : 10.0;
+	f.setPointSizeF(qMax(5.5, basePt * 0.50));
+	f.setBold(false);
+	f.setItalic(false);
+	f.setUnderline(false);
+	f.setStrikeOut(false);
+	return f;
+}
+
+void resolveRubyBaseStyle(
+	int charIdx,
+	const std::vector<RichInlineSpan> &spans,
+	const QFont &blkFont,
+	const QColor &blkFg,
+	bool isDark,
+	QFont &outFont,
+	QColor &outColor)
+{
+	outFont = blkFont;
+	outColor = blkFg;
+	for( const RichInlineSpan &sp : spans ) {
+		if( charIdx >= sp.start && charIdx < sp.start + sp.length ) {
+			const QTextCharFormat cf = toTextCharFormat(sp.style, blkFont, isDark);
+			if( sp.style.monospace )
+				outFont = resolveMonospaceFont(sp.style.fontPointSize > 0.0 ? sp.style.fontPointSize : blkFont.pointSizeF());
+			else {
+				if( !sp.style.fontFamily.isEmpty() ) outFont.setFamily(sp.style.fontFamily);
+				if( sp.style.fontPointSize > 0.0 ) outFont.setPointSizeF(sp.style.fontPointSize);
+			}
+			if( sp.style.bold ) outFont.setBold(true);
+			if( sp.style.italic ) outFont.setItalic(true);
+			if( cf.foreground().style() != Qt::NoBrush )
+				outColor = cf.foreground().color();
+		}
+	}
+}
+
+bool computeRubyExtraSpacing(
+	const QString &text,
+	const std::vector<RichInlineSpan> &spans,
+	const std::vector<RichRubySpan> &rubySpans,
+	const QFont &blkFont,
+	const QColor &blkFg,
+	bool isDark,
+	QVector<qreal> &inOutSpacing)
+{
+	if( rubySpans.empty() || text.isEmpty() )
+		return false;
+	const int textLen = static_cast<int>(text.size());
+	bool any = false;
+	for( const RichRubySpan &rs : rubySpans ) {
+		if( rs.start < 0 || rs.length <= 0 || rs.start + rs.length > textLen || rs.rubyText.isEmpty() )
+			continue;
+		QFont baseCharFont;
+		QColor baseCharColor;
+		resolveRubyBaseStyle(rs.start, spans, blkFont, blkFg, isDark, baseCharFont, baseCharColor);
+		const qreal baseW = QFontMetricsF(baseCharFont).horizontalAdvance(text.mid(rs.start, rs.length));
+		const QFont rubyFont = makeRubyFont(baseCharFont);
+		const qreal rubyW = QFontMetricsF(rubyFont).horizontalAdvance(rs.rubyText);
+		if( rubyW > baseW + 0.5 ) {
+			const qreal halfPad = (rubyW - baseW) * 0.5 + 1.0;
+			if( inOutSpacing.size() != textLen )
+				inOutSpacing.fill(0.0, textLen);
+			inOutSpacing[rs.start + rs.length - 1] += halfPad;
+			if( rs.start > 0 && text[rs.start - 1] != QChar::LineSeparator )
+				inOutSpacing[rs.start - 1] += halfPad;
+			any = true;
+		}
+	}
+	return any;
+}
+
+bool preventRubyLineSplit(QTextLine &line, const std::vector<RichRubySpan> &rubySpans, int textLen)
+{
+	if( rubySpans.empty() || !line.isValid() )
+		return false;
+	const int ls = line.textStart();
+	const int le = ls + line.textLength();
+	for( const RichRubySpan &rs : rubySpans ) {
+		if( rs.length > 1 && rs.start < le && le < rs.start + rs.length ) {
+			if( rs.start > ls )
+				return setExactLineLength(line, rs.start - ls, textLen);
+			break;
+		}
+	}
+	return false;
+}
+
+bool isMultiCharRubyStartAt(int charIdx, const std::vector<RichRubySpan> &rubySpans)
+{
+	for( const RichRubySpan &rs : rubySpans ) {
+		if( rs.length > 1 && rs.start == charIdx )
+			return true;
+	}
+	return false;
+}
+
+qreal rubyExtraTopForLine(
+	int ls,
+	int le,
+	const std::vector<RichRubySpan> &rubySpans,
+	const std::vector<RichInlineSpan> &spans,
+	const QFont &blkFont,
+	const QColor &blkFg,
+	bool isDark)
+{
+	if( rubySpans.empty() || le <= ls )
+		return 0.0;
+	qreal extra = 0.0;
+	for( const RichRubySpan &rs : rubySpans ) {
+		if( rs.length <= 0 || rs.rubyText.isEmpty() )
+			continue;
+		if( rs.start < le && rs.start + rs.length > ls ) {
+			QFont baseCharFont;
+			QColor baseCharColor;
+			resolveRubyBaseStyle(rs.start, spans, blkFont, blkFg, isDark, baseCharFont, baseCharColor);
+			const QFont rubyFont = makeRubyFont(baseCharFont);
+			extra = qMax(extra, QFontMetricsF(rubyFont).height() + 1.0);
+		}
+	}
+	return extra;
+}
+
+void finalizeBlockRubyRects(
+	RichBlock &blk,
+	const QFont &blkFont,
+	bool isDark,
+	const QVector<JustifyLineSnapshot> *justifySnapshots = nullptr)
+{
+	if( blk.rubySpans.empty() )
+		return;
+	const int textLen = static_cast<int>(blk.displayText.size());
+	for( RichRubySpan &rs : blk.rubySpans ) {
+		rs.drawRect = QRectF();
+		if( rs.start < 0 || rs.length <= 0 || rs.start + rs.length > textLen || rs.rubyText.isEmpty() )
+			continue;
+		QFont baseCharFont;
+		QColor baseCharColor;
+		resolveRubyBaseStyle(rs.start, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark, baseCharFont, baseCharColor);
+		rs.font = makeRubyFont(baseCharFont);
+		rs.color = baseCharColor;
+		const QFontMetricsF rubyFm(rs.font);
+		const qreal rubyW = rubyFm.horizontalAdvance(rs.rubyText);
+		const qreal rubyH = rubyFm.height();
+		const int lastIdx = rs.start + rs.length - 1;
+		const qreal lastCharW = QFontMetricsF(baseCharFont).horizontalAdvance(blk.displayText[lastIdx]);
+
+		auto placeOnLine = [&](const QTextLine &ln, int localStart, int localEnd, qreal lineRight) {
+			if( !ln.isValid() || localEnd <= localStart )
+				return;
+			const qreal x0 = ln.cursorToX(localStart);
+			const qreal lastX = ln.cursorToX(localEnd - 1);
+			const qreal x1 = qMax(x0, lastX + lastCharW);
+			const qreal cx = (x0 + x1) * 0.5;
+			qreal rx = cx - rubyW * 0.5;
+			const qreal lineLeft = ln.position().x();
+			if( rx < lineLeft )
+				rx = lineLeft;
+			if( lineRight > lineLeft + rubyW && rx + rubyW > lineRight )
+				rx = lineRight - rubyW;
+			const qreal ry = ln.position().y() - rubyH - 0.5;
+			rs.drawRect = QRectF(rx, ry, rubyW + 1.0, rubyH + 0.5);
+		};
+
+		if( !blk.lineLayouts.empty() && justifySnapshots && blk.lineLayouts.size() == static_cast<size_t>(justifySnapshots->size()) ) {
+			for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
+				const JustifyLineSnapshot &sn = (*justifySnapshots)[static_cast<qsizetype>(li)];
+				if( rs.start >= sn.start && rs.start < sn.start + sn.length && blk.lineLayouts[li] && blk.lineLayouts[li]->lineCount() > 0 ) {
+					const QTextLine ln = blk.lineLayouts[li]->lineAt(0);
+					const int localStart = rs.start - sn.start;
+					const int localEnd = qMin(static_cast<int>(blk.lineLayouts[li]->text().size()), localStart + rs.length);
+					placeOnLine(ln, localStart, localEnd, sn.pos.x() + sn.width);
+					break;
+				}
+			}
+		} else if( blk.layout ) {
+			const QTextLine ln = blk.layout->lineForTextPosition(rs.start);
+			if( ln.isValid() ) {
+				const int lineEnd = ln.textStart() + ln.textLength();
+				const int clampedEnd = qMin(lineEnd, rs.start + rs.length);
+				placeOnLine(ln, rs.start, clampedEnd, ln.position().x() + ln.width());
+			}
+		}
+	}
+}
+
 bool isIdentChar(QChar c)
 {
 	const ushort u = c.unicode();
@@ -730,6 +919,10 @@ void shiftRichBlockY(RichBlock &blk, qreal dy)
 		if( obj.drawRect.isValid() )
 			obj.drawRect.translate(0.0, dy);
 	}
+	for( RichRubySpan &rs : blk.rubySpans ) {
+		if( rs.drawRect.isValid() )
+			rs.drawRect.translate(0.0, dy);
+	}
 	if( blk.table ) {
 		blk.table->tableRect.translate(0.0, dy);
 		for( RichTableCell &cell : blk.table->cells ) {
@@ -914,7 +1107,7 @@ qreal layoutBlockInsideBox(
 	opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 	opt.setAlignment(blk.blockStyle.alignment);
 	blk.layout->setTextOption(opt);
-	if( !blk.spans.empty() || !blk.inlineObjects.empty() || jaEnSpacingDiv > 0 || lineEndHalfWidth ) {
+	if( !blk.spans.empty() || !blk.inlineObjects.empty() || !blk.rubySpans.empty() || jaEnSpacingDiv > 0 || lineEndHalfWidth ) {
 		QList<QTextLayout::FormatRange> formats;
 		formats.reserve(static_cast<qsizetype>(blk.spans.size() + blk.inlineObjects.size()));
 		for( const RichInlineSpan &sp : blk.spans ) {
@@ -926,11 +1119,12 @@ qreal layoutBlockInsideBox(
 			formats.append(fr);
 		}
 		QVector<qreal> boxSpacing;
-		if( !blk.baseCharStyle.monospace
-			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, boxSpacing, jaEnSpacingDiv, lineEndHalfWidth, fontCache) )
-		{
+		bool hasBoxSpacing = !blk.baseCharStyle.monospace
+			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, boxSpacing, jaEnSpacingDiv, lineEndHalfWidth, fontCache);
+		if( computeRubyExtraSpacing(blk.displayText, blk.spans, blk.rubySpans, blkFont, blk.baseCharStyle.foreground, isDark, boxSpacing) )
+			hasBoxSpacing = true;
+		if( hasBoxSpacing )
 			appendSpacingFormatRanges(boxSpacing, formats);
-		}
 		if( !formats.isEmpty() )
 			blk.layout->setFormats(formats);
 	}
@@ -956,8 +1150,9 @@ qreal layoutBlockInsideBox(
 			QTextLine line = blk.layout->createLine();
 			if( !line.isValid() ) break;
 			line.setLineWidth(effW);
+			preventRubyLineSplit(line, blk.rubySpans, static_cast<int>(blk.displayText.size()));
 			const qreal lh = line.height();
-			qreal extraTop = 0.0;
+			qreal extraTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
 			qreal extraBot = 0.0;
 			if( !blk.inlineObjects.empty() ) {
 				const int ls = line.textStart();
@@ -993,6 +1188,7 @@ qreal layoutBlockInsideBox(
 		const qreal oy = ln.position().y() + (ln.height() - obj.logicalHeight) * 0.5;
 		obj.drawRect = QRectF(ox, oy, obj.logicalWidth, obj.logicalHeight);
 	}
+	finalizeBlockRubyRects(blk, blkFont, isDark);
 
 	if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 		|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
@@ -1261,6 +1457,18 @@ void drawRichBlock(
 		p.restore();
 	}
 
+	if( !blk.rubySpans.empty() ) {
+		p.save();
+		for( const RichRubySpan &rs : blk.rubySpans ) {
+			if( !rs.drawRect.isValid() || rs.rubyText.isEmpty() )
+				continue;
+			p.setFont(forPrint ? toLogicalPixelFont(rs.font, screenDpiY) : rs.font);
+			p.setPen(rs.color.isValid() ? rs.color : blkPenCol);
+			p.drawText(rs.drawRect, Qt::AlignHCenter | Qt::AlignBottom, rs.rubyText);
+		}
+		p.restore();
+	}
+
 	if( !blk.lineHyphens.isEmpty() ) {
 		p.save();
 		for( const auto &lh : blk.lineHyphens ) {
@@ -1287,6 +1495,7 @@ RichBlock cloneRichBlockForFootnote(const RichBlock &src)
 	dst.displayText = src.displayText;
 	dst.spans = src.spans;
 	dst.inlineObjects = src.inlineObjects;
+	dst.rubySpans = src.rubySpans;
 	dst.blockStyle = src.blockStyle;
 	dst.baseCharStyle = src.baseCharStyle;
 	dst.srcStartLine = src.srcStartLine;
@@ -2073,8 +2282,10 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 			}
 		}
 		QVector<qreal> baseSpacing;
-		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
+		bool hasJaEnSpacing = !blk.baseCharStyle.monospace
 			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
+		if( computeRubyExtraSpacing(blk.displayText, blk.spans, blk.rubySpans, blkFont, blk.baseCharStyle.foreground, isDark, baseSpacing) )
+			hasJaEnSpacing = true;
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )
@@ -2160,6 +2371,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 				if( !line.isValid() )
 					break;
 				line.setLineWidth(lineW);
+				preventRubyLineSplit(line, blk.rubySpans, textLen);
 
 				int hungChars = 0;
 				qreal bodyNatW = line.naturalTextWidth();
@@ -2169,7 +2381,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 				QColor hyphenColor = blk.baseCharStyle.foreground;
 				QColor hyphenBg;
 
-				if( allowHangingPunct ) {
+				if( allowHangingPunct && !isMultiCharRubyStartAt(line.textStart() + line.textLength(), blk.rubySpans) ) {
 					const int origLen = line.textLength();
 					const int nextIdx = line.textStart() + origLen;
 					auto closingHalfWidth = [&](int charIdx) -> qreal {
@@ -2299,7 +2511,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 					});
 				}
 				const qreal lh = line.height();
-				qreal extraTop = 0.0;
+				qreal extraTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
 				qreal extraBot = 0.0;
 				if( !blk.inlineObjects.empty() ) {
 					const int ls = line.textStart();
@@ -2370,6 +2582,8 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 				}
 			}
 		}
+
+		finalizeBlockRubyRects(blk, blkFont, isDark, &justifySnapshots);
 
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )
@@ -3286,8 +3500,10 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			}
 		}
 		QVector<qreal> baseSpacing;
-		const bool hasJaEnSpacing = !blk.baseCharStyle.monospace
+		bool hasJaEnSpacing = !blk.baseCharStyle.monospace
 			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
+		if( computeRubyExtraSpacing(blk.displayText, blk.spans, blk.rubySpans, blkFont, blk.baseCharStyle.foreground, isDark, baseSpacing) )
+			hasJaEnSpacing = true;
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
 			QList<QTextLayout::FormatRange> initFormats = spanFormats;
 			if( hasJaEnSpacing )
@@ -3406,11 +3622,14 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					break;
 				qreal lineW = effWidth();
 				line.setLineWidth(lineW);
-				if( advanceRectIfNeeded(line.height() + (hasBgBox ? blk.blockStyle.padBottom : 0.0)) ) {
+				preventRubyLineSplit(line, blk.rubySpans, textLen);
+				const qreal preRubyTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
+				if( advanceRectIfNeeded(line.height() + preRubyTop + (hasBgBox ? blk.blockStyle.padBottom : 0.0)) ) {
 					if( hasBgBox && blk.blockStyle.padTop > 0.0 )
 						curY += blk.blockStyle.padTop;
 					lineW = effWidth();
 					line.setLineWidth(lineW);
+					preventRubyLineSplit(line, blk.rubySpans, textLen);
 				}
 
 				int hungChars = 0;
@@ -3421,7 +3640,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				QColor hyphenColor = blk.baseCharStyle.foreground;
 				QColor hyphenBg;
 
-				if( allowHangingPunct ) {
+				if( allowHangingPunct && !isMultiCharRubyStartAt(line.textStart() + line.textLength(), blk.rubySpans) ) {
 					const int origLen = line.textLength();
 					const int nextIdx = line.textStart() + origLen;
 					auto closingHalfWidth = [&](int charIdx) -> qreal {
@@ -3564,7 +3783,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					});
 				}
 				const qreal lh = line.height();
-				qreal extraTop = 0.0;
+				qreal extraTop = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
 				qreal extraBot = 0.0;
 				if( !blk.inlineObjects.empty() ) {
 					const int ls = line.textStart();
@@ -3641,6 +3860,8 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				}
 			}
 		}
+
+		finalizeBlockRubyRects(blk, blkFont, isDark, &justifySnapshots);
 
 		if( blk.blockStyle.listMarker == RichListMarker::CheckboxUnchecked
 			|| blk.blockStyle.listMarker == RichListMarker::CheckboxChecked )

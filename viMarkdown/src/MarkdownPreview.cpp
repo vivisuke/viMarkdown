@@ -930,7 +930,8 @@ void parseInlineFormatted(
 	ProtoFootnoteCollector *fnCollector = nullptr,
 	const QVector<ProtoCssAncestor> *cssAncestors = nullptr,
 	int srcBasePos = -1,
-	std::vector<RichSyncSpan> *outSyncSpans = nullptr)
+	std::vector<RichSyncSpan> *outSyncSpans = nullptr,
+	std::vector<RichRubySpan> *outRubySpans = nullptr)
 {
 	if( depth >= kMaxInlineDepth ) {
 		const int dispStart = static_cast<int>(outText.size());
@@ -957,7 +958,8 @@ void parseInlineFormatted(
 				hasSpecial = true;
 				break;
 			case '{':
-				if( checkRefLabels )
+			case '|':
+				if( checkRefLabels || outRubySpans != nullptr )
 					hasSpecial = true;
 				break;
 			default:
@@ -965,6 +967,9 @@ void parseInlineFormatted(
 			}
 			if( hasSpecial )
 				break;
+		} else if( u == 0xFF5C && outRubySpans != nullptr ) {
+			hasSpecial = true;
+			break;
 		}
 	}
 	if( !hasSpecial ) {
@@ -1029,6 +1034,90 @@ void parseInlineFormatted(
 						outSyncSpans->push_back({srcBasePos + static_cast<int>(closeBrace + 1), dispStart + static_cast<int>(resolved.size()), 0, depth});
 					}
 					i = closeBrace + 1;
+					continue;
+				}
+			}
+		}
+
+		//	ルビ（{漢字|ルビ}）
+		if( outRubySpans && ch == QChar('{') && i + 4 < len ) {
+			qsizetype barPos = -1;
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				const QChar c = text[pos];
+				if( c == QChar('{') || c == QChar('\n') )
+					break;
+				if( c == QChar('|') ) {
+					if( barPos >= 0 ) { barPos = -1; break; }
+					barPos = pos;
+				} else if( c == QChar('}') ) {
+					closeBrace = pos;
+					break;
+				}
+			}
+			if( barPos > i + 1 && closeBrace > barPos + 1 ) {
+				const QString baseStr = text.mid(i + 1, barPos - (i + 1));
+				const QString rubyStr = text.mid(barPos + 1, closeBrace - (barPos + 1)).trimmed();
+				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
+					flushPlain();
+					const int dispStart = static_cast<int>(outText.size());
+					appendStyledText(outText, outSpans, baseStr, curStyle, hasCustomStyle);
+					RichRubySpan rs;
+					rs.start = dispStart;
+					rs.length = static_cast<int>(baseStr.size());
+					rs.rubyText = rubyStr;
+					outRubySpans->push_back(std::move(rs));
+					if( outSyncSpans && srcBasePos >= 0 ) {
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(i + 1), dispStart, static_cast<int>(baseStr.size()), depth});
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(closeBrace + 1), dispStart + static_cast<int>(baseStr.size()), 0, depth});
+					}
+					i = closeBrace + 1;
+					continue;
+				}
+			}
+		}
+
+		//	ルビ（|漢字《ルビ》 / ｜漢字《ルビ》）
+		if( outRubySpans && (ch == QChar('|') || ch == QChar(0xFF5C)) && i + 4 < len ) {
+			qsizetype openAng = -1;
+			qsizetype closeAng = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				const QChar c = text[pos];
+				if( c == QChar('\n') || c == QChar('|') || c == QChar(0xFF5C) || c == QChar(0x300B) )
+					break;
+				if( c == QChar(0x300A) ) {
+					openAng = pos;
+					break;
+				}
+			}
+			if( openAng > i + 1 ) {
+				for( qsizetype pos = openAng + 1; pos < len; ++pos ) {
+					const QChar c = text[pos];
+					if( c == QChar('\n') || c == QChar(0x300A) )
+						break;
+					if( c == QChar(0x300B) ) {
+						closeAng = pos;
+						break;
+					}
+				}
+			}
+			if( openAng > i + 1 && closeAng > openAng + 1 ) {
+				const QString baseStr = text.mid(i + 1, openAng - (i + 1));
+				const QString rubyStr = text.mid(openAng + 1, closeAng - (openAng + 1)).trimmed();
+				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
+					flushPlain();
+					const int dispStart = static_cast<int>(outText.size());
+					appendStyledText(outText, outSpans, baseStr, curStyle, hasCustomStyle);
+					RichRubySpan rs;
+					rs.start = dispStart;
+					rs.length = static_cast<int>(baseStr.size());
+					rs.rubyText = rubyStr;
+					outRubySpans->push_back(std::move(rs));
+					if( outSyncSpans && srcBasePos >= 0 ) {
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(i + 1), dispStart, static_cast<int>(baseStr.size()), depth});
+						outSyncSpans->push_back({srcBasePos + static_cast<int>(closeAng + 1), dispStart + static_cast<int>(baseStr.size()), 0, depth});
+					}
+					i = closeAng + 1;
 					continue;
 				}
 			}
@@ -1284,7 +1373,7 @@ void parseInlineFormatted(
 					RichCharStyle st = curStyle;
 					st.underline = true;
 					st.linkHref = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
-					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 1), outSyncSpans);
+					parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 1), outSyncSpans, outRubySpans);
 					i = closeParen + 1;
 					continue;
 				}
@@ -1363,7 +1452,7 @@ void parseInlineFormatted(
 							applyProtoCssDeclarations(inlineStyle, st, basePt, parentPt);
 						QVector<ProtoCssAncestor> nextAnc = cssAncestors ? *cssAncestors : QVector<ProtoCssAncestor>();
 						nextAnc.append({QStringLiteral("span"), spanId, spanClasses});
-						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc, subSrc(i + 1), outSyncSpans);
+						parseInlineFormatted(text.mid(i + 1, closeBracket - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc, subSrc(i + 1), outSyncSpans, outRubySpans);
 						i = closeBrace + 1;
 						continue;
 					}
@@ -1450,7 +1539,7 @@ void parseInlineFormatted(
 						applyProtoCssDeclarations(inlineStyle, st, basePt, parentPt);
 					QVector<ProtoCssAncestor> nextAnc = cssAncestors ? *cssAncestors : QVector<ProtoCssAncestor>();
 					nextAnc.append({QStringLiteral("span"), spanId, spanClasses});
-					parseInlineFormatted(text.mid(openGt + 1, closeTag - (openGt + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc, subSrc(openGt + 1), outSyncSpans);
+					parseInlineFormatted(text.mid(openGt + 1, closeTag - (openGt + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, &nextAnc, subSrc(openGt + 1), outSyncSpans, outRubySpans);
 					i = closeTag + 7;
 					continue;
 				}
@@ -1467,7 +1556,7 @@ void parseInlineFormatted(
 				RichCharStyle st = curStyle;
 				st.bold = true;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 3), outSyncSpans);
+				parseInlineFormatted(text.mid(i + 3, closePos - (i + 3)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 3), outSyncSpans, outRubySpans);
 				i = closePos + 3;
 				continue;
 			}
@@ -1482,7 +1571,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.bold = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans, outRubySpans);
 				i = closePos + 2;
 				continue;
 			}
@@ -1497,7 +1586,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.strikeOut = true;
-				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
+				parseInlineFormatted(text.mid(i + 2, closePos - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans, outRubySpans);
 				i = closePos + 2;
 				continue;
 			}
@@ -1523,7 +1612,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.italic = true;
-				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 1), outSyncSpans);
+				parseInlineFormatted(text.mid(i + 1, closePos - (i + 1)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 1), outSyncSpans, outRubySpans);
 				i = closePos + 1;
 				continue;
 			}
@@ -1545,7 +1634,7 @@ void parseInlineFormatted(
 					flushPlain();
 					RichCharStyle st = curStyle;
 					st.verticalAlign = +1;
-					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
+					parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans, outRubySpans);
 					i = closeBrace + 1;
 					prevWasSuper = true;
 					continue;
@@ -1589,7 +1678,7 @@ void parseInlineFormatted(
 				flushPlain();
 				RichCharStyle st = curStyle;
 				st.verticalAlign = -1;
-				parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans);
+				parseInlineFormatted(text.mid(i + 2, closeBrace - (i + 2)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 2), outSyncSpans, outRubySpans);
 				i = closeBrace + 1;
 				continue;
 			}
@@ -1638,7 +1727,7 @@ void parseInlineFormatted(
 					flushPlain();
 					RichCharStyle st = curStyle;
 					st.verticalAlign = isSup ? +1 : -1;
-					parseInlineFormatted(text.mid(i + 5, closeIdx - (i + 5)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 5), outSyncSpans);
+					parseInlineFormatted(text.mid(i + 5, closeIdx - (i + 5)), st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(i + 5), outSyncSpans, outRubySpans);
 					i = closeIdx + closeTag.size();
 					continue;
 				}
@@ -2094,8 +2183,50 @@ bool isMathFenceEndLine(const QString &line, QString *outBeforeClose = nullptr)
 	return false;
 }
 
-bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &outSrc, QString &outWidthSpec, QString &outHeightSpec)
+bool parseImageTrimRect(const QString &trimSpec, QRect &outRect)
 {
+	outRect = QRect();
+	const QString s = trimSpec.trimmed();
+	if( s.isEmpty() )
+		return false;
+	static const QRegularExpression reSep(QStringLiteral(R"([\s,]+)"));
+	const QStringList parts = s.split(reSep, Qt::SkipEmptyParts);
+	if( parts.size() != 4 )
+		return false;
+	int v[4] = {0, 0, 0, 0};
+	for( int k = 0; k < 4; ++k ) {
+		QString tok = parts[k];
+		if( tok.endsWith(QStringLiteral("px"), Qt::CaseInsensitive) )
+			tok.chop(2);
+		bool ok = false;
+		const double d = tok.toDouble(&ok);
+		if( !ok )
+			return false;
+		v[k] = qRound(d);
+	}
+	if( v[2] <= 0 || v[3] <= 0 )
+		return false;
+	outRect = QRect(v[0], v[1], v[2], v[3]);
+	return true;
+}
+
+QImage applyImageTrim(const QImage &img, const QString &trimSpec)
+{
+	if( img.isNull() || trimSpec.isEmpty() )
+		return img;
+	QRect r;
+	if( !parseImageTrimRect(trimSpec, r) )
+		return img;
+	const QRect clipped = img.rect().intersected(r);
+	if( clipped.isEmpty() )
+		return img;
+	return img.copy(clipped);
+}
+
+bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &outSrc, QString &outWidthSpec, QString &outHeightSpec, QString *outTrimSpec = nullptr)
+{
+	if( outTrimSpec )
+		outTrimSpec->clear();
 	const QString t = line.trimmed();
 	const qsizetype len = t.size();
 	if( len < 5 || t[0] != QChar('!') || t[1] != QChar('[') )
@@ -2123,7 +2254,7 @@ bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &out
 	if( closeParen < 0 )
 		return false;
 
-	QString widthSpec, heightSpec;
+	QString widthSpec, heightSpec, trimSpec;
 	qsizetype nextIdx = closeParen + 1;
 	qsizetype braceStart = nextIdx;
 	while( braceStart < len && (t[braceStart] == QChar(' ') || t[braceStart] == QChar('\t')) )
@@ -2131,7 +2262,7 @@ bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &out
 	if( braceStart < len && t[braceStart] == QChar('{') ) {
 		const qsizetype closeBrace = t.indexOf(QChar('}'), braceStart + 1);
 		if( closeBrace > braceStart + 1 ) {
-			QString candW, candH;
+			QString candW, candH, candTrim;
 			qsizetype p = braceStart + 1;
 			while( p < closeBrace ) {
 				while( p < closeBrace && t[p].isSpace() ) ++p;
@@ -2157,11 +2288,13 @@ bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &out
 					}
 					if( key == QStringLiteral("width") ) candW = val.trimmed();
 					else if( key == QStringLiteral("height") ) candH = val.trimmed();
+					else if( key == QStringLiteral("trim") ) candTrim = val.trimmed();
 				}
 			}
-			if( !candW.isEmpty() || !candH.isEmpty() ) {
+			if( !candW.isEmpty() || !candH.isEmpty() || !candTrim.isEmpty() ) {
 				widthSpec = candW;
 				heightSpec = candH;
+				trimSpec = candTrim;
 				nextIdx = closeBrace + 1;
 			}
 		}
@@ -2176,6 +2309,8 @@ bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &out
 	outSrc = src;
 	outWidthSpec = widthSpec;
 	outHeightSpec = heightSpec;
+	if( outTrimSpec )
+		*outTrimSpec = trimSpec;
 	return !outSrc.isEmpty();
 }
 
@@ -2692,7 +2827,7 @@ RichBlock parseBoxInnerLine(
 		blk.blockStyle.bottomMargin = 2.0;
 		activeListIndent = indent;
 		activeListLeftMargin = blk.blockStyle.leftMargin;
-		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans);
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans, &blk.rubySpans);
 		return blk;
 	}
 	if( parseListLine(line, indent, parsedText) ) {
@@ -2708,7 +2843,7 @@ RichBlock parseBoxInnerLine(
 		blk.blockStyle.bottomMargin = 2.0;
 		activeListIndent = indent;
 		activeListLeftMargin = blk.blockStyle.leftMargin;
-		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans);
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans, &blk.rubySpans);
 		return blk;
 	}
 	int parsedNum = 1;
@@ -2727,12 +2862,12 @@ RichBlock parseBoxInnerLine(
 		blk.blockStyle.bottomMargin = 2.0;
 		activeListIndent = indent;
 		activeListLeftMargin = blk.blockStyle.leftMargin;
-		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans);
+		parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcPosForTail(parsedText), &blk.syncSpans, &blk.rubySpans);
 		return blk;
 	}
 
-	QString imgAlt, imgSrc, imgWSpec, imgHSpec;
-	if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
+	QString imgAlt, imgSrc, imgWSpec, imgHSpec, imgTrimSpec;
+	if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec, &imgTrimSpec) ) {
 		activeListIndent = -1;
 		blk.blockStyle.alignment = defaultAlign;
 		blk.blockStyle.topMargin = 2.0;
@@ -2741,7 +2876,7 @@ RichBlock parseBoxInnerLine(
 		if( url.isRelative() && baseUrl.isValid() )
 			url = baseUrl.resolved(url);
 		const QString localPath = url.isLocalFile() ? url.toLocalFile() : imgSrc;
-		QImage img = loadCachedImage(localPath);
+		QImage img = applyImageTrim(loadCachedImage(localPath), imgTrimSpec);
 		if( !img.isNull() ) {
 			blk.image = std::move(img);
 			blk.imageWidthSpec = imgWSpec;
@@ -2763,13 +2898,13 @@ RichBlock parseBoxInnerLine(
 		qsizetype leadWs = 0;
 		while( leadWs < line.size() && (line[leadWs] == QChar(' ') || line[leadWs] == QChar('\t')) ) ++leadWs;
 		const int trimSrcPos = (lineSrcStart >= 0) ? (lineSrcStart + static_cast<int>(leadWs)) : -1;
-		parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, trimSrcPos, &blk.syncSpans);
+		parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, trimSrcPos, &blk.syncSpans, &blk.rubySpans);
 		return blk;
 	} else {
 		activeListIndent = -1;
 		blk.blockStyle.alignment = defaultAlign;
 	}
-	parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, lineSrcStart, &blk.syncSpans);
+	parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, cssRules, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, lineSrcStart, &blk.syncSpans, &blk.rubySpans);
 	return blk;
 }
 
@@ -3487,7 +3622,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.blockStyle.bottomMargin = 4.0;
 				applyDivStackToBlock(blk, divStack);
 				const int srcOff = (innerClean == lines[ln]) ? m_srcLineStarts[ln] : -1;
-				parseInlineFormatted(innerClean, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, absAnc, srcOff, &blk.syncSpans);
+				parseInlineFormatted(innerClean, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, absAnc, srcOff, &blk.syncSpans, &blk.rubySpans);
 				blocks.push_back(std::move(blk));
 				firstAbsLine = false;
 			}
@@ -3772,10 +3907,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				const QString numStr = advanceHeadingNumber(level, headingNumBase, headingNums);
 				blk.displayText.append(numStr);
 				const int srcOff = lineBase + static_cast<int>(line.size() - numRest.size());
-				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
+				parseInlineFormatted(numRest, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans, &blk.rubySpans);
 			} else {
 				const int srcOff = lineBase + static_cast<int>(line.size() - parsedText.size());
-				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
+				parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans, &blk.rubySpans);
 			}
 			blocks.push_back(std::move(blk));
 			continue;
@@ -3890,7 +4025,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			applyDivStackToBlock(blk, divStack);
 			const int srcOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - parsedText.size());
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans, &blk.rubySpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -3913,7 +4048,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			applyDivStackToBlock(blk, divStack);
 			const int srcOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - parsedText.size());
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans, &blk.rubySpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -3940,7 +4075,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListLeftMargin = blk.blockStyle.leftMargin;
 			applyDivStackToBlock(blk, divStack);
 			const int srcOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - parsedText.size());
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, srcOff, &blk.syncSpans, &blk.rubySpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		}
@@ -3964,7 +4099,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			blk.blockStyle.leftBarWidth = 3.0;
 			applyDivStackToBlock(blk, divStack);
 			const int firstQOff = m_srcLineStarts[ln] + static_cast<int>(line.size() - quoteText.size());
-			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, firstQOff, &blk.syncSpans);
+			parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, firstQOff, &blk.syncSpans, &blk.rubySpans);
 			while( ln + 1 < lines.size() ) {
 				bool qInCmt = inHtmlComment;
 				bool qCmtOnly = false;
@@ -3980,7 +4115,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				++ln;
 				blk.displayText.append(QChar::LineSeparator);
 				const int qOff = m_srcLineStarts[ln] + static_cast<int>(nextClean.size() - quoteText.size());
-				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, qOff, &blk.syncSpans);
+				parseInlineFormatted(quoteText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, qOff, &blk.syncSpans, &blk.rubySpans);
 			}
 			blk.srcEndLine = static_cast<int>(ln);
 			blocks.push_back(std::move(blk));
@@ -4154,9 +4289,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 		}
 
-		//	単独画像行（![alt](src){width=... height=...}）
-		QString imgAlt, imgSrc, imgWSpec, imgHSpec;
-		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
+		//	単独画像行（![alt](src){width=... height=... trim="x, y, w, h"}）
+		QString imgAlt, imgSrc, imgWSpec, imgHSpec, imgTrimSpec;
+		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec, &imgTrimSpec) ) {
 			activeListIndent = -1;
 			const bool hasTopFigCap = pendingFigureCaption;
 			pendingFigureCaption = false;
@@ -4173,7 +4308,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			if( url.isRelative() && baseUrl().isValid() )
 				url = baseUrl().resolved(url);
 			const QString localPath = url.isLocalFile() ? url.toLocalFile() : imgSrc;
-			QImage img = loadCachedImage(localPath);
+			QImage img = applyImageTrim(loadCachedImage(localPath), imgTrimSpec);
 			if( !img.isNull() ) {
 				blk.image = std::move(img);
 				blk.imageWidthSpec = imgWSpec;
@@ -4207,14 +4342,14 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			qsizetype leadWs = 0;
 			while( leadWs < line.size() && (line[leadWs] == QChar(' ') || line[leadWs] == QChar('\t')) )
 				++leadWs;
-			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, m_srcLineStarts[ln] + static_cast<int>(leadWs), &blk.syncSpans);
+			parseInlineFormatted(trimmed, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, m_srcLineStarts[ln] + static_cast<int>(leadWs), &blk.syncSpans, &blk.rubySpans);
 			blocks.push_back(std::move(blk));
 			continue;
 		} else {
 			activeListIndent = -1;
 		}
 		applyDivStackToBlock(blk, divStack);
-		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, m_srcLineStarts[ln], &blk.syncSpans);
+		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, &cssRules, 0, &blk.inlineObjects, dpr, defaultFg, &blk.footnoteRefs, &fnCollector, curAnc, m_srcLineStarts[ln], &blk.syncSpans, &blk.rubySpans);
 		blocks.push_back(std::move(blk));
 	}
 
@@ -4236,7 +4371,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			RichCharStyle numSt = fb.baseCharStyle;
 			numSt.bold = true;
 			appendStyledText(fb.displayText, fb.spans, QStringLiteral("*%1 ").arg(pair.first), numSt, true);
-			parseInlineFormatted(pair.second, fb.baseCharStyle, false, fb.displayText, fb.spans, fnPt, &cssRules, 0, &fb.inlineObjects, dpr, fnFg);
+			parseInlineFormatted(pair.second, fb.baseCharStyle, false, fb.displayText, fb.spans, fnPt, &cssRules, 0, &fb.inlineObjects, dpr, fnFg, nullptr, nullptr, nullptr, -1, nullptr, &fb.rubySpans);
 			fnEntries.push_back(std::move(entry));
 		}
 	}
@@ -4508,7 +4643,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 				blk.blockStyle.headingSeparator = ls.separator;
 			}
 			const int srcOff = lineStartPos + static_cast<int>(line.size() - parsedText.size());
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans, &blk.rubySpans);
 			return blk;
 		}
 		if( parseCheckboxLine(line, indent, checked, parsedText) ) {
@@ -4519,7 +4654,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep + 4.0;
 			blk.blockStyle.bottomMargin = 2.0;
 			const int srcOff = lineStartPos + static_cast<int>(line.size() - parsedText.size());
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans, &blk.rubySpans);
 			return blk;
 		}
 		if( parseListLine(line, indent, parsedText) ) {
@@ -4535,13 +4670,13 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 			blk.blockStyle.leftMargin = (indent + 1) * kListIndentStep;
 			blk.blockStyle.bottomMargin = 2.0;
 			const int srcOff = lineStartPos + static_cast<int>(line.size() - parsedText.size());
-			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans);
+			parseInlineFormatted(parsedText, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, srcOff, &blk.syncSpans, &blk.rubySpans);
 			return blk;
 		}
 		outType = LineMgr::LT_BODY;
 		blk.blockStyle.alignment = bodyAlign;
 		blk.blockStyle.bottomMargin = 2.0;
-		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, lineStartPos, &blk.syncSpans);
+		parseInlineFormatted(line, blk.baseCharStyle, false, blk.displayText, blk.spans, basePt, nullptr, 0, &blk.inlineObjects, dpr, defaultFg, nullptr, nullptr, nullptr, lineStartPos, &blk.syncSpans, &blk.rubySpans);
 		return blk;
 	};
 
@@ -6294,7 +6429,8 @@ QString renderInlineToHtml(
 	const std::vector<RichInlineSpan> &spans,
 	const std::vector<RichInlineObject> &inlineObjects,
 	const RichCharStyle &baseSt,
-	const HtmlImageResolver &resolveImg)
+	const HtmlImageResolver &resolveImg,
+	const std::vector<RichRubySpan> *rubySpans = nullptr)
 {
 	const int n = static_cast<int>(displayText.size());
 	if( n <= 0 )
@@ -6303,6 +6439,14 @@ QString renderInlineToHtml(
 	QMap<int, const RichInlineObject *> objMap;
 	for( const RichInlineObject &obj : inlineObjects )
 		objMap.insert(obj.charIndex, &obj);
+
+	QMap<int, const RichRubySpan *> rubyMap;
+	if( rubySpans ) {
+		for( const RichRubySpan &rs : *rubySpans ) {
+			if( rs.length > 0 && !rs.rubyText.isEmpty() )
+				rubyMap.insert(rs.start, &rs);
+		}
+	}
 
 	QString out;
 	QString runBuf;
@@ -6317,6 +6461,20 @@ QString renderInlineToHtml(
 	};
 
 	for( int i = 0; i < n; ++i ) {
+		if( auto rit = rubyMap.constFind(i); rit != rubyMap.constEnd() ) {
+			flushRun();
+			const RichRubySpan *rs = rit.value();
+			const int endIdx = qMin(n, rs->start + rs->length);
+			RichCharStyle st = baseSt;
+			for( const RichInlineSpan &sp : spans ) {
+				if( i >= sp.start && i < sp.start + sp.length )
+					mergeCharStyle(st, sp.style);
+			}
+			const QString baseHtml = renderInlineRunToHtml(displayText.mid(i, endIdx - i), st, baseSt);
+			out += QStringLiteral("<ruby>%1<rt>%2</rt></ruby>").arg(baseHtml, rs->rubyText.toHtmlEscaped());
+			i = endIdx - 1;
+			continue;
+		}
 		if( auto it = objMap.constFind(i); it != objMap.constEnd() ) {
 			flushRun();
 			const RichInlineObject *obj = it.value();
@@ -6543,7 +6701,7 @@ QString renderRichBlockListToHtml(
 		if( blk.displayText.isEmpty() && blk.inlineObjects.empty() && bs.listMarker == RichListMarker::None )
 			continue;
 
-		const QString inner = renderInlineToHtml(blk.displayText, blk.spans, blk.inlineObjects, blk.baseCharStyle, resolveImg);
+		const QString inner = renderInlineToHtml(blk.displayText, blk.spans, blk.inlineObjects, blk.baseCharStyle, resolveImg, &blk.rubySpans);
 
 		//	見出し
 		if( bs.headingLevel >= 1 && bs.headingLevel <= 6 ) {
@@ -6705,6 +6863,7 @@ QString MarkdownPreview::toHtml(const QString &docTitle) const
 			b.displayText = fe.block.displayText;
 			b.spans = fe.block.spans;
 			b.inlineObjects = fe.block.inlineObjects;
+			b.rubySpans = fe.block.rubySpans;
 			b.blockStyle = fe.block.blockStyle;
 			b.baseCharStyle = fe.block.baseCharStyle;
 			fnCopy.push_back(std::move(b));
@@ -6780,6 +6939,7 @@ bool MarkdownPreview::exportOdt(const QString &fileName) const
 			b.displayText = fe.block.displayText;
 			b.spans = fe.block.spans;
 			b.inlineObjects = fe.block.inlineObjects;
+			b.rubySpans = fe.block.rubySpans;
 			b.blockStyle = fe.block.blockStyle;
 			b.baseCharStyle = fe.block.baseCharStyle;
 			fnCopy.push_back(std::move(b));
@@ -6876,6 +7036,68 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0)
 			out += escapeLaTeXText(QString(text[i + 1]));
 			i += 2;
 			continue;
+		}
+
+		//	ルビ（{漢字|ルビ}）
+		if( ch == QChar('{') && i + 4 < len ) {
+			qsizetype barPos = -1;
+			qsizetype closeBrace = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				const QChar c = text[pos];
+				if( c == QChar('{') || c == QChar('\n') )
+					break;
+				if( c == QChar('|') ) {
+					if( barPos >= 0 ) { barPos = -1; break; }
+					barPos = pos;
+				} else if( c == QChar('}') ) {
+					closeBrace = pos;
+					break;
+				}
+			}
+			if( barPos > i + 1 && closeBrace > barPos + 1 ) {
+				const QString baseStr = text.mid(i + 1, barPos - (i + 1));
+				const QString rubyStr = text.mid(barPos + 1, closeBrace - (barPos + 1)).trimmed();
+				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
+					out += QStringLiteral("\\ruby{%1}{%2}").arg(escapeLaTeXText(baseStr), escapeLaTeXText(rubyStr));
+					i = closeBrace + 1;
+					continue;
+				}
+			}
+		}
+
+		//	ルビ（|漢字《ルビ》 / ｜漢字《ルビ》）
+		if( (ch == QChar('|') || ch == QChar(0xFF5C)) && i + 4 < len ) {
+			qsizetype openAng = -1;
+			qsizetype closeAng = -1;
+			for( qsizetype pos = i + 1; pos < len; ++pos ) {
+				const QChar c = text[pos];
+				if( c == QChar('\n') || c == QChar('|') || c == QChar(0xFF5C) || c == QChar(0x300B) )
+					break;
+				if( c == QChar(0x300A) ) {
+					openAng = pos;
+					break;
+				}
+			}
+			if( openAng > i + 1 ) {
+				for( qsizetype pos = openAng + 1; pos < len; ++pos ) {
+					const QChar c = text[pos];
+					if( c == QChar('\n') || c == QChar(0x300A) )
+						break;
+					if( c == QChar(0x300B) ) {
+						closeAng = pos;
+						break;
+					}
+				}
+			}
+			if( openAng > i + 1 && closeAng > openAng + 1 ) {
+				const QString baseStr = text.mid(i + 1, openAng - (i + 1));
+				const QString rubyStr = text.mid(openAng + 1, closeAng - (openAng + 1)).trimmed();
+				if( !baseStr.isEmpty() && !rubyStr.isEmpty() ) {
+					out += QStringLiteral("\\ruby{%1}{%2}").arg(escapeLaTeXText(baseStr), escapeLaTeXText(rubyStr));
+					i = closeAng + 1;
+					continue;
+				}
+			}
 		}
 
 		//	HTML 文字実体参照
@@ -7885,8 +8107,8 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 		}
 
 		//	単独画像行
-		QString imgAlt, imgSrc, imgWSpec, imgHSpec;
-		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec) ) {
+		QString imgAlt, imgSrc, imgWSpec, imgHSpec, imgTrimSpec;
+		if( parseStandaloneImageLine(line, imgAlt, imgSrc, imgWSpec, imgHSpec, &imgTrimSpec) ) {
 			endParagraph();
 			closeAllLists();
 			flushMaketitleIfNeeded();
@@ -7899,7 +8121,27 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 				body += formatFigureCaptionLaTeX(pendingFigureCaption);
 				pendingFigureCaption.clear();
 			}
-			body += QStringLiteral("\\includegraphics[%1]{%2}\n").arg(latexWidthOptFromSpec(imgWSpec), imgSrc);
+			QString igOpts = latexWidthOptFromSpec(imgWSpec);
+			QRect trimR;
+			if( parseImageTrimRect(imgTrimSpec, trimR) ) {
+				QUrl url(imgSrc);
+				if( url.isRelative() && baseUrl().isValid() )
+					url = baseUrl().resolved(url);
+				const QString localPath = url.isLocalFile() ? url.toLocalFile() : imgSrc;
+				const QImage srcImg = loadCachedImage(localPath);
+				if( !srcImg.isNull() ) {
+					const QRect clipped = srcImg.rect().intersected(trimR);
+					if( !clipped.isEmpty() ) {
+						const int trimL = clipped.left();
+						const int trimT = clipped.top();
+						const int trimRpx = srcImg.width() - (clipped.left() + clipped.width());
+						const int trimB = srcImg.height() - (clipped.top() + clipped.height());
+						igOpts += QStringLiteral(",trim=%1px %2px %3px %4px,clip")
+							.arg(trimL).arg(trimB).arg(trimRpx).arg(trimT);
+					}
+				}
+			}
+			body += QStringLiteral("\\includegraphics[%1]{%2}\n").arg(igOpts, imgSrc);
 			if( !botFigCap.isEmpty() )
 				body += formatFigureCaptionLaTeX(botFigCap);
 			body += QStringLiteral("\\end{center}\n\n");
@@ -7958,6 +8200,8 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	tex += QStringLiteral("\\usepackage{caption}\n");
 	if( usedMulticols )
 		tex += QStringLiteral("\\usepackage{multicol}\n");
+	if( body.contains(QStringLiteral("\\ruby{")) )
+		tex += QStringLiteral("\\usepackage{luatexja-ruby}\n");
 	tex += QStringLiteral("\\usepackage[normalem]{ulem}\n");
 	tex += QStringLiteral("\\usepackage[colorlinks=true,urlcolor=blue,linkcolor=black]{hyperref}\n");
 	tex += QStringLiteral("\\setlength{\\parindent}{0pt}\n\n");

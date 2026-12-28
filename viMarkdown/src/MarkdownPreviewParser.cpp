@@ -681,16 +681,16 @@ void insertInlineFormatted(
 					QString src = text.mid(closeBracket + 2, closeParen - (closeBracket + 2)).trimmed();
 					if( src.startsWith(QChar('<')) && src.endsWith(QChar('>')) && src.size() >= 2 )
 						src = src.mid(1, src.size() - 2);
-					QString widthSpec, heightSpec;
+					QString widthSpec, heightSpec, trimSpec;
 					qsizetype nextIdx = closeParen + 1;
-					//	![alt](src) 直後の {width=... height=...} 属性ブロック（px / pt / % / 単位なし）をパース
+					//	![alt](src) 直後の {width=... height=... trim="x, y, w, h"} 属性ブロックをパース
 					qsizetype braceStart = nextIdx;
 					while( braceStart < len && (text[braceStart] == QChar(' ') || text[braceStart] == QChar('\t')) )
 						++braceStart;
 					if( braceStart < len && text[braceStart] == QChar('{') ) {
 						const qsizetype closeBrace = text.indexOf(QChar('}'), braceStart + 1);
 						if( closeBrace > braceStart + 1 ) {
-							QString candW, candH;
+							QString candW, candH, candTrim;
 							qsizetype p = braceStart + 1;
 							while( p < closeBrace ) {
 								while( p < closeBrace && text[p].isSpace() )
@@ -724,11 +724,13 @@ void insertInlineFormatted(
 									}
 									if( key == QStringLiteral("width") ) candW = val.trimmed();
 									else if( key == QStringLiteral("height") ) candH = val.trimmed();
+									else if( key == QStringLiteral("trim") ) candTrim = val.trimmed();
 								}
 							}
-							if( !candW.isEmpty() || !candH.isEmpty() ) {
+							if( !candW.isEmpty() || !candH.isEmpty() || !candTrim.isEmpty() ) {
 								widthSpec = candW;
 								heightSpec = candH;
+								trimSpec = candTrim;
 								nextIdx = closeBrace + 1;
 							}
 						}
@@ -738,7 +740,32 @@ void insertInlineFormatted(
 					QImage img(localPath);
 					const int prvPos = cursor.position();
 					if( !img.isNull() && doc ) {
-						const QUrl resUrl = QUrl::fromLocalFile(QFileInfo(localPath).absoluteFilePath());
+						QUrl resUrl = QUrl::fromLocalFile(QFileInfo(localPath).absoluteFilePath());
+						if( !trimSpec.isEmpty() ) {
+							static const QRegularExpression reTrimSep(QStringLiteral(R"([\s,]+)"));
+							const QStringList tParts = trimSpec.split(reTrimSep, Qt::SkipEmptyParts);
+							if( tParts.size() == 4 ) {
+								int tv[4] = {0, 0, 0, 0};
+								bool allOk = true;
+								for( int k = 0; k < 4; ++k ) {
+									QString tok = tParts[k];
+									if( tok.endsWith(QStringLiteral("px"), Qt::CaseInsensitive) )
+										tok.chop(2);
+									bool ok = false;
+									const double d = tok.toDouble(&ok);
+									if( !ok ) { allOk = false; break; }
+									tv[k] = qRound(d);
+								}
+								if( allOk && tv[2] > 0 && tv[3] > 0 ) {
+									const QRect clipped = img.rect().intersected(QRect(tv[0], tv[1], tv[2], tv[3]));
+									if( !clipped.isEmpty() ) {
+										img = img.copy(clipped);
+										resUrl.setQuery(QStringLiteral("trim=%1,%2,%3,%4")
+											.arg(clipped.x()).arg(clipped.y()).arg(clipped.width()).arg(clipped.height()));
+									}
+								}
+							}
+						}
 						doc->addResource(QTextDocument::ImageResource, resUrl, img);
 						QTextImageFormat imgFmt;
 						imgFmt.setName(resUrl.toString());

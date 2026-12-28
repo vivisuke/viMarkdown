@@ -66,6 +66,17 @@ struct RichFootnoteRef {
 	int number = 0;
 };
 
+struct RichRubySpan {
+	int start = 0;
+	int length = 0;
+	QString rubyText;
+
+	//	レイアウト結果キャッシュ
+	QRectF drawRect;
+	QFont font;
+	QColor color;
+};
+
 struct RichSyncSpan {
 	int srcPos = 0;
 	int dispPos = 0;
@@ -121,6 +132,7 @@ struct RichTableCell {
 	std::vector<RichInlineSpan> spans;
 	std::vector<RichInlineObject> inlineObjects;
 	std::vector<RichFootnoteRef> footnoteRefs;
+	std::vector<RichRubySpan> rubySpans;
 	std::vector<RichSyncSpan> syncSpans;
 	int srcStartPos = -1;
 	RichCharStyle baseCharStyle;
@@ -177,6 +189,7 @@ struct RichBlock {
 	std::vector<RichInlineSpan> spans;
 	std::vector<RichInlineObject> inlineObjects;
 	std::vector<RichFootnoteRef> footnoteRefs;
+	std::vector<RichRubySpan> rubySpans;
 	std::vector<RichSyncSpan> syncSpans;
 	RichBlockStyle blockStyle;
 	RichCharStyle baseCharStyle;

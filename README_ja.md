@@ -12,6 +12,7 @@
 
 <!-- align:center -->
 ![image](screen.png){width=80%}
+Figure: viMarkdown 画面
 
 ## 主な特徴
 - **リアルタイム同期プレビュー**

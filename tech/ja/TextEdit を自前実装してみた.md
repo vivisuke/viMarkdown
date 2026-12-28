@@ -12,8 +12,7 @@
 　しかし、`QPlainTextEdit` には行間を自由に空けられないという制約があるうえ、実テキストには存在しない「ダミー行」を挿入する用途も想定されていない。とりわけダミー行の挿入は、比較対象との行位置を揃える diff 表示に不可欠な機能である。v0.3 ではこれを `QPlainTextEdit` 上で無理やり実現しようとした結果、超絶技巧的な実装を強いられ、数々のバグに悩まされることとなった。
 　そこで、v0.4 においてエディタ部である `TextEdit` を一から自前実装したところ、これらの課題を一気に解決することができた。本稿では、自前実装した `TextEdit` のデータ構造およびアルゴリズムについて解説するとともに、パフォーマンス計測結果についても言及する。
 https://github.com/vivisuke/viMarkdown
-[https://github.com/vivisuke/viMarkdown](https://github.com/vivisuke/viMarkdown)
-
+<!--[https://github.com/vivisuke/viMarkdown](https://github.com/vivisuke/viMarkdown)-->
 
 ## 1. QPlainTextEdit 派生クラスの限界
 　viMarkdown のエディタ部では、文章の視認性を高めるための自由な**行間制御**と、左右ペインの行位置を合わせて差分を比較する **diff 表示のためのダミー行挿入** を実現したかった。
@@ -291,6 +290,117 @@ Figure: gep_vector
 ### 1. UndoMgr
 　`UndoMgr` は、編集アクション（`ACT_INSERT` / `ACT_DELETE` / `ACT_REPLACE`）と削除・置換された文字列を専用バッファに記録することで Undo/Redo を管理する。vi コマンド、一括置換、矩形編集、罫線描画といった複数回の編集を伴う複合操作については、`openBlock` / `closeBlock` による Undo ブロックを用いて 1 回の Undo 単位に集約している。
 　また、連続する単文字入力を自動でマージする一方、`prohibitMergeUndo()` によって明示的に履歴の区切りを制御できる。さらに、行ごとの編集状態（未編集・未保存・保存済みを表す `LineState`）も履歴に保持しており、Undo/Redo の実行時にも行番号エリアの強調表示まで正確に復元する。
+
+```SVG
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 476" width="660" height="476">
+  <!-- 背景 -->
+  <rect x="0" y="0" width="660" height="476" fill="#ffffff"/>
+
+  <!-- タイトル -->
+  <text x="330" y="24" text-anchor="middle" font-family="MS Gothic" font-size="14" font-weight="bold" fill="#0f172a">UndoMgr の内部構造と履歴管理の仕組み</text>
+
+  <!-- ================= 上段：編集操作の入力・集約 ================= -->
+
+  <!-- 左：単文字の連続入力 -->
+  <rect x="20" y="40" width="292" height="84" rx="6" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/>
+  <text x="166" y="61" text-anchor="middle" font-family="MS Gothic" font-size="12" font-weight="bold" fill="#1e293b">単文字の連続入力</text>
+  <text x="166" y="83" text-anchor="middle" font-family="MS Gothic" font-size="11" fill="#1d4ed8">'a' + 'b' + 'c' → 自動マージ</text>
+  <text x="166" y="106" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#475569">※ prohibitMergeUndo() で区切り制御</text>
+
+  <!-- 右：複合操作（Undoブロック） -->
+  <rect x="348" y="40" width="292" height="84" rx="6" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/>
+  <text x="494" y="61" text-anchor="middle" font-family="MS Gothic" font-size="12" font-weight="bold" fill="#1e293b">複合操作（vi・一括置換・矩形・罫線）</text>
+  <text x="494" y="83" text-anchor="middle" font-family="MS Gothic" font-size="11" font-weight="bold" fill="#047857">openBlock() ～ closeBlock()</text>
+  <text x="494" y="106" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#475569">複数回の編集を 1 回の Undo 単位に集約</text>
+
+  <!-- 上段 → UndoMgr 矢印 -->
+  <line x1="166" y1="124" x2="166" y2="152" stroke="#475569" stroke-width="1.5"/>
+  <polygon points="166,158 162,150 170,150" fill="#475569"/>
+  <text x="174" y="144" font-family="MS Gothic" font-size="10" fill="#475569">履歴へ記録</text>
+
+  <line x1="494" y1="124" x2="494" y2="152" stroke="#047857" stroke-width="1.5"/>
+  <polygon points="494,158 490,150 498,150" fill="#047857"/>
+  <text x="502" y="144" font-family="MS Gothic" font-size="10" fill="#047857">1 単位で記録</text>
+
+  <!-- ================= 中段：UndoMgr 本体 ================= -->
+  <rect x="20" y="158" width="620" height="218" rx="8" fill="#f8fafc" stroke="#1d4ed8" stroke-width="1.8"/>
+  <text x="34" y="177" font-family="MS Gothic" font-size="13" font-weight="bold" fill="#1e3a8a">UndoMgr</text>
+
+  <!-- 左サブ領域：アクション履歴 -->
+  <rect x="34" y="186" width="352" height="176" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="44" y="202" font-family="MS Gothic" font-size="11" font-weight="bold" fill="#334155">アクション履歴（Undo / Redo 管理）</text>
+
+  <!-- アクション1: ACT_INSERT -->
+  <rect x="44" y="210" width="332" height="26" rx="4" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="54" y="227" font-family="MS Gothic" font-size="10.5" fill="#1e3a8a">ACT_INSERT（連続入力マージ済み）</text>
+
+  <!-- アクション2: ACT_DELETE -->
+  <rect x="44" y="242" width="332" height="26" rx="4" fill="#fef2f2" stroke="#ef4444" stroke-width="1.2"/>
+  <text x="54" y="259" font-family="MS Gothic" font-size="10.5" fill="#991b1b">ACT_DELETE（削除文字列を退避）</text>
+
+  <!-- アクション3: Undoブロック -->
+  <rect x="44" y="274" width="332" height="30" rx="4" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+  <text x="54" y="293" font-family="MS Gothic" font-size="10.5" font-weight="bold" fill="#065f46">Undoブロック [ACT_REPLACE 等を集約]</text>
+
+  <!-- 現在位置ライン -->
+  <line x1="44" y1="315" x2="206" y2="315" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="4,2"/>
+  <text x="212" y="319" font-family="MS Gothic" font-size="10" font-weight="bold" fill="#dc2626">◀ 現在位置 (▲Undo/▼Redo)</text>
+
+  <!-- アクション4: Redo待機 -->
+  <rect x="44" y="326" width="332" height="26" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3,2"/>
+  <text x="54" y="343" font-family="MS Gothic" font-size="10.5" fill="#64748b">Redo 待機中のアクション</text>
+
+  <!-- アクション履歴 → 専用バッファ・LineState履歴 矢印 -->
+  <line x1="386" y1="230" x2="412" y2="230" stroke="#d97706" stroke-width="1.5"/>
+  <polygon points="418,230 410,226 410,234" fill="#d97706"/>
+
+  <line x1="386" y1="323" x2="412" y2="323" stroke="#7c3aed" stroke-width="1.5"/>
+  <polygon points="418,323 410,319 410,327" fill="#7c3aed"/>
+
+  <!-- 右上サブ領域：専用文字列バッファ -->
+  <rect x="418" y="194" width="206" height="72" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+  <text x="521" y="216" text-anchor="middle" font-family="MS Gothic" font-size="12" font-weight="bold" fill="#92400e">専用文字列バッファ</text>
+  <text x="521" y="236" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#78350f">削除・置換された文字列を</text>
+  <text x="521" y="252" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#78350f">専用領域に保持・参照</text>
+
+  <!-- 右下サブ領域：LineState 履歴 -->
+  <rect x="418" y="284" width="206" height="78" rx="6" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="521" y="304" text-anchor="middle" font-family="MS Gothic" font-size="12" font-weight="bold" fill="#5b21b6">LineState 履歴</text>
+  <text x="521" y="321" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#4c1d95">行ごとの編集状態を保持</text>
+
+  <!-- LineState 3種チップ -->
+  <rect x="428" y="332" width="58" height="20" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+  <text x="457" y="346" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#334155">未編集</text>
+
+  <rect x="492" y="332" width="58" height="20" rx="3" fill="#fef08a" stroke="#ca8a04" stroke-width="1"/>
+  <text x="521" y="346" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#854d0e">未保存</text>
+
+  <rect x="556" y="332" width="58" height="20" rx="3" fill="#bbf7d0" stroke="#16a34a" stroke-width="1"/>
+  <text x="585" y="346" text-anchor="middle" font-family="MS Gothic" font-size="10" fill="#166534">保存済</text>
+
+  <!-- ================= 下段：Undo / Redo による復元 ================= -->
+
+  <!-- UndoMgr → 下段 矢印 -->
+  <line x1="203" y1="376" x2="203" y2="404" stroke="#334155" stroke-width="1.6"/>
+  <polygon points="203,410 199,402 207,402" fill="#334155"/>
+  <text x="211" y="396" font-family="MS Gothic" font-size="10" fill="#334155">Undo/Redo で本文復元</text>
+
+  <line x1="521" y1="376" x2="521" y2="404" stroke="#7c3aed" stroke-width="1.6"/>
+  <polygon points="521,410 517,402 525,402" fill="#7c3aed"/>
+  <text x="529" y="396" font-family="MS Gothic" font-size="10" fill="#5b21b6">LineState を復元</text>
+
+  <!-- 下段左：TextDocument 復元 -->
+  <rect x="20" y="410" width="366" height="52" rx="6" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.5"/>
+  <text x="203" y="432" text-anchor="middle" font-family="MS Gothic" font-size="12" font-weight="bold" fill="#134e4a">TextDocument（テキスト本文）</text>
+  <text x="203" y="450" text-anchor="middle" font-family="MS Gothic" font-size="10.5" fill="#115e59">挿入・削除・置換前の文字列を正確に復元</text>
+
+  <!-- 下段右：行番号エリア強調復元 -->
+  <rect x="406" y="410" width="234" height="52" rx="6" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="523" y="432" text-anchor="middle" font-family="MS Gothic" font-size="12" font-weight="bold" fill="#5b21b6">行番号エリアの強調表示</text>
+  <text x="523" y="450" text-anchor="middle" font-family="MS Gothic" font-size="10.5" fill="#4c1d95">未編集・未保存・保存済みを復元</text>
+</svg>
+```
+Figure: UndoMgrの内部構造と履歴管理の仕組み
 ### 1. LineMgr（論理行の管理）
 　`LineMgr` は、テキスト本体（`gap_buffer<QChar>`）と、行開始位置・Markdown 行種別（`LineType`）・編集状態（`LineState`）を保持する論理行情報配列（`gap_buffer<LineInfo>`）を一元管理する。編集処理を必ず `LineMgr::insert` / `erase` 経由に統一することで、テキスト本体と改行インデックスの同期を常に保証している。
 　また、編集時の行開始位置の更新には**遅延オフセット方式**を採用した。ギャップより後方の行開始位置は直接書き換えず、`m_offset` の加減算のみで $O(1)$ 更新し、ギャップ移動時に通過した行のみオフセットを実体化する。これにより、行開始位置の取得（`lineStartPos`）や、二分探索を用いた文字位置からの行番号検索（`lineAtPos`）を高速に実行できる。
