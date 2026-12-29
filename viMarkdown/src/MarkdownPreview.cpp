@@ -2509,6 +2509,8 @@ void appendHighlightedCodeLine(
 	}
 }
 
+QImage renderSvgToImage(const QString &svgSource);
+
 QImage loadCachedImage(const QString &localPath)
 {
 	if( localPath.isEmpty() )
@@ -2523,7 +2525,14 @@ QImage loadCachedImage(const QString &localPath)
 	static QCache<QString, QImage> s_imgCache(64 * 1024);	//	上限 64MB（KB 単位）
 	if( const QImage *cached = s_imgCache.object(key) )
 		return *cached;
-	QImage img(localPath);
+	QImage img;
+	if( fi.suffix().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0 ) {
+		QFile f(localPath);
+		if( f.open(QIODevice::ReadOnly) )
+			img = renderSvgToImage(QString::fromUtf8(f.readAll()));
+	} else {
+		img = QImage(localPath);
+	}
 	if( !img.isNull() ) {
 		const int costKb = qMax(1, static_cast<int>(img.sizeInBytes() / 1024));
 		s_imgCache.insert(key, new QImage(img), costKb);
@@ -2688,10 +2697,16 @@ QImage applyImageTrim(const QImage &img, const QString &trimSpec)
 	QRect r;
 	if( !parseImageTrimRect(trimSpec, r) )
 		return img;
-	const QRect clipped = img.rect().intersected(r);
+	const qreal dpr = (img.devicePixelRatio() > 0.0) ? img.devicePixelRatio() : 1.0;
+	const QRect devRect = (qAbs(dpr - 1.0) > 0.001)
+		? QRect(qRound(r.x() * dpr), qRound(r.y() * dpr), qRound(r.width() * dpr), qRound(r.height() * dpr))
+		: r;
+	const QRect clipped = img.rect().intersected(devRect);
 	if( clipped.isEmpty() )
 		return img;
-	return img.copy(clipped);
+	QImage out = img.copy(clipped);
+	out.setDevicePixelRatio(dpr);
+	return out;
 }
 
 bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &outSrc, QString &outWidthSpec, QString &outHeightSpec, QString *outTrimSpec = nullptr)
@@ -2783,6 +2798,112 @@ bool parseStandaloneImageLine(const QString &line, QString &outAlt, QString &out
 	if( outTrimSpec )
 		*outTrimSpec = trimSpec;
 	return !outSrc.isEmpty();
+}
+
+bool isBase64ImageFenceLine(
+	const QString &line,
+	QString *outFormat = nullptr,
+	QString *outWidthSpec = nullptr,
+	QString *outHeightSpec = nullptr,
+	QString *outTrimSpec = nullptr)
+{
+	if( outFormat ) outFormat->clear();
+	if( outWidthSpec ) outWidthSpec->clear();
+	if( outHeightSpec ) outHeightSpec->clear();
+	if( outTrimSpec ) outTrimSpec->clear();
+	qsizetype i = 0;
+	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
+		++i;
+	const QStringView rest = QStringView(line).mid(i);
+	if( !rest.startsWith(u"```") )
+		return false;
+	const QString after = rest.mid(3).trimmed().toString();
+	if( after.isEmpty() )
+		return false;
+	qsizetype p = 0;
+	const qsizetype len = after.size();
+	while( p < len && !after[p].isSpace() ) ++p;
+	const QString fmt = after.left(p).toLower();
+	if( fmt != QStringLiteral("png") && fmt != QStringLiteral("jpg") && fmt != QStringLiteral("jpeg")
+		&& fmt != QStringLiteral("gif") && fmt != QStringLiteral("webp") && fmt != QStringLiteral("bmp")
+		&& fmt != QStringLiteral("svg") )
+	{
+		return false;
+	}
+	while( p < len && after[p].isSpace() ) ++p;
+	const QString tail = after.mid(p);
+	if( !tail.startsWith(QStringLiteral("base64"), Qt::CaseInsensitive) )
+		return false;
+	const QString opt = tail.mid(6).trimmed();
+	QString wSpec, hSpec, trimSpec;
+	if( !opt.isEmpty() ) {
+		if( opt.size() < 2 || opt.front() != QChar('{') || opt.back() != QChar('}') )
+			return false;
+		const QString body = opt.mid(1, opt.size() - 2);
+		qsizetype bp = 0;
+		const qsizetype blen = body.size();
+		while( bp < blen ) {
+			while( bp < blen && (body[bp].isSpace() || body[bp] == QChar(',') || body[bp] == QChar(';')) )
+				++bp;
+			if( bp >= blen ) break;
+			const qsizetype kStart = bp;
+			while( bp < blen && !body[bp].isSpace() && body[bp] != QChar('=') && body[bp] != QChar(',') && body[bp] != QChar(';') )
+				++bp;
+			const QString key = body.mid(kStart, bp - kStart).toLower();
+			while( bp < blen && body[bp].isSpace() ) ++bp;
+			if( bp < blen && body[bp] == QChar('=') ) {
+				++bp;
+				while( bp < blen && body[bp].isSpace() ) ++bp;
+				QString val;
+				if( bp < blen && (body[bp] == QChar('"') || body[bp] == QChar('\'')) ) {
+					const QChar q = body[bp++];
+					const qsizetype vStart = bp;
+					while( bp < blen && body[bp] != q ) ++bp;
+					val = body.mid(vStart, bp - vStart);
+					if( bp < blen && body[bp] == q ) ++bp;
+				} else {
+					const qsizetype vStart = bp;
+					while( bp < blen && !body[bp].isSpace() && body[bp] != QChar(',') && body[bp] != QChar(';') ) ++bp;
+					val = body.mid(vStart, bp - vStart);
+				}
+				if( key == QStringLiteral("width") ) wSpec = val.trimmed();
+				else if( key == QStringLiteral("height") ) hSpec = val.trimmed();
+				else if( key == QStringLiteral("trim") ) trimSpec = val.trimmed();
+			}
+		}
+	}
+	if( outFormat ) *outFormat = fmt;
+	if( outWidthSpec ) *outWidthSpec = wSpec;
+	if( outHeightSpec ) *outHeightSpec = hSpec;
+	if( outTrimSpec ) *outTrimSpec = trimSpec;
+	return true;
+}
+
+QImage decodeBase64Image(const QString &fmt, const QString &b64Text)
+{
+	QByteArray compact;
+	compact.reserve(b64Text.size());
+	for( const QChar ch : b64Text ) {
+		if( !ch.isSpace() && ch.unicode() < 0x80 )
+			compact.append(static_cast<char>(ch.unicode()));
+	}
+	if( compact.isEmpty() )
+		return QImage();
+	const QByteArray cacheKey = QCryptographicHash::hash(fmt.toUtf8() + QByteArrayLiteral("|") + compact, QCryptographicHash::Sha256);
+	static QCache<QByteArray, QImage> s_b64ImgCache(64 * 1024);
+	if( const QImage *cached = s_b64ImgCache.object(cacheKey) )
+		return *cached;
+	const QByteArray raw = QByteArray::fromBase64(compact);
+	if( raw.isEmpty() )
+		return QImage();
+	QImage img = (fmt == QStringLiteral("svg"))
+		? renderSvgToImage(QString::fromUtf8(raw))
+		: QImage::fromData(raw);
+	if( !img.isNull() ) {
+		const int costKb = qMax(1, static_cast<int>(img.sizeInBytes() / 1024));
+		s_b64ImgCache.insert(cacheKey, new QImage(img), costKb);
+	}
+	return img;
 }
 
 bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *outWidthSpec = nullptr)
@@ -3564,7 +3685,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			: QStringLiteral("Figure %1. ").arg(figureAutoNum);
 	};
 	auto isFigureStartLine = [](const QString &l) -> bool {
-		if( isSvgFenceLine(l) || mdpreview::isKeisenFence(l) )
+		if( isSvgFenceLine(l) || isBase64ImageFenceLine(l) || mdpreview::isKeisenFence(l) )
 			return true;
 		QString a, s, w, h;
 		if( parseStandaloneImageLine(l, a, s, w, h) )
@@ -3736,7 +3857,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				}
 				continue;
 			}
-			if( isSvgFenceLine(pl) || mdpreview::isKeisenFence(pl) ) {
+			if( isSvgFenceLine(pl) || isBase64ImageFenceLine(pl) || mdpreview::isKeisenFence(pl) ) {
 				while( ++pln < lines.size() && !isCodeFenceLine(lines[pln]) ) {}
 				const bool hadTop = prePendingFigCap;
 				prePendingFigCap = false;
@@ -4019,6 +4140,45 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			if( hasBotFigCap ) {
 				++ln;
 				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, Qt::AlignCenter, !hasTopFigCap));
+			}
+			continue;
+		}
+		//	Base64 埋め込み画像フェンスブロック（```png base64{width=... height=... trim="..."} ... ```）
+		QString b64Fmt, b64WSpec, b64HSpec, b64TrimSpec;
+		if( !inCodeBlock && isBase64ImageFenceLine(line, &b64Fmt, &b64WSpec, &b64HSpec, &b64TrimSpec) ) {
+			activeListIndent = -1;
+			const int startLn = static_cast<int>(ln);
+			QString b64Buf;
+			while( ++ln < lines.size() && !isCodeFenceLine(lines[ln]) )
+				b64Buf.append(lines[ln]);
+			const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
+			const bool hasTopFigCap = pendingFigureCaption;
+			pendingFigureCaption = false;
+			QString figBotCap;
+			const bool hasBotFigCap = (ln + 1 < lines.size() && parseFigureCaption(lines[ln + 1], figBotCap));
+			RichBlock blk;
+			blk.srcStartLine = startLn;
+			blk.srcEndLine = endLn;
+			blk.blockStyle.alignment = Qt::AlignCenter;
+			blk.blockStyle.topMargin = hasTopFigCap ? 2.0 : 6.0;
+			blk.blockStyle.bottomMargin = hasBotFigCap ? 2.0 : 6.0;
+			blk.blockStyle.keepWithNext = hasBotFigCap;
+			applyDivStackToBlock(blk, divStack);
+			QImage img = applyImageTrim(decodeBase64Image(b64Fmt, b64Buf), b64TrimSpec);
+			if( !img.isNull() ) {
+				blk.image = std::move(img);
+				blk.imageWidthSpec = b64WSpec;
+				blk.imageHeightSpec = b64HSpec;
+			} else {
+				blk.baseCharStyle.monospace = true;
+				blk.baseCharStyle.foreground = QColor(0x88, 0x88, 0x88);
+				blk.displayText = QStringLiteral("[%1 base64: invalid image]").arg(b64Fmt);
+			}
+			const Qt::Alignment imgAlign = blk.blockStyle.alignment;
+			blocks.push_back(std::move(blk));
+			if( hasBotFigCap ) {
+				++ln;
+				blocks.push_back(makeFigureCaptionBlock(static_cast<int>(ln), lines[ln], figBotCap, false, imgAlign, !hasTopFigCap));
 			}
 			continue;
 		}

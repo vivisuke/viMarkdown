@@ -193,6 +193,8 @@ public:
 	const QVector<DiffDisplayRow>& diffRows() const { return m_diffRows; }
 	const QVector<DiffLineInfo>& diffLineInfos() const { return m_diffLineInfos; }
 	bool isDiffHunkStartRow(int r) const;
+	bool applyDiffHunkAtCursor(bool toPeer);
+	bool applyDiffWordAtCursor(bool toPeer);
 	void setApplyDiffHunkCallback(std::function<void(bool, int)> cb) { m_onApplyDiffHunk = std::move(cb); }
 	void setReflectDiffWordCallback(std::function<void(int, int, bool)> cb) { m_onReflectDiffWord = std::move(cb); }
 	void setPeerDiffWordCallback(std::function<QString(int, int, int)> cb) { m_onGetPeerDiffWord = std::move(cb); }

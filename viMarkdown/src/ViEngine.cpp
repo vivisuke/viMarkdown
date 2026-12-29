@@ -3474,6 +3474,19 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			applyOperatorRange(edit, op, pos, mgr.lineStartPos(targetLn), true, false, reg);
 			return true;
 		}
+		if( op == QChar('d') && edit->isDiffMode()
+			&& (effCh == QChar('p') || effCh == QChar('o') || effCh == QChar('P') || effCh == QChar('O')) )
+		{
+			resetPending();
+			const bool toPeer = (effCh == QChar('p') || effCh == QChar('P'));
+			const bool isWord = (effCh == QChar('P') || effCh == QChar('O'));
+			const bool applied = isWord ? edit->applyDiffWordAtCursor(toPeer) : edit->applyDiffHunkAtCursor(toPeer);
+			if( applied )
+				commitLastEdit();
+			else
+				discardCurrentCmd();
+			return true;
+		}
 		if( effCh == QChar('g') || effCh == QChar('f') || effCh == QChar('F') || effCh == QChar('t') || effCh == QChar('T')
 			|| effCh == QChar('[') || effCh == QChar(']') || effCh == QChar('\'') || effCh == QChar('`')
 			|| effCh == QChar('i') || effCh == QChar('a') ) {
@@ -4393,6 +4406,7 @@ MOTION
   +/-      next/prev line (nonblank)         %           matching bracket (+full-width)
   gj/gk    down/up by display line           g0/g^/g$    display line start/nonblank/end
   ]c/[c    next/prev diff hunk (diff mode)   ]w/[w       next/prev diff word (diff mode)
+  dp/do    diff put/obtain hunk (diff mode)  dP/dO       diff put/obtain word (diff mode)
   gt/gT/{n}gt next/prev/n-th tab             gf          open file path under cursor
  
 EDIT

@@ -764,10 +764,31 @@ void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int 
     const QVector<DiffLineInfo> &srcInfos = srcEdit->diffLineInfos();
     if (srcLine < 0 || srcLine >= srcInfos.size())
         return;
-    const auto &ranges = srcInfos[srcLine].ranges;
-    if (rangeIdx < 0 || rangeIdx >= ranges.size())
-        return;
-    const DiffWordRange &r = ranges[rangeIdx];
+    DiffWordRange r;
+    if (rangeIdx < 0) {
+        //	ギャップ位置（相手側のみに単語が存在する位置）の対応範囲を相手側 ranges から逆引き
+        const int gapCol = -(rangeIdx + 1);
+        const QVector<DiffLineInfo> &dstInfos = dstEdit->diffLineInfos();
+        bool found = false;
+        for (int pln = 0; pln < dstInfos.size() && !found; ++pln) {
+            if (dstInfos[pln].flag != DIFF_MODIFIED)
+                continue;
+            for (const DiffWordRange &pr : dstInfos[pln].ranges) {
+                if (pr.peerLine == srcLine && pr.peerStart == gapCol && pr.peerLength == 0) {
+                    r = {gapCol, 0, pln, pr.start, pr.length};
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found)
+            return;
+    } else {
+        const auto &ranges = srcInfos[srcLine].ranges;
+        if (rangeIdx >= ranges.size())
+            return;
+        r = ranges[rangeIdx];
+    }
     if (r.peerLine < 0 || r.peerStart < 0)
         return;
 

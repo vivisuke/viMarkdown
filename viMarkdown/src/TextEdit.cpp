@@ -1,6 +1,7 @@
 #include "TextEdit.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDrag>
@@ -8,9 +9,12 @@
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
+#include <QImage>
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -1347,6 +1351,57 @@ void TextEdit::paste()
 		const QString t = md->text();
 		if( t.isEmpty() ) return;
 		m_cursor.pasteBoxOverwrite(t);
+		afterChange(true);
+		return;
+	}
+	QString imageFenceText;
+	if( md && md->hasUrls() ) {
+		auto isImageExt = [](const QString &ext) {
+			return ext == QStringLiteral("png")
+				|| ext == QStringLiteral("jpg")
+				|| ext == QStringLiteral("jpeg")
+				|| ext == QStringLiteral("gif")
+				|| ext == QStringLiteral("webp")
+				|| ext == QStringLiteral("bmp")
+				|| ext == QStringLiteral("svg");
+		};
+		for( const QUrl &url : md->urls() ) {
+			if( !url.isLocalFile() )
+				continue;
+			const QString localPath = url.toLocalFile();
+			const QFileInfo fi(localPath);
+			if( !fi.exists() || !fi.isFile() )
+				continue;
+			const QString ext = fi.suffix().toLower();
+			if( !isImageExt(ext) )
+				continue;
+			QFile f(localPath);
+			if( f.open(QIODevice::ReadOnly) ) {
+				const QByteArray raw = f.readAll();
+				if( !raw.isEmpty() ) {
+					imageFenceText += QStringLiteral("```%1 base64\n%2\n```\n")
+						.arg(ext, QString::fromLatin1(raw.toBase64()));
+				}
+			}
+		}
+	}
+	if( imageFenceText.isEmpty() && md && md->hasImage() && md->text().isEmpty() ) {
+		const QImage img = qvariant_cast<QImage>(md->imageData());
+		if( !img.isNull() ) {
+			QByteArray pngBytes;
+			QBuffer buf(&pngBytes);
+			if( buf.open(QIODevice::WriteOnly) && img.save(&buf, "PNG") && !pngBytes.isEmpty() ) {
+				imageFenceText = QStringLiteral("```png base64\n%1\n```\n")
+					.arg(QString::fromLatin1(pngBytes.toBase64()));
+			}
+		}
+	}
+	if( !imageFenceText.isEmpty() ) {
+		if( m_cursor.isBoxSelection() )
+			m_cursor.removeSelectedText();
+		const TextDocument::pos_t s = m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position();
+		const TextDocument::pos_t e = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
+		replaceRangeKeepingKeisen(s, e, imageFenceText);
 		afterChange(true);
 		return;
 	}
@@ -6044,7 +6099,8 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 	QAction *actCopy = menu.addAction(tr("&Copy"), this, &TextEdit::copy);
 	actCopy->setEnabled(m_cursor.hasSelection());
 	QAction *actPaste = menu.addAction(tr("&Paste"), this, &TextEdit::paste);
-	actPaste->setEnabled(!QApplication::clipboard()->text().isEmpty());
+	const QMimeData *clipMd = QApplication::clipboard()->mimeData();
+	actPaste->setEnabled(clipMd && (!clipMd->text().isEmpty() || clipMd->hasImage() || clipMd->hasUrls()));
 	menu.addSeparator();
 	menu.addAction(tr("Select &All"), this, &TextEdit::selectAll);
 
@@ -6383,6 +6439,78 @@ QVariant TextEdit::inputMethodQuery(Qt::InputMethodQuery query) const
 	default:
 		return QAbstractScrollArea::inputMethodQuery(query);
 	}
+}
+
+bool TextEdit::applyDiffHunkAtCursor(bool toPeer)
+{
+	if( !m_diffMode || !m_onApplyDiffHunk || m_diffRows.isEmpty() )
+		return false;
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const int curLn = mgr.lineAtPos(m_cursor.position());
+	const int curRow = diffDisplayRowForLine(curLn);
+	const int nRows = static_cast<int>(m_diffRows.size());
+	if( curRow < 0 || curRow >= nRows )
+		return false;
+
+	auto isActiveFlag = [](uchar f) {
+		return f == DIFF_ADDED || f == DIFF_DELETED || f == DIFF_MODIFIED;
+	};
+	int targetRow = -1;
+	if( isActiveFlag(m_diffRows[curRow].flag) ) {
+		targetRow = curRow;
+	} else if( curRow > 0 && m_diffRows[curRow - 1].flag == DIFF_PADDING ) {
+		targetRow = curRow - 1;
+	} else if( curRow + 1 < nRows && m_diffRows[curRow + 1].flag == DIFF_PADDING ) {
+		targetRow = curRow + 1;
+	}
+	if( targetRow < 0 )
+		return false;
+
+	const bool fromRight = toPeer ? m_diffRightPane : !m_diffRightPane;
+	m_onApplyDiffHunk(fromRight, targetRow);
+	return true;
+}
+
+bool TextEdit::applyDiffWordAtCursor(bool toPeer)
+{
+	if( !m_diffMode || !m_onReflectDiffWord || m_diffLineInfos.isEmpty() )
+		return false;
+	const ViewLineMgr &mgr = m_doc.lineMgr();
+	const TextDocument::pos_t pos = m_cursor.position();
+	const int curLn = mgr.lineAtPos(pos);
+	if( curLn < 0 || curLn >= m_diffLineInfos.size() || m_diffLineInfos[curLn].flag != DIFF_MODIFIED )
+		return false;
+
+	const int col = static_cast<int>(pos - mgr.lineStartPos(curLn));
+	const auto &ranges = m_diffLineInfos[curLn].ranges;
+	int hitIdx = -1;
+	int boundaryIdx = -1;
+	for( int ri = 0; ri < ranges.size(); ++ri ) {
+		const DiffWordRange &r = ranges[ri];
+		if( r.peerLine < 0 )
+			continue;
+		if( col >= r.start && col < r.start + r.length ) {
+			hitIdx = ri;
+			break;
+		}
+		if( boundaryIdx < 0 && col == r.start + r.length )
+			boundaryIdx = ri;
+	}
+	if( hitIdx < 0 )
+		hitIdx = boundaryIdx;
+	if( hitIdx >= 0 ) {
+		m_onReflectDiffWord(curLn, hitIdx, !toPeer);
+		return true;
+	}
+
+	//	相手側のみに単語が存在するギャップ位置（]w / [w で着地した位置）にも対応
+	for( int gapCol : m_diffLineInfos[curLn].gaps ) {
+		if( col == gapCol ) {
+			m_onReflectDiffWord(curLn, -(gapCol + 1), !toPeer);
+			return true;
+		}
+	}
+	return false;
 }
 
 ushort getKeisenConnectionBits(QChar ch)
