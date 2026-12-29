@@ -462,6 +462,271 @@ bool setExactLineLength(QTextLine &line, int targetLen, int totalTextLen = -1)
 	return line.textLength() == targetLen;
 }
 
+bool isLineStartProhibited(QChar c)
+{
+	if( isHangingPunctuation(c) || isFullwidthClosingBracket(c) )
+		return true;
+	const ushort u = c.unicode();
+	switch( u ) {
+	case ',': case '.': case '!': case '?': case ':': case ';':
+	case ')': case ']': case '}':
+	case 0x30FB: // ・
+	case 0x30FC: // ー
+	case 0x3005: // 々
+	case 0x309D: case 0x309E: case 0x30FD: case 0x30FE: // ゝゞヽヾ
+	case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049: // ぁぃぅぇぉ
+	case 0x3063: case 0x3083: case 0x3085: case 0x3087: case 0x308E: // っゃゅょゎ
+	case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7: case 0x30A9: // ァィゥェォ
+	case 0x30C3: case 0x30E3: case 0x30E5: case 0x30E7: case 0x30EE: // ッャュョヮ
+	case 0x30F5: case 0x30F6: // ヵヶ
+	case 0xFF01: case 0xFF1F: case 0xFF1A: case 0xFF1B: // ！？：；
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool isLineEndProhibited(QChar c)
+{
+	if( isFullwidthOpeningBracket(c) )
+		return true;
+	const ushort u = c.unicode();
+	return u == '(' || u == '[' || u == '{';
+}
+
+struct KnuthPlassLineSpec {
+	int start = 0;
+	int length = 0;
+	int hungChars = 0;
+};
+
+//	Knuth-Plass 段落最適行分割（純粋計算モジュール：異常入力・候補過多・解なし時は空配列を返し Greedy へフォールバック）
+QVector<KnuthPlassLineSpec> computeKnuthPlassBreaks(
+	const QString &text,
+	const QFont &blkFont,
+	const QList<QTextLayout::FormatRange> &initFormats,
+	const std::vector<RichInlineObject> &inlineObjects,
+	const std::vector<RichRubySpan> &rubySpans,
+	qreal lineWidth,
+	bool hangingPunctuation,
+	bool lineEndHalfWidth)
+{
+	const int textLen = static_cast<int>(text.size());
+	if( textLen < 4 || textLen > 12000 || lineWidth < 40.0 )
+		return {};
+
+	//	Step 2: 1行シェーピングで各文字位置 X 座標を前計算（書式・和欧間・ルビ余白・\uFFFC 幅すべて一致）
+	QTextLayout measureLayout(text, blkFont);
+	QTextOption mopt;
+	mopt.setWrapMode(QTextOption::NoWrap);
+	mopt.setAlignment(Qt::AlignLeft);
+	measureLayout.setTextOption(mopt);
+	if( !initFormats.isEmpty() )
+		measureLayout.setFormats(initFormats);
+
+	QVector<qreal> posX(textLen + 1, 0.0);
+	QVector<qreal> charW(textLen, 0.0);
+	struct SubPara {
+		int start = 0;
+		int end = 0;		//	LineSeparator を除いた終端
+		bool hasSep = false;
+	};
+	QVector<SubPara> subParas;
+	measureLayout.beginLayout();
+	for( ;; ) {
+		QTextLine fl = measureLayout.createLine();
+		if( !fl.isValid() )
+			break;
+		fl.setLineWidth(1.0e9);
+		const int ls = fl.textStart();
+		const int le = qMin(textLen, ls + fl.textLength());
+		if( le <= ls )
+			break;
+		const bool hasSep = (text[le - 1] == QChar::LineSeparator);
+		const int contentEnd = hasSep ? (le - 1) : le;
+		for( int p = ls; p <= contentEnd; ++p )
+			posX[p] = fl.cursorToX(p);
+		for( int p = ls; p < contentEnd; ++p )
+			charW[p] = qMax(0.0, posX[p + 1] - posX[p]);
+		subParas.append({ls, contentEnd, hasSep});
+	}
+	measureLayout.endLayout();
+	if( subParas.isEmpty() )
+		return {};
+
+	QVector<bool> isInlineObj(textLen, false);
+	for( const RichInlineObject &obj : inlineObjects ) {
+		if( obj.charIndex >= 0 && obj.charIndex < textLen )
+			isInlineObj[obj.charIndex] = true;
+	}
+	QVector<bool> isRubyInterior(textLen, false);
+	for( const RichRubySpan &rs : rubySpans ) {
+		if( rs.length > 1 ) {
+			const int s = qMax(0, rs.start + 1);
+			const int e = qMin(textLen, rs.start + rs.length);
+			for( int p = s; p < e; ++p )
+				isRubyInterior[p] = true;
+		}
+	}
+
+	const QFontMetricsF fm(blkFont);
+	const qreal spaceW = qMax(2.0, fm.horizontalAdvance(QChar(' ')));
+	const qreal emW = qMax(6.0, fm.horizontalAdvance(QChar(0x3000)));
+	const qreal minStretchDenom = qMax(1.0, emW * 0.5);
+
+	QVector<KnuthPlassLineSpec> result;
+	bool anyMultiLine = false;
+
+	for( const SubPara &sp : subParas ) {
+		const int subStart = sp.start;
+		const int subEnd = sp.end;
+		const int subLen = subEnd - subStart;
+		const int sepExtra = sp.hasSep ? 1 : 0;
+
+		if( subLen <= 1 || (posX[subEnd] - posX[subStart]) <= lineWidth + 0.5 ) {
+			result.append({subStart, subLen + sepExtra, 0});
+			continue;
+		}
+		anyMultiLine = true;
+
+		//	Step 3: 改行候補点列挙（禁則・ルビ分離禁止・サロゲート保護）
+		QVector<int> bp;
+		bp.reserve(qMin(subLen + 2, 4096));
+		bp.append(subStart);
+		for( int p = subStart + 1; p < subEnd; ++p ) {
+			const QChar prev = text[p - 1];
+			const QChar cur = text[p];
+			if( prev.isHighSurrogate() )
+				continue;
+			const auto curCat = cur.category();
+			if( curCat == QChar::Mark_NonSpacing || curCat == QChar::Mark_SpacingCombining )
+				continue;
+			if( isRubyInterior[p] )
+				continue;
+			if( isLineStartProhibited(cur) )
+				continue;
+			if( isLineEndProhibited(prev) )
+				continue;
+			const bool canBreak =
+				(prev.isSpace() && !isInlineObj[p - 1])
+				|| (prev == QChar('-') && p - 2 >= subStart && !text[p - 2].isSpace())
+				|| isCjkJustifyChar(prev) || isCjkJustifyChar(cur)
+				|| isInlineObj[p - 1] || isInlineObj[p];
+			if( canBreak )
+				bp.append(p);
+		}
+		bp.append(subEnd);
+		if( bp.size() > 4000 )
+			return {};
+
+		//	Step 4: 累積伸縮テーブル（buildUniformJustifiedLineLayouts の配分位置に整合）
+		QVector<qreal> stretchPrefix(subLen + 1, 0.0);
+		for( int k = subStart; k < subEnd - 1; ++k ) {
+			qreal st = 0.0;
+			const QChar a = text[k];
+			const QChar b = text[k + 1];
+			if( !a.isHighSurrogate() ) {
+				const auto bCat = b.category();
+				if( bCat != QChar::Mark_NonSpacing && bCat != QChar::Mark_SpacingCombining ) {
+					if( a.isSpace() && !isInlineObj[k] )
+						st = spaceW * 0.6;
+					else if( !b.isSpace() && (isCjkJustifyChar(a) || isCjkJustifyChar(b)) )
+						st = emW * 0.15;
+				}
+			}
+			stretchPrefix[k - subStart + 1] = stretchPrefix[k - subStart] + st;
+		}
+		stretchPrefix[subLen] = stretchPrefix[subLen - 1];
+
+		//	Step 5: DP による最小ペナルティ改行探索
+		const int M = static_cast<int>(bp.size()) - 1;
+		constexpr qreal kInf = 1.0e30;
+		QVector<qreal> dp(M + 1, kInf);
+		QVector<int> prev(M + 1, -1);
+		QVector<int> hungAt(M + 1, 0);
+		dp[0] = 0.0;
+
+		for( int j = 1; j <= M; ++j ) {
+			const int lineEnd = bp[j];
+			int trimEnd = lineEnd;
+			while( trimEnd > subStart && text[trimEnd - 1].isSpace() && !isInlineObj[trimEnd - 1] )
+				--trimEnd;
+
+			for( int i = j - 1; i >= 0; --i ) {
+				if( dp[i] >= kInf * 0.5 )
+					continue;
+				const int lineStart = bp[i];
+				const int effTrimEnd = qMax(lineStart, trimEnd);
+				const qreal rawW = posX[effTrimEnd] - posX[lineStart];
+				qreal W = rawW;
+				int lineHung = 0;
+
+				if( j < M && effTrimEnd > lineStart ) {
+					const QChar lastCh = text[effTrimEnd - 1];
+					const qreal lastW = charW[effTrimEnd - 1];
+					if( hangingPunctuation && isHangingPunctuation(lastCh)
+						&& rawW > lineWidth + 0.5 && (rawW - lastW) <= lineWidth + 0.5 )
+					{
+						W = rawW - lastW;
+						lineHung = 1;
+					} else if( lineEndHalfWidth && (isFullwidthClosingBracket(lastCh) || isHangingPunctuation(lastCh)) ) {
+						W = qMax(0.0, rawW - lastW * 0.5);
+					}
+				}
+
+				if( W > lineWidth + 0.5 ) {
+					if( i == j - 1 ) {
+						//	単一トークンが幅超過する異常行でも到達不能にしない
+						const qreal cand = dp[i] + 1.0e8;
+						if( cand < dp[j] ) {
+							dp[j] = cand;
+							prev[j] = i;
+							hungAt[j] = 0;
+						}
+					}
+					break;
+				}
+
+				qreal demerits = 0.0;
+				if( j == M ) {
+					demerits = (W < emW * 2.0) ? 5.0 : 0.0;
+				} else {
+					const int stretchEnd = qMax(lineStart, effTrimEnd - lineHung - 1);
+					const qreal stretch = qMax(0.0, stretchPrefix[stretchEnd - subStart] - stretchPrefix[lineStart - subStart]);
+					const qreal gap = qMax(0.0, lineWidth - W);
+					const qreal r = qMin(gap / qMax(stretch, minStretchDenom), 10.0);
+					const qreal badness = 100.0 * r * r * r;
+					demerits = (1.0 + badness) * (1.0 + badness);
+				}
+
+				const qreal cand = dp[i] + demerits;
+				if( cand < dp[j] ) {
+					dp[j] = cand;
+					prev[j] = i;
+					hungAt[j] = lineHung;
+				}
+			}
+		}
+
+		if( prev[M] < 0 || dp[M] >= kInf * 0.5 )
+			return {};
+
+		QVector<KnuthPlassLineSpec> subLines;
+		for( int cur = M; cur > 0; cur = prev[cur] ) {
+			const int p = prev[cur];
+			if( p < 0 || p >= cur )
+				return {};
+			const int len = (bp[cur] - bp[p]) + ((cur == M) ? sepExtra : 0);
+			subLines.append({bp[p], len, hungAt[cur]});
+		}
+		std::reverse(subLines.begin(), subLines.end());
+		for( const KnuthPlassLineSpec &s : subLines )
+			result.append(s);
+	}
+
+	return anyMultiLine ? result : QVector<KnuthPlassLineSpec>();
+}
+
 QFont makeRubyFont(const QFont &baseFont)
 {
 	QFont f = baseFont;
@@ -1974,6 +2239,14 @@ void RichTextEdit::setLineSpacingPercent(int percent)
 	relayout();
 }
 
+void RichTextEdit::setKnuthPlassEnabled(bool enabled)
+{
+	if( m_knuthPlassEnabled == enabled )
+		return;
+	m_knuthPlassEnabled = enabled;
+	relayout();
+}
+
 void RichTextEdit::setPlainText(const QString &text)
 {
 	QString normalized = text;
@@ -2308,8 +2581,9 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 		if( computeRubyExtraSpacing(blk.displayText, blk.spans, blk.rubySpans, blkFont, blk.baseCharStyle.foreground, isDark, baseSpacing) )
 			hasJaEnSpacing = true;
+		QList<QTextLayout::FormatRange> initFormats;
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
-			QList<QTextLayout::FormatRange> initFormats = spanFormats;
+			initFormats = spanFormats;
 			if( hasJaEnSpacing )
 				appendSpacingFormatRanges(baseSpacing, initFormats);
 			blk.layout->setFormats(initFormats);
@@ -2390,22 +2664,64 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 			bool recordedStartRect = false;
 			qreal prevLineGap = (m_lineSpacingPercent > 0 && !hasBgBox && curY > m_margin + 0.5)
 				? (emptyLineH * m_lineSpacingPercent / 100.0) : 0.0;
+			QVector<KnuthPlassLineSpec> kpLines;
+			int kpIdx = 0;
+			if( m_knuthPlassEnabled && wantUniformJustify && allowHangingPunct ) {
+				kpLines = computeKnuthPlassBreaks(
+					blk.displayText, blkFont, initFormats, blk.inlineObjects, blk.rubySpans,
+					lineW, m_hangingPunctuation, m_lineEndHalfWidth);
+			}
 			for( ;; ) {
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
 					break;
-				line.setLineWidth(lineW);
-				preventRubyLineSplit(line, blk.rubySpans, textLen);
 
 				int hungChars = 0;
-				qreal bodyNatW = line.naturalTextWidth();
+				qreal bodyNatW = 0.0;
 				bool hasHyphen = false;
 				qreal hyphenW = 0.0;
 				QFont hyphenFont = blkFont;
 				QColor hyphenColor = blk.baseCharStyle.foreground;
 				QColor hyphenBg;
 
-				if( allowHangingPunct && !isMultiCharRubyStartAt(line.textStart() + line.textLength(), blk.rubySpans) ) {
+				bool usedKp = false;
+				if( kpIdx < kpLines.size() && line.textStart() == kpLines[kpIdx].start ) {
+					const KnuthPlassLineSpec &kp = kpLines[kpIdx];
+					if( setExactLineLength(line, kp.length, textLen) ) {
+						const qreal natW = line.naturalTextWidth();
+						const bool fitsWidth = (kp.hungChars > 0) || (natW <= lineW + 1.0)
+							|| (m_lineEndHalfWidth && natW <= lineW + QFontMetricsF(blkFont).horizontalAdvance(QChar(0x3000)) * 0.6 + 1.0);
+						if( fitsWidth ) {
+							usedKp = true;
+							hungChars = kp.hungChars;
+							if( hungChars > 0 && line.textLength() > hungChars ) {
+								bodyNatW = line.cursorToX(line.textStart() + line.textLength() - hungChars);
+							} else {
+								bodyNatW = natW;
+								const int le = line.textStart() + line.textLength();
+								if( m_lineEndHalfWidth && le > line.textStart() && le < textLen ) {
+									const QChar lastCh = blk.displayText[le - 1];
+									if( isFullwidthClosingBracket(lastCh) || isHangingPunctuation(lastCh) ) {
+										QFont cf; QColor fg, bg;
+										resolveCharStyleAt(le - 1, cf, fg, bg);
+										bodyNatW = qMax(0.0, bodyNatW - QFontMetricsF(cf).horizontalAdvance(lastCh) * 0.5);
+									}
+								}
+							}
+							++kpIdx;
+						}
+					}
+					if( !usedKp )
+						kpLines.clear();
+				}
+
+				if( !usedKp ) {
+					line.setLineWidth(lineW);
+					preventRubyLineSplit(line, blk.rubySpans, textLen);
+					bodyNatW = line.naturalTextWidth();
+				}
+
+				if( !usedKp && allowHangingPunct && !isMultiCharRubyStartAt(line.textStart() + line.textLength(), blk.rubySpans) ) {
 					const int origLen = line.textLength();
 					const int nextIdx = line.textStart() + origLen;
 					auto closingHalfWidth = [&](int charIdx) -> qreal {
@@ -3532,8 +3848,9 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			&& computeJaEnQuarterSpacing(blk.displayText, blk.spans, blk.inlineObjects, blkFont, baseSpacing, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 		if( computeRubyExtraSpacing(blk.displayText, blk.spans, blk.rubySpans, blkFont, blk.baseCharStyle.foreground, isDark, baseSpacing) )
 			hasJaEnSpacing = true;
+		QList<QTextLayout::FormatRange> initFormats;
 		if( !spanFormats.isEmpty() || hasJaEnSpacing ) {
-			QList<QTextLayout::FormatRange> initFormats = spanFormats;
+			initFormats = spanFormats;
 			if( hasJaEnSpacing )
 				appendSpacingFormatRanges(baseSpacing, initFormats);
 			blk.layout->setFormats(initFormats);
@@ -3646,13 +3963,43 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			};
 			qreal prevLineGap = (m_lineSpacingPercent > 0 && !hasBgBox && curY > curRect.top() + 0.5)
 				? (emptyLineH * m_lineSpacingPercent / 100.0) : 0.0;
+			QVector<KnuthPlassLineSpec> kpLines;
+			int kpIdx = 0;
+			const qreal kpInitLineW = effWidth();
+			if( m_knuthPlassEnabled && wantUniformJustify && allowHangingPunct ) {
+				kpLines = computeKnuthPlassBreaks(
+					blk.displayText, blkFont, initFormats, blk.inlineObjects, blk.rubySpans,
+					kpInitLineW, m_hangingPunctuation, m_lineEndHalfWidth);
+			}
 			for( ;; ) {
 				QTextLine line = blk.layout->createLine();
 				if( !line.isValid() )
 					break;
 				qreal lineW = effWidth();
-				line.setLineWidth(lineW);
-				preventRubyLineSplit(line, blk.rubySpans, textLen);
+				if( !kpLines.isEmpty() && qAbs(lineW - kpInitLineW) > 0.5 )
+					kpLines.clear();
+
+				bool usedKp = false;
+				int hungChars = 0;
+				if( kpIdx < kpLines.size() && line.textStart() == kpLines[kpIdx].start ) {
+					const KnuthPlassLineSpec &kp = kpLines[kpIdx];
+					if( setExactLineLength(line, kp.length, textLen) ) {
+						const qreal natW = line.naturalTextWidth();
+						const bool fitsWidth = (kp.hungChars > 0) || (natW <= lineW + 1.0)
+							|| (m_lineEndHalfWidth && natW <= lineW + QFontMetricsF(blkFont).horizontalAdvance(QChar(0x3000)) * 0.6 + 1.0);
+						if( fitsWidth ) {
+							usedKp = true;
+							hungChars = kp.hungChars;
+						}
+					}
+					if( !usedKp )
+						kpLines.clear();
+				}
+				if( !usedKp ) {
+					line.setLineWidth(lineW);
+					preventRubyLineSplit(line, blk.rubySpans, textLen);
+				}
+
 				const qreal preRubyNeed = rubyExtraTopForLine(line.textStart(), line.textStart() + line.textLength(), blk.rubySpans, blk.spans, blkFont, blk.baseCharStyle.foreground, isDark);
 				const qreal preRubyTop = qMax(0.0, preRubyNeed - prevLineGap);
 				const qreal preLineGap = (m_lineSpacingPercent > 0) ? (line.height() * m_lineSpacingPercent / 100.0) : 0.0;
@@ -3661,11 +4008,15 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					if( hasBgBox && blk.blockStyle.padTop > 0.0 )
 						curY += blk.blockStyle.padTop;
 					lineW = effWidth();
-					line.setLineWidth(lineW);
-					preventRubyLineSplit(line, blk.rubySpans, textLen);
+					if( !usedKp || qAbs(lineW - kpInitLineW) > 0.5 ) {
+						usedKp = false;
+						hungChars = 0;
+						kpLines.clear();
+						line.setLineWidth(lineW);
+						preventRubyLineSplit(line, blk.rubySpans, textLen);
+					}
 				}
 
-				int hungChars = 0;
 				qreal bodyNatW = line.naturalTextWidth();
 				bool hasHyphen = false;
 				qreal hyphenW = 0.0;
@@ -3673,7 +4024,24 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				QColor hyphenColor = blk.baseCharStyle.foreground;
 				QColor hyphenBg;
 
-				if( allowHangingPunct && !isMultiCharRubyStartAt(line.textStart() + line.textLength(), blk.rubySpans) ) {
+				if( usedKp ) {
+					if( hungChars > 0 && line.textLength() > hungChars ) {
+						bodyNatW = line.cursorToX(line.textStart() + line.textLength() - hungChars);
+					} else {
+						const int le = line.textStart() + line.textLength();
+						if( m_lineEndHalfWidth && le > line.textStart() && le < textLen ) {
+							const QChar lastCh = blk.displayText[le - 1];
+							if( isFullwidthClosingBracket(lastCh) || isHangingPunctuation(lastCh) ) {
+								QFont cf; QColor fg, bg;
+								resolveCharStyleAt(le - 1, cf, fg, bg);
+								bodyNatW = qMax(0.0, bodyNatW - QFontMetricsF(cf).horizontalAdvance(lastCh) * 0.5);
+							}
+						}
+					}
+					++kpIdx;
+				}
+
+				if( !usedKp && allowHangingPunct && !isMultiCharRubyStartAt(line.textStart() + line.textLength(), blk.rubySpans) ) {
 					const int origLen = line.textLength();
 					const int nextIdx = line.textStart() + origLen;
 					auto closingHalfWidth = [&](int charIdx) -> qreal {

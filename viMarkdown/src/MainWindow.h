@@ -252,6 +252,7 @@ private:
     int m_jaEnSpacingDiv = 4;
     bool m_hangingPunctuation = true;
     bool m_lineEndHalfWidth = true;
+    bool m_knuthPlassEnabled = true;
     bool m_pageLayoutMode = false;
     bool m_useRichTextEditPreview = true;
     QAction *m_actPageLayoutMode = nullptr;

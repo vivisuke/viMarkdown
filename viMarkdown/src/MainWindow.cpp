@@ -230,6 +230,7 @@ const QStringView KEY_PRINT_JUSTIFY_BODY(u"print/justifyBody");
 const QStringView KEY_PRINT_JA_EN_SPACING_DIV(u"print/jaEnSpacingDiv");
 const QStringView KEY_PRINT_HANGING_PUNCT(u"print/hangingPunctuation");
 const QStringView KEY_PRINT_LINE_END_HALF_WIDTH(u"print/lineEndHalfWidth");
+const QStringView KEY_PRINT_KNUTH_PLASS(u"print/knuthPlass");
 const QStringView KEY_PRINT_HF_SHOW_HEADER(u"print/hf/showHeader");
 const QStringView KEY_PRINT_HF_HEADER_LINE(u"print/hf/headerLine");
 const QStringView KEY_PRINT_HF_HEADER_LEFT(u"print/hf/headerLeft");
@@ -832,6 +833,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
         m_hangingPunctuation = settings.value(KEY_PRINT_HANGING_PUNCT, true).toBool();
         m_lineEndHalfWidth = settings.value(KEY_PRINT_LINE_END_HALF_WIDTH, true).toBool();
+        m_knuthPlassEnabled = settings.value(KEY_PRINT_KNUTH_PLASS, true).toBool();
         m_printHF.showHeader = settings.value(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader).toBool();
         m_printHF.headerLine = settings.value(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine).toBool();
         m_printHF.headerLeft = settings.value(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft).toString();
@@ -1909,6 +1911,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     previewProto->setHangingPunctuation(m_hangingPunctuation);
     previewProto->setLineEndHalfWidth(m_lineEndHalfWidth);
     previewProto->setLineSpacingPercent(m_previewLineSpacingPercent);
+    previewProto->setKnuthPlassEnabled(m_knuthPlassEnabled);
     previewProto->setPrintHeaderFooter(m_printHF);
     previewProto->setPageLayoutMode(m_pageLayoutMode);
     previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -4143,6 +4146,10 @@ void MainWindow::onSettings(int initialTab)
     }
     printJaEnRow->addWidget(new QLabel(tr("Ja-En Spacing:"), printLayoutGroup));
     printJaEnRow->addWidget(jaEnSpacingCombo);
+    printJaEnRow->addSpacing(16);
+    auto *knuthPlassChk = new QCheckBox(tr("Optimal Paragraph Line Breaking (Knuth-Plass)"), printLayoutGroup);
+    knuthPlassChk->setChecked(m_knuthPlassEnabled);
+    printJaEnRow->addWidget(knuthPlassChk);
     printJaEnRow->addStretch();
     printLayoutVBox->addLayout(printJaEnRow);
 
@@ -4398,6 +4405,7 @@ void MainWindow::onSettings(int initialTab)
         m_justifyBody = justifyBodyChk->isChecked();
         m_hangingPunctuation = hangingPunctChk->isChecked();
         m_lineEndHalfWidth = lineEndHalfChk->isChecked();
+        m_knuthPlassEnabled = knuthPlassChk->isChecked();
         {
             const int rawDiv = jaEnSpacingCombo->currentData().toInt();
             m_jaEnSpacingDiv = (rawDiv <= 0) ? 0 : qBound(2, rawDiv, 4);
@@ -4432,6 +4440,7 @@ void MainWindow::onSettings(int initialTab)
                             rich->setJaEnSpacingDiv(m_jaEnSpacingDiv);
                             rich->setHangingPunctuation(m_hangingPunctuation);
                             rich->setLineEndHalfWidth(m_lineEndHalfWidth);
+                            rich->setKnuthPlassEnabled(m_knuthPlassEnabled);
                         }
                     }
                 }
@@ -4456,6 +4465,7 @@ void MainWindow::onSettings(int initialTab)
         settings.setValue(KEY_PRINT_JA_EN_SPACING_DIV, m_jaEnSpacingDiv);
         settings.setValue(KEY_PRINT_HANGING_PUNCT, m_hangingPunctuation);
         settings.setValue(KEY_PRINT_LINE_END_HALF_WIDTH, m_lineEndHalfWidth);
+        settings.setValue(KEY_PRINT_KNUTH_PLASS, m_knuthPlassEnabled);
         settings.setValue(KEY_PRINT_HF_SHOW_HEADER, m_printHF.showHeader);
         settings.setValue(KEY_PRINT_HF_HEADER_LINE, m_printHF.headerLine);
         settings.setValue(KEY_PRINT_HF_HEADER_LEFT, m_printHF.headerLeft);

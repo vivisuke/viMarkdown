@@ -1294,6 +1294,10 @@ Do you want to save your changes?</source>
         <source>Reset &amp;Zoom</source>
         <translation>倍率リセット(&amp;Z)</translation>
     </message>
+    <message>
+        <source>Optimal Paragraph Line Breaking (Knuth-Plass)</source>
+        <translation>段落全体で改行最適化 (Knuth-Plass)</translation>
+    </message>
 </context>
 <context>
     <name>MainWindowClass</name>
