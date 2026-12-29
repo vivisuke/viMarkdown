@@ -624,7 +624,7 @@ void MainWindow::doGrep(const QString &searchText, const QString &dirPath, const
             continue;
         }
         QString content, errMsg;
-        QStringConverter::Encoding enc = QStringConverter::Utf8;
+        int enc = static_cast<int>(QStringConverter::Utf8);
         bool bom = false, crlf = false;
         if (!readTextFileWithMeta(absPath, content, enc, bom, crlf, errMsg))
             continue;

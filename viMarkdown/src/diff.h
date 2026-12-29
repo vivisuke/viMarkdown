@@ -16,9 +16,10 @@ inline constexpr char PROP_DIFF_PEER_LABEL[] = "diffPeerLabel";
 inline constexpr char PROP_DIFF_PEER_ENCODING[] = "diffPeerEncoding";
 inline constexpr char PROP_DIFF_PEER_WITH_BOM[] = "diffPeerWithBOM";
 inline constexpr char PROP_DIFF_PEER_USE_CRLF[] = "diffPeerUseCRLF";
+inline constexpr int kEncodingEucJp = 100;
 
 bool readTextFileWithMeta(const QString &filePath, QString &content,
-                          QStringConverter::Encoding &encoding, bool &withBOM,
+                          int &encoding, bool &withBOM,
                           bool &useCRLF, QString &errorMsg,
                           bool *outDecodeError = nullptr);
 

@@ -1010,7 +1010,7 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
         return false;
 
     QString content;
-    QStringConverter::Encoding encoding = QStringConverter::Utf8;
+    int encoding = static_cast<int>(QStringConverter::Utf8);
     bool withBOM = false;
     bool useCRLF = false;
     QString errMsg;

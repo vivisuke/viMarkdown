@@ -329,8 +329,117 @@ struct ScrollSyncGuard {
 };
 }
 
+namespace {
+bool detectPreferEucJpOverSjis(QByteArrayView data, int &outEucErrors, int &outSjisErrors)
+{
+    const qsizetype sampleLen = qMin<qsizetype>(data.size(), 65536);
+    int sjisScore = 0, sjisErr = 0;
+    int eucScore = 0, eucErr = 0;
+
+    for (qsizetype i = 0; i < sampleLen; ) {
+        const uchar b1 = static_cast<uchar>(data[i]);
+        if (b1 < 0x80) {
+            ++i;
+            continue;
+        }
+        if (b1 >= 0xA1 && b1 <= 0xDF) {
+            sjisScore += 1;
+            ++i;
+            continue;
+        }
+        if (((b1 >= 0x81 && b1 <= 0x9F) || (b1 >= 0xE0 && b1 <= 0xFC)) && i + 1 < sampleLen) {
+            const uchar b2 = static_cast<uchar>(data[i + 1]);
+            if ((b2 >= 0x40 && b2 <= 0x7E) || (b2 >= 0x80 && b2 <= 0xFC)) {
+                if (b1 >= 0x81 && b1 <= 0x83) sjisScore += 4;
+                else if (b1 >= 0x88 && b1 <= 0x9F) sjisScore += 3;
+                else if (b1 >= 0xE0 && b1 <= 0xEA) sjisScore += 2;
+                else sjisScore += 1;
+                i += 2;
+                continue;
+            }
+        }
+        ++sjisErr;
+        ++i;
+    }
+
+    for (qsizetype i = 0; i < sampleLen; ) {
+        const uchar b1 = static_cast<uchar>(data[i]);
+        if (b1 < 0x80) {
+            ++i;
+            continue;
+        }
+        if (b1 >= 0xA1 && b1 <= 0xFE && i + 1 < sampleLen) {
+            const uchar b2 = static_cast<uchar>(data[i + 1]);
+            if (b2 >= 0xA1 && b2 <= 0xFE) {
+                if (b1 == 0xA1 || b1 == 0xA2 || b1 == 0xA4 || b1 == 0xA5) eucScore += 4;
+                else if (b1 >= 0xB0 && b1 <= 0xCF) eucScore += 3;
+                else if (b1 >= 0xD0 && b1 <= 0xF4) eucScore += 2;
+                else eucScore += 1;
+                i += 2;
+                continue;
+            }
+        } else if (b1 == 0x8E && i + 1 < sampleLen) {
+            const uchar b2 = static_cast<uchar>(data[i + 1]);
+            if (b2 >= 0xA1 && b2 <= 0xDF) {
+                eucScore += 2;
+                i += 2;
+                continue;
+            }
+        } else if (b1 == 0x8F && i + 2 < sampleLen) {
+            const uchar b2 = static_cast<uchar>(data[i + 1]);
+            const uchar b3 = static_cast<uchar>(data[i + 2]);
+            if (b2 >= 0xA1 && b2 <= 0xFE && b3 >= 0xA1 && b3 <= 0xFE) {
+                eucScore += 2;
+                i += 3;
+                continue;
+            }
+        }
+        ++eucErr;
+        ++i;
+    }
+
+    outEucErrors = eucErr;
+    outSjisErrors = sjisErr;
+    if (eucErr == 0 && sjisErr > 0) return true;
+    if (sjisErr == 0 && eucErr > 0) return false;
+    if (eucErr != sjisErr) return eucErr < sjisErr;
+    return eucScore > sjisScore;
+}
+
+#ifdef Q_OS_WIN
+QString decodeEucJpWin(QByteArrayView bytes)
+{
+    if (bytes.isEmpty())
+        return QString();
+    const int srcLen = static_cast<int>(bytes.size());
+    const int wlen = MultiByteToWideChar(20932, 0, bytes.data(), srcLen, nullptr, 0);
+    if (wlen <= 0)
+        return QString();
+    QString out(wlen, Qt::Uninitialized);
+    MultiByteToWideChar(20932, 0, bytes.data(), srcLen, reinterpret_cast<LPWSTR>(out.data()), wlen);
+    return out;
+}
+
+QByteArray encodeEucJpWin(const QString &text, bool &outOk)
+{
+    outOk = true;
+    if (text.isEmpty())
+        return QByteArray();
+    const int srcLen = static_cast<int>(text.size());
+    const int blen = WideCharToMultiByte(20932, 0, reinterpret_cast<LPCWCH>(text.utf16()), srcLen, nullptr, 0, nullptr, nullptr);
+    if (blen <= 0) {
+        outOk = false;
+        return QByteArray();
+    }
+    QByteArray out(blen, Qt::Uninitialized);
+    WideCharToMultiByte(20932, 0, reinterpret_cast<LPCWCH>(text.utf16()), srcLen, out.data(), blen, nullptr, nullptr);
+    return out;
+}
+#endif
+}
+
 bool readTextFileWithMeta(const QString &filePath, QString &content,
-                          QStringConverter::Encoding &encoding, bool &withBOM,
+                          int &encoding, bool &withBOM,
                           bool &useCRLF, QString &errorMsg,
                           bool *outDecodeError)
 {
@@ -345,20 +454,21 @@ bool readTextFileWithMeta(const QString &filePath, QString &content,
     file.close();
 
     withBOM = false;
-    encoding = QStringConverter::Utf8;
+    QStringConverter::Encoding qtEnc = QStringConverter::Utf8;
+    encoding = static_cast<int>(qtEnc);
     qsizetype dataStart = 0;
 
     if (raw.size() >= 3 && raw.startsWith("\xEF\xBB\xBF")) {
         withBOM = true;
-        encoding = QStringConverter::Utf8;
+        qtEnc = QStringConverter::Utf8;
         dataStart = 3;
     } else if (raw.size() >= 2 && raw.startsWith("\xFF\xFE")) {
         withBOM = true;
-        encoding = QStringConverter::Utf16LE;
+        qtEnc = QStringConverter::Utf16LE;
         dataStart = 2;
     } else if (raw.size() >= 2 && raw.startsWith("\xFE\xFF")) {
         withBOM = true;
-        encoding = QStringConverter::Utf16BE;
+        qtEnc = QStringConverter::Utf16BE;
         dataStart = 2;
     } else if (raw.size() >= 2 && (raw.size() % 2) == 0) {
         //	BOM なし UTF-16LE / UTF-16BE の自動判定：
@@ -370,23 +480,41 @@ bool readTextFileWithMeta(const QString &filePath, QString &content,
             if (raw[i + 1] == '\0') ++oddNul;
         }
         if (oddNul > 0 && evenNul == 0)
-            encoding = QStringConverter::Utf16LE;
+            qtEnc = QStringConverter::Utf16LE;
         else if (evenNul > 0 && oddNul == 0)
-            encoding = QStringConverter::Utf16BE;
+            qtEnc = QStringConverter::Utf16BE;
         else if (oddNul >= 4 && oddNul > evenNul * 4)
-            encoding = QStringConverter::Utf16LE;
+            qtEnc = QStringConverter::Utf16LE;
         else if (evenNul >= 4 && evenNul > oddNul * 4)
-            encoding = QStringConverter::Utf16BE;
+            qtEnc = QStringConverter::Utf16BE;
     }
 
-    QStringDecoder decoder(encoding);
-    QString decoded = decoder.decode(QByteArrayView(raw).sliced(dataStart));
+    encoding = static_cast<int>(qtEnc);
+    const QByteArrayView payload = QByteArrayView(raw).sliced(dataStart);
+    QStringDecoder decoder(qtEnc);
+    QString decoded = decoder.decode(payload);
     bool decodeErr = decoder.hasError();
-    if (!withBOM && encoding == QStringConverter::Utf8 && decodeErr) {
-        encoding = QStringConverter::System;
-        QStringDecoder sysDec(encoding);
-        decoded = sysDec.decode(QByteArrayView(raw).sliced(dataStart));
-        decodeErr = sysDec.hasError();
+    if (!withBOM && qtEnc == QStringConverter::Utf8 && decodeErr) {
+        int eucErr = 0, sjisErr = 0;
+        const bool preferEuc = detectPreferEucJpOverSjis(payload, eucErr, sjisErr);
+#ifdef Q_OS_WIN
+        if (preferEuc) {
+            const QString eucDecoded = decodeEucJpWin(payload);
+            if (!eucDecoded.isEmpty() || payload.isEmpty()) {
+                encoding = kEncodingEucJp;
+                decoded = eucDecoded;
+                decodeErr = (eucErr > 0);
+            }
+        }
+#else
+        Q_UNUSED(preferEuc);
+#endif
+        if (encoding != kEncodingEucJp) {
+            encoding = static_cast<int>(QStringConverter::System);
+            QStringDecoder sysDec(QStringConverter::System);
+            decoded = sysDec.decode(payload);
+            decodeErr = sysDec.hasError();
+        }
     }
     if (outDecodeError)
         *outDecodeError = decodeErr;
@@ -2895,6 +3023,15 @@ void MainWindow::setupEncodingCombo()
     m_encodingCombo->addItem(QStringLiteral("UTF-16 LE with BOM"), static_cast<int>(QStringConverter::Utf16LE) * 2 + 1);
     m_encodingCombo->addItem(QStringLiteral("UTF-16 BE"),          static_cast<int>(QStringConverter::Utf16BE) * 2);
     m_encodingCombo->addItem(QStringLiteral("UTF-16 BE with BOM"), static_cast<int>(QStringConverter::Utf16BE) * 2 + 1);
+#ifdef Q_OS_WIN
+    const QString sysEncLabel = (GetACP() == 932) ? QStringLiteral("Shift-JIS") : QStringLiteral("System");
+#else
+    const QString sysEncLabel = QStringLiteral("System");
+#endif
+    m_encodingCombo->addItem(sysEncLabel,                          static_cast<int>(QStringConverter::System) * 2);
+#ifdef Q_OS_WIN
+    m_encodingCombo->addItem(QStringLiteral("EUC-JP"),             kEncodingEucJp * 2);
+#endif
     statusBar()->addPermanentWidget(m_encodingCombo);
     connect(m_encodingCombo, &QComboBox::activated, this, &MainWindow::onEncodingChanged);
 }
@@ -2907,13 +3044,13 @@ void MainWindow::updateEncodingCombo()
     m_encodingCombo->setEnabled(tab != nullptr);
     if (!tab)
         return;
-    const auto encoding = tab->property(PROP_ENCODING).isValid()
-        ? static_cast<QStringConverter::Encoding>(tab->property(PROP_ENCODING).toInt())
-        : QStringConverter::Utf8;
+    const int encoding = tab->property(PROP_ENCODING).isValid()
+        ? tab->property(PROP_ENCODING).toInt()
+        : static_cast<int>(QStringConverter::Utf8);
     const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
         ? tab->property(PROP_WITH_BOM).toBool()
         : false;
-    const int data = static_cast<int>(encoding) * 2 + (withBOM ? 1 : 0);
+    const int data = encoding * 2 + (withBOM ? 1 : 0);
     int ix = m_encodingCombo->findData(data);
     if (ix < 0)
         ix = 0;
@@ -2929,9 +3066,9 @@ void MainWindow::onEncodingChanged(int ix)
     if (!tab)
         return;
     const int data = m_encodingCombo->itemData(ix).toInt();
-    const auto encoding = static_cast<QStringConverter::Encoding>(data / 2);
+    const int encoding = data / 2;
     const bool withBOM = (data & 1) != 0;
-    tab->setProperty(PROP_ENCODING, static_cast<int>(encoding));
+    tab->setProperty(PROP_ENCODING, encoding);
     tab->setProperty(PROP_WITH_BOM, withBOM);
 }
 
@@ -3070,9 +3207,9 @@ bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
         return false;
     }
 
-    const auto encoding = tab->property(PROP_DIFF_PEER_ENCODING).isValid()
-        ? static_cast<QStringConverter::Encoding>(tab->property(PROP_DIFF_PEER_ENCODING).toInt())
-        : QStringConverter::Utf8;
+    const int encoding = tab->property(PROP_DIFF_PEER_ENCODING).isValid()
+        ? tab->property(PROP_DIFF_PEER_ENCODING).toInt()
+        : static_cast<int>(QStringConverter::Utf8);
     const bool withBOM = tab->property(PROP_DIFF_PEER_WITH_BOM).isValid()
         ? tab->property(PROP_DIFF_PEER_WITH_BOM).toBool()
         : false;
@@ -3096,12 +3233,23 @@ bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
             tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
         return false;
     }
-    QTextStream out(&file);
-    out.setEncoding(encoding);
-    out.setGenerateByteOrderMark(withBOM);
-    out << outText;
-    out.flush();
-    if (out.status() != QTextStream::Ok || !file.commit()) {
+    bool writeOk = true;
+#ifdef Q_OS_WIN
+    if (encoding == kEncodingEucJp) {
+        const QByteArray bytes = encodeEucJpWin(outText, writeOk);
+        if (writeOk && !bytes.isEmpty() && file.write(bytes) != bytes.size())
+            writeOk = false;
+    } else
+#endif
+    {
+        QTextStream out(&file);
+        out.setEncoding(static_cast<QStringConverter::Encoding>(encoding));
+        out.setGenerateByteOrderMark(withBOM);
+        out << outText;
+        out.flush();
+        writeOk = (out.status() == QTextStream::Ok);
+    }
+    if (!writeOk || !file.commit()) {
         QMessageBox::warning(this, tr("Save Error"),
             tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
         return false;
@@ -4896,9 +5044,9 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
         }
     }
 
-    const auto encoding = tab->property(PROP_ENCODING).isValid()
-        ? static_cast<QStringConverter::Encoding>(tab->property(PROP_ENCODING).toInt())
-        : QStringConverter::Utf8;
+    const int encoding = tab->property(PROP_ENCODING).isValid()
+        ? tab->property(PROP_ENCODING).toInt()
+        : static_cast<int>(QStringConverter::Utf8);
     const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
         ? tab->property(PROP_WITH_BOM).toBool()
         : false;
@@ -4925,12 +5073,23 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
             tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
         return false;
     }
-    QTextStream out(&file);
-    out.setEncoding(encoding);
-    out.setGenerateByteOrderMark(withBOM);
-    out << outText;
-    out.flush();
-    if (out.status() != QTextStream::Ok || !file.commit()) {
+    bool writeOk = true;
+#ifdef Q_OS_WIN
+    if (encoding == kEncodingEucJp) {
+        const QByteArray bytes = encodeEucJpWin(outText, writeOk);
+        if (writeOk && !bytes.isEmpty() && file.write(bytes) != bytes.size())
+            writeOk = false;
+    } else
+#endif
+    {
+        QTextStream out(&file);
+        out.setEncoding(static_cast<QStringConverter::Encoding>(encoding));
+        out.setGenerateByteOrderMark(withBOM);
+        out << outText;
+        out.flush();
+        writeOk = (out.status() == QTextStream::Ok);
+    }
+    if (!writeOk || !file.commit()) {
         watchFilePath(filePath);
         QMessageBox::warning(this, tr("Save Error"),
             tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
@@ -5072,7 +5231,7 @@ bool MainWindow::openFile(const QString &filePath)
     }
 
     QString text;
-    QStringConverter::Encoding encoding = QStringConverter::Utf8;
+    int encoding = static_cast<int>(QStringConverter::Utf8);
     bool withBOM = false;
     bool useCRLF = false;
     bool decodeError = false;
@@ -5271,7 +5430,7 @@ bool MainWindow::reloadTabFromDisk(int index)
         return false;
 
     QString text;
-    QStringConverter::Encoding encoding = QStringConverter::Utf8;
+    int encoding = static_cast<int>(QStringConverter::Utf8);
     bool withBOM = false;
     bool useCRLF = false;
     QString errMsg;
@@ -6820,7 +6979,7 @@ void MainWindow::onCalendarPageChanged(int year, int month)
         const QDate date = QDate::fromString(fi.baseName(), QStringLiteral("yyyyMMdd"));
         if (!date.isValid()) continue;
         QString content, errMsg;
-        QStringConverter::Encoding enc = QStringConverter::Utf8;
+        int enc = static_cast<int>(QStringConverter::Utf8);
         bool bom = false, crlf = false;
         if (!readTextFileWithMeta(fi.absoluteFilePath(), content, enc, bom, crlf, errMsg))
             continue;
@@ -6864,7 +7023,7 @@ void MainWindow::openDiaryDate(const QDate &date)
         QString content;
         if (QFileInfo::exists(templatePath)) {
             QString errMsg;
-            QStringConverter::Encoding enc = QStringConverter::Utf8;
+            int enc = static_cast<int>(QStringConverter::Utf8);
             bool bom = false, crlf = false;
             if (!readTextFileWithMeta(templatePath, content, enc, bom, crlf, errMsg)) {
                 statusBar()->showMessage(
