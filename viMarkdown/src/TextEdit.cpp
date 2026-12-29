@@ -1313,6 +1313,60 @@ void TextEdit::redo()
 }
 
 namespace {
+bool isSupportedImageExt(const QString &ext)
+{
+	return ext == QStringLiteral("png")
+		|| ext == QStringLiteral("jpg")
+		|| ext == QStringLiteral("jpeg")
+		|| ext == QStringLiteral("gif")
+		|| ext == QStringLiteral("webp")
+		|| ext == QStringLiteral("bmp")
+		|| ext == QStringLiteral("svg");
+}
+
+bool hasOnlyLocalImageUrls(const QMimeData *md)
+{
+	if( !md || !md->hasUrls() )
+		return false;
+	bool anyImage = false;
+	for( const QUrl &url : md->urls() ) {
+		if( !url.isLocalFile() )
+			return false;
+		const QFileInfo fi(url.toLocalFile());
+		if( !fi.exists() || !fi.isFile() || !isSupportedImageExt(fi.suffix().toLower()) )
+			return false;
+		anyImage = true;
+	}
+	return anyImage;
+}
+
+QString buildBase64ImageFencesFromUrls(const QMimeData *md)
+{
+	QString out;
+	if( !md || !md->hasUrls() )
+		return out;
+	for( const QUrl &url : md->urls() ) {
+		if( !url.isLocalFile() )
+			continue;
+		const QString localPath = url.toLocalFile();
+		const QFileInfo fi(localPath);
+		if( !fi.exists() || !fi.isFile() )
+			continue;
+		const QString ext = fi.suffix().toLower();
+		if( !isSupportedImageExt(ext) )
+			continue;
+		QFile f(localPath);
+		if( f.open(QIODevice::ReadOnly) ) {
+			const QByteArray raw = f.readAll();
+			if( !raw.isEmpty() ) {
+				out += QStringLiteral("```%1 base64\n%2\n```\n")
+					.arg(ext, QString::fromLatin1(raw.toBase64()));
+			}
+		}
+	}
+	return out;
+}
+
 void setClipboardWithBoxFlag(const QString &text, bool isBox)
 {
 	if( isBox ) {
@@ -1354,37 +1408,7 @@ void TextEdit::paste()
 		afterChange(true);
 		return;
 	}
-	QString imageFenceText;
-	if( md && md->hasUrls() ) {
-		auto isImageExt = [](const QString &ext) {
-			return ext == QStringLiteral("png")
-				|| ext == QStringLiteral("jpg")
-				|| ext == QStringLiteral("jpeg")
-				|| ext == QStringLiteral("gif")
-				|| ext == QStringLiteral("webp")
-				|| ext == QStringLiteral("bmp")
-				|| ext == QStringLiteral("svg");
-		};
-		for( const QUrl &url : md->urls() ) {
-			if( !url.isLocalFile() )
-				continue;
-			const QString localPath = url.toLocalFile();
-			const QFileInfo fi(localPath);
-			if( !fi.exists() || !fi.isFile() )
-				continue;
-			const QString ext = fi.suffix().toLower();
-			if( !isImageExt(ext) )
-				continue;
-			QFile f(localPath);
-			if( f.open(QIODevice::ReadOnly) ) {
-				const QByteArray raw = f.readAll();
-				if( !raw.isEmpty() ) {
-					imageFenceText += QStringLiteral("```%1 base64\n%2\n```\n")
-						.arg(ext, QString::fromLatin1(raw.toBase64()));
-				}
-			}
-		}
-	}
+	QString imageFenceText = buildBase64ImageFencesFromUrls(md);
 	if( imageFenceText.isEmpty() && md && md->hasImage() && md->text().isEmpty() ) {
 		const QImage img = qvariant_cast<QImage>(md->imageData());
 		if( !img.isNull() ) {
@@ -1401,6 +1425,9 @@ void TextEdit::paste()
 			m_cursor.removeSelectedText();
 		const TextDocument::pos_t s = m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position();
 		const TextDocument::pos_t e = m_cursor.hasSelection() ? m_cursor.selectionEnd() : m_cursor.position();
+		const ViewLineMgr &mgr = m_doc.lineMgr();
+		if( s > mgr.lineStartPos(mgr.lineAtPos(s)) )
+			imageFenceText.prepend(QChar('\n'));
 		replaceRangeKeepingKeisen(s, e, imageFenceText);
 		afterChange(true);
 		return;
@@ -5767,6 +5794,15 @@ static bool hasLocalFileUrls(const QMimeData *md)
 
 void TextEdit::dragEnterEvent(QDragEnterEvent *event)
 {
+	if( hasOnlyLocalImageUrls(event->mimeData()) ) {
+		event->setDropAction(Qt::CopyAction);
+		event->accept();
+		m_dropIndicatorVisible = true;
+		m_dropBoxActive = false;
+		m_dropIndicatorPos = posFromPoint(event->position().toPoint());
+		viewport()->update();
+		return;
+	}
 	if( hasLocalFileUrls(event->mimeData()) ) {
 		event->ignore();
 		return;
@@ -5814,6 +5850,23 @@ void TextEdit::dragEnterEvent(QDragEnterEvent *event)
 
 void TextEdit::dragMoveEvent(QDragMoveEvent *event)
 {
+	if( hasOnlyLocalImageUrls(event->mimeData()) ) {
+		const QPoint pt = event->position().toPoint();
+		const int margin = qMax(12, lineHeight());
+		if( QScrollBar *vbar = verticalScrollBar() ) {
+			if( pt.y() < margin && vbar->value() > vbar->minimum() )
+				vbar->setValue(vbar->value() - 1);
+			else if( pt.y() > viewport()->height() - margin && vbar->value() < vbar->maximum() )
+				vbar->setValue(vbar->value() + 1);
+		}
+		m_dropIndicatorVisible = true;
+		m_dropBoxActive = false;
+		m_dropIndicatorPos = posFromPoint(pt);
+		event->setDropAction(Qt::CopyAction);
+		event->accept();
+		viewport()->update();
+		return;
+	}
 	if( hasLocalFileUrls(event->mimeData()) ) {
 		event->ignore();
 		return;
@@ -5865,6 +5918,36 @@ void TextEdit::dropEvent(QDropEvent *event)
 {
 	m_dropIndicatorVisible = false;
 	m_dropBoxActive = false;
+	if( hasOnlyLocalImageUrls(event->mimeData()) ) {
+		QString fences = buildBase64ImageFencesFromUrls(event->mimeData());
+		if( fences.isEmpty() ) {
+			event->ignore();
+			viewport()->update();
+			return;
+		}
+		const TextDocument::pos_t dropPos = posFromPoint(event->position().toPoint());
+		const ViewLineMgr &mgr = m_doc.lineMgr();
+		if( dropPos > mgr.lineStartPos(mgr.lineAtPos(dropPos)) )
+			fences.prepend(QChar('\n'));
+		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
+			m_vi.setMode(ViMode::Normal, this);
+		const int savedBlockLevel = m_doc.undoMgr().m_blockLevel;
+		if( savedBlockLevel > 0 )
+			m_doc.undoMgr().closeAllBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		m_doc.undoMgr().openBlock();
+		m_doc.insert(dropPos, fences);
+		m_doc.undoMgr().closeBlock();
+		m_doc.undoMgr().prohibitMergeUndo();
+		m_cursor.setPosition(dropPos + static_cast<TextDocument::pos_t>(fences.size()));
+		for( int bi = 0; bi < savedBlockLevel; ++bi )
+			m_doc.undoMgr().openBlock();
+		event->setDropAction(Qt::CopyAction);
+		event->accept();
+		setFocus();
+		afterChange(true);
+		return;
+	}
 	if( hasLocalFileUrls(event->mimeData()) || !event->mimeData() || !event->mimeData()->hasText() ) {
 		event->ignore();
 		viewport()->update();
