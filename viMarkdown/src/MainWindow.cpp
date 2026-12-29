@@ -6485,12 +6485,50 @@ void MainWindow::updateOutlineForTab(QWidget *tabWidget)
         int level = 0;
         while (level < line.size() && level < 6 && line[level] == QChar('#'))
             ++level;
-        if (level == 0)
-            continue;
-        qsizetype pos = level;
-        while (pos < line.size() && (line[pos] == QChar(' ') || line[pos] == QChar('\t')))
-            ++pos;
-        QString headingText = line.mid(pos);
+        QString headingText;
+        if (level > 0) {
+            qsizetype pos = level;
+            while (pos < line.size() && (line[pos] == QChar(' ') || line[pos] == QChar('\t')))
+                ++pos;
+            headingText = line.mid(pos);
+        } else {
+            //	青空文庫の見出し注記（［＃Ｎ字下げ］第一夜［＃「第一夜」は大/中/小見出し］等）
+            QString body = line;
+            qsizetype lead = 0;
+            while (lead < body.size() && (body[lead] == QChar(' ') || body[lead] == QChar('\t')))
+                ++lead;
+            if (lead + 5 < body.size() && body[lead] == QChar(0xFF3B) && body[lead + 1] == QChar(0xFF03)) {
+                const qsizetype closePos = body.indexOf(QChar(0xFF3D), lead + 2);
+                if (closePos > lead + 2) {
+                    const QString inner = body.mid(lead + 2, closePos - (lead + 2)).trimmed();
+                    if (inner.endsWith(QStringLiteral("字下げ")) && !inner.startsWith(QStringLiteral("ここから")))
+                        body = body.mid(closePos + 1);
+                }
+            }
+            qsizetype endPos = body.size();
+            while (endPos > 0 && (body[endPos - 1] == QChar(' ') || body[endPos - 1] == QChar('\t')))
+                --endPos;
+            if (endPos >= 8 && body[endPos - 1] == QChar(0xFF3D)) {
+                const qsizetype openPos = body.lastIndexOf(QStringLiteral("［＃"), endPos - 2);
+                if (openPos > 0) {
+                    const QString inner = body.mid(openPos + 2, (endPos - 1) - (openPos + 2)).trimmed();
+                    if (inner.contains(QStringLiteral("」は"))) {
+                        if (inner.endsWith(QStringLiteral("大見出し"))) level = 2;
+                        else if (inner.endsWith(QStringLiteral("中見出し"))) level = 3;
+                        else if (inner.endsWith(QStringLiteral("小見出し"))) level = 4;
+                        if (level > 0)
+                            headingText = body.left(openPos).trimmed();
+                    }
+                }
+            }
+            if (level == 0) {
+                level = mgr.headingLevel(ln);
+                if (level > 0)
+                    headingText = body.trimmed();
+            }
+            if (level == 0 || headingText.isEmpty())
+                continue;
+        }
         if (headingText.size() >= 2 && headingText[0] == QChar('1') && headingText[1] == QChar('.')
             && (headingText.size() == 2 || headingText[2] == QChar(' ') || headingText[2] == QChar('\t')))
         {

@@ -2,6 +2,7 @@
 
 #include "LineMgr.h"
 
+#include <QString>
 #include <vector>
 
 //----------------------------------------------------------------------
@@ -206,7 +207,45 @@ public:
 		while( i < len && (*this)[s + i] == QChar(' ') ) ++i;
 		int h = 0;
 		while( i < len && (*this)[s + i] == QChar('#') && h < 6 ) { ++i; ++h; }
-		return h;
+		if( h > 0 )
+			return h;
+		//	青空文庫の見出し注記（［＃「...」は大/中/小見出し］・範囲見出し）
+		QString text;
+		text.reserve(static_cast<int>(len));
+		for( pos_t k = 0; k < len; ++k )
+			text.append((*this)[s + k]);
+		qsizetype endPos = text.size();
+		while( endPos > 0 && (text[endPos - 1] == QChar(' ') || text[endPos - 1] == QChar('\t')) )
+			--endPos;
+		if( endPos >= 8 && text[endPos - 1] == QChar(0xFF3D) ) {
+			const qsizetype openPos = text.lastIndexOf(QStringLiteral("［＃"), endPos - 2);
+			if( openPos > 0 ) {
+				const QString inner = text.mid(openPos + 2, (endPos - 1) - (openPos + 2)).trimmed();
+				if( inner.contains(QStringLiteral("」は")) ) {
+					if( inner.endsWith(QStringLiteral("大見出し")) ) return 2;
+					if( inner.endsWith(QStringLiteral("中見出し")) ) return 3;
+					if( inner.endsWith(QStringLiteral("小見出し")) ) return 4;
+				}
+			}
+		}
+		//	範囲見出し（［＃大/中/小見出し］〜［＃...見出し終わり］）内の行
+		for( int pl = line - 1; pl >= 0 && pl >= line - 16; --pl ) {
+			const pos_t ps = lineStartPos(pl);
+			const pos_t plen = lineLength(pl);
+			QString pt;
+			pt.reserve(static_cast<int>(plen));
+			for( pos_t k = 0; k < plen; ++k ) pt.append((*this)[ps + k]);
+			const QString t = pt.trimmed();
+			if( t.startsWith(QStringLiteral("［＃")) && t.endsWith(QChar(0xFF3D)) ) {
+				const QString inner = t.mid(2, t.size() - 3).trimmed();
+				if( inner.endsWith(QStringLiteral("終わり")) || inner.endsWith(QStringLiteral("終り")) )
+					break;
+				if( inner.endsWith(QStringLiteral("大見出し")) ) return 2;
+				if( inner.endsWith(QStringLiteral("中見出し")) ) return 3;
+				if( inner.endsWith(QStringLiteral("小見出し")) ) return 4;
+			}
+		}
+		return 0;
 	}
 	int leadingIndent(int line) const {
 		if( line < 0 || line >= lineCount() ) return 0;
