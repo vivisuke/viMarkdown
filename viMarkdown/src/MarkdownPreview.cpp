@@ -1729,6 +1729,43 @@ QString resolveAozoraGaijiInString(const QString &s)
 	return out;
 }
 
+QString resolveAozoraBoutenChar(const QString &rawTag)
+{
+	QString tag = rawTag.trimmed();
+	if( tag.startsWith(QStringLiteral("左に")) )
+		tag = tag.mid(2).trimmed();
+	if( !tag.endsWith(QStringLiteral("傍点")) )
+		return QString();
+	if( tag == QStringLiteral("白ゴマ傍点") || tag == QStringLiteral("白胡麻傍点") )
+		return QString(QChar(0x25E6));	//	◦
+	if( tag == QStringLiteral("白丸傍点") )
+		return QString(QChar(0x25CB));	//	○
+	if( tag == QStringLiteral("丸傍点") )
+		return QString(QChar(0x25CF));	//	●
+	if( tag == QStringLiteral("白三角傍点") )
+		return QString(QChar(0x25B3));	//	△
+	if( tag == QStringLiteral("黒三角傍点") || tag == QStringLiteral("三角傍点") )
+		return QString(QChar(0x25B2));	//	▲
+	if( tag == QStringLiteral("二重丸傍点") )
+		return QString(QChar(0x25CE));	//	◎
+	if( tag == QStringLiteral("蛇の目傍点") )
+		return QString(QChar(0x25C9));	//	◉
+	if( tag == QStringLiteral("ばつ傍点") || tag == QStringLiteral("バツ傍点") )
+		return QString(QChar(0x00D7));	//	×
+	return QString(QChar(0x2022));	//	• (標準傍点・ゴマ傍点)
+}
+
+bool isAozoraBousenTag(const QString &rawTag)
+{
+	QString tag = rawTag.trimmed();
+	if( tag.startsWith(QStringLiteral("左に")) )
+		tag = tag.mid(2).trimmed();
+	return tag.endsWith(QStringLiteral("傍線"))
+		|| tag == QStringLiteral("鎖線")
+		|| tag == QStringLiteral("破線")
+		|| tag == QStringLiteral("波線");
+}
+
 void parseInlineFormatted(
 	const QString &text,
 	const RichCharStyle &curStyle,
@@ -1782,7 +1819,7 @@ void parseInlineFormatted(
 			}
 			if( hasSpecial )
 				break;
-		} else if( u == 0x203B || ((u == 0xFF5C || u == 0x300A) && outRubySpans != nullptr) ) {
+		} else if( u == 0x203B || u == 0xFF3B || ((u == 0xFF5C || u == 0x300A) && outRubySpans != nullptr) ) {
 			hasSpecial = true;
 			break;
 		}
@@ -2058,6 +2095,135 @@ void parseInlineFormatted(
 				}
 				i = nextPos;
 				continue;
+			}
+		}
+
+		//	青空文庫 傍点・傍線（…［＃「…」に傍点 / 傍線］、および［＃傍点］…［＃傍点終わり］/［＃傍線］…［＃傍線終わり］）
+		if( ch == QChar(0xFF3B) && i + 3 < len && text[i + 1] == QChar(0xFF03) ) {
+			const qsizetype closeIdx = text.indexOf(QChar(0xFF3D), i + 2);
+			if( closeIdx > i + 2 ) {
+				const QString inner = text.mid(i + 2, closeIdx - (i + 2)).trimmed();
+				auto addBoutenRange = [&](int startPos, int endPos, const QString &dot) {
+					if( !outRubySpans || dot.isEmpty() )
+						return;
+					for( int p = startPos; p < endPos; ) {
+						const int clen = (p + 1 < endPos && outText[p].isHighSurrogate() && outText[p + 1].isLowSurrogate()) ? 2 : 1;
+						if( !outText[p].isSpace() ) {
+							RichRubySpan rs;
+							rs.start = p;
+							rs.length = clen;
+							rs.rubyText = dot;
+							outRubySpans->push_back(std::move(rs));
+						}
+						p += clen;
+					}
+				};
+				auto addBousenRange = [&](int startPos, int endPos) {
+					if( endPos <= startPos )
+						return;
+					std::vector<RichInlineSpan> updated;
+					updated.reserve(outSpans.size() + 3);
+					RichInlineSpan baseSp;
+					baseSp.start = startPos;
+					baseSp.length = endPos - startPos;
+					baseSp.style = curStyle;
+					baseSp.style.underline = true;
+					updated.push_back(baseSp);
+					for( const RichInlineSpan &sp : outSpans ) {
+						const int spEnd = sp.start + sp.length;
+						if( spEnd <= startPos || sp.start >= endPos ) {
+							updated.push_back(sp);
+							continue;
+						}
+						if( sp.start < startPos ) {
+							RichInlineSpan left = sp;
+							left.length = startPos - sp.start;
+							updated.push_back(left);
+						}
+						{
+							RichInlineSpan mid = sp;
+							mid.start = qMax(sp.start, startPos);
+							mid.length = qMin(spEnd, endPos) - mid.start;
+							mid.style.underline = true;
+							updated.push_back(mid);
+						}
+						if( spEnd > endPos ) {
+							RichInlineSpan right = sp;
+							right.start = endPos;
+							right.length = spEnd - endPos;
+							updated.push_back(right);
+						}
+					}
+					outSpans = std::move(updated);
+				};
+
+				//	1) 後置注記：［＃「対象文字列」に傍点 / 傍線］
+				if( inner.startsWith(QChar(0x300C)) ) {
+					const qsizetype sepIdx = inner.indexOf(QStringLiteral("」に"), 1);
+					if( sepIdx > 1 ) {
+						const QString target = resolveAozoraGaijiInString(inner.mid(1, sepIdx - 1));
+						const QString tag = inner.mid(sepIdx + 2).trimmed();
+						const QString dot = resolveAozoraBoutenChar(tag);
+						const bool isBousen = dot.isEmpty() && isAozoraBousenTag(tag);
+						if( !target.isEmpty() && (!dot.isEmpty() || isBousen) ) {
+							flushPlain();
+							const qsizetype matchPos = outText.lastIndexOf(target);
+							if( matchPos >= 0 ) {
+								const int sPos = static_cast<int>(matchPos);
+								const int ePos = sPos + static_cast<int>(target.size());
+								if( !dot.isEmpty() )
+									addBoutenRange(sPos, ePos, dot);
+								else
+									addBousenRange(sPos, ePos);
+							}
+							if( outSyncSpans && srcBasePos >= 0 )
+								outSyncSpans->push_back({srcBasePos + static_cast<int>(closeIdx + 1), static_cast<int>(outText.size()), 0, depth});
+							i = closeIdx + 1;
+							continue;
+						}
+					}
+				}
+
+				//	2) 範囲注記：［＃傍点］…［＃傍点終わり］ / ［＃傍線］…［＃傍線終わり］
+				const QString rangeDot = resolveAozoraBoutenChar(inner);
+				const bool rangeBousen = rangeDot.isEmpty() && isAozoraBousenTag(inner);
+				if( !rangeDot.isEmpty() || rangeBousen ) {
+					const QString endMark1 = QStringLiteral("［＃%1終わり］").arg(inner);
+					const QString endMark2 = QStringLiteral("［＃%1終り］").arg(inner);
+					const QString endMark3 = rangeBousen ? QStringLiteral("［＃傍線終わり］") : QStringLiteral("［＃傍点終わり］");
+					const QString endMark4 = rangeBousen ? QStringLiteral("［＃傍線終り］") : QStringLiteral("［＃傍点終り］");
+					qsizetype endPos = -1;
+					qsizetype endLen = 0;
+					auto tryFindEnd = [&](const QString &mark) {
+						const qsizetype p = text.indexOf(mark, closeIdx + 1);
+						if( p >= 0 && (endPos < 0 || p < endPos) ) {
+							endPos = p;
+							endLen = mark.size();
+						}
+					};
+					tryFindEnd(endMark1);
+					tryFindEnd(endMark2);
+					tryFindEnd(endMark3);
+					tryFindEnd(endMark4);
+					if( endPos >= closeIdx + 1 ) {
+						flushPlain();
+						const QString body = text.mid(closeIdx + 1, endPos - (closeIdx + 1));
+						if( !rangeDot.isEmpty() ) {
+							const int sPos = static_cast<int>(outText.size());
+							parseInlineFormatted(body, curStyle, hasCustomStyle, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(closeIdx + 1), outSyncSpans, outRubySpans);
+							const int ePos = static_cast<int>(outText.size());
+							addBoutenRange(sPos, ePos, rangeDot);
+						} else {
+							RichCharStyle st = curStyle;
+							st.underline = true;
+							parseInlineFormatted(body, st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(closeIdx + 1), outSyncSpans, outRubySpans);
+						}
+						if( outSyncSpans && srcBasePos >= 0 )
+							outSyncSpans->push_back({srcBasePos + static_cast<int>(endPos + endLen), static_cast<int>(outText.size()), 0, depth});
+						i = endPos + endLen;
+						continue;
+					}
+				}
 			}
 		}
 
