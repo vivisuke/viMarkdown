@@ -105,6 +105,7 @@ struct RichBlockStyle {
 	QColor headingBarColor;
 	bool headingSeparator = false;
 	bool horizontalRule = false;
+	bool forcePageBreak = false;
 	bool keepWithNext = false;
 	bool spanAllColumns = false;
 	qreal widthRatio = 0.0;			//	0 = 全幅(100%), (0, 1) = コンテナ幅に対する割合で中央配置（例: 0.75）

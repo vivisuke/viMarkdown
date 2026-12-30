@@ -623,6 +623,25 @@ bool parseAozoraBottomAlignSuffix(const QString &line, int &outRightChars, QStri
 	return true;
 }
 
+bool parseAozoraPageBreakDirective(const QString &line, bool &outForcePage)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("［＃")) || !t.endsWith(QChar(0xFF3D)) )
+		return false;
+	const QString inner = t.mid(2, t.size() - 3).trimmed();
+	if( inner == QStringLiteral("改ページ") || inner == QStringLiteral("改頁")
+		|| inner == QStringLiteral("改丁") || inner == QStringLiteral("改見開き") )
+	{
+		outForcePage = true;
+		return true;
+	}
+	if( inner == QStringLiteral("改段") ) {
+		outForcePage = false;
+		return true;
+	}
+	return false;
+}
+
 int aozoraHeadingLevelFromTag(const QString &tag)
 {
 	if( tag.endsWith(QStringLiteral("大見出し")) ) return 2;
@@ -4516,6 +4535,22 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			m_hasAozoraBlocks = true;
 			activeListIndent = -1;
 			continue;
+		}
+		if( !inCodeBlock ) {
+			bool forcePage = false;
+			if( parseAozoraPageBreakDirective(line, forcePage) ) {
+				m_hasAozoraBlocks = true;
+				activeListIndent = -1;
+				RichBlock blk;
+				blk.srcStartLine = static_cast<int>(ln);
+				blk.srcEndLine = static_cast<int>(ln);
+				blk.blockStyle.horizontalRule = true;
+				blk.blockStyle.forcePageBreak = forcePage;
+				blk.blockStyle.topMargin = 8.0;
+				blk.blockStyle.bottomMargin = 8.0;
+				blocks.push_back(std::move(blk));
+				continue;
+			}
 		}
 		if( !inCodeBlock && parseAozoraHeadingBlockDirective(line, activeAozoraHeadingLevel) ) {
 			m_hasAozoraBlocks = true;
@@ -9281,6 +9316,16 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			int colTmp = (desiredCols == m_printColumns) ? 0 : desiredCols;
 			if( parseColonLayoutDirective(line, colTmp, docPageLayoutOverride) ) {
 				desiredCols = (colTmp > 0) ? qBound(1, colTmp, 4) : qBound(1, m_printColumns, 4);
+				continue;
+			}
+		}
+		{
+			bool forcePage = false;
+			if( parseAozoraPageBreakDirective(line, forcePage) ) {
+				endParagraph();
+				closeAllLists();
+				flushMaketitleIfNeeded();
+				body += forcePage ? QStringLiteral("\\clearpage\n\n") : QStringLiteral("\\columnbreak\n\n");
 				continue;
 			}
 		}

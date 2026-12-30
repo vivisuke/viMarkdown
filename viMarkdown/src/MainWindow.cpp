@@ -3345,6 +3345,50 @@ void MainWindow::applyThemeIcons()
         if (tb)
             tb->setStyleSheet(tbStyle);
     }
+    if (m_tabWidget && m_tabWidget->tabBar()) {
+        const QString tabStyle = dark
+            ? QStringLiteral(
+                "QTabBar::tab {"
+                "   background-color: #252528;"
+                "   color: #a8a8a8;"
+                "   border: 1px solid #3e3e42;"
+                "   border-bottom: none;"
+                "   border-top-left-radius: 3px;"
+                "   border-top-right-radius: 3px;"
+                "   padding: 4px 22px 4px 10px;"
+                "   margin-right: 1px;"
+                "}"
+                "QTabBar::tab:hover:!selected {"
+                "   background-color: #303036;"
+                "   color: #d8d8d8;"
+                "}"
+                "QTabBar::tab:selected {"
+                "   background-color: #3c3f46;"
+                "   color: #ffffff;"
+                "   border-color: #5a5e68;"
+                "}")
+            : QStringLiteral(
+                "QTabBar::tab {"
+                "   background-color: #dcdcdc;"
+                "   color: #444444;"
+                "   border: 1px solid #bdbdbd;"
+                "   border-bottom: none;"
+                "   border-top-left-radius: 3px;"
+                "   border-top-right-radius: 3px;"
+                "   padding: 4px 22px 4px 10px;"
+                "   margin-right: 1px;"
+                "}"
+                "QTabBar::tab:hover:!selected {"
+                "   background-color: #eaeaea;"
+                "   color: #222222;"
+                "}"
+                "QTabBar::tab:selected {"
+                "   background-color: #ffffff;"
+                "   color: #000000;"
+                "   border-color: #a8a8a8;"
+                "}");
+        m_tabWidget->tabBar()->setStyleSheet(tabStyle);
+    }
 }
 
 void MainWindow::applyColors(const QColor &heading, const QColor &emphasis, const QColor &searchMatch, const QColor &controlMark)

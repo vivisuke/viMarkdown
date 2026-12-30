@@ -984,6 +984,12 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				listStack.clear();
 			continue;
 		}
+		if( trimmed == QStringLiteral("［＃改ページ］") || trimmed == QStringLiteral("［＃改頁］")
+			|| trimmed == QStringLiteral("［＃改丁］") || trimmed == QStringLiteral("［＃改見開き］")
+			|| trimmed == QStringLiteral("［＃改段］") )
+		{
+			continue;
+		}
 		if( trimmed.startsWith(QStringLiteral("<!--")) ) {
 			if( !trimmed.contains(QStringLiteral("-->")) )
 				inHtmlComment = true;

@@ -3330,8 +3330,8 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				blk.firstLineH = 0.0;
 				const qreal pageTop = pageContentTop(curPageIdx);
 				const qreal pageBot = pageContentBottom(curPageIdx);
-				if( prevWasSpanAll && curY > pageTop ) {
-					//	段抜きタイトル・著者直後の --- は表紙区切りとして次ページ先頭へ送る
+				if( (blk.blockStyle.forcePageBreak || prevWasSpanAll) && (curY > pageTop || curColIdx > 0) ) {
+					//	青空文庫［＃改ページ］/［＃改丁］または段抜きタイトル・著者直後の --- は次ページ先頭へ送る
 					flushGuideSpan(pageBot);
 					curPageIdx = appendPage();
 					curColIdx = 0;
