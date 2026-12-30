@@ -623,6 +623,97 @@ bool parseAozoraBottomAlignSuffix(const QString &line, int &outRightChars, QStri
 	return true;
 }
 
+bool parseAozoraCenterAlignBlockDirective(const QString &line, int &centerAlignDepth)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("［＃")) || !t.endsWith(QChar(0xFF3D)) )
+		return false;
+	const QString inner = t.mid(2, t.size() - 3).trimmed();
+	if( inner == QStringLiteral("ここで中央揃え終わり") || inner == QStringLiteral("ここで中央揃え終り")
+		|| inner == QStringLiteral("ここで中央ぞろえ終わり") || inner == QStringLiteral("ここで中央ぞろえ終り")
+		|| inner == QStringLiteral("ここで左右中央終わり") || inner == QStringLiteral("ここで左右中央終り")
+		|| inner == QStringLiteral("中央揃え終わり") || inner == QStringLiteral("中央揃え終り") )
+	{
+		if( centerAlignDepth > 0 )
+			--centerAlignDepth;
+		return true;
+	}
+	if( inner == QStringLiteral("ここから中央揃え") || inner == QStringLiteral("ここから中央ぞろえ")
+		|| inner == QStringLiteral("ここから左右中央") )
+	{
+		++centerAlignDepth;
+		return true;
+	}
+	return false;
+}
+
+bool parseAozoraCenterAlignPrefix(const QString &line, QString &outRest, int &outSrcSkip)
+{
+	qsizetype pos = 0;
+	while( pos < line.size() && (line[pos] == QChar(' ') || line[pos] == QChar('\t')) )
+		++pos;
+	if( pos + 4 >= line.size() || line[pos] != QChar(0xFF3B) || line[pos + 1] != QChar(0xFF03) )
+		return false;
+	const qsizetype closePos = line.indexOf(QChar(0xFF3D), pos + 2);
+	if( closePos < 0 )
+		return false;
+	const QString inner = line.mid(pos + 2, closePos - (pos + 2)).trimmed();
+	if( inner != QStringLiteral("中央揃え") && inner != QStringLiteral("中央ぞろえ")
+		&& inner != QStringLiteral("左右中央") && inner != QStringLiteral("ページの左右中央") )
+	{
+		return false;
+	}
+	outSrcSkip = static_cast<int>(closePos + 1);
+	outRest = line.mid(closePos + 1);
+	return true;
+}
+
+bool parseAozoraCenterAlignSuffix(const QString &line, QString &outText)
+{
+	qsizetype endPos = line.size();
+	while( endPos > 0 && (line[endPos - 1] == QChar(' ') || line[endPos - 1] == QChar('\t')) )
+		--endPos;
+	if( endPos < 5 || line[endPos - 1] != QChar(0xFF3D) )
+		return false;
+	const qsizetype openPos = line.lastIndexOf(QStringLiteral("［＃"), endPos - 2);
+	if( openPos <= 0 )
+		return false;
+	QString inner = line.mid(openPos + 2, (endPos - 1) - (openPos + 2)).trimmed();
+	if( const qsizetype wa = inner.indexOf(QStringLiteral("」は")); wa >= 0 )
+		inner = inner.mid(wa + 2).trimmed();
+	if( inner != QStringLiteral("中央揃え") && inner != QStringLiteral("中央ぞろえ")
+		&& inner != QStringLiteral("左右中央") )
+	{
+		return false;
+	}
+	qsizetype textEnd = openPos;
+	while( textEnd > 0 && (line[textEnd - 1] == QChar(' ') || line[textEnd - 1] == QChar('\t')) )
+		--textEnd;
+	if( textEnd <= 0 )
+		return false;
+	outText = line.left(textEnd);
+	return true;
+}
+
+bool parseAozoraFontStyleBlockDirective(const QString &line, int &boldDepth, int &italicDepth)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("［＃")) || !t.endsWith(QChar(0xFF3D)) )
+		return false;
+	const QString inner = t.mid(2, t.size() - 3).trimmed();
+	if( inner == QStringLiteral("ここから太字") ) { ++boldDepth; return true; }
+	if( inner == QStringLiteral("ここで太字終わり") || inner == QStringLiteral("ここで太字終り") ) {
+		if( boldDepth > 0 ) --boldDepth;
+		return true;
+	}
+	if( inner == QStringLiteral("ここから斜体") ) { ++italicDepth; return true; }
+	if( inner == QStringLiteral("ここで斜体終わり") || inner == QStringLiteral("ここで斜体終り") ) {
+		if( italicDepth > 0 ) --italicDepth;
+		return true;
+	}
+	return false;
+}
+
 bool parseAozoraPageBreakDirective(const QString &line, bool &outForcePage)
 {
 	const QString t = line.trimmed();
@@ -1766,6 +1857,29 @@ bool isAozoraBousenTag(const QString &rawTag)
 		|| tag == QStringLiteral("波線");
 }
 
+bool parseAozoraInlineFontStyleTag(const QString &rawTag, bool &outBold, bool &outItalic)
+{
+	outBold = false;
+	outItalic = false;
+	const QString tag = rawTag.trimmed();
+	if( tag == QStringLiteral("太字") || tag == QStringLiteral("ボールド") ) {
+		outBold = true;
+		return true;
+	}
+	if( tag == QStringLiteral("斜体") || tag == QStringLiteral("イタリック") ) {
+		outItalic = true;
+		return true;
+	}
+	if( tag == QStringLiteral("太字斜体") || tag == QStringLiteral("斜体太字")
+		|| tag == QStringLiteral("ボールドイタリック") || tag == QStringLiteral("イタリックボールド") )
+	{
+		outBold = true;
+		outItalic = true;
+		return true;
+	}
+	return false;
+}
+
 void parseInlineFormatted(
 	const QString &text,
 	const RichCharStyle &curStyle,
@@ -2098,7 +2212,7 @@ void parseInlineFormatted(
 			}
 		}
 
-		//	青空文庫 傍点・傍線（…［＃「…」に傍点 / 傍線］、および［＃傍点］…［＃傍点終わり］/［＃傍線］…［＃傍線終わり］）
+		//	青空文庫 傍点・傍線・太字・斜体（［＃「…」に傍点/傍線］、［＃「…」は太字/斜体］、および範囲注記）
 		if( ch == QChar(0xFF3B) && i + 3 < len && text[i + 1] == QChar(0xFF03) ) {
 			const qsizetype closeIdx = text.indexOf(QChar(0xFF3D), i + 2);
 			if( closeIdx > i + 2 ) {
@@ -2118,7 +2232,7 @@ void parseInlineFormatted(
 						p += clen;
 					}
 				};
-				auto addBousenRange = [&](int startPos, int endPos) {
+				auto applyStyleFlagRange = [&](int startPos, int endPos, auto &&applyFn) {
 					if( endPos <= startPos )
 						return;
 					std::vector<RichInlineSpan> updated;
@@ -2127,7 +2241,7 @@ void parseInlineFormatted(
 					baseSp.start = startPos;
 					baseSp.length = endPos - startPos;
 					baseSp.style = curStyle;
-					baseSp.style.underline = true;
+					applyFn(baseSp.style);
 					updated.push_back(baseSp);
 					for( const RichInlineSpan &sp : outSpans ) {
 						const int spEnd = sp.start + sp.length;
@@ -2144,7 +2258,7 @@ void parseInlineFormatted(
 							RichInlineSpan mid = sp;
 							mid.start = qMax(sp.start, startPos);
 							mid.length = qMin(spEnd, endPos) - mid.start;
-							mid.style.underline = true;
+							applyFn(mid.style);
 							updated.push_back(mid);
 						}
 						if( spEnd > endPos ) {
@@ -2157,12 +2271,12 @@ void parseInlineFormatted(
 					outSpans = std::move(updated);
 				};
 
-				//	1) 後置注記：［＃「対象文字列」に傍点 / 傍線］
+				//	1) 後置注記：［＃「対象文字列」に傍点 / 傍線］ / ［＃「対象文字列」は太字 / 斜体］
 				if( inner.startsWith(QChar(0x300C)) ) {
-					const qsizetype sepIdx = inner.indexOf(QStringLiteral("」に"), 1);
-					if( sepIdx > 1 ) {
-						const QString target = resolveAozoraGaijiInString(inner.mid(1, sepIdx - 1));
-						const QString tag = inner.mid(sepIdx + 2).trimmed();
+					const qsizetype sepNi = inner.indexOf(QStringLiteral("」に"), 1);
+					if( sepNi > 1 ) {
+						const QString target = resolveAozoraGaijiInString(inner.mid(1, sepNi - 1));
+						const QString tag = inner.mid(sepNi + 2).trimmed();
 						const QString dot = resolveAozoraBoutenChar(tag);
 						const bool isBousen = dot.isEmpty() && isAozoraBousenTag(tag);
 						if( !target.isEmpty() && (!dot.isEmpty() || isBousen) ) {
@@ -2174,7 +2288,30 @@ void parseInlineFormatted(
 								if( !dot.isEmpty() )
 									addBoutenRange(sPos, ePos, dot);
 								else
-									addBousenRange(sPos, ePos);
+									applyStyleFlagRange(sPos, ePos, [](RichCharStyle &st) { st.underline = true; });
+							}
+							if( outSyncSpans && srcBasePos >= 0 )
+								outSyncSpans->push_back({srcBasePos + static_cast<int>(closeIdx + 1), static_cast<int>(outText.size()), 0, depth});
+							i = closeIdx + 1;
+							continue;
+						}
+					}
+					const qsizetype sepWa = inner.indexOf(QStringLiteral("」は"), 1);
+					if( sepWa > 1 ) {
+						const QString target = resolveAozoraGaijiInString(inner.mid(1, sepWa - 1));
+						const QString tag = inner.mid(sepWa + 2).trimmed();
+						bool stBold = false;
+						bool stItalic = false;
+						if( !target.isEmpty() && parseAozoraInlineFontStyleTag(tag, stBold, stItalic) ) {
+							flushPlain();
+							const qsizetype matchPos = outText.lastIndexOf(target);
+							if( matchPos >= 0 ) {
+								const int sPos = static_cast<int>(matchPos);
+								const int ePos = sPos + static_cast<int>(target.size());
+								applyStyleFlagRange(sPos, ePos, [stBold, stItalic](RichCharStyle &st) {
+									if( stBold ) st.bold = true;
+									if( stItalic ) st.italic = true;
+								});
 							}
 							if( outSyncSpans && srcBasePos >= 0 )
 								outSyncSpans->push_back({srcBasePos + static_cast<int>(closeIdx + 1), static_cast<int>(outText.size()), 0, depth});
@@ -2184,17 +2321,25 @@ void parseInlineFormatted(
 					}
 				}
 
-				//	2) 範囲注記：［＃傍点］…［＃傍点終わり］ / ［＃傍線］…［＃傍線終わり］
+				//	2) 範囲注記：［＃傍点/傍線/太字/斜体］…［＃…終わり］
 				const QString rangeDot = resolveAozoraBoutenChar(inner);
 				const bool rangeBousen = rangeDot.isEmpty() && isAozoraBousenTag(inner);
-				if( !rangeDot.isEmpty() || rangeBousen ) {
+				bool rangeBold = false;
+				bool rangeItalic = false;
+				const bool rangeFontStyle = rangeDot.isEmpty() && !rangeBousen
+					&& parseAozoraInlineFontStyleTag(inner, rangeBold, rangeItalic);
+				if( !rangeDot.isEmpty() || rangeBousen || rangeFontStyle ) {
 					const QString endMark1 = QStringLiteral("［＃%1終わり］").arg(inner);
 					const QString endMark2 = QStringLiteral("［＃%1終り］").arg(inner);
-					const QString endMark3 = rangeBousen ? QStringLiteral("［＃傍線終わり］") : QStringLiteral("［＃傍点終わり］");
-					const QString endMark4 = rangeBousen ? QStringLiteral("［＃傍線終り］") : QStringLiteral("［＃傍点終り］");
+					const QString endMark3 = rangeBousen ? QStringLiteral("［＃傍線終わり］")
+						: (!rangeDot.isEmpty() ? QStringLiteral("［＃傍点終わり］") : QString());
+					const QString endMark4 = rangeBousen ? QStringLiteral("［＃傍線終り］")
+						: (!rangeDot.isEmpty() ? QStringLiteral("［＃傍点終り］") : QString());
 					qsizetype endPos = -1;
 					qsizetype endLen = 0;
 					auto tryFindEnd = [&](const QString &mark) {
+						if( mark.isEmpty() )
+							return;
 						const qsizetype p = text.indexOf(mark, closeIdx + 1);
 						if( p >= 0 && (endPos < 0 || p < endPos) ) {
 							endPos = p;
@@ -2215,7 +2360,9 @@ void parseInlineFormatted(
 							addBoutenRange(sPos, ePos, rangeDot);
 						} else {
 							RichCharStyle st = curStyle;
-							st.underline = true;
+							if( rangeBousen ) st.underline = true;
+							if( rangeBold ) st.bold = true;
+							if( rangeItalic ) st.italic = true;
 							parseInlineFormatted(body, st, true, outText, outSpans, basePt, cssRules, depth + 1, outObjects, dpr, defaultFg, outFnRefs, fnCollector, cssAncestors, subSrc(closeIdx + 1), outSyncSpans, outRubySpans);
 						}
 						if( outSyncSpans && srcBasePos >= 0 )
@@ -4651,6 +4798,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	const qreal aozoraEmPx = qMax(8.0, QFontMetricsF(font()).horizontalAdvance(QChar(0x3000)));
 	QVector<int> aozoraIndentStack;
 	QVector<int> aozoraRightAlignStack;
+	int aozoraCenterAlignDepth = 0;
+	int aozoraBoldDepth = 0;
+	int aozoraItalicDepth = 0;
 	int activeAozoraHeadingLevel = 0;
 
 	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
@@ -4702,6 +4852,16 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListIndent = -1;
 			continue;
 		}
+		if( !inCodeBlock && parseAozoraCenterAlignBlockDirective(line, aozoraCenterAlignDepth) ) {
+			m_hasAozoraBlocks = true;
+			activeListIndent = -1;
+			continue;
+		}
+		if( !inCodeBlock && parseAozoraFontStyleBlockDirective(line, aozoraBoldDepth, aozoraItalicDepth) ) {
+			m_hasAozoraBlocks = true;
+			activeListIndent = -1;
+			continue;
+		}
 		if( !inCodeBlock ) {
 			bool forcePage = false;
 			if( parseAozoraPageBreakDirective(line, forcePage) ) {
@@ -4727,17 +4887,26 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		int lineAozoraSrcSkip = 0;
 		bool lineAozoraRightAlign = false;
 		int lineAozoraRightChars = 0;
+		bool lineAozoraCenterAlign = false;
 		if( !inCodeBlock ) {
 			QString strippedAozora;
 			if( parseAozoraIndentPrefix(line, lineAozoraIndent, strippedAozora, lineAozoraSrcSkip) )
 				line = strippedAozora;
 			int rightSkip = 0;
+			int centerSkip = 0;
 			if( parseAozoraBottomAlignPrefix(line, lineAozoraRightChars, strippedAozora, rightSkip) ) {
 				lineAozoraRightAlign = true;
 				lineAozoraSrcSkip += rightSkip;
 				line = strippedAozora;
 			} else if( parseAozoraBottomAlignSuffix(line, lineAozoraRightChars, strippedAozora) ) {
 				lineAozoraRightAlign = true;
+				line = strippedAozora;
+			} else if( parseAozoraCenterAlignPrefix(line, strippedAozora, centerSkip) ) {
+				lineAozoraCenterAlign = true;
+				lineAozoraSrcSkip += centerSkip;
+				line = strippedAozora;
+			} else if( parseAozoraCenterAlignSuffix(line, strippedAozora) ) {
+				lineAozoraCenterAlign = true;
 				line = strippedAozora;
 			}
 		}
@@ -4747,6 +4916,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		const bool aozoraRightAlign = lineAozoraRightAlign || !aozoraRightAlignStack.isEmpty();
 		const int totalAozoraRightChars = (aozoraRightAlignStack.isEmpty() ? 0 : aozoraRightAlignStack.back()) + lineAozoraRightChars;
 		const qreal aozoraRightMarginPx = totalAozoraRightChars * scaledAozoraEm;
+		const bool aozoraCenterAlign = lineAozoraCenterAlign || (aozoraCenterAlignDepth > 0);
+		const bool aozoraBold = (aozoraBoldDepth > 0);
+		const bool aozoraItalic = (aozoraItalicDepth > 0);
 		const size_t blocksBeforeLine = blocks.size();
 		struct ColOverrideGuard {
 			std::vector<RichBlock> &blks;
@@ -4755,6 +4927,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			qreal aozoraIndentPx;
 			bool aozoraRightAlign;
 			qreal aozoraRightMarginPx;
+			bool aozoraCenterAlign;
+			bool aozoraBold;
+			bool aozoraItalic;
 			qreal fontSizePt;
 			int lineSpacingOverride;
 			~ColOverrideGuard() {
@@ -4801,10 +4976,22 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 						b.blockStyle.alignment = Qt::AlignRight;
 						if( aozoraRightMarginPx > 0.0 )
 							b.blockStyle.rightMargin += aozoraRightMarginPx;
+					} else if( aozoraCenterAlign ) {
+						b.blockStyle.alignment = Qt::AlignHCenter;
+					}
+					if( aozoraBold ) {
+						b.baseCharStyle.bold = true;
+						for( RichInlineSpan &sp : b.spans )
+							sp.style.bold = true;
+					}
+					if( aozoraItalic ) {
+						b.baseCharStyle.italic = true;
+						for( RichInlineSpan &sp : b.spans )
+							sp.style.italic = true;
 					}
 				}
 			}
-		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride, aozoraIndentPx, aozoraRightAlign, aozoraRightMarginPx, activeFontSizePt, activeLineSpacingOverride };
+		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride, aozoraIndentPx, aozoraRightAlign, aozoraRightMarginPx, aozoraCenterAlign, aozoraBold, aozoraItalic, activeFontSizePt, activeLineSpacingOverride };
 		//	図キャプション（Figure: ...）が直後の図（SVG / Keisen / 画像 / BOX）に先行、または単独配置される場合
 		if( !inCodeBlock ) {
 			QString figCapText;
@@ -9438,6 +9625,7 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	bool inHtmlComment = false;
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
+	int latexCenterDepth = 0;
 	QString pendingTopCaption;
 	QString pendingFigureCaption;
 	auto formatFigureCaptionLaTeX = [](const QString &cap) -> QString {
@@ -9492,6 +9680,20 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 				closeAllLists();
 				flushMaketitleIfNeeded();
 				body += forcePage ? QStringLiteral("\\clearpage\n\n") : QStringLiteral("\\columnbreak\n\n");
+				continue;
+			}
+		}
+		{
+			const int prevCenter = latexCenterDepth;
+			if( parseAozoraCenterAlignBlockDirective(line, latexCenterDepth) ) {
+				endParagraph();
+				closeAllLists();
+				flushMaketitleIfNeeded();
+				syncColumnsForBody();
+				if( prevCenter == 0 && latexCenterDepth > 0 )
+					body += QStringLiteral("\\begin{center}\n");
+				else if( prevCenter > 0 && latexCenterDepth == 0 )
+					body += QStringLiteral("\\end{center}\n\n");
 				continue;
 			}
 		}
@@ -9962,6 +10164,10 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 
 	endParagraph();
 	closeAllLists();
+	if( latexCenterDepth > 0 ) {
+		body += QStringLiteral("\\end{center}\n\n");
+		latexCenterDepth = 0;
+	}
 	flushMaketitleIfNeeded();
 	if( activeMulticols >= 2 )
 		body += QStringLiteral("\\end{multicols}\n");

@@ -986,7 +986,14 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		}
 		if( trimmed == QStringLiteral("［＃改ページ］") || trimmed == QStringLiteral("［＃改頁］")
 			|| trimmed == QStringLiteral("［＃改丁］") || trimmed == QStringLiteral("［＃改見開き］")
-			|| trimmed == QStringLiteral("［＃改段］") )
+			|| trimmed == QStringLiteral("［＃改段］")
+			|| trimmed == QStringLiteral("［＃ここから中央揃え］") || trimmed == QStringLiteral("［＃ここから中央ぞろえ］")
+			|| trimmed == QStringLiteral("［＃ここから左右中央］")
+			|| trimmed == QStringLiteral("［＃ここで中央揃え終わり］") || trimmed == QStringLiteral("［＃ここで中央揃え終り］")
+			|| trimmed == QStringLiteral("［＃ここで中央ぞろえ終わり］") || trimmed == QStringLiteral("［＃ここで中央ぞろえ終り］")
+			|| trimmed == QStringLiteral("［＃ここで左右中央終わり］") || trimmed == QStringLiteral("［＃ここで左右中央終り］")
+			|| trimmed == QStringLiteral("［＃ここから太字］") || trimmed == QStringLiteral("［＃ここで太字終わり］") || trimmed == QStringLiteral("［＃ここで太字終り］")
+			|| trimmed == QStringLiteral("［＃ここから斜体］") || trimmed == QStringLiteral("［＃ここで斜体終わり］") || trimmed == QStringLiteral("［＃ここで斜体終り］") )
 		{
 			continue;
 		}
