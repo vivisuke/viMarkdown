@@ -699,5 +699,11 @@ SPR# 状 P Open Close ver     Type  概要
 0689 ◎ C 12/30 12/30 04017│問題│onClipboardDataChanged() の毎回 QSettings 全量書き込みをデバウンス化（Gemini）
 0690 ◎ C 12/30 12/30 04017│問題│アウトラインクリック折り畳み未考慮・他ウィンドウ保存重複チェック・TeX出力baseUrl漏れ等（Gemini）
 0691 ◎ C 12/30 12/30 04017│ToDo│MarkdownPreviewQ.cpp, .h をプロジェクトから外す
-0692 ● C 12/30            │ToDo│
+0692 ◎ C 12/30 12/30 04017│問題│差分更新とフル再構築の不整合（bottomMargin差・青空文庫ブロック暴発・リスト継続行・旧行チェック漏れ）（Gemini）
+0693 ◎ C 12/30 12/30 04017│問題│toLaTeX() の Overleaf エラー原因一式（結合セル・<>・Base64・trim DPI/bp・行頭\\・\captionof*+\label等）（Gemini）
+0694 ◎ C 12/30 12/30 04017│問題│Base64画像のbase64省略・SVGフェンス属性・コードフェンス開始/終了記号不一致（Gemini）
+0695 ◎ C 12/30 12/30 04017│問題│ローカル画像パスの # / ? 切り捨てバグ（MarkdownPreview.cpp 側未適用）（Gemini）
+0696 ◎ C 12/30 12/30 04017│問題│GFM テーブルのフッタ処理欠落（ラベル抽出・自動採番・syncSpans 等を CSV と共通化）（Gemini）
+0697 ◎ C 12/30 12/30 04017│問題│syncSpans 位置ズレ（HTMLコメント/外字入りルビ）・<br/> 削除不能・ドラッグ移動 Undo 分裂（Gemini）
+0698 ● C 12/30            │ToDo│
 9999 ● C 12/30            │ToDo│
