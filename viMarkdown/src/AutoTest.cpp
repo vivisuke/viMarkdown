@@ -60,11 +60,8 @@ void MainWindow::onBenchmarkPushBack(int sections)
     QElapsedTimer timer;
     timer.start();
     for (const QString &line : lines) {
-        TextCursor cur = edit->textCursor();
-        cur.setPosition(edit->document()->characterCount());
-        cur.insertText(line);
-        edit->setTextCursor(cur);
-        edit->notifyTextChanged();
+        const int pos = static_cast<int>(edit->document()->characterCount());
+        edit->applyRawEdit(pos, pos, line);
     }
     const qint64 elapsedMs = timer.elapsed();
 
@@ -113,11 +110,7 @@ void MainWindow::onBenchmarkPushFront(int sections)
     QElapsedTimer timer;
     timer.start();
     for (qsizetype i = lines.size() - 1; i >= 0; --i) {
-        TextCursor cur = edit->textCursor();
-        cur.setPosition(0);
-        cur.insertText(lines[i]);
-        edit->setTextCursor(cur);
-        edit->notifyTextChanged();
+        edit->applyRawEdit(0, 0, lines[i]);
     }
     const qint64 elapsedMs = timer.elapsed();
 
@@ -164,7 +157,9 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
     // 1. TextDocument + LineMgr + ViewLineMgr への一括挿入
     stepTimer.start();
     TextCursor cur = edit->textCursor();
-    cur.setPosition(edit->document()->characterCount());
+    const int startPos = static_cast<int>(edit->document()->characterCount());
+    const int startLine = edit->document()->lineMgr().lineAtPos(startPos);
+    cur.setPosition(startPos);
     cur.insertText(payload);
     const double tDocInsert = toMs(stepTimer.nsecsElapsed());
 
@@ -174,14 +169,13 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
     edit->refreshAfterFold();
     const double tEditorRefresh = toMs(stepTimer.nsecsElapsed());
 
-    // 3. MarkdownPreview::updateMarkdown (setMarkdown)
+    // 3. MarkdownPreview::updateMarkdown (Fast Path D)
     bool headingsChanged = true;
     double tPreviewUpdate = 0.0;
     double tPreviewCursor = 0.0;
     if (preview && edit->markdownHighlight() && !edit->isDiffMode()) {
-        const int curLine = edit->document()->lineMgr().lineAtPos(cur.position());
         stepTimer.start();
-        preview->updateMarkdown(edit->document(), curLine, &headingsChanged);
+        preview->updateMarkdown(edit->document(), startLine, &headingsChanged);
         tPreviewUpdate = toMs(stepTimer.nsecsElapsed());
 
         // 4. Preview カーソル同期
@@ -218,7 +212,17 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
 
 bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &outLogPath)
 {
+    const bool prevAutomationMode = m_automationMode;
     m_automationMode = true;
+    QPointer<MainWindow> selfGuard(this);
+    struct AutomationModeReset {
+        QPointer<MainWindow> win;
+        bool prev = false;
+        ~AutomationModeReset() {
+            if (win)
+                win->m_automationMode = prev;
+        }
+    } automationReset{ selfGuard, prevAutomationMode };
     QStringList logLines;
     auto log = [&](const QString &msg) {
         logLines.append(msg);
@@ -261,6 +265,8 @@ bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &o
 
     log(QStringLiteral("[START] script=%1").arg(scriptPath));
     while (!in.atEnd()) {
+        if (!selfGuard)
+            return false;
         ++lineNo;
         const QString rawLine = in.readLine();
         const QString trimmed = rawLine.trimmed();
@@ -323,7 +329,11 @@ bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &o
                             ++i;
                         }
                     }
-                    QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch));
+                    QString seq(ch);
+                    if (ch.isHighSurrogate() && i + 1 < arg.size() && arg[i + 1].isLowSurrogate())
+                        seq.append(arg[++i]);
+                    const int k = (seq.size() == 1 && ch.unicode() < 0x80) ? ch.toUpper().unicode() : 0;
+                    QKeyEvent ev(QEvent::KeyPress, k, Qt::NoModifier, seq);
                     QApplication::sendEvent(target, &ev);
                 }
                 waitMs(30);
@@ -380,11 +390,22 @@ bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &o
                     qtKey = Qt::Key_End;
                 } else if (keyName.compare(QStringLiteral("Escape"), Qt::CaseInsensitive) == 0) {
                     qtKey = Qt::Key_Escape;
+                } else if (keyName.compare(QStringLiteral("PageUp"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_PageUp;
+                } else if (keyName.compare(QStringLiteral("PageDown"), Qt::CaseInsensitive) == 0) {
+                    qtKey = Qt::Key_PageDown;
+                } else if ((keyName.startsWith(QChar('F')) || keyName.startsWith(QChar('f'))) && keyName.size() >= 2 && keyName.size() <= 3) {
+                    bool okF = false;
+                    const int fn = keyName.mid(1).toInt(&okF);
+                    if (okF && fn >= 1 && fn <= 12)
+                        qtKey = Qt::Key_F1 + (fn - 1);
                 } else if (keyName.size() == 1) {
                     const QChar c = keyName[0].toUpper();
                     qtKey = c.unicode();
                     if (mods == Qt::NoModifier)
                         keyText = keyName;
+                    else if (mods == Qt::ShiftModifier)
+                        keyText = keyName.toUpper();
                 }
                 if (qtKey != 0) {
                     QKeyEvent ev(QEvent::KeyPress, qtKey, mods, keyText);
@@ -897,6 +918,38 @@ QStringList g_diffTestCase[] = {
         "=top\n!‖《aaa》\n=mid\n!《bbb》\n=end\n",
         "=top\n!《xxx》\n=mid\n!《yyy》\n=end\n",
     },
+    {"Jump next/prev diff word with ]w and [w",
+        "!one 《two》 three 《four》\n",
+        "!one 《TWO》 three 《FOUR》\n",
+        "Lv]w",
+        "!one ‖《two》 three 《four》\n",
+        "!one 《TWO》 three 《FOUR》\n",
+        "Lv]w",
+        "!one 《two》 three ‖《four》\n",
+        "!one 《TWO》 three 《FOUR》\n",
+        "Lv[w",
+        "!one ‖《two》 three 《four》\n",
+        "!one 《TWO》 three 《FOUR》\n",
+    },
+    {"Diff vi commands dp / do and dP / dO",
+        "!one 《two》 three 《four》\n!《aaa》\n",
+        "!one 《TWO》 three 《FOUR》\n!《xxx》\n",
+        "Lv]wdP",
+        "!one two‖ three 《four》\n!《aaa》\n",
+        "!one two three 《FOUR》\n!《xxx》\n",
+        "Lv]wdO",
+        "=one two three FOUR‖\n!《aaa》\n",
+        "=one two three FOUR\n!《xxx》\n",
+        "Lvj0dp",
+        "=one two three FOUR\n=‖aaa\n",
+        "=one two three FOUR\n=aaa\n",
+        "Ru",
+        "=one two three FOUR\n!《aaa》\n",
+        "=one two three FOUR\n!《xxx》\n",
+        "Lvdo",
+        "=one two three FOUR\n=xxx\n",
+        "=one two three FOUR\n=xxx\n",
+    },
 };
 
 int diffCodePointCount(const QString &s)
@@ -1147,6 +1200,10 @@ void setDiffTestText(TextEdit *edit, const QString &text)
 QString dumpDiffSide(const TextEdit *edit)
 {
     const TextDocument *doc = edit->document();
+    const ViewLineMgr &mgr = doc->lineMgr();
+    const TextCursor cur = edit->textCursor();
+    const int curLn = mgr.lineAtPos(cur.position());
+    const int curCol = static_cast<int>(cur.position() - mgr.lineStartPos(curLn));
     const auto &rows = edit->diffRows();
     const auto &infos = edit->diffLineInfos();
     QVector<int> lrows = collectLogicalDiffRows(edit);
@@ -1164,8 +1221,12 @@ QString dumpDiffSide(const TextEdit *edit)
         }
         const QString text = lineTextOf(doc, row.line);
         const QChar marker = (row.flag == DIFF_NONE) ? u'=' : (row.flag == DIFF_MODIFIED ? u'!' : u'+');
+        const int cursorAt = (row.line == curLn) ? qBound(0, curCol, static_cast<int>(text.size())) : -1;
         if (marker != u'!') {
-            out += marker + text + QChar('\n');
+            QString t = text;
+            if (cursorAt >= 0)
+                t.insert(cursorAt, u'‖');
+            out += marker + t + QChar('\n');
             continue;
         }
         QList<QPair<int, int>> ranges;
@@ -1187,6 +1248,8 @@ QString dumpDiffSide(const TextEdit *edit)
                 annotated += u'》';
                 openEnd = -1;
             }
+            if (cursorAt == pos)
+                annotated += u'‖';
             while (gi < gaps.size() && gaps[gi] == pos) {
                 annotated += QStringLiteral("《》");
                 ++gi;
@@ -1390,7 +1453,8 @@ void MainWindow::onAction_TestDiff()
                     QKeyEvent ev(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString());
                     ptr->replayKeyEvent(&ev);
                 } else {
-                    QKeyEvent ev(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+                    const int k = (c.unicode() < 0x80) ? c.toUpper().unicode() : 0;
+                    QKeyEvent ev(QEvent::KeyPress, k, Qt::NoModifier, QString(c));
                     ptr->replayKeyEvent(&ev);
                 }
             }
@@ -1472,7 +1536,7 @@ void MainWindow::onAction_TestDiff()
                 const int escIx = static_cast<int>(ins.indexOf(QChar(0x1b)));
                 if (escIx >= 0)
                     ins = ins.left(escIx);
-                ptr->applyPreviewEdit(docPos, docPos, ins);
+                ptr->applyRawEdit(docPos, docPos, ins);
             }
             return true;
         }
@@ -1650,6 +1714,15 @@ void MainWindow::onAction_TestDiff()
         }
     }
 
+    editor->document()->setModified(false);
+    diffview->document()->setModified(false);
+    updateTabTitle(tab);
+    if (total_failed == 0 && m_tabWidget) {
+        const int tabIdx = m_tabWidget->indexOf(tab);
+        if (tabIdx >= 0)
+            closeTabForce(tabIdx);
+    }
+
     const double successRate = total_tested > 0 ? (100.0 - total_failed * 100.0 / total_tested) : 0.0;
     const QString mess = QStringLiteral("\n\nTotal: %1 failed / %2 tested. (Success:%3%)\n")
                              .arg(total_failed).arg(total_tested).arg(successRate, 0, 'f', 1);
@@ -1729,6 +1802,13 @@ const QList<SyncTestCase> g_syncTestCase = {
     {"f*u**ga・**の間", "f*u*‖*ga\n", "f*u*‖*ga\n", "f*u*‖*ga\n"},
     {"f*u**ga・g直前", "f*u**‖ga\n", "f*u**‖ga\n", "f*u**‖ga\n"},
     {"f*u**ga・末尾", "f*u**ga‖\n", "f*u**ga‖\n", "f*u**ga‖\n"},
+    //	拡張記法（:br:・ルビ・途中コメント・HTML実体参照）
+    {":br:・直前", "ab‖:br:cd\n", "ab‖\u2028cd\n", "ab‖:br:cd\n"},
+    {":br:・直後", "ab:br:‖cd\n", "ab\u2028‖cd\n", "ab:br:‖cd\n"},
+    {"Ruby・{漢字|ルビ} 中間", "ab {漢‖字|かんじ} cd\n", "ab 漢‖字 cd\n", "ab {漢‖字|かんじ} cd\n"},
+    {"インラインコード・中間", "ab `co‖de` cd\n", "ab co‖de cd\n", "ab `co‖de` cd\n"},
+    {"打ち消し線・中間", "ab ~~st‖rike~~ cd\n", "ab st‖rike cd\n", "ab ~~st‖rike~~ cd\n"},
+    {"HTML実体参照・直後", "a &amp;‖ b\n", "a &‖ b\n", "a &amp;‖ b\n"},
 };
 
 static QString syncRemoveCursor(const QString &src, int &pos, int &anchor)
@@ -1744,8 +1824,11 @@ static QString syncRemoveCursor(const QString &src, int &pos, int &anchor)
         } else if (ch == u'《') {
             anchor = p;
         } else if (ch == u'》') {
-            if (anchor < 0)
+            if (anchor < 0) {
                 anchor = p - 1;
+                if (anchor > 0 && dst[anchor].isLowSurrogate() && dst[anchor - 1].isHighSurrogate())
+                    --anchor;
+            }
         } else {
             dst += ch;
             ++p;
@@ -1936,6 +2019,17 @@ void MainWindow::onAction_TestCursorSync()
             }
         }
         do_output(QStringLiteral("\n"));
+    }
+
+    editor->document()->setModified(false);
+    if (m_tabWidget) {
+        QWidget *syncTab = m_tabWidget->currentWidget();
+        updateTabTitle(syncTab);
+        if (total_failed == 0 && syncTab) {
+            const int tabIdx = m_tabWidget->indexOf(syncTab);
+            if (tabIdx >= 0)
+                closeTabForce(tabIdx);
+        }
     }
 
     const double successRate = total_tested > 0 ? (100.0 - total_failed * 100.0 / total_tested) : 0.0;

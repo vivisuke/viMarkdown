@@ -737,5 +737,8 @@ SPR# 状 P Open Close ver     Type  概要
 0727 ◎ C 12/30 12/30 04017│問題│MindMapView：複数ノード選択 Delete で Undo が分裂・多重再構築される問題を 1 Undo 化（Gemini）
 0728 ◎ C 12/30 12/30 04017│問題│MindMapView：複数 H1 文書での仮想ルート F2 編集を禁止（H1 が 0 個のときのみ許可）（Gemini）
 0729 ◎ C 12/30 12/30 04017│問題│MindMapView：ビューポート外カリング・ダークモード対応・複数行クォートCSV・キー掃除・フルスクリーンヒント重複解消（Gemini）
-0730 ● C 12/30            │ToDo│
+0730 ◎ C 12/30 12/30 04017│問題│AutoTest：runAutomationScript() が m_automationMode = true を復元しない問題（RAII＆QPointerガード）（Gemini）
+0731 ◎ C 12/30 12/30 04017│問題│AutoTest：push_back / push_front / paste ベンチマークで Fast Path が空振りする問題を修正（Gemini）
+0732 ◎ C 12/30 12/30 04017│問題│AutoTest：runAutomationScript() の type サロゲートペア対応と key の Shift+文字・PageUp/Down・F1〜F12 対応（Gemini）
+0733 ◎ C 12/30 12/30 04017│問題│AutoTest：TestDiff / TestCursorSync の未保存フラグクリア・runDiffAction改善・dumpDiffSideカーソル表示・サロゲートペア＆テスト拡充（Gemini）
 9999 ● C 12/30            │ToDo│
