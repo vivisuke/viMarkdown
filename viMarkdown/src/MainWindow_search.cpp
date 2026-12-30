@@ -50,6 +50,7 @@ QString expandReplaceText(const QString &dst, const QRegularExpressionMatch &mat
             else if (nxt == QChar('n')) { out.append(QChar('\n')); ++i; }
             else if (nxt == QChar('t')) { out.append(QChar('\t')); ++i; }
             else if (nxt == QChar('&')) { out.append(QChar('&')); ++i; }
+            else if (nxt == QChar('$')) { out.append(QChar('$')); ++i; }
             else if (nxt >= QChar('0') && nxt <= QChar('9')) {
                 const int idx = nxt.unicode() - '0';
                 if (idx <= match.lastCapturedIndex())
@@ -62,7 +63,8 @@ QString expandReplaceText(const QString &dst, const QRegularExpressionMatch &mat
             out.append(match.captured(0));
         } else if (c == QChar('$') && i + 1 < dst.size()) {
             const QChar nxt = dst[i + 1];
-            if (nxt == QChar('&')) { out.append(match.captured(0)); ++i; }
+            if (nxt == QChar('$')) { out.append(QChar('$')); ++i; }
+            else if (nxt == QChar('&')) { out.append(match.captured(0)); ++i; }
             else if (nxt >= QChar('0') && nxt <= QChar('9')) {
                 const int idx = nxt.unicode() - '0';
                 if (idx <= match.lastCapturedIndex())
@@ -86,7 +88,9 @@ bool MainWindow::findAndSelectMatch(const QString &src, bool forward)
         return false;
 
     const QString eff = m_searchRegExp ? src : QRegularExpression::escape(src);
-    const auto opt = m_searchIgnoreCase ? QRegularExpression::CaseInsensitiveOption : QRegularExpression::NoPatternOption;
+    QRegularExpression::PatternOptions opt = QRegularExpression::MultilineOption;
+    if (m_searchIgnoreCase)
+        opt |= QRegularExpression::CaseInsensitiveOption;
     QRegularExpression re(eff, opt);
     if (!re.isValid()) {
         statusBar()->showMessage(tr("Invalid regular expression: %1").arg(re.errorString()), 5000);
@@ -124,6 +128,9 @@ bool MainWindow::findAndSelectMatch(const QString &src, bool forward)
             ? qMin(static_cast<qsizetype>(cur.selectionEnd()), fullText.size())
             : qMin(static_cast<qsizetype>(cur.position()), fullText.size());
         QRegularExpressionMatch m = re.match(fullText, start);
+        if (m.hasMatch() && !cur.hasSelection() && m.capturedStart() == start && m.capturedLength() == 0) {
+            m = (start + 1 <= fullText.size()) ? re.match(fullText, start + 1) : QRegularExpressionMatch();
+        }
         if (!m.hasMatch())
             m = re.match(fullText, 0);
         if (m.hasMatch()) {
@@ -177,7 +184,9 @@ void MainWindow::doReplaceNext(const QString &src, const QString &dst)
         return;
 
     const QString eff = m_searchRegExp ? src : QRegularExpression::escape(src);
-    const auto opt = m_searchIgnoreCase ? QRegularExpression::CaseInsensitiveOption : QRegularExpression::NoPatternOption;
+    QRegularExpression::PatternOptions opt = QRegularExpression::MultilineOption;
+    if (m_searchIgnoreCase)
+        opt |= QRegularExpression::CaseInsensitiveOption;
     QRegularExpression re(eff, opt);
     if (!re.isValid()) {
         statusBar()->showMessage(tr("Invalid regular expression: %1").arg(re.errorString()), 5000);
@@ -194,18 +203,16 @@ void MainWindow::doReplaceNext(const QString &src, const QString &dst)
     }
 
     const TextCursor cur = edit->textCursor();
-    if (cur.hasSelection()) {
-        const int selStart = static_cast<int>(cur.selectionStart());
-        const int selEnd = static_cast<int>(cur.selectionEnd());
-        const QString fullText = edit->document()->toPlainText();
-        if (selStart >= 0 && selEnd >= selStart && selEnd <= fullText.size()) {
-            const QRegularExpressionMatch m = re.match(fullText, selStart);
-            if (m.hasMatch() && m.capturedStart() == selStart && m.capturedLength() == (selEnd - selStart)) {
-                const QString rep = expandReplaceText(dst, m, m_searchRegExp);
-                edit->applyPreviewEdit(selStart, selEnd, rep);
-                findAndSelectMatch(src, true);
-                return;
-            }
+    const int selStart = cur.hasSelection() ? static_cast<int>(cur.selectionStart()) : static_cast<int>(cur.position());
+    const int selEnd = cur.hasSelection() ? static_cast<int>(cur.selectionEnd()) : selStart;
+    const QString fullText = edit->document()->toPlainText();
+    if (selStart >= 0 && selEnd >= selStart && selEnd <= fullText.size()) {
+        const QRegularExpressionMatch m = re.match(fullText, selStart);
+        if (m.hasMatch() && m.capturedStart() == selStart && m.capturedLength() == (selEnd - selStart)) {
+            const QString rep = expandReplaceText(dst, m, m_searchRegExp);
+            edit->applyRawEdit(selStart, selEnd, rep);
+            findAndSelectMatch(src, true);
+            return;
         }
     }
     findAndSelectMatch(src, true);
@@ -218,7 +225,9 @@ void MainWindow::doReplaceAll(const QString &src, const QString &dst)
         return;
 
     const QString eff = m_searchRegExp ? src : QRegularExpression::escape(src);
-    const auto opt = m_searchIgnoreCase ? QRegularExpression::CaseInsensitiveOption : QRegularExpression::NoPatternOption;
+    QRegularExpression::PatternOptions opt = QRegularExpression::MultilineOption;
+    if (m_searchIgnoreCase)
+        opt |= QRegularExpression::CaseInsensitiveOption;
     QRegularExpression re(eff, opt);
     if (!re.isValid()) {
         statusBar()->showMessage(tr("Invalid regular expression: %1").arg(re.errorString()), 5000);
@@ -274,6 +283,7 @@ void MainWindow::doReplaceAll(const QString &src, const QString &dst)
             doc->insert(static_cast<TextDocument::pos_t>(mi.start), mi.rep);
     }
     doc->undoMgr().closeBlock();
+    doc->undoMgr().prohibitMergeUndo();
 
     TextCursor c(doc);
     const auto &first = matches.first();
@@ -404,14 +414,26 @@ void MainWindow::onReplace()
         doReplaceAll(src, dst);
         refreshCombos(src, dst);
     });
-    connect(btnUndo, &QPushButton::clicked, &dlg, [this]() { onUndo(); });
-    connect(btnRedo, &QPushButton::clicked, &dlg, [this]() { onRedo(); });
+    auto undoTargetEdit = [this]() {
+        if (TextEdit *edit = currentTextEdit()) {
+            edit->undo();
+            updateUndoRedoEnabled();
+        }
+    };
+    auto redoTargetEdit = [this]() {
+        if (TextEdit *edit = currentTextEdit()) {
+            edit->redo();
+            updateUndoRedoEnabled();
+        }
+    };
+    connect(btnUndo, &QPushButton::clicked, &dlg, undoTargetEdit);
+    connect(btnRedo, &QPushButton::clicked, &dlg, redoTargetEdit);
     connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::reject);
 
     auto *undoSc = new QShortcut(QKeySequence::Undo, &dlg);
-    connect(undoSc, &QShortcut::activated, &dlg, [this]() { onUndo(); });
+    connect(undoSc, &QShortcut::activated, &dlg, undoTargetEdit);
     auto *redoSc = new QShortcut(QKeySequence::Redo, &dlg);
-    connect(redoSc, &QShortcut::activated, &dlg, [this]() { onRedo(); });
+    connect(redoSc, &QShortcut::activated, &dlg, redoTargetEdit);
 
     srcCombo->setFocus();
     dlg.exec();
@@ -607,11 +629,14 @@ void MainWindow::doGrep(const QString &searchText, const QString &dirPath, const
         return head.contains('\0');
     };
 
+    constexpr qsizetype kMaxGrepLineDisplay = 500;
+    constexpr int kMaxGrepTotalHits = 10000;
     int matchedFiles = 0;
     int matchedLines = 0;
     int skippedFiles = 0;
+    bool hitLimitReached = false;
     QDirIterator it(dirPath, filters, QDir::Files | QDir::NoDotAndDotDot, flags);
-    while (it.hasNext()) {
+    while (it.hasNext() && !hitLimitReached) {
         it.next();
         const QFileInfo fi = it.fileInfo();
         if (fi.size() > kMaxGrepFileSize) {
@@ -634,17 +659,26 @@ void MainWindow::doGrep(const QString &searchText, const QString &dirPath, const
             const QString &line = lines[i];
             const bool hit = m_searchRegExp ? re.match(line).hasMatch() : line.contains(searchText, ic);
             if (hit) {
+                if (matchedLines >= kMaxGrepTotalHits) {
+                    hitLimitReached = true;
+                    break;
+                }
                 if (!headerPrinted) {
                     headerPrinted = true;
                     ++matchedFiles;
                     outBuf += QStringLiteral("\n\"%1\"\n").arg(absPath);
                 }
-                outBuf += QStringLiteral("%1: %2\n").arg(i + 1, 4).arg(line);
+                const QString dispLine = (line.size() > kMaxGrepLineDisplay)
+                    ? (line.left(kMaxGrepLineDisplay) + QStringLiteral(" ..."))
+                    : line;
+                outBuf += QStringLiteral("%1: %2\n").arg(i + 1, 4).arg(dispLine);
                 ++matchedLines;
             }
         }
     }
     outBuf += tr("\n%1 line(s) matched in %2 file(s).\n").arg(matchedLines).arg(matchedFiles);
+    if (hitLimitReached)
+        outBuf += tr("(Stopped at %1 matched lines limit.)\n").arg(kMaxGrepTotalHits);
     if (skippedFiles > 0)
         outBuf += tr("(%1 binary or >16MB file(s) skipped.)\n").arg(skippedFiles);
     do_output(outBuf);
@@ -671,11 +705,14 @@ bool MainWindow::jumpToOutputLine(int blockNumber)
     for (QTextBlock b = clicked.previous(); b.isValid(); b = b.previous()) {
         const QString t = b.text().trimmed();
         if (t.size() >= 2 && t.startsWith(QChar('"')) && t.endsWith(QChar('"'))) {
-            filePath = t.mid(1, t.size() - 2);
-            break;
+            const QString cand = t.mid(1, t.size() - 2);
+            if (QFileInfo::exists(cand)) {
+                filePath = cand;
+                break;
+            }
         }
     }
-    if (filePath.isEmpty() || !QFileInfo::exists(filePath))
+    if (filePath.isEmpty())
         return false;
     QWidget *prevTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
     TextEdit *prevEdit = currentTextEdit();
@@ -683,13 +720,16 @@ bool MainWindow::jumpToOutputLine(int blockNumber)
     if (!openFile(filePath))
         return false;
     if (TextEdit *edit = currentTextEdit()) {
-        const ViewLineMgr &mgr = edit->document()->lineMgr();
-        const int clampedLn = qBound(0, targetLine, qMax(0, mgr.lineCount() - 1));
+        TextDocument *editDoc = edit->document();
+        const int clampedLn = qBound(0, targetLine, qMax(0, editDoc->lineMgr().lineCount() - 1));
+        if (editDoc->lineMgr().unfoldContaining(clampedLn))
+            edit->refreshAfterFold();
+        const ViewLineMgr &mgr = editDoc->lineMgr();
         const TextDocument::pos_t dstPos = mgr.lineStartPos(clampedLn);
-        TextCursor cur(edit->document());
+        TextCursor cur(editDoc);
         cur.setPosition(dstPos);
         edit->setTextCursor(cur);
-        edit->verticalScrollBar()->setValue(mgr.lineToViewLine(clampedLn));
+        edit->verticalScrollBar()->setValue(edit->displayRowForViewLine(mgr.lineToViewLine(clampedLn)));
         if (prevTab && m_tabWidget)
             recordJump(prevTab, prevPos, m_tabWidget->currentWidget(), static_cast<int>(dstPos));
         if (m_searchCB && !m_searchCB->currentText().isEmpty()) {

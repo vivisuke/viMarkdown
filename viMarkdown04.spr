@@ -743,4 +743,9 @@ SPR# 状 P Open Close ver     Type  概要
 0733 ◎ C 12/30 12/30 04017│問題│AutoTest：TestDiff / TestCursorSync の未保存フラグクリア・runDiffAction改善・dumpDiffSideカーソル表示・サロゲートペア＆テスト拡充（Gemini）
 0734 ◎ C 12/30 12/30 04017│問題│diff：diffWithFilePath() で .md のタブ→スペース統一と decodeError 警告が抜けている問題（Gemini）
 0735 ◎ C 12/30 12/30 04017│問題│diff：tokenizeDiffWords() のサロゲートペア対応・syncDiffPeerCursor() のダミー行追従・DiffMiniMap の DPI 変更追従（Gemini）
+0736 ◎ C 12/30 12/30 04017│問題│MainWindow_search：検索・置換の正規表現に MultilineOption を追加（^ / $ の全行対応）（Gemini）
+0737 ◎ C 12/30 12/30 04017│問題│MainWindow_search：doReplaceNext() の applyRawEdit() 化とゼロ幅マッチ（^ / $）検索・置換対応（Gemini）
+0738 ◎ C 12/30 12/30 04017│問題│MainWindow_search：doGrep() の1行表示上限（500文字）＆総ヒット行数上限（10,000行）追加（Gemini）
+0739 ◎ C 12/30 12/30 04017│問題│MainWindow_search：jumpToOutputLine() の折り畳み展開・Diff表示行対応・実在パス逆引き修正（Gemini）
+0740 ◎ C 12/30 12/30 04017│問題│MainWindow_search：expandReplaceText() の $$ / \$ エスケープ・doReplaceAll() の prohibitMergeUndo()・Diff置換対象統一（Gemini）
 9999 ● C 12/30            │ToDo│
