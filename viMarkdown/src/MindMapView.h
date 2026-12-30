@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QPair>
 #include <QPixmap>
 #include <QPointF>
 #include <QRectF>
@@ -30,10 +31,12 @@ public:
 	int zoomPercent() const { return qRound(m_zoom * 100.0); }
 	static QString cheatSheet(bool isJapanese);
 	void setViKeybind(bool enabled) { m_viKeybind = enabled; }
+	void setDarkMode(bool dark);
+	void setShowCornerHint(bool show) { m_showCornerHint = show; update(); }
 	void setNodeClickedCallback(std::function<void(int, bool)> cb) { m_onNodeClicked = std::move(cb); }
 	void setNodeEditedCallback(std::function<void(int, const QString &)> cb) { m_onNodeEdited = std::move(cb); }
 	void setLineInsertedCallback(std::function<void(int, const QString &)> cb) { m_onLineInserted = std::move(cb); }
-	void setLinesDeletedCallback(std::function<void(int, int)> cb) { m_onLinesDeleted = std::move(cb); }
+	void setLinesDeletedCallback(std::function<void(const QVector<QPair<int, int>> &)> cb) { m_onLinesDeleted = std::move(cb); }
 	void setUndoRedoCallback(std::function<void(bool)> cb) { m_onUndoRedo = std::move(cb); }
 	void setStatusMessageCallback(std::function<void(const QString &)> cb) { m_onStatusMessage = std::move(cb); }
 
@@ -74,6 +77,7 @@ private:
 		bool isGroupDummy = false;
 		bool isTable = false;
 		QString imagePath;
+		QPixmap inlinePixmap;
 		QSizeF imageDisplaySize;
 		QVector<QStringList> tableRows;
 		QVector<Qt::Alignment> tableAligns;
@@ -85,6 +89,8 @@ private:
 		QRectF rect;
 		QRectF toggleRect;
 		qreal subtreeHeight = 0.0;
+		qreal subtreeTop = 0.0;
+		qreal subtreeBottom = 0.0;
 		QVector<std::shared_ptr<Node>> children;
 	};
 
@@ -92,7 +98,8 @@ private:
 	qreal measureNode(Node &node, int depth, int branchIdx);
 	void positionNode(Node &node, qreal x, qreal yTop);
 	int countDescendants(const Node &node) const;
-	void drawSubtree(QPainter &p, const Node &node) const;
+	void drawSubtree(QPainter &p, const Node &node, const QRectF &visRect) const;
+	void applyInlineEditTheme();
 	Node *hitTestToggle(Node &node, const QPointF &scenePt);
 	Node *hitTestNode(Node &node, const QPointF &scenePt);
 	Node *findNodeByKey(Node &node, const QString &key, bool visibleOnly) const;
@@ -122,6 +129,9 @@ private:
 	QSet<QString> m_collapsedKeys;
 	QSet<QString> m_expandedImageKeys;
 	QString m_baseDir;
+	QString m_lastDocIdentity;
+	bool m_darkMode = false;
+	bool m_showCornerHint = true;
 	mutable QHash<QString, CachedImage> m_imageCache;
 	const QPixmap &loadImageCached(const QString &path, bool checkDisk = false) const;
 	int m_activeLine = -1;
@@ -151,7 +161,7 @@ private:
 	std::function<void(int, bool)> m_onNodeClicked;
 	std::function<void(int, const QString &)> m_onNodeEdited;
 	std::function<void(int, const QString &)> m_onLineInserted;
-	std::function<void(int, int)> m_onLinesDeleted;
+	std::function<void(const QVector<QPair<int, int>> &)> m_onLinesDeleted;
 	std::function<void(bool)> m_onUndoRedo;
 	std::function<void(const QString &)> m_onStatusMessage;
 };

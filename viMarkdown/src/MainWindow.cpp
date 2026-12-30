@@ -824,6 +824,8 @@ public:
         layout->setSpacing(0);
 
         m_view = new MindMapView(this);
+        m_view->setDarkMode(dark);
+        m_view->setShowCornerHint(false);
         layout->addWidget(m_view, 1);
 
         auto *footer = new QWidget(this);
@@ -2041,6 +2043,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
     });
     auto *mindMap = new MindMapView(splitter);
+    mindMap->setDarkMode(isSystemDarkMode());
     bindMindMapEditCallbacks(mindMap, edit);
     mindMap->setNodeClickedCallback([edit](int srcLine, bool focusEditor) {
         if (!edit) return;
@@ -2578,26 +2581,46 @@ void MainWindow::bindMindMapEditCallbacks(MindMapView *mindMap, TextEdit *edit)
             pEdit->applyPreviewEdit(endPos, endPos, ins);
         }
     });
-    mindMap->setLinesDeletedCallback([pEdit](int startLine, int endLine) {
-        if (!pEdit) return;
+    mindMap->setLinesDeletedCallback([pEdit](const QVector<QPair<int, int>> &ranges) {
+        if (!pEdit || ranges.isEmpty()) return;
         TextDocument *doc = pEdit->document();
-        const ViewLineMgr &mgr = doc->lineMgr();
-        const int lineCount = mgr.lineCount();
-        if (lineCount <= 0 || startLine < 0 || endLine < startLine)
-            return;
-        const int sLine = qBound(0, startLine, lineCount - 1);
-        const int eLine = qBound(sLine, endLine, lineCount - 1);
-        int startPos = static_cast<int>(mgr.lineStartPos(sLine));
-        int endPos = 0;
-        if (eLine + 1 < lineCount) {
-            endPos = static_cast<int>(mgr.lineStartPos(eLine + 1));
-        } else {
-            endPos = static_cast<int>(doc->characterCount());
-            if (sLine > 0 && startPos > 0)
-                --startPos;	//	最終行削除時は直前の改行も削除
+        doc->undoMgr().openBlock();
+        bool changed = false;
+        for (int i = static_cast<int>(ranges.size()) - 1; i >= 0; --i) {
+            const ViewLineMgr &mgr = doc->lineMgr();
+            const int lineCount = mgr.lineCount();
+            const int startLine = ranges[i].first;
+            const int endLine = ranges[i].second;
+            if (lineCount <= 0 || startLine < 0 || endLine < startLine)
+                continue;
+            const int sLine = qBound(0, startLine, lineCount - 1);
+            const int eLine = qBound(sLine, endLine, lineCount - 1);
+            int startPos = static_cast<int>(mgr.lineStartPos(sLine));
+            int endPos = 0;
+            if (eLine + 1 < lineCount) {
+                endPos = static_cast<int>(mgr.lineStartPos(eLine + 1));
+            } else {
+                endPos = static_cast<int>(doc->characterCount());
+                if (sLine > 0 && startPos > 0)
+                    --startPos;	//	最終行削除時は直前の改行も削除
+            }
+            if (endPos > startPos) {
+                doc->erase(startPos, endPos);
+                changed = true;
+            }
         }
-        if (endPos > startPos)
-            pEdit->applyPreviewEdit(startPos, endPos, QString());
+        doc->undoMgr().closeBlock();
+        doc->undoMgr().prohibitMergeUndo();
+        if (changed) {
+            TextCursor tc = pEdit->textCursor();
+            const TextDocument::pos_t maxPos = doc->characterCount();
+            if (tc.position() > maxPos)
+                tc.setPosition(maxPos);
+            else
+                tc.clearSelection();
+            pEdit->setTextCursor(tc);
+            pEdit->notifyTextChanged();
+        }
     });
 }
 
@@ -3249,8 +3272,12 @@ void MainWindow::applyActiveThemeColors()
             if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
                 if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
                     preview->setHeadingStyle(m_headingStyle, dark);
+                if (auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4)))
+                    mm->setDarkMode(dark);
             }
         }
+        if (m_fullScreenMindMapView)
+            m_fullScreenMindMapView->setDarkMode(dark);
     }
     applyTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
     applyPreviewBlockBgColors(tc.codeBlockBg, tc.quoteBg);

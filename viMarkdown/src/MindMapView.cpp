@@ -1,10 +1,14 @@
 #include "MindMapView.h"
 
+#include <QByteArray>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QFont>
 #include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -12,10 +16,12 @@
 #include <QPlainTextEdit>
 #include <QRegularExpression>
 #include <QShowEvent>
+#include <QStyleHints>
 #include <QUrl>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include "lunasvg.h"
 
 namespace {
 constexpr qreal kMaxNodeTextWidth = 260.0;
@@ -40,8 +46,56 @@ struct NodeStyle {
 	qreal penW = 1.4;
 };
 
-NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote, bool isImage, bool isImagePreview, bool isTable)
+NodeStyle styleForNode(int depth, int headingLevel, bool isList, bool isCheckbox, bool checked, bool isCode, bool isQuote, bool isImage, bool isImagePreview, bool isTable, bool dark)
 {
+	if( dark ) {
+		if( depth == 0 ) {
+			return { QColor(0x2B, 0x4C, 0x7E), QColor(0x60, 0xA5, 0xFA), QColor(0xF8, 0xFA, 0xFC),
+					 QColor(0x94, 0xA3, 0xB8), QColor(0x64, 0x74, 0x8B), 2.0 };
+		}
+		if( isTable ) {
+			return { QColor(0x22, 0x25, 0x2C), QColor(0x64, 0x74, 0x8B), QColor(0xE5, 0xE7, 0xEB),
+					 QColor(0x64, 0x74, 0x8B), QColor(0x64, 0x74, 0x8B), 1.4 };
+		}
+		if( isImagePreview ) {
+			return { QColor(0x22, 0x25, 0x2C), QColor(0x22, 0xD3, 0xEE), QColor(0x94, 0xA3, 0xB8),
+					 QColor(0x22, 0xD3, 0xEE), QColor(0x22, 0xD3, 0xEE), 1.4 };
+		}
+		if( isImage ) {
+			return { QColor(0x16, 0x35, 0x42), QColor(0x22, 0xD3, 0xEE), QColor(0xCF, 0xFA, 0xFE),
+					 QColor(0x22, 0xD3, 0xEE), QColor(0x22, 0xD3, 0xEE), 1.5 };
+		}
+		if( headingLevel == 1 || headingLevel == 2 ) {
+			return { QColor(0x1E, 0x33, 0x52), QColor(0x60, 0xA5, 0xFA), QColor(0xE2, 0xE8, 0xF0),
+					 QColor(0x60, 0xA5, 0xFA), QColor(0x60, 0xA5, 0xFA), 1.8 };
+		}
+		if( headingLevel >= 3 ) {
+			return { QColor(0x2E, 0x23, 0x49), QColor(0xA7, 0x8B, 0xFA), QColor(0xE2, 0xE8, 0xF0),
+					 QColor(0xA7, 0x8B, 0xFA), QColor(0xA7, 0x8B, 0xFA), 1.6 };
+		}
+		if( isCheckbox ) {
+			if( checked ) {
+				return { QColor(0x18, 0x33, 0x24), QColor(0x4A, 0xDE, 0x80), QColor(0xBB, 0xF7, 0xD0),
+						 QColor(0x4A, 0xDE, 0x80), QColor(0x22, 0xC5, 0x5E), 1.4 };
+			}
+			return { QColor(0x3B, 0x2E, 0x16), QColor(0xFB, 0xBF, 0x24), QColor(0xFE, 0xF3, 0xC7),
+					 QColor(0xFB, 0xBF, 0x24), QColor(0xFB, 0xBF, 0x24), 1.4 };
+		}
+		if( isList ) {
+			return { QColor(0x14, 0x33, 0x2B), QColor(0x34, 0xD3, 0x99), QColor(0xE5, 0xE7, 0xEB),
+					 QColor(0x34, 0xD3, 0x99), QColor(0x34, 0xD3, 0x99), 1.4 };
+		}
+		if( isQuote ) {
+			return { QColor(0x1C, 0x2C, 0x40), QColor(0x60, 0xA5, 0xFA), QColor(0xE5, 0xE7, 0xEB),
+					 QColor(0x60, 0xA5, 0xFA), QColor(0x60, 0xA5, 0xFA), 1.4 };
+		}
+		if( isCode ) {
+			return { QColor(0x2B, 0x2E, 0x36), QColor(0x6B, 0x72, 0x80), QColor(0xD1, 0xD5, 0xDB),
+					 QColor(0x6B, 0x72, 0x80), QColor(0x9C, 0xA3, 0xAF), 1.4 };
+		}
+		return { QColor(0x26, 0x29, 0x32), QColor(0x4B, 0x55, 0x63), QColor(0xE5, 0xE7, 0xEB),
+				 QColor(0x64, 0x74, 0x8B), QColor(0x94, 0xA3, 0xB8), 1.3 };
+	}
 	if( depth == 0 ) {
 		return { QColor(0x1E, 0x3A, 0x5F), QColor(0x1E, 0x3A, 0x5F), Qt::white,
 				 QColor(0x64, 0x74, 0x8B), QColor(0x47, 0x55, 0x69), 2.0 };
@@ -144,18 +198,28 @@ int parseHeadingLine(const QString &line, QString &outText, QString &outPrefix)
 	while( i < line.size() && (i - lead) < 6 && line[i] == QChar('#') )
 		++i;
 	const qsizetype level = i - lead;
-	if( level == 0 )
-		return 0;
-	if( i < line.size() && line[i] != QChar(' ') && line[i] != QChar('\t') )
-		return 0;
-	qsizetype textStart = i;
-	while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
-		++textStart;
-	outPrefix = line.left(textStart);
-	if( textStart == i )
-		outPrefix.append(QChar(' '));
-	outText = line.mid(textStart).trimmed();
-	return static_cast<int>(level);
+	if( level > 0 && (i >= line.size() || line[i] == QChar(' ') || line[i] == QChar('\t')) ) {
+		qsizetype textStart = i;
+		while( textStart < line.size() && (line[textStart] == QChar(' ') || line[textStart] == QChar('\t')) )
+			++textStart;
+		outPrefix = line.left(textStart);
+		if( textStart == i )
+			outPrefix.append(QChar(' '));
+		outText = line.mid(textStart).trimmed();
+		return static_cast<int>(level);
+	}
+	//	青空文庫見出し注記（例：第四夜［＃「第四夜」は中見出し］ / ［＃５字下げ］第一夜［＃「第一夜」は中見出し］）
+	static const QRegularExpression reAozoraHeading(QStringLiteral(R"(［＃「([^」]+)」は(大|中|小)見出し(?:］|$))"));
+	const QRegularExpressionMatch am = reAozoraHeading.match(line);
+	if( am.hasMatch() ) {
+		const QString kind = am.captured(2);
+		outPrefix.clear();
+		outText = am.captured(1).trimmed();
+		if( kind == QStringLiteral("大") ) return 2;
+		if( kind == QStringLiteral("中") ) return 3;
+		return 4;
+	}
+	return 0;
 }
 
 bool parseCheckboxLine(const QString &line, int &outIndent, bool &outChecked, QString &outText, QString &outPrefix)
@@ -244,8 +308,19 @@ bool parseQuoteLine(const QString &line, QString &outText, QString &outPrefix)
 
 bool parseImageLine(const QString &line, QString &outAlt, QString &outSrc)
 {
-	const QString t = line.trimmed();
-	if( !t.startsWith(QStringLiteral("![")) || !t.endsWith(QChar(')')) )
+	QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("![")) )
+		return false;
+	//	末尾の {width=80% ...} 属性ブロックを許容して剥がす
+	if( t.endsWith(QChar('}')) ) {
+		const qsizetype openBrace = t.lastIndexOf(QChar('{'));
+		if( openBrace > 0 ) {
+			const QString before = t.left(openBrace).trimmed();
+			if( before.endsWith(QChar(')')) )
+				t = before;
+		}
+	}
+	if( !t.endsWith(QChar(')')) )
 		return false;
 	qsizetype closeBracket = -1;
 	for( qsizetype i = 2; i < t.size(); ++i ) {
@@ -441,11 +516,56 @@ bool isHorizontalRule(const QString &line)
 	return cnt >= 3;
 }
 
-//	Markdown インライン記号を簡易除去してノード表示テキストへ整形
-QString cleanInlineMarkdown(QString s)
+bool isBase64ImageLang(const QString &lang)
 {
-	//	インラインコード（`...` / ``...``）の中身は装飾除去や <br/> 改行変換の対象外として退避
-	QStringList codeSpans;
+	const QString t = lang.trimmed();
+	if( t.isEmpty() ) return false;
+	qsizetype end = 0;
+	while( end < t.size() && t[end].isLetter() ) ++end;
+	if( end == 0 ) return false;
+	const QString fmt = t.left(end).toLower();
+	if( fmt != QStringLiteral("png") && fmt != QStringLiteral("jpg") && fmt != QStringLiteral("jpeg")
+		&& fmt != QStringLiteral("gif") && fmt != QStringLiteral("webp") && fmt != QStringLiteral("bmp") ) {
+		return false;
+	}
+	const QString rest = t.mid(end).trimmed();
+	if( rest.isEmpty() ) return true;
+	if( rest.startsWith(QChar('{')) ) return true;
+	if( rest.startsWith(QStringLiteral("base64"), Qt::CaseInsensitive) ) return true;
+	return false;
+}
+
+QPixmap renderSvgFileToPixmap(const QString &path)
+{
+	QFile f(path);
+	if( !f.open(QIODevice::ReadOnly) )
+		return QPixmap();
+	const QByteArray bytes = f.readAll();
+	if( bytes.isEmpty() )
+		return QPixmap();
+	auto doc = lunasvg::Document::loadFromData(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+	if( !doc || doc->width() <= 0.0 || doc->height() <= 0.0 )
+		return QPixmap();
+	QSizeF sz(doc->width(), doc->height());
+	if( sz.width() > kMaxImageWidth || sz.height() > kMaxImageHeight )
+		sz.scale(kMaxImageWidth, kMaxImageHeight, Qt::KeepAspectRatio);
+	const int pxW = qMax(1, static_cast<int>(std::ceil(sz.width() * 2.0)));
+	const int pxH = qMax(1, static_cast<int>(std::ceil(sz.height() * 2.0)));
+	lunasvg::Bitmap bmp(pxW, pxH);
+	bmp.clear(0x00000000);
+	const double sx = static_cast<double>(pxW) / doc->width();
+	const double sy = static_cast<double>(pxH) / doc->height();
+	doc->render(bmp, lunasvg::Matrix::scaled(sx, sy));
+	bmp.convertToRGBA();
+	QImage img(bmp.data(), bmp.width(), bmp.height(), bmp.stride(), QImage::Format_RGBA8888);
+	QPixmap pm = QPixmap::fromImage(img.copy());
+	pm.setDevicePixelRatio(2.0);
+	return pm;
+}
+
+QString maskInlineCodeSpans(const QString &s, QStringList &outSpans, bool keepDelims)
+{
+	outSpans.clear();
 	QString masked;
 	masked.reserve(s.size());
 	qsizetype i = 0;
@@ -458,11 +578,16 @@ QString cleanInlineMarkdown(QString s)
 			const QString delim(tickLen, QChar('`'));
 			const qsizetype closePos = s.indexOf(delim, tickEnd);
 			if( closePos > tickEnd ) {
-				QString inner = s.mid(tickEnd, closePos - tickEnd);
-				if( tickLen > 1 && inner.size() >= 2 && inner.front() == QChar(' ') && inner.back() == QChar(' ') )
-					inner = inner.mid(1, inner.size() - 2);
-				const int idx = static_cast<int>(codeSpans.size());
-				codeSpans.append(inner);
+				QString span;
+				if( keepDelims ) {
+					span = s.mid(i, (closePos + tickLen) - i);
+				} else {
+					span = s.mid(tickEnd, closePos - tickEnd);
+					if( tickLen > 1 && span.size() >= 2 && span.front() == QChar(' ') && span.back() == QChar(' ') )
+						span = span.mid(1, span.size() - 2);
+				}
+				const int idx = static_cast<int>(outSpans.size());
+				outSpans.append(span);
 				masked.append(QChar(0xE000));
 				masked.append(QString::number(idx));
 				masked.append(QChar(0xE001));
@@ -473,10 +598,30 @@ QString cleanInlineMarkdown(QString s)
 		masked.append(s[i]);
 		++i;
 	}
-	s = std::move(masked);
+	return masked;
+}
+
+void restoreInlineCodeSpans(QString &s, const QStringList &spans)
+{
+	for( int idx = 0; idx < spans.size(); ++idx ) {
+		const QString token = QString(QChar(0xE000)) + QString::number(idx) + QChar(0xE001);
+		s.replace(token, spans[idx]);
+	}
+}
+
+//	Markdown インライン記号を簡易除去してノード表示テキストへ整形
+QString cleanInlineMarkdown(QString s)
+{
+	//	インラインコード（`...` / ``...``）の中身は装飾除去や <br/> 改行変換の対象外として退避
+	QStringList codeSpans;
+	s = maskInlineCodeSpans(s, codeSpans, false);
 
 	static const QRegularExpression reComment(QStringLiteral(R"(<!--.*?-->)"));
-	static const QRegularExpression reImg(QStringLiteral(R"(!\[([^\]]*)\]\([^)]*\))"));
+	static const QRegularExpression reAozoraRubyBrace(QStringLiteral(R"(\{([^|{}]+)\|[^|{}]+\})"));
+	static const QRegularExpression reAozoraRubyBar(QStringLiteral(R"([|｜]([^《》]+)《[^《》]+》)"));
+	static const QRegularExpression reAozoraRubyKanji(QStringLiteral(R"(([一-龥々ヶ]+)《[^《》]+》)"));
+	static const QRegularExpression reAozoraIndent(QStringLiteral(R"(［＃[０-９0-9]+字下げ］)"));
+	static const QRegularExpression reImg(QStringLiteral(R"(!\[([^\]]*)\]\([^)]*\)(?:\{[^}]*\})?)"));
 	static const QRegularExpression reLink(QStringLiteral(R"(\[([^\]]+)\]\([^)]*\))"));
 	static const QRegularExpression reFootnote(QStringLiteral(R"(\^\[(?:[^\[\]]|\[[^\]]*\])*\])"));
 	static const QRegularExpression reBoldItalic(QStringLiteral(R"(\*\*\*([^*]+)\*\*\*)"));
@@ -486,6 +631,10 @@ QString cleanInlineMarkdown(QString s)
 	static const QRegularExpression reBr(QStringLiteral(R"((?<!\\)<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
 	static const QRegularExpression reColonBr(QStringLiteral(R"((?<!\\):br:)"));
 	s.remove(reComment);
+	s.remove(reAozoraIndent);
+	s.replace(reAozoraRubyBrace, QStringLiteral("\\1"));
+	s.replace(reAozoraRubyBar, QStringLiteral("\\1"));
+	s.replace(reAozoraRubyKanji, QStringLiteral("\\1"));
 	s.remove(reFootnote);
 	s.replace(reImg, QStringLiteral("[\\1]"));
 	s.replace(reLink, QStringLiteral("\\1"));
@@ -496,10 +645,7 @@ QString cleanInlineMarkdown(QString s)
 	s.replace(reBr, QStringLiteral("\n"));
 	s.replace(reColonBr, QStringLiteral("\n"));
 
-	for( int idx = 0; idx < codeSpans.size(); ++idx ) {
-		const QString token = QString(QChar(0xE000)) + QString::number(idx) + QChar(0xE001);
-		s.replace(token, codeSpans[idx]);
-	}
+	restoreInlineCodeSpans(s, codeSpans);
 	return s.trimmed();
 }
 } // namespace
@@ -516,9 +662,31 @@ MindMapView::MindMapView(QWidget *parent)
 	m_inlineEdit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_inlineEdit->setTabChangesFocus(false);
 	m_inlineEdit->installEventFilter(this);
-	m_inlineEdit->setStyleSheet(QStringLiteral(
-		"QPlainTextEdit { background: #FFFFFF; color: #1F2937; border: 2px solid #2563EB; "
-		"border-radius: 6px; padding: 3px 6px; }"));
+	if( const QStyleHints *hints = QGuiApplication::styleHints() )
+		m_darkMode = (hints->colorScheme() == Qt::ColorScheme::Dark);
+	applyInlineEditTheme();
+}
+
+void MindMapView::setDarkMode(bool dark)
+{
+	if( m_darkMode == dark )
+		return;
+	m_darkMode = dark;
+	applyInlineEditTheme();
+	update();
+}
+
+void MindMapView::applyInlineEditTheme()
+{
+	if( !m_inlineEdit )
+		return;
+	m_inlineEdit->setStyleSheet(m_darkMode
+		? QStringLiteral(
+			"QPlainTextEdit { background: #262932; color: #E5E7EB; border: 2px solid #60A5FA; "
+			"border-radius: 6px; padding: 3px 6px; }")
+		: QStringLiteral(
+			"QPlainTextEdit { background: #FFFFFF; color: #1F2937; border: 2px solid #2563EB; "
+			"border-radius: 6px; padding: 3px 6px; }"));
 }
 
 const QPixmap &MindMapView::loadImageCached(const QString &path, bool checkDisk) const
@@ -535,8 +703,12 @@ const QPixmap &MindMapView::loadImageCached(const QString &path, bool checkDisk)
 	if( it != m_imageCache.end() && it->lastModified == mtime )
 		return it->pixmap;
 	QPixmap pm;
-	if( exists )
-		pm.load(path);
+	if( exists ) {
+		if( fi.suffix().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0 )
+			pm = renderSvgFileToPixmap(path);
+		else
+			pm.load(path);
+	}
 	return m_imageCache.insert(path, CachedImage{ std::move(pm), mtime })->pixmap;
 }
 
@@ -574,6 +746,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	bool inCodeBlock = false;
 	bool inStyleBlock = false;
 	bool styleIsFence = false;
+	bool inHtmlComment = false;
 	Node *abstractParent = nullptr;
 	int headingNumBase = 0;
 	int headingNums[6] = {0, 0, 0, 0, 0, 0};
@@ -604,15 +777,39 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		if( isCsvLang ) {
 			QVector<QStringList> rows;
 			int maxCols = 0;
-			for( const QString &cl : codeLines ) {
-				if( cl.trimmed().isEmpty() )
-					continue;
-				QStringList cols = parseCsvLine(cl);
+			//	複数行クォート CSV を結合してからパース
+			QString accLine;
+			bool openQuote = false;
+			auto flushCsvRow = [&](const QString &rowStr) {
+				if( rowStr.trimmed().isEmpty() )
+					return;
+				QStringList cols = parseCsvLine(rowStr);
 				for( QString &c : cols )
 					c = cleanInlineMarkdown(c);
 				maxCols = qMax(maxCols, static_cast<int>(cols.size()));
 				rows.append(std::move(cols));
+			};
+			for( const QString &cl : codeLines ) {
+				if( openQuote ) {
+					accLine.append(QChar('\n'));
+					accLine.append(cl);
+				} else {
+					if( cl.trimmed().isEmpty() )
+						continue;
+					accLine = cl;
+				}
+				int qCount = 0;
+				for( QChar ch : accLine ) {
+					if( ch == QChar('"') ) ++qCount;
+				}
+				openQuote = ((qCount % 2) != 0);
+				if( !openQuote ) {
+					flushCsvRow(accLine);
+					accLine.clear();
+				}
 			}
+			if( !accLine.isEmpty() )
+				flushCsvRow(accLine);
 			if( !rows.isEmpty() && maxCols > 0 ) {
 				for( QStringList &r : rows ) {
 					while( r.size() < maxCols )
@@ -624,8 +821,26 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				n->tableAligns.fill(Qt::AlignLeft | Qt::AlignVCenter, maxCols);
 				n->text = QStringLiteral("[CSV:%1x%2]").arg(n->tableRows.size()).arg(maxCols);
 			}
+		} else if( isBase64ImageLang(codeLang) ) {
+			QByteArray b64;
+			for( const QString &cl : codeLines )
+				b64.append(cl.trimmed().toLatin1());
+			QPixmap pm;
+			if( !b64.isEmpty() )
+				pm.loadFromData(QByteArray::fromBase64(b64));
+			if( !pm.isNull() ) {
+				n->isImage = true;
+				n->text = QStringLiteral("[image]");
+				auto imgChild = std::make_shared<Node>();
+				imgChild->isImagePreview = true;
+				imgChild->srcLine = codeStartLine;
+				imgChild->srcEndLine = n->srcEndLine;
+				imgChild->inlinePixmap = std::move(pm);
+				imgChild->text = codeLang;
+				n->children.append(imgChild);
+			}
 		}
-		if( !n->isTable ) {
+		if( !n->isTable && !n->isImage ) {
 			n->isCode = true;
 			if( !codeLang.isEmpty() )
 				n->text = QStringLiteral("[code: %1]").arg(codeLang);
@@ -634,7 +849,9 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			else
 				n->text = QStringLiteral("[code]");
 		}
-		Node *parent = listStack.isEmpty() ? currentHeadingParent() : listStack.back().node;
+		Node *parent = abstractParent
+			? abstractParent
+			: (listStack.isEmpty() ? currentHeadingParent() : listStack.back().node);
 		parent->children.append(n);
 		inCodeBlock = false;
 		codeStartLine = -1;
@@ -690,6 +907,11 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 			}
 			continue;
 		}
+		if( inHtmlComment ) {
+			if( line.contains(QStringLiteral("-->")) )
+				inHtmlComment = false;
+			continue;
+		}
 		if( abstractParent ) {
 			const QString t = line.trimmed();
 			bool isClose = (t.size() >= 3);
@@ -698,10 +920,16 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 					isClose = false;
 			}
 			if( isClose ) {
+				abstractParent->srcEndLine = ln;
 				abstractParent = nullptr;
 				continue;
 			}
-			if( t.isEmpty() || (t.startsWith(QStringLiteral("<!--")) && t.endsWith(QStringLiteral("-->"))) )
+			if( t.startsWith(QStringLiteral("<!--")) ) {
+				if( !t.contains(QStringLiteral("-->")) )
+					inHtmlComment = true;
+				continue;
+			}
+			if( t.isEmpty() )
 				continue;
 			auto n = std::make_shared<Node>();
 			n->text = cleanInlineMarkdown(t);
@@ -753,8 +981,11 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				listStack.clear();
 			continue;
 		}
-		if( trimmed.startsWith(QStringLiteral("<!--")) && trimmed.endsWith(QStringLiteral("-->")) )
+		if( trimmed.startsWith(QStringLiteral("<!--")) ) {
+			if( !trimmed.contains(QStringLiteral("-->")) )
+				inHtmlComment = true;
 			continue;
+		}
 		//	レイアウト制御ディレクティブ（::pagelayout / ::columns / ::justify / ::toc）はマインドマップ非表示
 		if( trimmed.startsWith(QStringLiteral("::")) && !trimmed.startsWith(QStringLiteral(":::")) ) {
 			const QString low = trimmed.toLower();
@@ -966,6 +1197,8 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 		}
 	}
 	flushCodeNode(static_cast<int>(rawLines.size()) - 1);
+	if( abstractParent && abstractParent->srcEndLine < 0 )
+		abstractParent->srcEndLine = static_cast<int>(rawLines.size()) - 1;
 
 	//	案 1: 先頭に # 見出しが 1 つだけある場合はそれをルートに、0 個 or 複数個ならタブ名を仮想ルートにする
 	if( virtualRoot->children.size() == 1 && virtualRoot->children[0]->headingLevel == 1 ) {
@@ -1013,6 +1246,14 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 	};
 	if( m_root )
 		groupConsecutiveBody(*m_root);
+
+	//	別文書へ切り替わった場合は旧文書の折り畳みキーを掃除
+	const QString docIdentity = m_baseDir + QLatin1Char('|') + docTitle;
+	if( !m_lastDocIdentity.isEmpty() && m_lastDocIdentity != docIdentity ) {
+		m_collapsedKeys.clear();
+		m_expandedImageKeys.clear();
+	}
+	m_lastDocIdentity = docIdentity;
 
 	//	各ノードへ安定キーと親ポインタを割り当て、既存の折り畳み状態を復元
 	QSet<QString> usedImages;
@@ -1176,9 +1417,10 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 		w = qMax(48.0, w);
 		h = qMax(26.0, h);
 	} else if( node.isImagePreview ) {
-		const QPixmap &pm = loadImageCached(node.imagePath);
+		const QPixmap &pm = !node.inlinePixmap.isNull() ? node.inlinePixmap : loadImageCached(node.imagePath);
 		if( !pm.isNull() && pm.width() > 0 && pm.height() > 0 ) {
-			QSizeF sz(pm.width(), pm.height());
+			const qreal dpr = qMax<qreal>(1.0, pm.devicePixelRatio());
+			QSizeF sz(pm.width() / dpr, pm.height() / dpr);
 			if( sz.width() > kMaxImageWidth || sz.height() > kMaxImageHeight )
 				sz.scale(kMaxImageWidth, kMaxImageHeight, Qt::KeepAspectRatio);
 			node.imageDisplaySize = sz;
@@ -1232,6 +1474,8 @@ qreal MindMapView::measureNode(Node &node, int depth, int branchIdx)
 
 void MindMapView::positionNode(Node &node, qreal x, qreal yTop)
 {
+	node.subtreeTop = yTop;
+	node.subtreeBottom = yTop + node.subtreeHeight;
 	const qreal nodeY = yTop + (node.subtreeHeight - node.rect.height()) * 0.5;
 	node.rect.moveTo(x, nodeY);
 
@@ -1279,17 +1523,23 @@ void MindMapView::rebuildLayout()
 	positionNode(*m_root, 0.0, 0.0);
 }
 
-void MindMapView::drawSubtree(QPainter &p, const Node &node) const
+void MindMapView::drawSubtree(QPainter &p, const Node &node, const QRectF &visRect) const
 {
+	if( node.subtreeBottom < visRect.top() || node.subtreeTop > visRect.bottom() )
+		return;
 	const NodeStyle st = styleForNode(
-		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote, node.isImage, node.isImagePreview, node.isTable);
+		node.depth, node.headingLevel, node.isList, node.isCheckbox, node.checked, node.isCode, node.isQuote, node.isImage, node.isImagePreview, node.isTable, m_darkMode);
 
 	//	子へのベジェ曲線接続を先に描く
 	if( !node.collapsed && !node.children.isEmpty() ) {
 		const QPointF p0(node.toggleRect.right(), node.rect.center().y());
 		for( const auto &child : node.children ) {
+			const qreal edgeTop = qMin(p0.y(), child->rect.center().y());
+			const qreal edgeBot = qMax(p0.y(), child->rect.center().y());
+			if( edgeBot < visRect.top() || edgeTop > visRect.bottom() )
+				continue;
 			const NodeStyle cst = styleForNode(
-				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote, child->isImage, child->isImagePreview, child->isTable);
+				child->depth, child->headingLevel, child->isList, child->isCheckbox, child->checked, child->isCode, child->isQuote, child->isImage, child->isImagePreview, child->isTable, m_darkMode);
 			const QPointF p3(child->rect.left(), child->rect.center().y());
 			const qreal dx = (p3.x() - p0.x()) * 0.5;
 			QPainterPath path(p0);
@@ -1303,7 +1553,7 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 	//	ノード本体（ダミーグループノードはボタンのみ描画）
 	const bool isCurrent = (!m_currentKey.isEmpty() && node.collapseKey == m_currentKey);
 	const bool isSelected = m_selectedKeys.contains(node.collapseKey);
-	if( !node.isGroupDummy ) {
+	if( !node.isGroupDummy && node.rect.intersects(visRect) ) {
 		const bool isActive = isCurrent
 			|| (m_currentKey.isEmpty() && m_activeLine >= 0 && node.srcLine == m_activeLine && !node.isImagePreview);
 		const QColor bg = st.bg;
@@ -1344,8 +1594,10 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 				const qreal rh = node.tableRowHeights[r];
 				const bool isHdr = (r < node.tableHeaderRows);
 				const QColor rowBg = isHdr
-					? QColor(0xE6, 0xF0, 0xFF)
-					: (((r - node.tableHeaderRows) % 2 == 0) ? Qt::white : QColor(0xF8, 0xFA, 0xFC));
+					? (m_darkMode ? QColor(0x26, 0x34, 0x47) : QColor(0xE6, 0xF0, 0xFF))
+					: (((r - node.tableHeaderRows) % 2 == 0)
+						? (m_darkMode ? QColor(0x22, 0x25, 0x2C) : Qt::white)
+						: (m_darkMode ? QColor(0x2A, 0x2E, 0x37) : QColor(0xF8, 0xFA, 0xFC)));
 				p.fillRect(QRectF(node.rect.left(), y, node.rect.width(), rh), rowBg);
 
 				p.setFont(isHdr ? headerFont : bodyFont);
@@ -1367,7 +1619,7 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 			}
 
 			//	内部罫線
-			p.setPen(QPen(QColor(0xCB, 0xD5, 0xE1), 1.0));
+			p.setPen(QPen(m_darkMode ? QColor(0x3E, 0x44, 0x52) : QColor(0xCB, 0xD5, 0xE1), 1.0));
 			qreal ly = node.rect.top();
 			for( int r = 0; r < nRows - 1 && r < node.tableRowHeights.size(); ++r ) {
 				ly += node.tableRowHeights[r];
@@ -1389,7 +1641,7 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 			p.drawRoundedRect(node.rect, radius, radius);
 
 			if( node.isImagePreview ) {
-				const QPixmap &pm = loadImageCached(node.imagePath);
+				const QPixmap &pm = !node.inlinePixmap.isNull() ? node.inlinePixmap : loadImageCached(node.imagePath);
 				if( !pm.isNull() && node.imageDisplaySize.isValid() ) {
 					const QRectF imgRect(
 						node.rect.left() + kImagePad,
@@ -1435,7 +1687,7 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 	}
 
 	//	ノード右端の折り畳みボタン
-	if( !node.children.isEmpty() && node.toggleRect.isValid() ) {
+	if( !node.children.isEmpty() && node.toggleRect.isValid() && node.toggleRect.intersects(visRect) ) {
 		const bool dummyHilite = node.isGroupDummy && (isCurrent || isSelected);
 		if( dummyHilite ) {
 			p.setBrush(Qt::NoBrush);
@@ -1444,7 +1696,7 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 		}
 		const QColor btnColor = dummyHilite ? QColor(0x25, 0x63, 0xEB) : st.toggle;
 		p.setPen(QPen(btnColor, dummyHilite ? 2.2 : 1.4));
-		p.setBrush(node.collapsed ? btnColor : Qt::white);
+		p.setBrush(node.collapsed ? btnColor : (m_darkMode ? QColor(0x26, 0x29, 0x32) : Qt::white));
 		p.drawRoundedRect(node.toggleRect, kToggleRadius, kToggleRadius);
 
 		QFont bf = font();
@@ -1464,7 +1716,7 @@ void MindMapView::drawSubtree(QPainter &p, const Node &node) const
 
 	if( !node.collapsed ) {
 		for( const auto &child : node.children )
-			drawSubtree(p, *child);
+			drawSubtree(p, *child, visRect);
 	}
 }
 
@@ -1472,15 +1724,18 @@ void MindMapView::paintEvent(QPaintEvent *event)
 {
 	Q_UNUSED(event);
 	QPainter p(this);
-	p.fillRect(rect(), QColor(0xFA, 0xFB, 0xFC));
+	p.fillRect(rect(), m_darkMode ? QColor(0x18, 0x1A, 0x20) : QColor(0xFA, 0xFB, 0xFC));
 	p.setRenderHint(QPainter::Antialiasing, true);
 	p.setRenderHint(QPainter::TextAntialiasing, true);
 
 	if( m_root ) {
+		const QPointF sceneTL = widgetToScene(QPointF(0.0, 0.0));
+		const QPointF sceneBR = widgetToScene(QPointF(width(), height()));
+		const QRectF sceneVis = QRectF(sceneTL, sceneBR).normalized().adjusted(-40.0, -40.0, 40.0, 40.0);
 		p.save();
 		p.translate(m_pan);
 		p.scale(m_zoom, m_zoom);
-		drawSubtree(p, *m_root);
+		drawSubtree(p, *m_root, sceneVis);
 		p.restore();
 	}
 
@@ -1491,14 +1746,16 @@ void MindMapView::paintEvent(QPaintEvent *event)
 		p.drawRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0));
 	}
 
-	//	右下に小さくズーム率と操作ヒント
-	QFont hf = font();
-	hf.setPointSizeF(8.5);
-	p.setFont(hf);
-	p.setPen(QColor(0x88, 0x88, 0x88));
-	const QString info = QStringLiteral("MindMap  %1%   (Arrows: Move, F2: Edit, Space: Fold, Drag: Pan, Ctrl+Wheel: Zoom)")
-		.arg(qRound(m_zoom * 100.0));
-	p.drawText(rect().adjusted(8, 0, -10, -6), Qt::AlignRight | Qt::AlignBottom, info);
+	//	右下に小さくズーム率と操作ヒント（フルスクリーン時はフッターと重複するため非表示可）
+	if( m_showCornerHint ) {
+		QFont hf = font();
+		hf.setPointSizeF(8.5);
+		p.setFont(hf);
+		p.setPen(m_darkMode ? QColor(0x9C, 0xA3, 0xAF) : QColor(0x88, 0x88, 0x88));
+		const QString info = QStringLiteral("MindMap  %1%   (Arrows: Move, F2: Edit, Space: Fold, Drag: Pan, Ctrl+Wheel: Zoom)")
+			.arg(qRound(m_zoom * 100.0));
+		p.drawText(rect().adjusted(8, 0, -10, -6), Qt::AlignRight | Qt::AlignBottom, info);
+	}
 }
 
 QPointF MindMapView::widgetToScene(const QPointF &pt) const
@@ -1776,6 +2033,13 @@ void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 	if( !m_inlineEdit || !node )
 		return;
 	const bool isVirtualRoot = (node->depth == 0 && node->srcLine < 0);
+	if( isVirtualRoot ) {
+		//	すでに H1 が存在する（複数 H1 文書の）仮想ルートは編集不可にする
+		for( const auto &ch : node->children ) {
+			if( ch->headingLevel == 1 )
+				return;
+		}
+	}
 	if( (!isVirtualRoot && node->srcLine < 0) || node->isGroupDummy || node->isImagePreview || node->isImage || node->isTable || node->isCode )
 		return;
 
@@ -1787,6 +2051,8 @@ void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 	m_editingPrefix = isVirtualRoot ? QStringLiteral("# ") : node->rawPrefix;
 	m_editingCollapseKey = node->collapseKey;
 	QString editText = isVirtualRoot ? node->text : node->rawContent;
+	QStringList codeSpans;
+	editText = maskInlineCodeSpans(editText, codeSpans, true);
 	static const QRegularExpression reEditBr(QStringLiteral(R"((?<!\\)<br\s*/?\s*>)"), QRegularExpression::CaseInsensitiveOption);
 	static const QRegularExpression reEditColonBr(QStringLiteral(R"((?<!\\):br:)"));
 	const QRegularExpressionMatch brMatch = reEditBr.match(editText);
@@ -1796,6 +2062,7 @@ void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 		: QStringLiteral(":br:");
 	editText.replace(reEditBr, QStringLiteral("\n"));
 	editText.replace(reEditColonBr, QStringLiteral("\n"));
+	restoreInlineCodeSpans(editText, codeSpans);
 	m_editingOrigContent = editText;
 
 	QFont f = font();
@@ -2526,8 +2793,7 @@ void MindMapView::keyPressEvent(QKeyEvent *event)
 					}
 				}
 				const int firstMinLine = merged.first().first;
-				for( int i = static_cast<int>(merged.size()) - 1; i >= 0; --i )
-					m_onLinesDeleted(merged[i].first, merged[i].second);
+				m_onLinesDeleted(merged);
 				if( m_root ) {
 					Node *nextNode = !nextKey.isEmpty() ? findNodeByKey(*m_root, nextKey, true) : nullptr;
 					if( !nextNode )
