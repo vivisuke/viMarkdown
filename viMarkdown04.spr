@@ -741,4 +741,6 @@ SPR# 状 P Open Close ver     Type  概要
 0731 ◎ C 12/30 12/30 04017│問題│AutoTest：push_back / push_front / paste ベンチマークで Fast Path が空振りする問題を修正（Gemini）
 0732 ◎ C 12/30 12/30 04017│問題│AutoTest：runAutomationScript() の type サロゲートペア対応と key の Shift+文字・PageUp/Down・F1〜F12 対応（Gemini）
 0733 ◎ C 12/30 12/30 04017│問題│AutoTest：TestDiff / TestCursorSync の未保存フラグクリア・runDiffAction改善・dumpDiffSideカーソル表示・サロゲートペア＆テスト拡充（Gemini）
+0734 ◎ C 12/30 12/30 04017│問題│diff：diffWithFilePath() で .md のタブ→スペース統一と decodeError 警告が抜けている問題（Gemini）
+0735 ◎ C 12/30 12/30 04017│問題│diff：tokenizeDiffWords() のサロゲートペア対応・syncDiffPeerCursor() のダミー行追従・DiffMiniMap の DPI 変更追従（Gemini）
 9999 ● C 12/30            │ToDo│

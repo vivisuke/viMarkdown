@@ -65,11 +65,48 @@ DiffCharClass diffCharClass(QChar ch)
 std::vector<DiffWordToken> tokenizeDiffWords(const QString &text)
 {
     auto isWordChar = [](QChar c) { return c.isLetterOrNumber() || c == u'_'; };
+    auto isSurrogateAt = [&](int idx) {
+        return idx + 1 < static_cast<int>(text.size())
+            && text[idx].isHighSurrogate() && text[idx + 1].isLowSurrogate();
+    };
+    auto isSurrogateKanjiOrWord = [&](int idx, DiffCharClass &outCls) -> bool {
+        if (!isSurrogateAt(idx)) return false;
+        const uint cp = QChar::surrogateToUcs4(text[idx], text[idx + 1]);
+        if (cp >= 0x20000 && cp <= 0x3FFFF) {
+            outCls = DCC_Kanji;
+            return true;
+        }
+        if (QChar::isLetterOrNumber(cp)) {
+            outCls = DCC_Other;
+            return true;
+        }
+        return false;
+    };
     std::vector<DiffWordToken> tokens;
     int i = 0;
     const int len = static_cast<int>(text.size());
     while (i < len) {
-        if (text[i] == u'\n') {
+        DiffCharClass surCls = DCC_Other;
+        if (isSurrogateAt(i)) {
+            if (isSurrogateKanjiOrWord(i, surCls)) {
+                const int start = i;
+                while (i < len) {
+                    DiffCharClass c2 = DCC_Other;
+                    if (isSurrogateKanjiOrWord(i, c2) && c2 == surCls) {
+                        i += 2;
+                    } else if (!isSurrogateAt(i) && isWordChar(text[i]) && diffCharClass(text[i]) == surCls) {
+                        ++i;
+                    } else {
+                        break;
+                    }
+                }
+                tokens.push_back({text.mid(start, i - start), start});
+            } else {
+                //	絵文字などの非単語サロゲートペアは1文字単位で独立トークン化
+                tokens.push_back({text.mid(i, 2), i});
+                i += 2;
+            }
+        } else if (text[i] == u'\n') {
             tokens.push_back({text.mid(i, 1), i});
             ++i;
         } else if (text[i].isSpace()) {
@@ -80,15 +117,22 @@ std::vector<DiffWordToken> tokenizeDiffWords(const QString &text)
         } else if (isWordChar(text[i])) {
             const DiffCharClass t = diffCharClass(text[i]);
             const int start = i;
-            while (i < len && isWordChar(text[i])
-                   && (diffCharClass(text[i]) == t
-                       || (text[i] == QChar(0x30FC) && (t == DCC_Hiragana || t == DCC_Katakana)))) {
-                ++i;
+            while (i < len) {
+                DiffCharClass c2 = DCC_Other;
+                if (isSurrogateKanjiOrWord(i, c2) && c2 == t) {
+                    i += 2;
+                } else if (!isSurrogateAt(i) && isWordChar(text[i])
+                           && (diffCharClass(text[i]) == t
+                               || (text[i] == QChar(0x30FC) && (t == DCC_Hiragana || t == DCC_Katakana)))) {
+                    ++i;
+                } else {
+                    break;
+                }
             }
             tokens.push_back({text.mid(start, i - start), start});
         } else {
             const int start = i;
-            while (i < len && !text[i].isSpace() && !isWordChar(text[i]))
+            while (i < len && !isSurrogateAt(i) && !text[i].isSpace() && !isWordChar(text[i]))
                 ++i;
             tokens.push_back({text.mid(start, i - start), start});
         }
@@ -477,6 +521,17 @@ void DiffMiniMap::resizeEvent(QResizeEvent *event)
         rebuildPixmap();
 }
 
+void DiffMiniMap::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::DevicePixelRatioChange) {
+        if (!m_rows1.isEmpty() || !m_rows2.isEmpty()) {
+            rebuildPixmap();
+            update();
+        }
+    }
+}
+
 void DiffMiniMap::jumpToY(qreal y)
 {
     const int h = height();
@@ -856,7 +911,24 @@ void MainWindow::syncDiffPeerCursor(TextEdit *srcEdit, TextEdit *dstEdit)
         return;
 
     int dstLn = dstRows[rowIdx].line;
-    if (dstLn < 0 || dstLn >= dstMgr.lineCount())
+    if (dstLn < 0) {
+        for (int delta = 1; rowIdx - delta >= 0 || rowIdx + delta < nRows; ++delta) {
+            if (rowIdx - delta >= 0 && dstRows[rowIdx - delta].line >= 0) {
+                dstLn = dstRows[rowIdx - delta].line;
+                break;
+            }
+            if (rowIdx + delta < nRows && dstRows[rowIdx + delta].line >= 0) {
+                dstLn = dstRows[rowIdx + delta].line;
+                break;
+            }
+        }
+        if (dstLn < 0 || dstLn >= dstMgr.lineCount())
+            return;
+        const int targetPos = static_cast<int>(dstMgr.lineStartPos(dstLn));
+        dstEdit->setCursorPosition(targetPos);
+        return;
+    }
+    if (dstLn >= dstMgr.lineCount())
         return;
 
     const int dstLineLen = static_cast<int>(dstMgr.lineLength(dstLn));
@@ -993,14 +1065,18 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
     int encoding = static_cast<int>(QStringConverter::Utf8);
     bool withBOM = false;
     bool useCRLF = false;
+    bool decodeError = false;
     QString errMsg;
-    if (!readTextFileWithMeta(filePath, content, encoding, withBOM, useCRLF, errMsg)) {
+    if (!readTextFileWithMeta(filePath, content, encoding, withBOM, useCRLF, errMsg, &decodeError)) {
         QMessageBox::warning(this, tr("Open Error"),
             tr("Could not open file:\n%1\n\n%2").arg(filePath, errMsg));
         return false;
     }
 
     const QFileInfo fi(filePath);
+    const QString ext = fi.suffix().toLower();
+    if (ext == QStringLiteral("md") || ext == QStringLiteral("markdown"))
+        content.replace(QChar('\t'), QStringLiteral("  "));
     const QString cleanPath = QDir::cleanPath(fi.absoluteFilePath());
     m_lastDir = fi.absolutePath();
     splitter->setProperty(PROP_DIFF_PEER_PATH, cleanPath);
@@ -1019,7 +1095,15 @@ bool MainWindow::diffWithFilePath(const QString &filePath)
     }
     updateTabTitle(splitter);
     addToRecentDiffFiles(cleanPath);
-    statusBar()->showMessage(tr("Diff with: %1").arg(cleanPath), 5000);
+    if (decodeError) {
+        statusBar()->showMessage(tr("Warning: encoding decode error in %1").arg(fi.fileName()), 5000);
+        if (!m_automationMode) {
+            QMessageBox::warning(this, tr("Encoding Warning"),
+                tr("Some characters could not be decoded cleanly in:\n%1").arg(cleanPath));
+        }
+    } else {
+        statusBar()->showMessage(tr("Diff with: %1").arg(cleanPath), 5000);
+    }
     return true;
 }
 
