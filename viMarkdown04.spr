@@ -723,7 +723,7 @@ SPR# 状 P Open Close ver     Type  概要
 0713 ◎ C 12/30 12/30 04017│問題│renderKeisenBlockImage の vc 四捨五入統一・ダークモード対応と旧 MarkdownPreviewParser の除外（Gemini）
 0714 ● C 12/30            │ToDo│:: プレビューフォントサイズ指定可能に
 0715 ● C 12/30            │ToDo│:: プレビュー行間指定可能に
-0716 ● C 12/30            │ToDo│:: ポップアップ：絞り込み可能に
+0716 ◎ C 12/30 12/30 04018│ToDo│:: ポップアップ：絞り込み可能に
 0717 ◎ C 12/30 12/30 04017│問題│ViEngine：o / O コマンドで applyPreviewEdit() 経由の handleReturnKey() が誤爆する問題（Gemini）
 0718 ◎ C 12/30 12/30 04017│問題│ViEngine：smartListPrefix() が旧 BOX 記法 [round] のままで []{round} に未対応（Gemini）
 0719 ◎ C 12/30 12/30 04017│問題│ViEngine：executeRegisterMacro() / replayDot() に QPointer<TextEdit> ガード追加（UAF防止）（Gemini）
@@ -748,4 +748,14 @@ SPR# 状 P Open Close ver     Type  概要
 0738 ◎ C 12/30 12/30 04017│問題│MainWindow_search：doGrep() の1行表示上限（500文字）＆総ヒット行数上限（10,000行）追加（Gemini）
 0739 ◎ C 12/30 12/30 04017│問題│MainWindow_search：jumpToOutputLine() の折り畳み展開・Diff表示行対応・実在パス逆引き修正（Gemini）
 0740 ◎ C 12/30 12/30 04017│問題│MainWindow_search：expandReplaceText() の $$ / \$ エスケープ・doReplaceAll() の prohibitMergeUndo()・Diff置換対象統一（Gemini）
+0741 ◎ C 12/30 12/30 04018│ToDo│:文字 直後の Ctrl + Space 補完ダイアログ
+0742 ● C 12/30            │ToDo│
+0743 ● C 12/30            │ToDo│
+0744 ● C 12/30            │ToDo│
+0745 ● C 12/30            │ToDo│
+0746 ● C 12/30            │ToDo│
+0747 ● C 12/30            │ToDo│
+0748 ● C 12/30            │ToDo│
+0749 ● C 12/30            │ToDo│
+0750 ● C 12/30            │ToDo│
 9999 ● C 12/30            │ToDo│

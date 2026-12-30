@@ -670,7 +670,7 @@ public:
 	             const QStringList &customList = {}, int customReplaceBefore = 0,
 	             const QString &wordPrefix = QString(), int initialCurIx = 0)
 		: QTextEdit(parent), m_mode(mode), m_onConfirm(std::move(onConfirm)), m_onCancel(std::move(onCancel))
-		, m_customReplaceBefore(customReplaceBefore), m_wordPrefix(wordPrefix)
+		, m_customReplaceBefore(customReplaceBefore), m_wordPrefix(wordPrefix), m_initialCurIx(initialCurIx)
 	{
 		static const QStringList kSvgTagList = {
 			QStringLiteral(R"(<svg width="" height="">\n  |\n</svg>\n```\n)"),
@@ -867,6 +867,8 @@ public:
 			m_cmplList = kSvgElemList;
 			dispList = kSvgElemList;
 		}
+		m_allCmplList = m_cmplList;
+		m_allDispList = dispList;
 		QTextCursor cur = textCursor();
 		for( const QString &txt : dispList )
 			cur.insertText(txt + QLatin1Char('\n'));
@@ -888,16 +890,51 @@ public:
 			return m_customReplaceBefore;
 		return (m_mode == CompleterMode::HtmlTag || m_mode == CompleterMode::HtmlEntity) ? 1 : 0;
 	}
+	void setLiveEditCallbacks(std::function<void(const QString &)> onTypeChar, std::function<void()> onBackspace) {
+		m_onTypeChar = std::move(onTypeChar);
+		m_onBackspace = std::move(onBackspace);
+	}
+	void setInitialFilter(const QString &filter) {
+		if( m_mode == CompleterMode::ColonDirective && !filter.isEmpty() ) {
+			m_filterText = filter;
+			applyColonFilter();
+		}
+	}
 
 protected:
 	void keyPressEvent(QKeyEvent *e) override {
 		if( e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter ) {
-			if( m_onConfirm ) m_onConfirm();
+			if( !m_cmplList.isEmpty() && m_onConfirm ) m_onConfirm();
 			return;
 		}
 		if( e->key() == Qt::Key_Escape ) {
 			if( m_onCancel ) m_onCancel();
 			return;
+		}
+		const bool ctrl = (e->modifiers() & Qt::ControlModifier) != 0;
+		const bool alt = (e->modifiers() & Qt::AltModifier) != 0;
+		if( m_mode == CompleterMode::ColonDirective ) {
+			if( e->key() == Qt::Key_Backspace ) {
+				if( !m_filterText.isEmpty() ) {
+					m_filterText.chop(1);
+					if( m_customReplaceBefore > 0 )
+						--m_customReplaceBefore;
+					if( m_onBackspace ) m_onBackspace();
+					applyColonFilter();
+				} else {
+					if( m_onBackspace ) m_onBackspace();
+					if( m_onCancel ) m_onCancel();
+				}
+				return;
+			}
+			const QString txt = e->text();
+			if( !ctrl && !alt && !txt.isEmpty() && txt[0] >= QChar(0x20) && txt[0] != QChar(0x7f) ) {
+				m_filterText.append(txt);
+				m_customReplaceBefore += static_cast<int>(txt.size());
+				if( m_onTypeChar ) m_onTypeChar(txt);
+				applyColonFilter();
+				return;
+			}
 		}
 		if( m_cmplList.isEmpty() ) {
 			QTextEdit::keyPressEvent(e);
@@ -913,7 +950,6 @@ protected:
 			highlightCurLine();
 			return;
 		}
-		const bool ctrl = (e->modifiers() & Qt::ControlModifier) != 0;
 		if( e->key() == Qt::Key_Up || (ctrl && e->key() == Qt::Key_K) ) {
 			if( m_curIx > 0 ) {
 				--m_curIx;
@@ -999,6 +1035,45 @@ protected:
 	}
 
 private:
+	void applyColonFilter() {
+		QStringList newCmpl;
+		QStringList newDisp;
+		if( m_filterText.isEmpty() ) {
+			newCmpl = m_allCmplList;
+			newDisp = m_allDispList;
+		} else {
+			for( qsizetype i = 0; i < m_allCmplList.size() && i < m_allDispList.size(); ++i ) {
+				QString cmdPart = m_allCmplList[i];
+				const qsizetype nlPos = cmdPart.indexOf(QStringLiteral("\\n"));
+				if( nlPos >= 0 ) cmdPart = cmdPart.left(nlPos);
+				cmdPart.remove(QChar('|'));
+				qsizetype k = 0;
+				while( k < cmdPart.size() && cmdPart[k] == QChar(':') ) ++k;
+				const QStringView stripped = QStringView(cmdPart).mid(k);
+				if( stripped.startsWith(m_filterText, Qt::CaseInsensitive)
+					|| cmdPart.startsWith(m_filterText, Qt::CaseInsensitive) ) {
+					newCmpl.append(m_allCmplList[i]);
+					newDisp.append(m_allDispList[i]);
+				}
+			}
+		}
+		m_cmplList = std::move(newCmpl);
+		clear();
+		QTextCursor cur = textCursor();
+		if( m_cmplList.isEmpty() ) {
+			cur.insertText(QStringLiteral("(no match)\n"));
+			m_curIx = 0;
+		} else {
+			for( const QString &txt : newDisp )
+				cur.insertText(txt + QLatin1Char('\n'));
+			m_curIx = m_filterText.isEmpty()
+				? qBound(0, m_initialCurIx, static_cast<int>(m_cmplList.size()) - 1)
+				: 0;
+			highlightCurLine();
+		}
+		viewport()->update();
+	}
+
 	void highlightCurLine() {
 		if( m_cmplList.isEmpty() )
 			return;
@@ -1027,9 +1102,15 @@ private:
 
 	CompleterMode m_mode = CompleterMode::SvgElem;
 	int m_curIx = 0;
+	int m_initialCurIx = 0;
 	QStringList m_cmplList;
+	QStringList m_allCmplList;
+	QStringList m_allDispList;
+	QString m_filterText;
 	std::function<void()> m_onConfirm;
 	std::function<void()> m_onCancel;
+	std::function<void(const QString &)> m_onTypeChar;
+	std::function<void()> m_onBackspace;
 	int m_customReplaceBefore = 0;
 	QString m_wordPrefix;
 };
@@ -2954,6 +3035,9 @@ void TextEdit::checkSvgCompleter(bool force)
 	bool isAfterBoxOption = false;
 	bool isAfterCodeFence = false;
 	bool codeFenceHasClosing = false;
+	bool isAfterColonDirectivePrefix = false;
+	int colonPrefixCount = 0;
+	QString colonInitialFilter;
 	if( inNonCodeForce ) {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const qsizetype col = static_cast<qsizetype>(m_cursor.position() - lineStart);
@@ -2996,6 +3080,25 @@ void TextEdit::checkSvgCompleter(bool force)
 				static const QRegularExpression reBoxOptSpace(QStringLiteral(R"(^[ \t]*\[\]\{[^}]*[ \t]+$)"));
 				isAfterBoxOption = reBoxOptSpace.match(before).hasMatch();
 			}
+		} else if( prevCh != QChar(':') && !prevCh.isSpace() ) {
+			qsizetype s = 0;
+			while( s < before.size() && (before[s] == QChar(' ') || before[s] == QChar('\t')) )
+				++s;
+			if( s < before.size() && before[s] == QChar(':') ) {
+				qsizetype c = s;
+				while( c < before.size() && (c - s) < 3 && before[c] == QChar(':') )
+					++c;
+				const QStringView tail = QStringView(before).mid(c);
+				bool hasSpace = false;
+				for( const QChar ch : tail ) {
+					if( ch.isSpace() ) { hasSpace = true; break; }
+				}
+				if( !tail.isEmpty() && !hasSpace ) {
+					isAfterColonDirectivePrefix = true;
+					colonPrefixCount = static_cast<int>(c - s);
+					colonInitialFilter = tail.toString();
+				}
+			}
 		}
 	}
 	if( isAfterCodeFence ) {
@@ -3026,6 +3129,15 @@ void TextEdit::checkSvgCompleter(bool force)
 		mode = CompleterMode::HtmlEntity;
 		popupW = 360;
 		popupH = 160;
+	} else if( isAfterColonDirectivePrefix ) {
+		mode = CompleterMode::ColonDirective;
+		customReplaceBefore = colonPrefixCount + static_cast<int>(colonInitialFilter.size());
+		if( colonPrefixCount == 2 )
+			initialCurIx = 1;	//	::toc
+		else if( colonPrefixCount >= 3 )
+			initialCurIx = 10;	//	:::abstract
+		popupW = 520;
+		popupH = 260;
 	} else if( prevCh == QChar(':') ) {
 		int colonCount = 0;
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
@@ -3244,9 +3356,26 @@ void TextEdit::checkSvgCompleter(bool force)
 		customReplaceBefore,
 		wordPrefix,
 		initialCurIx);
+	if( mode == CompleterMode::ColonDirective && !colonInitialFilter.isEmpty() )
+		m_svgCompleter->setInitialFilter(colonInitialFilter);
 	if( m_svgCompleter->isEmpty() ) {
 		closeSvgCompleter();
 		return;
+	}
+	if( mode == CompleterMode::ColonDirective ) {
+		m_svgCompleter->setLiveEditCallbacks(
+			[this](const QString &t) {
+				const TextDocument::pos_t p = m_cursor.position();
+				replaceRangeKeepingKeisen(p, p, t);
+				afterChange(true);
+			},
+			[this]() {
+				const TextDocument::pos_t p = m_cursor.position();
+				if( p > 0 ) {
+					replaceRangeKeepingKeisen(p - 1, p, QString());
+					afterChange(true);
+				}
+			});
 	}
 	m_svgCompleter->setWindowFlags(Qt::Popup);
 	m_svgCompleter->setAttribute(Qt::WA_DeleteOnClose, true);
