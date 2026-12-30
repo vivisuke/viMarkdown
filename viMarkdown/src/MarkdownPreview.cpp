@@ -521,6 +521,108 @@ bool parseAozoraIndentPrefix(const QString &line, int &outChars, QString &outRes
 	return true;
 }
 
+bool parseAozoraBottomAlignBlockDirective(const QString &line, QVector<int> &rightAlignStack)
+{
+	const QString t = line.trimmed();
+	if( !t.startsWith(QStringLiteral("［＃")) || !t.endsWith(QChar(0xFF3D)) )
+		return false;
+	const QString inner = t.mid(2, t.size() - 3).trimmed();
+	if( inner == QStringLiteral("ここで地付き終わり") || inner == QStringLiteral("ここで地付き終り")
+		|| inner == QStringLiteral("ここで地つき終わり") || inner == QStringLiteral("ここで地つき終り")
+		|| inner == QStringLiteral("ここで字上げ終わり") || inner == QStringLiteral("ここで字上げ終り")
+		|| inner == QStringLiteral("ここで地上げ終わり") || inner == QStringLiteral("ここで地上げ終り") )
+	{
+		if( !rightAlignStack.isEmpty() )
+			rightAlignStack.pop_back();
+		return true;
+	}
+	if( inner.startsWith(QStringLiteral("ここから")) ) {
+		QString body = inner.mid(4).trimmed();
+		if( body == QStringLiteral("地付き") || body == QStringLiteral("地つき") ) {
+			rightAlignStack.push_back(0);
+			return true;
+		}
+		if( body.startsWith(QStringLiteral("地から")) )
+			body = body.mid(3).trimmed();
+		if( body.endsWith(QStringLiteral("字上げ")) ) {
+			const int n = parseAozoraIndentCount(body.left(body.size() - 3));
+			rightAlignStack.push_back(qMax(0, n));
+			return true;
+		}
+	}
+	return false;
+}
+
+bool parseAozoraBottomAlignPrefix(const QString &line, int &outRightChars, QString &outRest, int &outSrcSkip)
+{
+	qsizetype pos = 0;
+	while( pos < line.size() && (line[pos] == QChar(' ') || line[pos] == QChar('\t')) )
+		++pos;
+	if( pos + 4 >= line.size() || line[pos] != QChar(0xFF3B) || line[pos + 1] != QChar(0xFF03) )
+		return false;
+	const qsizetype closePos = line.indexOf(QChar(0xFF3D), pos + 2);
+	if( closePos < 0 )
+		return false;
+	QString inner = line.mid(pos + 2, closePos - (pos + 2)).trimmed();
+	if( inner.startsWith(QStringLiteral("ここから")) || inner.startsWith(QStringLiteral("ここで")) )
+		return false;
+	int rightChars = -1;
+	if( inner == QStringLiteral("地付き") || inner == QStringLiteral("地つき") ) {
+		rightChars = 0;
+	} else {
+		if( inner.startsWith(QStringLiteral("地から")) )
+			inner = inner.mid(3).trimmed();
+		if( inner.endsWith(QStringLiteral("字上げ")) ) {
+			const int n = parseAozoraIndentCount(inner.left(inner.size() - 3));
+			if( n >= 0 )
+				rightChars = n;
+		}
+	}
+	if( rightChars < 0 )
+		return false;
+	outRightChars = rightChars;
+	outSrcSkip = static_cast<int>(closePos + 1);
+	outRest = line.mid(closePos + 1);
+	return true;
+}
+
+bool parseAozoraBottomAlignSuffix(const QString &line, int &outRightChars, QString &outText)
+{
+	qsizetype endPos = line.size();
+	while( endPos > 0 && (line[endPos - 1] == QChar(' ') || line[endPos - 1] == QChar('\t')) )
+		--endPos;
+	if( endPos < 5 || line[endPos - 1] != QChar(0xFF3D) )
+		return false;
+	const qsizetype openPos = line.lastIndexOf(QStringLiteral("［＃"), endPos - 2);
+	if( openPos <= 0 )
+		return false;
+	QString inner = line.mid(openPos + 2, (endPos - 1) - (openPos + 2)).trimmed();
+	if( const qsizetype wa = inner.indexOf(QStringLiteral("」は")); wa >= 0 )
+		inner = inner.mid(wa + 2).trimmed();
+	int rightChars = -1;
+	if( inner == QStringLiteral("地付き") || inner == QStringLiteral("地つき") ) {
+		rightChars = 0;
+	} else {
+		if( inner.startsWith(QStringLiteral("地から")) )
+			inner = inner.mid(3).trimmed();
+		if( inner.endsWith(QStringLiteral("字上げ")) ) {
+			const int n = parseAozoraIndentCount(inner.left(inner.size() - 3));
+			if( n >= 0 )
+				rightChars = n;
+		}
+	}
+	if( rightChars < 0 )
+		return false;
+	qsizetype textEnd = openPos;
+	while( textEnd > 0 && (line[textEnd - 1] == QChar(' ') || line[textEnd - 1] == QChar('\t')) )
+		--textEnd;
+	if( textEnd <= 0 )
+		return false;
+	outRightChars = rightChars;
+	outText = line.left(textEnd);
+	return true;
+}
+
 int aozoraHeadingLevelFromTag(const QString &tag)
 {
 	if( tag.endsWith(QStringLiteral("大見出し")) ) return 2;
@@ -4363,6 +4465,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	constexpr qreal kListIndentStep = 20.0;
 	const qreal aozoraEmPx = qMax(8.0, QFontMetricsF(font()).horizontalAdvance(QChar(0x3000)));
 	QVector<int> aozoraIndentStack;
+	QVector<int> aozoraRightAlignStack;
 	int activeAozoraHeadingLevel = 0;
 
 	for( qsizetype ln = 0; ln < lines.size(); ++ln ) {
@@ -4409,6 +4512,11 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			activeListIndent = -1;
 			continue;
 		}
+		if( !inCodeBlock && parseAozoraBottomAlignBlockDirective(line, aozoraRightAlignStack) ) {
+			m_hasAozoraBlocks = true;
+			activeListIndent = -1;
+			continue;
+		}
 		if( !inCodeBlock && parseAozoraHeadingBlockDirective(line, activeAozoraHeadingLevel) ) {
 			m_hasAozoraBlocks = true;
 			activeListIndent = -1;
@@ -4416,19 +4524,36 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		}
 		int lineAozoraIndent = 0;
 		int lineAozoraSrcSkip = 0;
+		bool lineAozoraRightAlign = false;
+		int lineAozoraRightChars = 0;
 		if( !inCodeBlock ) {
 			QString strippedAozora;
 			if( parseAozoraIndentPrefix(line, lineAozoraIndent, strippedAozora, lineAozoraSrcSkip) )
 				line = strippedAozora;
+			int rightSkip = 0;
+			if( parseAozoraBottomAlignPrefix(line, lineAozoraRightChars, strippedAozora, rightSkip) ) {
+				lineAozoraRightAlign = true;
+				lineAozoraSrcSkip += rightSkip;
+				line = strippedAozora;
+			} else if( parseAozoraBottomAlignSuffix(line, lineAozoraRightChars, strippedAozora) ) {
+				lineAozoraRightAlign = true;
+				line = strippedAozora;
+			}
 		}
 		const int totalAozoraIndent = (aozoraIndentStack.isEmpty() ? 0 : aozoraIndentStack.back()) + lineAozoraIndent;
-		const qreal aozoraIndentPx = totalAozoraIndent * (aozoraEmPx * (basePt / defaultBasePt));
+		const qreal scaledAozoraEm = aozoraEmPx * (basePt / defaultBasePt);
+		const qreal aozoraIndentPx = totalAozoraIndent * scaledAozoraEm;
+		const bool aozoraRightAlign = lineAozoraRightAlign || !aozoraRightAlignStack.isEmpty();
+		const int totalAozoraRightChars = (aozoraRightAlignStack.isEmpty() ? 0 : aozoraRightAlignStack.back()) + lineAozoraRightChars;
+		const qreal aozoraRightMarginPx = totalAozoraRightChars * scaledAozoraEm;
 		const size_t blocksBeforeLine = blocks.size();
 		struct ColOverrideGuard {
 			std::vector<RichBlock> &blks;
 			size_t startIdx;
 			int colOverride;
 			qreal aozoraIndentPx;
+			bool aozoraRightAlign;
+			qreal aozoraRightMarginPx;
 			qreal fontSizePt;
 			int lineSpacingOverride;
 			~ColOverrideGuard() {
@@ -4471,9 +4596,14 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					}
 					if( aozoraIndentPx > 0.0 )
 						b.blockStyle.leftMargin += aozoraIndentPx;
+					if( aozoraRightAlign ) {
+						b.blockStyle.alignment = Qt::AlignRight;
+						if( aozoraRightMarginPx > 0.0 )
+							b.blockStyle.rightMargin += aozoraRightMarginPx;
+					}
 				}
 			}
-		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride, aozoraIndentPx, activeFontSizePt, activeLineSpacingOverride };
+		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride, aozoraIndentPx, aozoraRightAlign, aozoraRightMarginPx, activeFontSizePt, activeLineSpacingOverride };
 		//	図キャプション（Figure: ...）が直後の図（SVG / Keisen / 画像 / BOX）に先行、または単独配置される場合
 		if( !inCodeBlock ) {
 			QString figCapText;
