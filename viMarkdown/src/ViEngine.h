@@ -149,6 +149,9 @@ private:
 	int m_blockInsertTopLn = 0;
 	TextDocument::pos_t m_blockInsertStartPos = 0;
 	QVector<BlockInsertTarget> m_blockInsertTargets;
+	bool m_autoListPrefixActive = false;
+	TextDocument::pos_t m_autoListPrefixStart = 0;
+	TextDocument::pos_t m_autoListPrefixEnd = 0;
 	bool m_changeUndoOpen = false;
 	RegisterEntry m_unnamedReg;			//	""（無名レジスタ）
 	RegisterEntry m_yankReg;			//	"0（直前ヤンク専用）

@@ -850,6 +850,7 @@ void ViEngine::setEnabled(bool enabled, TextEdit *edit)
 	m_changeUndoOpen = false;
 	m_blockInsertActive = false;
 	m_blockInsertTargets.clear();
+	m_autoListPrefixActive = false;
 	m_recordingInsert = false;
 	m_imeImplicitInsert = false;
 	m_preferredCol = -1;
@@ -870,6 +871,7 @@ void ViEngine::setMode(ViMode m, TextEdit *edit)
 	if( m != ViMode::Insert ) {
 		m_blockInsertActive = false;
 		m_blockInsertTargets.clear();
+		m_autoListPrefixActive = false;
 		m_imeImplicitInsert = false;
 	}
 	const ViMode prevMode = m_mode;
@@ -998,6 +1000,7 @@ void ViEngine::discardCurrentCmd()
 void ViEngine::recordImeCommit(const QString &text)
 {
 	if( !text.isEmpty() ) {
+		m_autoListPrefixActive = false;
 		if( m_mode == ViMode::Insert )
 			m_insertSessionKeys.push_back({0, Qt::NoModifier, text, true});
 		if( !m_replayingDot && m_recordingInsert )
@@ -2183,6 +2186,16 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 				setMode(ViMode::Normal, edit);
 				return true;
 			}
+			if( wasInsert && m_autoListPrefixActive ) {
+				m_autoListPrefixActive = false;
+				TextDocument *doc = edit->document();
+				if( c.position() == m_autoListPrefixEnd
+					&& m_autoListPrefixEnd > m_autoListPrefixStart
+					&& m_autoListPrefixEnd <= doc->characterCount() ) {
+					edit->applyRawEdit(static_cast<int>(m_autoListPrefixStart), static_cast<int>(m_autoListPrefixEnd), QString());
+					c = edit->textCursor();
+				}
+			}
 			if( wasInsert )
 				edit->document()->setMark(QChar('^'), c.position());
 			const int ln = edit->document()->lineMgr().lineAtPos(c.position());
@@ -2194,6 +2207,7 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 			return true;
 		}
 		if( key != Qt::Key_Shift && key != Qt::Key_Control && key != Qt::Key_Alt && key != Qt::Key_Meta ) {
+			m_autoListPrefixActive = false;
 			if( m_mode == ViMode::Insert )
 				m_insertSessionKeys.push_back({key, event->modifiers(), txt, false});
 			if( !m_replayingDot && m_recordingInsert )
@@ -3728,7 +3742,8 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 	}
 	case 'o': {
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
-		QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		const QString smartPrefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		QString prefix = smartPrefix;
 		if( prefix.isEmpty() ) {
 			const TextDocument::pos_t ls = mgr.lineStartPos(curLine);
 			TextDocument::pos_t p = ls;
@@ -3744,12 +3759,18 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		}
 		edit->applyRawEdit(static_cast<int>(lineEnd), static_cast<int>(lineEnd), QStringLiteral("\n") + prefix);
 		setMode(ViMode::Insert, edit);
+		if( !smartPrefix.isEmpty() ) {
+			m_autoListPrefixActive = true;
+			m_autoListPrefixStart = lineEnd + 1;
+			m_autoListPrefixEnd = lineEnd + 1 + static_cast<TextDocument::pos_t>(prefix.size());
+		}
 		return true;
 	}
 	case 'O': {
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
 		const TextDocument::pos_t lineEnd = mgr.lineEndPos(curLine);
-		QString prefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		const QString smartPrefix = edit->markdownHighlight() ? smartListPrefix(*doc, curLine) : QString();
+		QString prefix = smartPrefix;
 		if( prefix.isEmpty() ) {
 			TextDocument::pos_t p = lineStart;
 			while( p < lineEnd && (doc->characterAt(p) == QChar(' ') || doc->characterAt(p) == QChar('\t')) )
@@ -3767,6 +3788,11 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 		c.setPosition(lineStart + static_cast<TextDocument::pos_t>(prefix.size()));
 		edit->setTextCursor(c);
 		setMode(ViMode::Insert, edit);
+		if( !smartPrefix.isEmpty() ) {
+			m_autoListPrefixActive = true;
+			m_autoListPrefixStart = lineStart;
+			m_autoListPrefixEnd = lineStart + static_cast<TextDocument::pos_t>(prefix.size());
+		}
 		return true;
 	}
 	case 'R':

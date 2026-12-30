@@ -7,7 +7,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QImage>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
@@ -4194,6 +4196,70 @@ const QVector<ViTestCase> kViTestCases = {
 			"u",     "x\n‖abcdef\n",
 		}
 	},
+	// =========================================================================
+	//  Regression tests for ViEngine / ViTest fixes (Gemini review)
+	// =========================================================================
+	{ "Open line (o / O) on BOX syntax []{round} and empty Esc cleanup",
+		"[]{round} ‖box1\n",
+		{
+			"obox2", "[]{round} box1\n[] box‖2\n",
+			"o",     "[]{round} box1\n[] box2\n‖\n",
+			"kOtop", "[]{round} box1\n[] to‖p\n[] box2\n\n",
+		}
+	},
+	{ "Open line (o / O) on marker-only list line must not erase line",
+		"- ‖\n",
+		{
+			"oitem", "- \n- ite‖m\n",
+			"kOpre", "- pr‖e\n- \n- item\n",
+		}
+	},
+	{ "Surrogate pair (emoji) - $, j, k, Visual delete/yank, r, i",
+		"a‖😀b😀\nc😀d😀\n",
+		{
+			"$",   "a😀b‖😀\nc😀d😀\n",
+			"j",   "a😀b😀\nc😀d‖😀\n",
+			"k",   "a😀b‖😀\nc😀d😀\n",
+			"vd",  "a😀‖b\nc😀d😀\n",
+			"u",   "a😀b‖😀\nc😀d😀\n",
+			"0lvy","a‖😀b😀\nc😀d😀\n",
+			"p",   "a😀‖😀b😀\nc😀d😀\n",
+			"u",   "a😀‖b😀\nc😀d😀\n",
+			"hr🎉","a‖🎉b😀\nc😀d😀\n",
+			"i🚀", "a‖🚀🎉b😀\nc😀d😀\n",
+		}
+	},
+	{ "VisualBlock (gb) on wrapped line - I and A",
+		"‖abcdefghi\n123456\n",
+		{
+			"l<Down>gbjI|", "abcdefg‖|hi\n1|23456\n",
+			"u",            "abcdefg‖hi\n123456\n",
+			"gbjA;",        "abcdefgh‖;i\n12;3456\n",
+			"u",            "abcdefgh‖i\n123456\n",
+		},
+		6
+	},
+	{ "gi jumps into folded region and unfolds it",
+		"‖# Sec\nbody line\n# Sec2\n",
+		{
+			"jiX", "# Sec\n‖Xbody line\n# Sec2\n",
+			"kza", "‖# Sec\n# Sec2\n",
+			"giY", "# Sec\nX‖Ybody line\n# Sec2\n",
+		}
+	},
+	{ "Ex :g/pat/d updates delete register",
+		"‖foo1\nbar\nfoo2\n",
+		{
+			":g/foo/d", "‖bar\n",
+			"p",        "bar\n‖foo1\nfoo2\n",
+		}
+	},
+	{ "VisualBlock (gb) with ]] heading jump",
+		"‖# H1\nbody\n# H2\n",
+		{
+			"gb]]d", "‖  H1\n ody\n  H2\n",
+		}
+	},
 };
 
 QString removeCursor(const QString &src, int &pos, int &anchor)
@@ -4209,8 +4275,11 @@ QString removeCursor(const QString &src, int &pos, int &anchor)
 		} else if( ch == u'《' ) {
 			anchor = p;
 		} else if( ch == u'》' ) {
-			if( anchor < 0 )
+			if( anchor < 0 ) {
 				anchor = p - 1;
+				if( anchor > 0 && dst[anchor].isLowSurrogate() && dst[anchor - 1].isHighSurrogate() )
+					--anchor;
+			}
 		} else {
 			dst += ch;
 			++p;
@@ -4286,10 +4355,15 @@ QString formatActual(TextEdit *edit)
 	return act;
 }
 
-void sendViKey(TextEdit *edit, QChar ch)
+void sendViText(TextEdit *edit, const QString &text)
 {
-	const int key = (ch == QChar('\n')) ? Qt::Key_Return : ch.toUpper().unicode();
-	QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier, QString(ch));
+	if( text.isEmpty() )
+		return;
+	const QChar ch = text[0];
+	const int key = (text.size() == 1 && ch == QChar('\n'))
+		? Qt::Key_Return
+		: ((text.size() == 1 && ch.unicode() < 0x80) ? ch.toUpper().unicode() : 0);
+	QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier, text);
 	edit->replayKeyEvent(&ev);
 }
 
@@ -4337,13 +4411,21 @@ void do_test_vi(MainWindow *mw)
 
 	int totalTested = 0;
 	int totalFailed = 0;
+	int totalCases = 0;
+	int failedCases = 0;
 	mw->do_output(QStringLiteral("\nTest vi commands...\n\n"));
 
-	const QString savedClipboard = QApplication::clipboard()->text();
+	const QMimeData *origClipMd = QApplication::clipboard()->mimeData();
+	const bool savedClipHasImage = origClipMd && origClipMd->hasImage();
+	const QImage savedClipImage = savedClipHasImage ? QApplication::clipboard()->image() : QImage();
+	const QString savedClipboard = (!savedClipHasImage && origClipMd && origClipMd->hasText()) ? origClipMd->text() : QString();
 	static const QRegularExpression reSearchCmd(QStringLiteral(R"(^(\d*)([/?])(.*)$)"));
 
 	for( const ViTestCase &tc : kViTestCases ) {
+		++totalCases;
+		bool caseFailed = false;
 		QApplication::clipboard()->clear();
+		MarkdownPreview preview;
 		TextEdit edit;
 		edit.resize(600, 400);
 		edit.setMarkdownHighlight(true);
@@ -4355,8 +4437,10 @@ void do_test_vi(MainWindow *mw)
 		edit.setPlainText(initText);
 		if( tc.m_wrapWidth > 0 )
 			edit.document()->lineMgr().setLineWidth(tc.m_wrapWidth);
-		MarkdownPreview preview;
 		preview.setMarkdown(edit.document());
+		edit.setTextChangedCallback([&]() {
+			preview.setMarkdown(edit.document());
+		});
 		edit.document()->setModified(false);
 		edit.viEngine()->setEnabled(true);
 		{
@@ -4365,7 +4449,14 @@ void do_test_vi(MainWindow *mw)
 			edit.setTextCursor(c);
 		}
 
-		for( qsizetype k = 0; k + 1 < tc.m_steps.size(); k += 2 ) {
+		if( (tc.m_steps.size() % 2) != 0 ) {
+			++totalTested;
+			++totalFailed;
+			caseFailed = true;
+			mw->do_output(QStringLiteral("\n[FAILED #%1] odd number of steps (%2).\n").arg(totalFailed).arg(tc.m_steps.size()));
+		}
+
+		for( qsizetype k = 0; !caseFailed && k + 1 < tc.m_steps.size(); k += 2 ) {
 			++totalTested;
 			mw->do_output(QStringLiteral("."));
 			const QString before = formatActual(&edit);
@@ -4399,11 +4490,18 @@ void do_test_vi(MainWindow *mw)
 					}
 					break;
 				}
-				sendViKey(&edit, ch);
+				QString seq(ch);
+				if( ch.isHighSurrogate() && i + 1 < cmd.size() && cmd[i + 1].isLowSurrogate() )
+					seq.append(cmd[++i]);
+				sendViText(&edit, seq);
 				if( edit.viEngine()->mode() == ViMode::Insert ) {
 					const QString ins = cmd.mid(i + 1);
-					for( const QChar ic : ins )
-						sendViKey(&edit, ic);
+					for( qsizetype j = 0; j < ins.size(); ++j ) {
+						QString iseq(ins[j]);
+						if( ins[j].isHighSurrogate() && j + 1 < ins.size() && ins[j + 1].isLowSurrogate() )
+							iseq.append(ins[++j]);
+						sendViText(&edit, iseq);
+					}
 					sendEsc(&edit);
 					break;
 				}
@@ -4433,6 +4531,7 @@ void do_test_vi(MainWindow *mw)
 
 			if( !textOk || !posOk || !anchorOk ) {
 				++totalFailed;
+				caseFailed = true;
 				const QString reason = !textOk ? QStringLiteral("wrong document text")
 					: (!posOk ? QStringLiteral("wrong cursor position") : QStringLiteral("wrong visual anchor"));
 				mw->do_output(QStringLiteral("\n[FAILED #%1] %2.\n").arg(totalFailed).arg(reason));
@@ -4442,13 +4541,19 @@ void do_test_vi(MainWindow *mw)
 				break;
 			}
 		}
+		if( caseFailed )
+			++failedCases;
 		mw->do_output(QStringLiteral("\n"));
 	}
 
-	QApplication::clipboard()->setText(savedClipboard);
+	if( savedClipHasImage )
+		QApplication::clipboard()->setImage(savedClipImage);
+	else
+		QApplication::clipboard()->setText(savedClipboard);
 
 	const int passed = totalTested - totalFailed;
 	const double pct = (totalTested > 0) ? (100.0 * passed / totalTested) : 100.0;
-	mw->do_output(QStringLiteral("\n=== Vi Test Summary: %1 / %2 PASS (%3%), %4 FAILED ===\n")
-		.arg(passed).arg(totalTested).arg(QString::number(pct, 'f', 1)).arg(totalFailed));
+	mw->do_output(QStringLiteral("\n=== Vi Test Summary: %1 / %2 steps PASS (%3%), %4 FAILED | Cases: %5 / %6 PASS ===\n")
+		.arg(passed).arg(totalTested).arg(QString::number(pct, 'f', 1)).arg(totalFailed)
+		.arg(totalCases - failedCases).arg(totalCases));
 }

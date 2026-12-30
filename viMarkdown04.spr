@@ -730,4 +730,12 @@ SPR# 状 P Open Close ver     Type  概要
 0720 ◎ C 12/30 12/30 04017│問題│ViEngine：Visual 選択および j / k / $ 移動でのサロゲートペア分断修正（Gemini）
 0721 ◎ C 12/30 12/30 04017│問題│ViEngine：VisualBlock の折り返し行 I/A 列ズレ・]]/[[ 漏れ・gi 折り畳み未展開修正（Gemini）
 0722 ◎ C 12/30 12/30 04017│問題│ViEngine：:g/pat/{subCmd} 範囲連結＆行数変動・:g/pat/d レジスタ未更新・デッドコード整理（Gemini）
+0723 ◎ C 12/30 12/30 04017│問題│ViTest / ViEngine：テスト中のLineType同期・o/O自動リストマーカー空抜け消去・サロゲートペア対応・回帰テスト拡充・ハーネス改善（Gemini）
+0724 ● C 12/30            │ToDo│
+0725 ● C 12/30            │ToDo│
+0726 ● C 12/30            │ToDo│
+0727 ● C 12/30            │ToDo│
+0728 ● C 12/30            │ToDo│
+0729 ● C 12/30            │ToDo│
+0730 ● C 12/30            │ToDo│
 9999 ● C 12/30            │ToDo│
