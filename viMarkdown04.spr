@@ -720,5 +720,6 @@ SPR# 状 P Open Close ver     Type  概要
 0710 ◎ C 12/30 12/30 04017│問題│TextEdit：ViMode::VisualBlock の ShortcutOverride・解除・EOF超えカーソル描画漏れ修正（Gemini）
 0711 ◎ C 12/30 12/30 04017│問題│TextEdit：選択中の m_blinkTimer 500ms 全面再描画を停止（Gemini）
 0712 ◎ C 12/30 12/30 04017│問題│TextEdit：全角空白削除保護・強調正規表現・toggleHeading空白・Diff検索マーカー・CSV :br: 修正（Gemini）
-0713 ● C 12/30            │ToDo│
+0713 ◎ C 12/30 12/30 04017│問題│renderKeisenBlockImage の vc 四捨五入統一・ダークモード対応と旧 MarkdownPreviewParser の除外（Gemini）
+0714 ● C 12/30            │ToDo│
 9999 ● C 12/30            │ToDo│

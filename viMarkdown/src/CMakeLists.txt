@@ -19,8 +19,6 @@ set(PROJECT_SOURCES
     MainWindow_search.cpp
     MarkdownPreview.cpp
     MarkdownPreview.h
-    MarkdownPreviewInternal.h
-    MarkdownPreviewParser.cpp
     MathRenderer.cpp
     MathRenderer.h
     MindMapView.cpp
