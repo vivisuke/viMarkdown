@@ -713,5 +713,12 @@ SPR# 状 P Open Close ver     Type  概要
 0703 ◎ C 12/30 12/30 04017│問題│RichTextEdit：サロゲートペア末尾ルビ位置ズレと paintPage ページ最上行ルビクリップ修正（Gemini）
 0704 ◎ C 12/30 12/30 04017│問題│RichTextEdit：マウス移動の二分探索化・キャレット点滅の局所再描画・画面外画像キャッシュ解放（Gemini）
 0705 ◎ C 12/30 12/30 04017│問題│RichTextEdit：inputMethodQuery の未レイアウトブロックに対する ensureLayoutToBlock ガード（Gemini）
-0706 ● C 12/30            │ToDo│
+0706 ◎ C 12/30 12/30 04017│問題│TextEdit：m_hintEditedLine 未設定で Fast Path B / D が毎回空振りする問題（Gemini）
+0707 ◎ C 12/30 12/30 04017│問題│TextEdit：Base64画像の76文字折り返し・サイズ上限・クリップボードURL時画像判定・SVG生テキスト化（Gemini）
+0708 ◎ C 12/30 12/30 04017│問題│TextEdit：contextMenuEvent() のスタック QMenu を QPointer<QMenu> 化（二重解放防止）（Gemini）
+0709 ◎ C 12/30 12/30 04017│問題│TextEdit：checkSvgCompleter() の ::: 初期インデックスズレと単語補完への Base64 汚染修正（Gemini）
+0710 ◎ C 12/30 12/30 04017│問題│TextEdit：ViMode::VisualBlock の ShortcutOverride・解除・EOF超えカーソル描画漏れ修正（Gemini）
+0711 ◎ C 12/30 12/30 04017│問題│TextEdit：選択中の m_blinkTimer 500ms 全面再描画を停止（Gemini）
+0712 ◎ C 12/30 12/30 04017│問題│TextEdit：全角空白削除保護・強調正規表現・toggleHeading空白・Diff検索マーカー・CSV :br: 修正（Gemini）
+0713 ● C 12/30            │ToDo│
 9999 ● C 12/30            │ToDo│

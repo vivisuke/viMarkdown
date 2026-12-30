@@ -20,6 +20,7 @@
 #include <QKeyEvent>
 #include <QMap>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -296,10 +297,10 @@ QVector<HighlightSpan> highlightMarkdownLine(const QString &lineText, LineMgr::L
 	if( lineText.contains(QStringLiteral(":br:")) )
 		collectBrSpans(inlineStart, codeRanges);
 
-	static const QRegularExpression reBoldItalic(QStringLiteral(R"(\*\*\*([^\*]+)\*\*\*)"));
-	static const QRegularExpression reBold(QStringLiteral(R"((?<![\*\\])\*\*([^\\\*]+)\*\*)"));
-	static const QRegularExpression reItalic(QStringLiteral(R"((?<![\*\\])\*([^\\\*]+)\*)"));
-	static const QRegularExpression reStrike(QStringLiteral(R"((?<![~\\])~~([^\\~]+)~~)"));
+	static const QRegularExpression reBoldItalic(QStringLiteral(R"((?<![\*\\])\*\*\*([^\*]+?)(?<!\\)\*\*\*)"));
+	static const QRegularExpression reBold(QStringLiteral(R"((?<![\*\\])\*\*([^\*]+?)(?<!\\)\*\*)"));
+	static const QRegularExpression reItalic(QStringLiteral(R"((?<![\*\\])\*([^\*]+?)(?<!\\)\*)"));
+	static const QRegularExpression reStrike(QStringLiteral(R"((?<![~\\])~~([^~]+?)(?<!\\)~~)"));
 
 	auto collect = [&](const QRegularExpression &re) {
 		auto it = re.globalMatch(lineText, inlineStart);
@@ -1059,17 +1060,18 @@ TextEdit::TextEdit(QWidget *parent)
 	m_blinkTimer = new QTimer(this);
 	m_blinkTimer->setInterval(500);
 	connect(m_blinkTimer, &QTimer::timeout, this, [this]() {
+		if( m_cursor.hasSelection() )
+			return;
 		m_caretVisible = !m_caretVisible;
-		if( !m_cursor.hasSelection() ) {
-			const int lh = lineHeight();
-			const int top = verticalScrollBar()->value();
-			const int cv = displayRowForViewLine(m_doc.lineMgr().viewLineAtPos(m_cursor.position()));
-			if( cv >= top && cv < top + pageLines() + 2 ) {
-				viewport()->update(QRect(0, (cv - top) * lh, viewport()->width(), lh));
-				return;
-			}
+		const int lh = lineHeight();
+		const int top = verticalScrollBar()->value();
+		const bool isViBlock = (m_vi.isEnabled() && m_vi.mode() == ViMode::VisualBlock && !(m_diffMode && !m_diffRows.isEmpty()));
+		const int cv = isViBlock
+			? m_vi.blockCursorVL()
+			: displayRowForViewLine(m_doc.lineMgr().viewLineAtPos(m_cursor.position()));
+		if( cv >= top && cv < top + pageLines() + 2 ) {
+			viewport()->update(QRect(0, (cv - top) * lh, viewport()->width(), lh));
 		}
-		viewport()->update();
 	});
 	m_searchMarkerTimer = new QTimer(this);
 	m_searchMarkerTimer->setSingleShot(true);
@@ -1235,8 +1237,8 @@ void TextEdit::updateSearchMarkers()
 		return;
 	}
 	const ViewLineMgr &mgr = m_doc.lineMgr();
-	const int totalVLines = mgr.viewLineCount();
-	if( totalVLines <= 0 ) {
+	const int totalRows = totalDisplayRows();
+	if( totalRows <= 0 ) {
 		sb->clearMarkers();
 		return;
 	}
@@ -1254,12 +1256,12 @@ void TextEdit::updateSearchMarkers()
 				isM = true;
 		}
 		if( isH || isM ) {
-			const int vl = mgr.lineToViewLine(ln);
-			if( isH ) headingVLines.push_back(vl);
-			if( isM ) matchVLines.push_back(vl);
+			const int dispRow = displayRowForViewLine(mgr.lineToViewLine(ln));
+			if( isH ) headingVLines.push_back(dispRow);
+			if( isM ) matchVLines.push_back(dispRow);
 		}
 	}
-	sb->setMarkers(std::move(headingVLines), m_headingColor, std::move(matchVLines), m_searchMatchColor, totalVLines);
+	sb->setMarkers(std::move(headingVLines), m_headingColor, std::move(matchVLines), m_searchMatchColor, totalRows);
 }
 
 QString TextEdit::wordAtCursor() const
@@ -1340,7 +1342,37 @@ bool hasOnlyLocalImageUrls(const QMimeData *md)
 	return anyImage;
 }
 
-QString buildBase64ImageFencesFromUrls(const QMimeData *md)
+constexpr qint64 kMaxEmbeddedImageBytes = 10 * 1024 * 1024;	//	10MB 上限
+
+QString wrapBase64Lines(const QByteArray &raw, int lineLen = 76)
+{
+	const QByteArray b64 = raw.toBase64();
+	if( b64.isEmpty() )
+		return QString();
+	QString out;
+	out.reserve(b64.size() + b64.size() / qMax(1, lineLen) + 2);
+	for( qsizetype i = 0; i < b64.size(); i += lineLen ) {
+		if( i > 0 )
+			out.append(QChar('\n'));
+		out.append(QString::fromLatin1(b64.constData() + i, static_cast<qsizetype>(qMin<qsizetype>(lineLen, b64.size() - i))));
+	}
+	return out;
+}
+
+bool isClipboardTextOnlyImageUrl(const QString &text)
+{
+	const QString t = text.trimmed();
+	if( t.isEmpty() )
+		return true;
+	if( t.contains(QChar('\n')) || t.contains(QChar('\r')) )
+		return false;
+	return t.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+		|| t.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)
+		|| t.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)
+		|| t.startsWith(QStringLiteral("data:image/"), Qt::CaseInsensitive);
+}
+
+QString buildBase64ImageFencesFromUrls(const QMimeData *md, QWidget *parentForWarn = nullptr)
 {
 	QString out;
 	if( !md || !md->hasUrls() )
@@ -1355,12 +1387,31 @@ QString buildBase64ImageFencesFromUrls(const QMimeData *md)
 		const QString ext = fi.suffix().toLower();
 		if( !isSupportedImageExt(ext) )
 			continue;
+		if( fi.size() > kMaxEmbeddedImageBytes ) {
+			if( parentForWarn ) {
+				QMessageBox::warning(
+					parentForWarn,
+					QObject::tr("Image Too Large"),
+					QObject::tr("The image file '%1' exceeds the 10 MB limit for embedded images.")
+						.arg(fi.fileName()));
+			}
+			continue;
+		}
 		QFile f(localPath);
 		if( f.open(QIODevice::ReadOnly) ) {
 			const QByteArray raw = f.readAll();
-			if( !raw.isEmpty() ) {
+			if( raw.isEmpty() )
+				continue;
+			if( ext == QStringLiteral("svg") ) {
+				QString svgTxt = QString::fromUtf8(raw);
+				svgTxt.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+				svgTxt.replace(QChar('\r'), QChar('\n'));
+				while( svgTxt.endsWith(QChar('\n')) )
+					svgTxt.chop(1);
+				out += QStringLiteral("```svg\n%1\n```\n").arg(svgTxt);
+			} else {
 				out += QStringLiteral("```%1 base64\n%2\n```\n")
-					.arg(ext, QString::fromLatin1(raw.toBase64()));
+					.arg(ext, wrapBase64Lines(raw));
 			}
 		}
 	}
@@ -1408,15 +1459,22 @@ void TextEdit::paste()
 		afterChange(true);
 		return;
 	}
-	QString imageFenceText = buildBase64ImageFencesFromUrls(md);
-	if( imageFenceText.isEmpty() && md && md->hasImage() && md->text().isEmpty() ) {
+	QString imageFenceText = buildBase64ImageFencesFromUrls(md, this);
+	if( imageFenceText.isEmpty() && md && md->hasImage() && isClipboardTextOnlyImageUrl(md->text()) ) {
 		const QImage img = qvariant_cast<QImage>(md->imageData());
 		if( !img.isNull() ) {
 			QByteArray pngBytes;
 			QBuffer buf(&pngBytes);
 			if( buf.open(QIODevice::WriteOnly) && img.save(&buf, "PNG") && !pngBytes.isEmpty() ) {
+				if( pngBytes.size() > kMaxEmbeddedImageBytes ) {
+					QMessageBox::warning(
+						this,
+						tr("Image Too Large"),
+						tr("The clipboard image exceeds the 10 MB limit for embedded images."));
+					return;
+				}
 				imageFenceText = QStringLiteral("```png base64\n%1\n```\n")
-					.arg(QString::fromLatin1(pngBytes.toBase64()));
+					.arg(wrapBase64Lines(pngBytes));
 			}
 		}
 	}
@@ -1612,7 +1670,7 @@ bool parseCsvRow(const QString &line, bool &inQuotes, QStringList &curFields, QS
 		}
 	}
 	if( inQuotes ) {
-		curField.append(QStringLiteral("<br>"));
+		curField.append(QStringLiteral(":br:"));
 		return false;
 	}
 	curFields.append(curField.trimmed());
@@ -2381,19 +2439,24 @@ void TextEdit::toggleHeading()
 	if( buf.endsWith(QChar('\n')) ) buf.chop(1);
 	if( buf.endsWith(QChar('\r')) ) buf.chop(1);
 
-	//	行頭の <!-- align:... --> コメントがある場合はその直後を見出し開始位置として扱う
+	//	行頭の空白および <!-- align:... --> コメントがある場合はその直後を見出し開始位置として扱う
 	int contentOff = 0;
 	{
 		qsizetype p = 0;
 		while( p < buf.size() && (buf[p] == QChar(' ') || buf[p] == QChar('\t')) )
 			++p;
+		contentOff = static_cast<int>(p);
 		if( p + 4 <= buf.size() && QStringView(buf).mid(p, 4) == u"<!--" ) {
 			const qsizetype endPos = buf.indexOf(QStringLiteral("-->"), p + 4);
 			if( endPos >= 0 ) {
 				const QStringView body = QStringView(buf).mid(p + 4, endPos - (p + 4)).trimmed();
 				const qsizetype colon = body.indexOf(QChar(':'));
-				if( colon >= 0 && body.left(colon).trimmed().compare(u"align", Qt::CaseInsensitive) == 0 )
-					contentOff = static_cast<int>(endPos + 3);
+				if( colon >= 0 && body.left(colon).trimmed().compare(u"align", Qt::CaseInsensitive) == 0 ) {
+					qsizetype after = endPos + 3;
+					while( after < buf.size() && (buf[after] == QChar(' ') || buf[after] == QChar('\t')) )
+						++after;
+					contentOff = static_cast<int>(after);
+				}
 			}
 		}
 	}
@@ -2985,7 +3048,7 @@ void TextEdit::checkSvgCompleter(bool force)
 			if( colonCount == 2 )
 				initialCurIx = 1;	//	::toc
 			else if( colonCount >= 3 )
-				initialCurIx = 8;	//	:::abstract
+				initialCurIx = 10;	//	:::abstract
 			popupW = 520;
 			popupH = 260;
 		} else {
@@ -3062,11 +3125,49 @@ void TextEdit::checkSvgCompleter(bool force)
 			};
 			constexpr int kMaxPerSide = 100;
 			constexpr int kMaxScanLines = 3000;
+			const int totalLineCount = mgr.lineCount();
+			int cachedB64Start = -1;
+			int cachedB64End = -1;
+			bool cachedB64Val = false;
+			auto isBase64ImageCodeLine = [&](int ln) -> bool {
+				if( mgr.lineType(ln) != LineMgr::LT_CODE_BLOCK )
+					return false;
+				if( ln >= cachedB64Start && ln <= cachedB64End )
+					return cachedB64Val;
+				int startLn = ln;
+				while( startLn > 0 && mgr.lineType(startLn - 1) == LineMgr::LT_CODE_BLOCK )
+					--startLn;
+				int endLn = ln;
+				while( endLn + 1 < totalLineCount && mgr.lineType(endLn + 1) == LineMgr::LT_CODE_BLOCK )
+					++endLn;
+				bool isB64 = false;
+				if( startLn > 0 && mgr.lineType(startLn - 1) == LineMgr::LT_CODE_FENCE ) {
+					const QString fence = rawLineText(startLn - 1).trimmed().toLower();
+					if( fence.contains(QStringLiteral("base64")) ) {
+						isB64 = true;
+					} else if( fence.startsWith(QStringLiteral("```")) || fence.startsWith(QStringLiteral("~~~")) ) {
+						qsizetype k = 0;
+						const QChar fc = fence[0];
+						while( k < fence.size() && fence[k] == fc ) ++k;
+						const QString lang = fence.mid(k).trimmed();
+						if( lang.startsWith(QStringLiteral("png")) || lang.startsWith(QStringLiteral("jpg"))
+							|| lang.startsWith(QStringLiteral("jpeg")) || lang.startsWith(QStringLiteral("gif"))
+							|| lang.startsWith(QStringLiteral("webp")) || lang.startsWith(QStringLiteral("bmp")) )
+							isB64 = true;
+					}
+				}
+				cachedB64Start = startLn;
+				cachedB64End = endLn;
+				cachedB64Val = isB64;
+				return isB64;
+			};
 			//	上側（カーソル位置から上方向へ最大 kMaxScanLines 行）：カーソルに近い順で重複除去し、表示用に逆順にする
 			QSet<QString> seenAbove;
 			QStringList aboveList;
 			const int minScanLn = qMax(0, curLine - kMaxScanLines);
 			for( int ln = curLine; ln >= minScanLn && aboveList.size() < kMaxPerSide; --ln ) {
+				if( ln != curLine && isBase64ImageCodeLine(ln) )
+					continue;
 				const QString s = rawLineText(ln);
 				const qsizetype limit = (ln == curLine) ? wStart : s.size();
 				QStringList lineWords;
@@ -3092,9 +3193,11 @@ void TextEdit::checkSvgCompleter(bool force)
 			//	下側（カーソル位置から下方向へ最大 kMaxScanLines 行）：カーソルに近い順で重複除去
 			QSet<QString> seenBelow;
 			QStringList belowList;
-			const int nLines = mgr.lineCount();
+			const int nLines = totalLineCount;
 			const int maxScanLn = qMin(nLines, curLine + kMaxScanLines + 1);
 			for( int ln = curLine; ln < maxScanLn && belowList.size() < kMaxPerSide; ++ln ) {
+				if( ln != curLine && isBase64ImageCodeLine(ln) )
+					continue;
 				const QString s = rawLineText(ln);
 				const qsizetype slen = s.size();
 				qsizetype i = (ln == curLine) ? col : 0;
@@ -4291,11 +4394,16 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				painter.drawLine(boxX1, y + lh - 1, boxX1 + w - 1, y + lh - 1);
 		}
 	}
-	//	カーソル（フォーカス時は赤 2px 縦棒、非フォーカス時は黒 2px 幅 I ビーム）
+	//	カーソル（フォーカス時は赤 2px 縦棒、非フォーカス時は淡い赤の矩形）
 	if( !hasSel ) {
-		int cv = displayRowForViewLine(mgr.viewLineAtPos(m_cursor.position()));
+		const bool isViBlockCaret = (m_vi.isEnabled() && m_vi.mode() == ViMode::VisualBlock && !useDiffRows);
+		const int cv = isViBlockCaret
+			? m_vi.blockCursorVL()
+			: displayRowForViewLine(mgr.viewLineAtPos(m_cursor.position()));
 		if( cv >= top && cv < top + rows ) {
-			int x = xOfPos(m_cursor.position());
+			int x = isViBlockCaret
+				? (LEFT_MARGIN + m_vi.blockCursorCol() * qMax(1, fm.horizontalAdvance(QChar(' '))))
+				: xOfPos(m_cursor.position());
 			if( !m_preedit.isEmpty() )
 				x += fm.horizontalAdvance(m_preedit.left(m_preeditCursor));
 			const int y0 = (cv - top) * lh + yOff;
@@ -4306,7 +4414,9 @@ void TextEdit::paintEvent(QPaintEvent *event)
 					if( blockCaret ) {
 						const TextDocument::pos_t cpos = m_cursor.position();
 						const TextDocument::pos_t total = m_doc.characterCount();
-						const QChar chAt = (cpos < total) ? m_doc.characterAt(cpos) : QChar(' ');
+						const QChar chAt = (isViBlockCaret && cv >= mgr.viewLineCount())
+							? QChar(' ')
+							: ((cpos < total) ? m_doc.characterAt(cpos) : QChar(' '));
 						int w = 6;
 						if( chAt == QChar('\n') || chAt == QChar('\t') || chAt.isNull() ) {
 							w = qMax(6, fm.horizontalAdvance(QChar(' ')));
@@ -4930,6 +5040,7 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 	const bool hasInsert = !insText.isEmpty();
 	if( !hasErase && !hasInsert )
 		return;
+	m_hintEditedLine = m_doc.lineMgr().lineAtPos(delStart);
 
 	//	単一行編集かつ右側に罫線文字（または GFM 表の '|'）がある場合、表示カラム位置を半角空白で保つ
 	//	ただし、罫線／'|' 直前の半角空白を直接削除する場合は単一行保護を行わない
@@ -5020,7 +5131,8 @@ void TextEdit::replaceRangeKeepingKeisen(TextDocument::pos_t delStart, TextDocum
 			bool allDeletedAreSpaces = hasErase && !hasInsert;
 			if( allDeletedAreSpaces ) {
 				for( TextDocument::pos_t p = delStart; p < delEnd; ++p ) {
-					if( m_doc.characterAt(p) != QChar(' ') ) {
+					const QChar ch = m_doc.characterAt(p);
+					if( ch != QChar(' ') && ch != QChar(0x3000) ) {
 						allDeletedAreSpaces = false;
 						break;
 					}
@@ -5750,7 +5862,7 @@ void TextEdit::mouseReleaseEvent(QMouseEvent *event)
 	if( event->button() == Qt::LeftButton ) {
 		if( m_dragPending ) {
 			m_dragPending = false;
-			if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+			if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
 				m_vi.setMode(ViMode::Normal, this);
 			TextDocument::pos_t clickPos = m_dragClickDocPos;
 			if( m_vi.isEnabled() && m_vi.mode() == ViMode::Normal ) {
@@ -5919,7 +6031,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 	m_dropIndicatorVisible = false;
 	m_dropBoxActive = false;
 	if( hasOnlyLocalImageUrls(event->mimeData()) ) {
-		QString fences = buildBase64ImageFencesFromUrls(event->mimeData());
+		QString fences = buildBase64ImageFencesFromUrls(event->mimeData(), this);
 		if( fences.isEmpty() ) {
 			event->ignore();
 			viewport()->update();
@@ -5927,6 +6039,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 		}
 		const TextDocument::pos_t dropPos = posFromPoint(event->position().toPoint());
 		const ViewLineMgr &mgr = m_doc.lineMgr();
+		m_hintEditedLine = mgr.lineAtPos(dropPos);
 		if( dropPos > mgr.lineStartPos(mgr.lineAtPos(dropPos)) )
 			fences.prepend(QChar('\n'));
 		if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
@@ -6025,7 +6138,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 	}
 
 	//	vi Visual 選択から D&D した場合は Normal へ戻す（ドロップ後に u で Undo できるように）
-	if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine) )
+	if( m_vi.isEnabled() && (m_vi.mode() == ViMode::Visual || m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock) )
 		m_vi.setMode(ViMode::Normal, this);
 
 	//	vi Insert モード等で外側 Undo ブロックが開いている場合は一旦閉じて、
@@ -6040,6 +6153,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 		const TextDocument::pos_t maxPos = m_doc.characterCount();
 		const TextDocument::pos_t srcS = qBound(static_cast<TextDocument::pos_t>(0), m_dragSrcStart, maxPos);
 		const TextDocument::pos_t srcE = qBound(srcS, m_dragSrcEnd, maxPos);
+		m_hintEditedLine = m_doc.lineMgr().lineAtPos(isCopy ? dropPos : qMin(srcS, dropPos));
 		if( !isCopy ) {
 			const TextDocument::pos_t insPos = (dropPos > srcE) ? (dropPos - (srcE - srcS)) : dropPos;
 			m_doc.undoMgr().openBlock();
@@ -6059,6 +6173,7 @@ void TextEdit::dropEvent(QDropEvent *event)
 			m_cursor.setPosition(dropPos + static_cast<TextDocument::pos_t>(text.size()), TextCursor::KeepAnchor);
 		}
 	} else {
+		m_hintEditedLine = m_doc.lineMgr().lineAtPos(dropPos);
 		m_doc.undoMgr().openBlock();
 		m_doc.insert(dropPos, text);
 		m_doc.undoMgr().closeBlock();
@@ -6078,7 +6193,8 @@ void TextEdit::dropEvent(QDropEvent *event)
 
 void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 {
-	QMenu menu(this);
+	QPointer<TextEdit> self(this);
+	QPointer<QMenu> menu(new QMenu(this));
 
 	//	diff 表示中：差分単語の反映メニュー、および差分行（挿入・削除・更新）でのブロックコピーメニューを先頭に追加
 	if( m_diffMode ) {
@@ -6114,7 +6230,7 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 							const QString labelLtoR = leftWord.isEmpty()
 								? tr("Delete Word '%1' to Match Left (\u226B)").arg(selfWord)
 								: tr("Copy Word '%1' to Right (\u226B)").arg(leftWord);
-							QAction *actWordLtoR = menu.addAction(labelLtoR);
+							QAction *actWordLtoR = menu->addAction(labelLtoR);
 							connect(actWordLtoR, &QAction::triggered, this, [this, ln, ri, revLtoR]() {
 								if( m_onReflectDiffWord )
 									m_onReflectDiffWord(ln, ri, revLtoR);
@@ -6126,7 +6242,7 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 							const QString labelRtoL = rightWord.isEmpty()
 								? tr("Delete Word '%1' to Match Right (\u226A)").arg(selfWord)
 								: tr("Copy Word '%1' to Left (\u226A)").arg(rightWord);
-							QAction *actWordRtoL = menu.addAction(labelRtoL);
+							QAction *actWordRtoL = menu->addAction(labelRtoL);
 							connect(actWordRtoL, &QAction::triggered, this, [this, ln, ri, revRtoL]() {
 								if( m_onReflectDiffWord )
 									m_onReflectDiffWord(ln, ri, revRtoL);
@@ -6153,12 +6269,12 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 						}
 					}
 					if( f == DIFF_ADDED || f == DIFF_DELETED || f == DIFF_MODIFIED ) {
-						QAction *actLtoR = menu.addAction(tr("Copy Block Left to Right (\u226B)"));
+						QAction *actLtoR = menu->addAction(tr("Copy Block Left to Right (\u226B)"));
 						connect(actLtoR, &QAction::triggered, this, [this, targetRow]() {
 							if( m_onApplyDiffHunk )
 								m_onApplyDiffHunk(false, targetRow);
 						});
-						QAction *actRtoL = menu.addAction(tr("Copy Block Right to Left (\u226A)"));
+						QAction *actRtoL = menu->addAction(tr("Copy Block Right to Left (\u226A)"));
 						connect(actRtoL, &QAction::triggered, this, [this, targetRow]() {
 							if( m_onApplyDiffHunk )
 								m_onApplyDiffHunk(true, targetRow);
@@ -6168,26 +6284,29 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 				}
 			}
 			if( addedDiffMenu )
-				menu.addSeparator();
+				menu->addSeparator();
 		}
 	}
 
-	QAction *actUndo = menu.addAction(tr("&Undo"), this, &TextEdit::undo);
+	QAction *actUndo = menu->addAction(tr("&Undo"), this, &TextEdit::undo);
 	actUndo->setEnabled(m_doc.canUndo());
-	QAction *actRedo = menu.addAction(tr("&Redo"), this, &TextEdit::redo);
+	QAction *actRedo = menu->addAction(tr("&Redo"), this, &TextEdit::redo);
 	actRedo->setEnabled(m_doc.canRedo());
-	menu.addSeparator();
-	QAction *actCut = menu.addAction(tr("Cu&t"), this, &TextEdit::cut);
+	menu->addSeparator();
+	QAction *actCut = menu->addAction(tr("Cu&t"), this, &TextEdit::cut);
 	actCut->setEnabled(m_cursor.hasSelection());
-	QAction *actCopy = menu.addAction(tr("&Copy"), this, &TextEdit::copy);
+	QAction *actCopy = menu->addAction(tr("&Copy"), this, &TextEdit::copy);
 	actCopy->setEnabled(m_cursor.hasSelection());
-	QAction *actPaste = menu.addAction(tr("&Paste"), this, &TextEdit::paste);
+	QAction *actPaste = menu->addAction(tr("&Paste"), this, &TextEdit::paste);
 	const QMimeData *clipMd = QApplication::clipboard()->mimeData();
 	actPaste->setEnabled(clipMd && (!clipMd->text().isEmpty() || clipMd->hasImage() || clipMd->hasUrls()));
-	menu.addSeparator();
-	menu.addAction(tr("Select &All"), this, &TextEdit::selectAll);
+	menu->addSeparator();
+	menu->addAction(tr("Select &All"), this, &TextEdit::selectAll);
 
-	menu.exec(event->globalPos());
+	menu->exec(event->globalPos());
+	if( menu )
+		delete menu;
+	Q_UNUSED(self);
 }
 
 void TextEdit::wheelEvent(QWheelEvent *event)
@@ -6244,7 +6363,8 @@ bool TextEdit::event(QEvent *event)
 	if( event->type() == QEvent::ShortcutOverride
 		&& m_vi.isEnabled()
 		&& (m_vi.mode() == ViMode::Normal || m_vi.mode() == ViMode::Visual
-			|| m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::Keisen) ) {
+			|| m_vi.mode() == ViMode::VisualLine || m_vi.mode() == ViMode::VisualBlock
+			|| m_vi.mode() == ViMode::Keisen) ) {
 		auto *ke = static_cast<QKeyEvent *>(event);
 		const bool ctrlOnly = (ke->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == Qt::ControlModifier;
 		if( ctrlOnly && (ke->key() == Qt::Key_F || ke->key() == Qt::Key_B
@@ -6333,6 +6453,7 @@ bool TextEdit::indentSelection(bool unindent)
 
 void TextEdit::handleReturnKey()
 {
+	m_hintEditedLine = m_doc.lineMgr().lineAtPos(m_cursor.hasSelection() ? m_cursor.selectionStart() : m_cursor.position());
 	if( m_cursor.isBoxSelection() ) {
 		m_cursor.removeSelectedText();
 		m_cursor.insertText(QStringLiteral("\n"));
