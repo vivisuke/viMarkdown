@@ -424,6 +424,8 @@ protected:
 	void processBackgroundLayoutChunk();
 	qreal currentViewportBottomLogical() const;
 	void updateImeCursor() const;
+	void updateCaretViewportRect() const;
+	size_t firstBlockIndexNearY(qreal y, qreal pad = 0.0) const;
 	QFont cursorFontAt(const RichCursorPos &pos) const;
 	int subBlockCount(const RichBlock &blk) const;
 	const RichBlock *boxLeafBlockAt(const RichBlock &blk, int subIndex) const;

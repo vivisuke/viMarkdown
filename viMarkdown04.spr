@@ -705,5 +705,13 @@ SPR# 状 P Open Close ver     Type  概要
 0695 ◎ C 12/30 12/30 04017│問題│ローカル画像パスの # / ? 切り捨てバグ（MarkdownPreview.cpp 側未適用）（Gemini）
 0696 ◎ C 12/30 12/30 04017│問題│GFM テーブルのフッタ処理欠落（ラベル抽出・自動採番・syncSpans 等を CSV と共通化）（Gemini）
 0697 ◎ C 12/30 12/30 04017│問題│syncSpans 位置ズレ（HTMLコメント/外字入りルビ）・<br/> 削除不能・ドラッグ移動 Undo 分裂（Gemini）
-0698 ● C 12/30            │ToDo│
+0698 ◎ C 12/30 12/30 04017│問題│RichTextEdit：balanceCurrentMultiColumnSection の前ページ跨ぎ巻き込み・未改善時再実行（Gemini）
+0699 ◎ C 12/30 12/30 04017│問題│RichTextEdit：Knuth-Plass ON 時の CamelCase/snake_case 自動分割統合と setExactLineLength 安定化（Gemini）
+0700 ◎ C 12/30 12/30 04017│問題│RichTextEdit：2段組での Key_Up / Key_Down 段ワープ修正（Gemini）
+0701 ◎ C 12/30 12/30 04017│問題│RichTextEdit：relayoutBlocksRangeInPlace の空行高さ・maxRight/contentWidth ズレ修正（Gemini）
+0702 ◎ C 12/30 12/30 04017│問題│RichTextEdit：画像・BOX・テーブルの keepWithNext 有効化と estimateTableTotalHeight の rowSpan 対応（Gemini）
+0703 ◎ C 12/30 12/30 04017│問題│RichTextEdit：サロゲートペア末尾ルビ位置ズレと paintPage ページ最上行ルビクリップ修正（Gemini）
+0704 ◎ C 12/30 12/30 04017│問題│RichTextEdit：マウス移動の二分探索化・キャレット点滅の局所再描画・画面外画像キャッシュ解放（Gemini）
+0705 ◎ C 12/30 12/30 04017│問題│RichTextEdit：inputMethodQuery の未レイアウトブロックに対する ensureLayoutToBlock ガード（Gemini）
+0706 ● C 12/30            │ToDo│
 9999 ● C 12/30            │ToDo│
