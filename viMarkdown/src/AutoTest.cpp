@@ -1,6 +1,5 @@
 #include "MainWindow.h"
 #include "MarkdownPreview.h"
-#include "MarkdownPreviewQ.h"
 #include "TextEdit.h"
 #include "GapBufferTest.h"
 #include "LineMgrTest.h"
@@ -58,10 +57,6 @@ void MainWindow::onBenchmarkPushBack(int sections)
     do_output(QStringLiteral("\n[Benchmark] push_back %1 lines: inserting %1 lines (%2 chars) 1 line at a time...\n")
                   .arg(totalLines).arg(totalChars));
 
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (preview)
-        preview->resetConvertStats();
-
     QElapsedTimer timer;
     timer.start();
     for (const QString &line : lines) {
@@ -79,14 +74,6 @@ void MainWindow::onBenchmarkPushBack(int sections)
     const double avgMs = totalLines > 0 ? static_cast<double>(elapsedMs) / static_cast<double>(totalLines) : 0.0;
     do_output(QStringLiteral("[Benchmark] push_back %2 lines done: %1 ms (%2 lines, %3 chars, %4 ms/line)\n")
                   .arg(elapsedMs).arg(totalLines).arg(totalChars).arg(avgMs, 0, 'f', 4));
-    if (preview) {
-        do_output(QStringLiteral("[Benchmark] Preview convert: full=%1, diff=%2 (1-line=%3, split=%4, merge=%5)\n")
-                      .arg(preview->fullConvertCount())
-                      .arg(preview->diffUpdateCount())
-                      .arg(preview->diffLineCount())
-                      .arg(preview->diffSplitCount())
-                      .arg(preview->diffMergeCount()));
-    }
 }
 
 void MainWindow::onBenchmarkPushFront(int sections)
@@ -123,10 +110,6 @@ void MainWindow::onBenchmarkPushFront(int sections)
     do_output(QStringLiteral("\n[Benchmark] push_front %1 lines: inserting %1 lines (%2 chars) 1 line at a time at pos 0...\n")
                   .arg(totalLines).arg(totalChars));
 
-    MarkdownPreviewQ *preview = currentPreviewEdit();
-    if (preview)
-        preview->resetConvertStats();
-
     QElapsedTimer timer;
     timer.start();
     for (qsizetype i = lines.size() - 1; i >= 0; --i) {
@@ -144,14 +127,6 @@ void MainWindow::onBenchmarkPushFront(int sections)
     const double avgMs = totalLines > 0 ? static_cast<double>(elapsedMs) / static_cast<double>(totalLines) : 0.0;
     do_output(QStringLiteral("[Benchmark] push_front %2 lines done: %1 ms (%2 lines, %3 chars, %4 ms/line)\n")
                   .arg(elapsedMs).arg(totalLines).arg(totalChars).arg(avgMs, 0, 'f', 4));
-    if (preview) {
-        do_output(QStringLiteral("[Benchmark] Preview convert: full=%1, diff=%2 (1-line=%3, split=%4, merge=%5)\n")
-                      .arg(preview->fullConvertCount())
-                      .arg(preview->diffUpdateCount())
-                      .arg(preview->diffLineCount())
-                      .arg(preview->diffSplitCount())
-                      .arg(preview->diffMergeCount()));
-    }
 }
 
 void MainWindow::onBenchmarkPasteBreakdown(int sections)
@@ -163,7 +138,7 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
         if (!edit) return;
     }
     QWidget *tab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
-    MarkdownPreviewQ *preview = currentPreviewEdit();
+    MarkdownPreview *preview = currentRichPreview();
 
     const int kSections = qMax(1, sections);
     constexpr int kBodyLinesPerSection = 24;
@@ -179,8 +154,6 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
 
     do_output(QStringLiteral("\n[Benchmark] paste %1 lines (%2 chars) breakdown...\n")
                   .arg(totalLines).arg(payload.size()));
-    if (preview)
-        preview->resetConvertStats();
 
     auto toMs = [](qint64 ns) -> double { return static_cast<double>(ns) / 1000000.0; };
 
@@ -241,14 +214,6 @@ void MainWindow::onBenchmarkPasteBreakdown(int sections)
     do_output(QStringLiteral("  6. Qt processEvents (layout/paint):                  %1 ms\n").arg(tProcessEvents, 8, 'f', 2));
     do_output(QStringLiteral("  ------------------------------------------------------------\n"));
     do_output(QStringLiteral("  Total:                                               %1 ms\n").arg(tTotal, 8, 'f', 2));
-    if (preview) {
-        do_output(QStringLiteral("[Benchmark] Preview convert: full=%1, diff=%2 (1-line=%3, split=%4, merge=%5)\n")
-                      .arg(preview->fullConvertCount())
-                      .arg(preview->diffUpdateCount())
-                      .arg(preview->diffLineCount())
-                      .arg(preview->diffSplitCount())
-                      .arg(preview->diffMergeCount()));
-    }
 }
 
 bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &outLogPath)
@@ -275,7 +240,7 @@ bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &o
     };
     auto resolveTargetWidget = [&](const QString &focusName) -> QWidget * {
         if (focusName == QStringLiteral("preview"))
-            return currentPreviewEdit();
+            return currentRichPreview();
         if (focusName == QStringLiteral("diff"))
             return currentDiffEdit();
         return currentTextEdit();
@@ -489,8 +454,16 @@ bool MainWindow::runAutomationScript(const QString &scriptPath, const QString &o
             log(QStringLiteral("--- END EDITOR TEXT ---"));
         } else if (cmd == QStringLiteral("dump_preview")) {
             log(QStringLiteral("--- PREVIEW TEXT (L%1) ---").arg(lineNo));
-            if (MarkdownPreviewQ *prv = currentPreviewEdit())
-                log(prv->toPlainText());
+            if (MarkdownPreview *prv = currentRichPreview()) {
+                QString out;
+                const auto &blks = prv->blocks();
+                for (size_t bi = 0; bi < blks.size(); ++bi) {
+                    if (bi > 0)
+                        out.append(QChar('\n'));
+                    out.append(blks[bi].displayText);
+                }
+                log(out);
+            }
             log(QStringLiteral("--- END PREVIEW TEXT ---"));
         } else if (cmd == QStringLiteral("dump_output")) {
             log(QStringLiteral("--- OUTPUT TEXT (L%1) ---").arg(lineNo));

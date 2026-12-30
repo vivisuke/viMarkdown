@@ -35,7 +35,6 @@ class QTabWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class MarkdownPreview;
-class MarkdownPreviewQ;
 class MindMapView;
 class TextEdit;
 
@@ -72,11 +71,9 @@ private:
     TextEdit *currentTextEdit() const;
     TextEdit *currentDiffEdit() const;
     TextEdit *activeTextEdit() const;
-    MarkdownPreviewQ *currentPreviewEdit() const;
     MarkdownPreview *currentRichPreview() const;
     MindMapView *currentMindMapView() const;
     void onToggleMindMapMode(bool checked);
-    void onToggleRichTextEditPreview(bool checked);
     void syncPreviewPaneVisibility(QSplitter *splitter);
     void onFullScreenMindMapMode();
     void bindMindMapEditCallbacks(MindMapView *mm, TextEdit *edit);
@@ -136,6 +133,7 @@ private:
     void onRedo();
     void updateUndoRedoEnabled();
     void onClipboardDataChanged();
+    void flushClipboardHistory();
     void onClipboardHistory();
     void onSettings(int initialTab = -1);
     void onReplace();
@@ -254,7 +252,6 @@ private:
     bool m_lineEndHalfWidth = true;
     bool m_knuthPlassEnabled = true;
     bool m_pageLayoutMode = false;
-    bool m_useRichTextEditPreview = true;
     QAction *m_actPageLayoutMode = nullptr;
     bool m_keisenMode = false;
     bool m_thickKeisen = false;
@@ -284,6 +281,8 @@ private:
     QStringList m_replaceHist;
     QStringList m_grepDirHist;
     QStringList m_clipboardHist;
+    QTimer *m_clipboardSaveTimer = nullptr;
+    bool m_clipboardHistDirty = false;
     QChar m_cmdPrefix;
     bool m_incSearchActive = false;
     QPointer<QWidget> m_incSearchEdit;

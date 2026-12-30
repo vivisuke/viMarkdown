@@ -1,6 +1,5 @@
 #include "diff.h"
 #include "MainWindow.h"
-#include "MarkdownPreviewQ.h"
 #include "dtl/dtl.hpp"
 #include <QAction>
 #include <QApplication>
@@ -38,7 +37,6 @@ enum TabPaneIndex {
     kPaneMiniMap = 2,
     kPaneDiffEdit = 3,
     kPaneMindMap = 4,
-    kPaneRichPreview = 5,
 };
 
 enum DiffCharClass {
@@ -905,7 +903,7 @@ void MainWindow::onToggleDiffMode(bool checked)
     if (!splitter || splitter->count() < 4)
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(kPaneEditor));
-    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(kPanePreview));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(kPanePreview));
     auto *miniMap = dynamic_cast<DiffMiniMap *>(splitter->widget(kPaneMiniMap));
     auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(kPaneDiffEdit));
     if (!edit || !preview || !miniMap || !diffEdit)
@@ -928,15 +926,9 @@ void MainWindow::onToggleDiffMode(bool checked)
             if (QWidget *mm = splitter->widget(kPaneMindMap))
                 mm->hide();
         }
-        if (splitter->count() >= 6) {
-            if (QWidget *rp = splitter->widget(kPaneRichPreview))
-                rp->hide();
-        }
         miniMap->show();
         diffEdit->show();
-        if (splitter->count() >= 6)
-            splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000, 0, 0});
-        else if (splitter->count() >= 5)
+        if (splitter->count() >= 5)
             splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000, 0});
         else
             splitter->setSizes({1000, 0, kDiffMiniMapWidth, 1000});
@@ -976,19 +968,7 @@ void MainWindow::onToggleDiffMode(bool checked)
         splitter->setProperty(PROP_DIFF_PEER_ENCODING, QVariant());
         splitter->setProperty(PROP_DIFF_PEER_WITH_BOM, QVariant());
         splitter->setProperty(PROP_DIFF_PEER_USE_CRLF, QVariant());
-        if (splitter->count() >= 6) {
-            syncPreviewPaneVisibility(splitter);
-            if (!m_useRichTextEditPreview && edit->markdownHighlight())
-                preview->setMarkdown(edit->document());
-        } else {
-            preview->show();
-            if (splitter->count() >= 5)
-                splitter->setSizes({1000, 1000, 0, 0, 0});
-            else
-                splitter->setSizes({1000, 1000, 0, 0});
-            if (edit->markdownHighlight())
-                preview->setMarkdown(edit->document());
-        }
+        syncPreviewPaneVisibility(splitter);
         edit->setFocus();
         statusBar()->showMessage(tr("Diff mode: OFF"), 3000);
     }

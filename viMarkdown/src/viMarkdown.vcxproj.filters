@@ -400,9 +400,6 @@
     <ClCompile Include="MarkdownPreviewParser.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="MarkdownPreviewQ.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="MathRenderer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -517,9 +514,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="LineMgrTest.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="MarkdownPreviewQ.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="MarkdownPreviewInternal.h">

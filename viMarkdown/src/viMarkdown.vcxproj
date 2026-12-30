@@ -420,7 +420,6 @@
     <ClCompile Include="MainWindow_search.cpp" />
     <ClCompile Include="MarkdownPreview.cpp" />
     <ClCompile Include="MarkdownPreviewParser.cpp" />
-    <ClCompile Include="MarkdownPreviewQ.cpp" />
     <ClCompile Include="MathRenderer.cpp" />
     <ClCompile Include="MindMapView.cpp" />
     <ClCompile Include="RichTextEdit.cpp" />
@@ -473,7 +472,6 @@
     <ClInclude Include="LineBlock.h" />
     <ClInclude Include="LineMgr.h" />
     <ClInclude Include="LineMgrTest.h" />
-    <ClInclude Include="MarkdownPreviewQ.h" />
     <ClInclude Include="MarkdownPreviewInternal.h" />
     <ClInclude Include="MathRenderer.h" />
     <ClInclude Include="PieceTable.h" />

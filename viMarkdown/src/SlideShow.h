@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MarkdownPreviewQ.h"
+#include "MarkdownPreview.h"
 
 #include <QColor>
 #include <QStringList>
@@ -43,7 +43,7 @@ private:
 	void adjustFontSize(int deltaPt);
 	void applySlideFont();
 
-	MarkdownPreviewQ *m_preview = nullptr;
+	MarkdownPreview *m_preview = nullptr;
 	QLabel *m_hintLabel = nullptr;
 	QLabel *m_pageLabel = nullptr;
 	QStringList m_slides;

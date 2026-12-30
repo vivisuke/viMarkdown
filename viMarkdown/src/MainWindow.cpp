@@ -1,7 +1,6 @@
 #include "MainWindow.h"
 #include "LangDialog.h"
 #include "MarkdownPreview.h"
-#include "MarkdownPreviewQ.h"
 #include "MindMapView.h"
 #include "SlideShow.h"
 #include "TextEdit.h"
@@ -196,7 +195,6 @@ const QStringView KEY_EDITOR_FONT_SIZE(u"editor/fontSize");
 const QStringView KEY_PREVIEW_FONT_FAMILY(u"preview/fontFamily");
 const QStringView KEY_PREVIEW_FONT_SIZE(u"preview/fontSize");
 const QStringView KEY_PREVIEW_LINE_SPACING_PERCENT(u"preview/lineSpacingPercent");
-const QStringView KEY_PRINT_FONT_SIZE(u"print/fontSize");
 const QStringView KEY_OUTPUT_FONT_FAMILY(u"output/fontFamily");
 const QStringView KEY_OUTPUT_FONT_SIZE(u"output/fontSize");
 const QStringView KEY_TABLE_HEADER_COLOR(u"preview/tableHeaderColor");
@@ -301,7 +299,6 @@ const QStringView KEY_CLIPBOARD_HISTORY(u"edit/clipboardHistory");
 const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
 const QStringView KEY_WINDOW_STATE(u"window/state");
 const QStringView KEY_SETTINGS_LAST_TAB(u"settings/lastTab");
-const QStringView KEY_USE_RICHTEXTEDIT_PREVIEW(u"preview/useRichTextEdit");
 const QStringView KEY_USER_TYPE(u"userType");
 const QStringView KEY_AUTH_PASSWORD(u"authPassword");
 const QStringView KEY_AUTH_PASSWORD_LEN(u"authPasswordLen");
@@ -333,6 +330,7 @@ namespace {
 bool detectPreferEucJpOverSjis(QByteArrayView data, int &outEucErrors, int &outSjisErrors)
 {
     const qsizetype sampleLen = qMin<qsizetype>(data.size(), 65536);
+    const bool truncated = (sampleLen < data.size());
     int sjisScore = 0, sjisErr = 0;
     int eucScore = 0, eucErr = 0;
 
@@ -347,7 +345,13 @@ bool detectPreferEucJpOverSjis(QByteArrayView data, int &outEucErrors, int &outS
             ++i;
             continue;
         }
-        if (((b1 >= 0x81 && b1 <= 0x9F) || (b1 >= 0xE0 && b1 <= 0xFC)) && i + 1 < sampleLen) {
+        if ((b1 >= 0x81 && b1 <= 0x9F) || (b1 >= 0xE0 && b1 <= 0xFC)) {
+            if (i + 1 >= sampleLen) {
+                if (truncated)
+                    break;
+                ++sjisErr;
+                break;
+            }
             const uchar b2 = static_cast<uchar>(data[i + 1]);
             if ((b2 >= 0x40 && b2 <= 0x7E) || (b2 >= 0x80 && b2 <= 0xFC)) {
                 if (b1 >= 0x81 && b1 <= 0x83) sjisScore += 4;
@@ -368,7 +372,13 @@ bool detectPreferEucJpOverSjis(QByteArrayView data, int &outEucErrors, int &outS
             ++i;
             continue;
         }
-        if (b1 >= 0xA1 && b1 <= 0xFE && i + 1 < sampleLen) {
+        if (b1 >= 0xA1 && b1 <= 0xFE) {
+            if (i + 1 >= sampleLen) {
+                if (truncated)
+                    break;
+                ++eucErr;
+                break;
+            }
             const uchar b2 = static_cast<uchar>(data[i + 1]);
             if (b2 >= 0xA1 && b2 <= 0xFE) {
                 if (b1 == 0xA1 || b1 == 0xA2 || b1 == 0xA4 || b1 == 0xA5) eucScore += 4;
@@ -378,14 +388,26 @@ bool detectPreferEucJpOverSjis(QByteArrayView data, int &outEucErrors, int &outS
                 i += 2;
                 continue;
             }
-        } else if (b1 == 0x8E && i + 1 < sampleLen) {
+        } else if (b1 == 0x8E) {
+            if (i + 1 >= sampleLen) {
+                if (truncated)
+                    break;
+                ++eucErr;
+                break;
+            }
             const uchar b2 = static_cast<uchar>(data[i + 1]);
             if (b2 >= 0xA1 && b2 <= 0xDF) {
                 eucScore += 2;
                 i += 2;
                 continue;
             }
-        } else if (b1 == 0x8F && i + 2 < sampleLen) {
+        } else if (b1 == 0x8F) {
+            if (i + 2 >= sampleLen) {
+                if (truncated)
+                    break;
+                ++eucErr;
+                break;
+            }
             const uchar b2 = static_cast<uchar>(data[i + 1]);
             const uchar b3 = static_cast<uchar>(data[i + 2]);
             if (b2 >= 0xA1 && b2 <= 0xFE && b3 >= 0xA1 && b3 <= 0xFE) {
@@ -407,32 +429,39 @@ bool detectPreferEucJpOverSjis(QByteArrayView data, int &outEucErrors, int &outS
 }
 
 #ifdef Q_OS_WIN
-QString decodeEucJpWin(QByteArrayView bytes)
+QString decodeWinCodePage(UINT cp, QByteArrayView bytes)
 {
     if (bytes.isEmpty())
         return QString();
     const int srcLen = static_cast<int>(bytes.size());
-    const int wlen = MultiByteToWideChar(20932, 0, bytes.data(), srcLen, nullptr, 0);
+    const int wlen = MultiByteToWideChar(cp, 0, bytes.data(), srcLen, nullptr, 0);
     if (wlen <= 0)
         return QString();
     QString out(wlen, Qt::Uninitialized);
-    MultiByteToWideChar(20932, 0, bytes.data(), srcLen, reinterpret_cast<LPWSTR>(out.data()), wlen);
+    MultiByteToWideChar(cp, 0, bytes.data(), srcLen, reinterpret_cast<LPWSTR>(out.data()), wlen);
     return out;
 }
 
-QByteArray encodeEucJpWin(const QString &text, bool &outOk)
+QByteArray encodeWinCodePage(UINT cp, const QString &text, bool &outOk, bool *outLossy = nullptr)
 {
     outOk = true;
+    if (outLossy)
+        *outLossy = false;
     if (text.isEmpty())
         return QByteArray();
     const int srcLen = static_cast<int>(text.size());
-    const int blen = WideCharToMultiByte(20932, 0, reinterpret_cast<LPCWCH>(text.utf16()), srcLen, nullptr, 0, nullptr, nullptr);
+    const int blen = WideCharToMultiByte(cp, 0, reinterpret_cast<LPCWCH>(text.utf16()), srcLen, nullptr, 0, nullptr, nullptr);
     if (blen <= 0) {
         outOk = false;
         return QByteArray();
     }
     QByteArray out(blen, Qt::Uninitialized);
-    WideCharToMultiByte(20932, 0, reinterpret_cast<LPCWCH>(text.utf16()), srcLen, out.data(), blen, nullptr, nullptr);
+    WideCharToMultiByte(cp, 0, reinterpret_cast<LPCWCH>(text.utf16()), srcLen, out.data(), blen, nullptr, nullptr);
+    if (outLossy) {
+        const QString roundTrip = decodeWinCodePage(cp, out);
+        if (roundTrip != text)
+            *outLossy = true;
+    }
     return out;
 }
 #endif
@@ -499,22 +528,27 @@ bool readTextFileWithMeta(const QString &filePath, QString &content,
         const bool preferEuc = detectPreferEucJpOverSjis(payload, eucErr, sjisErr);
 #ifdef Q_OS_WIN
         if (preferEuc) {
-            const QString eucDecoded = decodeEucJpWin(payload);
+            const QString eucDecoded = decodeWinCodePage(20932, payload);
             if (!eucDecoded.isEmpty() || payload.isEmpty()) {
                 encoding = kEncodingEucJp;
                 decoded = eucDecoded;
                 decodeErr = (eucErr > 0);
             }
+        } else {
+            const QString sjisDecoded = decodeWinCodePage(932, payload);
+            if (!sjisDecoded.isEmpty() || payload.isEmpty()) {
+                encoding = static_cast<int>(QStringConverter::System);
+                decoded = sjisDecoded;
+                decodeErr = (sjisErr > 0);
+            }
         }
 #else
         Q_UNUSED(preferEuc);
+        encoding = static_cast<int>(QStringConverter::System);
+        QStringDecoder sysDec(QStringConverter::System);
+        decoded = sysDec.decode(payload);
+        decodeErr = sysDec.hasError();
 #endif
-        if (encoding != kEncodingEucJp) {
-            encoding = static_cast<int>(QStringConverter::System);
-            QStringDecoder sysDec(QStringConverter::System);
-            decoded = sysDec.decode(payload);
-            decodeErr = sysDec.hasError();
-        }
     }
     if (outDecodeError)
         *outDecodeError = decodeErr;
@@ -975,7 +1009,6 @@ MainWindow::MainWindow(QWidget *parent)
         m_printHF.skipFirstPage = settings.value(KEY_PRINT_HF_SKIP_FIRST, m_printHF.skipFirstPage).toBool();
         m_headingStyle = loadHeadingStyle(settings);
         m_pageLayoutMode = settings.value(KEY_PAGE_LAYOUT_MODE, false).toBool();
-        m_useRichTextEditPreview = settings.value(KEY_USE_RICHTEXTEDIT_PREVIEW, true).toBool();
         m_searchIgnoreCase = settings.value(KEY_SEARCH_IGNORE_CASE, true).toBool();
         m_searchRegExp = settings.value(KEY_SEARCH_REGEXP, true).toBool();
         m_grepSubDir = settings.value(KEY_GREP_SUBDIR, false).toBool();
@@ -1186,16 +1219,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_tabWidget) {
             for (int i = 0; i < m_tabWidget->count(); ++i) {
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                    auto *ed = dynamic_cast<TextEdit *>(sp->widget(0));
-                    if (auto *pv = dynamic_cast<MarkdownPreviewQ *>(sp->widget(1))) {
+                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1)))
                         pv->setPageLayoutMode(m_pageLayoutMode);
-                        if (ed && ed->markdownHighlight() && !ed->isDiffMode())
-                            pv->setMarkdown(ed->document());
-                    }
-                    if (sp->count() >= 6) {
-                        if (auto *proto = dynamic_cast<MarkdownPreview *>(sp->widget(5)))
-                            proto->setPageLayoutMode(m_pageLayoutMode);
-                    }
                 }
             }
         }
@@ -1225,7 +1250,7 @@ MainWindow::MainWindow(QWidget *parent)
                 onMindMap = mm;
                 break;
             }
-            if (dynamic_cast<MarkdownPreview *>(w) || dynamic_cast<MarkdownPreviewQ *>(w)) {
+            if (dynamic_cast<MarkdownPreview *>(w)) {
                 onPreview = true;
                 break;
             }
@@ -1496,7 +1521,6 @@ MainWindow::MainWindow(QWidget *parent)
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->cut(); return; }
             if (auto *rp = focusedRichPreview(fw)) { rp->cutToSource(); return; }
-            if (auto *prev = dynamic_cast<MarkdownPreviewQ *>(fw)) { prev->cutToSource(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->cut(); return; }
             if (qobject_cast<QPlainTextEdit *>(fw)) return;
         }
@@ -1517,7 +1541,6 @@ MainWindow::MainWindow(QWidget *parent)
         if (QWidget *fw = QApplication::focusWidget()) {
             if (auto *le = qobject_cast<QLineEdit *>(fw)) { le->paste(); return; }
             if (auto *rp = focusedRichPreview(fw)) { rp->pasteToSource(); return; }
-            if (auto *prev = dynamic_cast<MarkdownPreviewQ *>(fw)) { prev->pasteToSource(); return; }
             if (auto *te = qobject_cast<QTextEdit *>(fw)) { te->paste(); return; }
             if (qobject_cast<QPlainTextEdit *>(fw)) return;
         }
@@ -1674,13 +1697,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (mindMap && fw && (fw == mindMap || mindMap->isAncestorOf(fw)))
             return;
         MarkdownPreview *richPreview = currentRichPreview();
-        MarkdownPreviewQ *preview = currentPreviewEdit();
         if (richPreview && fw && (fw == richPreview || richPreview->isAncestorOf(fw))) {
             const int ln = edit->document()->lineMgr().lineAtPos(richPreview->currentSrcPos());
-            edit->toggleCheckboxAtLine(ln);
-        } else if (preview && fw && (fw == preview || preview->isAncestorOf(fw))) {
-            const int srcPos = preview->prvToSrcPos(preview->textCursor().position());
-            const int ln = edit->document()->lineMgr().lineAtPos(srcPos);
             edit->toggleCheckboxAtLine(ln);
         } else if (TextEdit *active = activeTextEdit()) {
             active->toggleCheckboxAtCursor();
@@ -1824,8 +1842,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(ui->action_TestDiff, &QAction::triggered, this, &MainWindow::onAction_TestDiff);
     connect(ui->action_TestCursorSync, &QAction::triggered, this, &MainWindow::onAction_TestCursorSync);
-    ui->action_TestRichTextEdit->setChecked(m_useRichTextEditPreview);
-    connect(ui->action_TestRichTextEdit, &QAction::toggled, this, &MainWindow::onToggleRichTextEditPreview);
+    ui->action_TestRichTextEdit->setVisible(false);
     connect(ui->action_BenchmarkPushFront, &QAction::triggered, this, [this]() { onBenchmarkPushFront(4); });
     connect(ui->action_BenchmarkPushBack, &QAction::triggered, this, [this]() { onBenchmarkPushBack(4); });
     connect(ui->action_BenchmarkPushFront1000, &QAction::triggered, this, [this]() { onBenchmarkPushFront(40); });
@@ -1886,7 +1903,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->setSavedLineColor(tc.savedLine);
     edit->setModifiedLineColor(tc.modifiedLine);
 
-    auto *preview = new MarkdownPreviewQ(splitter);
+    auto *preview = new MarkdownPreview(splitter);
     preview->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
     {
         QFont pf = preview->font();
@@ -1896,14 +1913,20 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             m_previewFontFamily = pf.family();
         pf.setPointSize(m_previewFontSize);
         preview->setFont(pf);
-        preview->document()->setDefaultFont(pf);
         preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
         preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
         preview->setHeadingStyle(m_headingStyle, isSystemDarkMode());
+        preview->setZoomPercent(m_previewZoomPercent);
         preview->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
         preview->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
+        preview->setPrintColumns(m_printColumns);
+        preview->setJustifyBody(m_justifyBody);
+        preview->setJaEnSpacingDiv(m_jaEnSpacingDiv);
+        preview->setHangingPunctuation(m_hangingPunctuation);
+        preview->setLineEndHalfWidth(m_lineEndHalfWidth);
+        preview->setLineSpacingPercent(m_previewLineSpacingPercent);
+        preview->setKnuthPlassEnabled(m_knuthPlassEnabled);
         preview->setPrintHeaderFooter(m_printHF);
-        preview->setZoomPercent(m_previewZoomPercent);
         preview->setPageLayoutMode(m_pageLayoutMode);
     }
     preview->setCheckboxToggledCallback([edit](int line, bool checked) {
@@ -1917,6 +1940,12 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
             edit->redo();
         else
             edit->undo();
+    });
+    preview->setIndentCallback([edit](bool unindent) {
+        if (unindent)
+            edit->unindent();
+        else
+            edit->indent();
     });
 
     auto *miniMap = new DiffMiniMap(splitter);
@@ -1987,7 +2016,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
     });
     connect(preview->verticalScrollBar(), &QScrollBar::valueChanged, edit, [splitter, edit, preview](int val) {
-        if (splitter->property(PROP_SYNCING_SCROLL).toBool() || !edit->markdownHighlight() || edit->isDiffMode())
+        if (splitter->property(PROP_SYNCING_SCROLL).toBool() || !edit->markdownHighlight() || edit->isDiffMode() || !preview->isVisible())
             return;
         QScrollBar *editSb = edit->verticalScrollBar();
         QScrollBar *prevSb = preview->verticalScrollBar();
@@ -2023,95 +2052,11 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         if (focusEditor)
             edit->setFocus();
     });
-    auto *previewProto = new MarkdownPreview(splitter);
-    previewProto->setPlaceholderText(tr("You can also make simple edits (insert/delete text) here."));
-    previewProto->setFont(preview->font());
-    previewProto->setBaseUrl(preview->document()->baseUrl());
-    previewProto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
-    previewProto->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
-    previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
-    previewProto->setZoomPercent(m_previewZoomPercent);
-    previewProto->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
-    previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
-    previewProto->setPrintColumns(m_printColumns);
-    previewProto->setJustifyBody(m_justifyBody);
-    previewProto->setJaEnSpacingDiv(m_jaEnSpacingDiv);
-    previewProto->setHangingPunctuation(m_hangingPunctuation);
-    previewProto->setLineEndHalfWidth(m_lineEndHalfWidth);
-    previewProto->setLineSpacingPercent(m_previewLineSpacingPercent);
-    previewProto->setKnuthPlassEnabled(m_knuthPlassEnabled);
-    previewProto->setPrintHeaderFooter(m_printHF);
-    previewProto->setPageLayoutMode(m_pageLayoutMode);
-    previewProto->setCheckboxToggledCallback([edit](int line, bool checked) {
-        edit->toggleCheckboxAtLine(line, checked);
-    });
-    previewProto->setEditCallback([edit](int srcStart, int srcEnd, const QString &text) {
-        edit->applyPreviewEdit(srcStart, srcEnd, text);
-    });
-    previewProto->setUndoRedoCallback([edit](bool isRedo) {
-        if (isRedo)
-            edit->redo();
-        else
-            edit->undo();
-    });
-    previewProto->setIndentCallback([edit](bool unindent) {
-        if (unindent)
-            edit->unindent();
-        else
-            edit->indent();
-    });
-    connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, previewProto, [splitter, edit, previewProto](int val) {
-        if (splitter->property(PROP_SYNCING_SCROLL).toBool() || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())
-            return;
-        QScrollBar *editSb = edit->verticalScrollBar();
-        QScrollBar *prevSb = previewProto->verticalScrollBar();
-        if (!editSb || !prevSb)
-            return;
-        ScrollSyncGuard scrollGuard(splitter);
-        if (editSb->maximum() <= 0 || val <= editSb->minimum()) {
-            prevSb->setValue(prevSb->minimum());
-        } else if (val >= editSb->maximum()) {
-            prevSb->setValue(prevSb->maximum());
-        } else {
-            const ViewLineMgr &mgr = edit->document()->lineMgr();
-            const int ln = mgr.viewLineToLine(val);
-            const int firstVl = mgr.lineToViewLine(ln);
-            const int nVl = mgr.viewLineCountIn(ln);
-            const qreal frac = (nVl > 1) ? qreal(val - firstVl) / qreal(nVl) : 0.0;
-            previewProto->scrollToSourceLine(ln, frac);
-        }
-    });
-    connect(previewProto->verticalScrollBar(), &QScrollBar::valueChanged, edit, [splitter, edit, previewProto](int val) {
-        if (splitter->property(PROP_SYNCING_SCROLL).toBool() || !edit->markdownHighlight() || edit->isDiffMode() || !previewProto->isVisible())
-            return;
-        QScrollBar *editSb = edit->verticalScrollBar();
-        QScrollBar *prevSb = previewProto->verticalScrollBar();
-        if (!editSb || !prevSb)
-            return;
-        ScrollSyncGuard scrollGuard(splitter);
-        if (prevSb->maximum() <= 0 || val <= prevSb->minimum()) {
-            editSb->setValue(editSb->minimum());
-        } else if (val >= prevSb->maximum()) {
-            editSb->setValue(editSb->maximum());
-        } else {
-            int srcLine = 0;
-            qreal frac = 0.0;
-            if (previewProto->topSourceLine(srcLine, frac)) {
-                const ViewLineMgr &mgr = edit->document()->lineMgr();
-                const int clampedLine = qBound(0, srcLine, qMax(0, mgr.lineCount() - 1));
-                const int firstVl = mgr.lineToViewLine(clampedLine);
-                const int nVl = mgr.viewLineCountIn(clampedLine);
-                const int targetVl = firstVl + qBound(0, static_cast<int>(frac * nVl), qMax(0, nVl - 1));
-                editSb->setValue(qBound(editSb->minimum(), targetVl, editSb->maximum()));
-            }
-        }
-    });
     splitter->addWidget(edit);
     splitter->addWidget(preview);
     splitter->addWidget(miniMap);
     splitter->addWidget(diffEdit);
     splitter->addWidget(mindMap);
-    splitter->addWidget(previewProto);
     miniMap->hide();
     diffEdit->hide();
     mindMap->hide();
@@ -2121,15 +2066,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     splitter->setStretchFactor(2, 0);
     splitter->setStretchFactor(3, 1);
     splitter->setStretchFactor(4, 1);
-    splitter->setStretchFactor(5, 1);
-    if (m_useRichTextEditPreview) {
-        preview->hide();
-        previewProto->show();
-        splitter->setSizes({1000, 0, 0, 0, 0, 1000});
-    } else {
-        previewProto->hide();
-        splitter->setSizes({1000, 1000, 0, 0, 0, 0});
-    }
+    splitter->setSizes({1000, 1000, 0, 0, 0});
     splitter->setProperty(PROP_FILE_PATH, filePath);
     splitter->setProperty(PROP_BASE_TITLE, title);
     splitter->setProperty(PROP_DIFF_MODE, false);
@@ -2150,7 +2087,7 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
     if (!splitter || splitter->count() < 5)
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
     auto *diffEdit = dynamic_cast<TextEdit *>(splitter->widget(3));
     auto *mindMap = dynamic_cast<MindMapView *>(splitter->widget(4));
     if (!edit || !preview || !diffEdit || !mindMap)
@@ -2231,34 +2168,6 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
     preview->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
         recordJump(splitter, fromPos, splitter, toPos);
     });
-    if (splitter->count() >= 6) {
-        if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
-            proto->setFontSizeChangeCallback([this](int delta) {
-                const int newSize = qBound(3, m_previewFontSize + delta, 64);
-                if (newSize != m_previewFontSize) {
-                    applyPreviewFont(m_previewFontFamily, newSize);
-                    QSettings settings;
-                    settings.setValue(KEY_PREVIEW_FONT_SIZE, m_previewFontSize);
-                }
-                statusBar()->showMessage(tr("Preview Font Size: %1 pt").arg(m_previewFontSize), 5000);
-            });
-            proto->setZoomChangeCallback([this](int deltaPercent) {
-                const int newZoom = (deltaPercent == 0) ? 100 : qBound(10, m_previewZoomPercent + deltaPercent, 300);
-                if (newZoom != m_previewZoomPercent)
-                    applyPreviewZoom(newZoom);
-                statusBar()->showMessage(tr("Preview Zoom: %1%").arg(m_previewZoomPercent), 5000);
-            });
-            proto->setLinkHoveredCallback([this](const QString &href) {
-                if (href.isEmpty())
-                    statusBar()->clearMessage();
-                else
-                    statusBar()->showMessage(href);
-            });
-            proto->setAnchorJumpedCallback([this, splitter](int fromPos, int toPos) {
-                recordJump(splitter, fromPos, splitter, toPos);
-            });
-        }
-    }
 
     auto syncingCursor = std::make_shared<bool>(false);
     edit->setTextChangedCallback([this, splitter, edit, preview, syncingCursor]() {
@@ -2276,22 +2185,12 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
                 headingsChanged = true;
                 const bool prevSyncing = *syncingCursor;
                 *syncingCursor = true;
-                if (m_useRichTextEditPreview && splitter->count() >= 6) {
-                    if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                        proto->updateMarkdown(edit->document(), hintLine, &headingsChanged);
-                } else {
-                    preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
-                }
+                preview->updateMarkdown(edit->document(), hintLine, &headingsChanged);
                 if (!prevSyncing) {
                     ScrollSyncGuard scrollGuard(splitter);
                     const int srcPos = static_cast<int>(tc.position());
                     const int srcAnc = tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1;
-                    if (m_useRichTextEditPreview && splitter->count() >= 6) {
-                        if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                            proto->setCursorFromSrcPos(srcPos, srcAnc);
-                    } else {
-                        preview->setCursorFromSrcPos(srcPos, srcAnc);
-                    }
+                    preview->setCursorFromSrcPos(srcPos, srcAnc);
                 }
                 *syncingCursor = prevSyncing;
             }
@@ -2354,48 +2253,24 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
             const TextCursor tc = edit->textCursor();
             const int srcPos = static_cast<int>(tc.position());
             const int srcAnc = tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1;
-            if (m_useRichTextEditPreview && splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                    proto->setCursorFromSrcPos(srcPos, srcAnc);
-            } else {
-                preview->setCursorFromSrcPos(srcPos, srcAnc);
-            }
+            preview->setCursorFromSrcPos(srcPos, srcAnc);
         }
         *syncingCursor = false;
     });
-    QObject::disconnect(preview, &QTextEdit::cursorPositionChanged, edit, nullptr);
-    connect(preview, &QTextEdit::cursorPositionChanged, edit, [splitter, edit, preview, syncingCursor]() {
+    QObject::disconnect(preview, &RichTextEdit::cursorPositionChanged, edit, nullptr);
+    connect(preview, &RichTextEdit::cursorPositionChanged, edit, [splitter, edit, preview, syncingCursor]() {
         if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode() || !preview->isVisible())
             return;
         *syncingCursor = true;
         {
             ScrollSyncGuard scrollGuard(splitter);
-            const QTextCursor pc = preview->textCursor();
             const int srcPos = preview->currentSrcPos();
-            const int srcAnchor = pc.hasSelection() ? preview->prvToSrcPos(pc.anchor()) : -1;
+            const int srcAnchor = preview->hasSelection() ? preview->currentSrcAnchor() : -1;
             edit->setCursorPosition(srcPos, srcAnchor);
             edit->ensureCursorVisible();
         }
         *syncingCursor = false;
     });
-    if (splitter->count() >= 6) {
-        if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
-            QObject::disconnect(proto, &RichTextEdit::cursorPositionChanged, edit, nullptr);
-            connect(proto, &RichTextEdit::cursorPositionChanged, edit, [splitter, edit, proto, syncingCursor]() {
-                if (*syncingCursor || !edit->markdownHighlight() || edit->isDiffMode() || !proto->isVisible())
-                    return;
-                *syncingCursor = true;
-                {
-                    ScrollSyncGuard scrollGuard(splitter);
-                    const int srcPos = proto->currentSrcPos();
-                    const int srcAnchor = proto->hasSelection() ? proto->currentSrcAnchor() : -1;
-                    edit->setCursorPosition(srcPos, srcAnchor);
-                    edit->ensureCursorVisible();
-                }
-                *syncingCursor = false;
-            });
-        }
-    }
     edit->setFontSizeChangeCallback([this](int delta) {
         const int newSize = qBound(3, m_editorFontSize + delta, 64);
         if (newSize != m_editorFontSize) {
@@ -2630,20 +2505,12 @@ TextEdit *MainWindow::activeTextEdit() const
     return currentTextEdit();
 }
 
-MarkdownPreviewQ *MainWindow::currentPreviewEdit() const
-{
-    if (!m_tabWidget)
-        return nullptr;
-    auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
-    return splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
-}
-
 MarkdownPreview *MainWindow::currentRichPreview() const
 {
     if (!m_tabWidget)
         return nullptr;
     auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->currentWidget());
-    return (splitter && splitter->count() >= 6) ? dynamic_cast<MarkdownPreview *>(splitter->widget(5)) : nullptr;
+    return splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
 }
 
 MindMapView *MainWindow::currentMindMapView() const
@@ -2849,9 +2716,8 @@ void MainWindow::onToggleMindMapMode(bool checked)
     if (!splitter || splitter->count() < 5)
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1));
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
     auto *mm = dynamic_cast<MindMapView *>(splitter->widget(4));
-    auto *previewProto = (splitter->count() >= 6) ? dynamic_cast<MarkdownPreview *>(splitter->widget(5)) : nullptr;
     if (!edit || !preview || !mm)
         return;
 
@@ -2872,12 +2738,11 @@ void MainWindow::onToggleMindMapMode(bool checked)
     splitter->setProperty(PROP_MINDMAP_MODE, checked);
     if (checked) {
         preview->hide();
-        if (previewProto) previewProto->hide();
         mm->show();
         updateMindMapForTab(splitter);
         mm->resetView();
         const int w = qMax(200, splitter->width());
-        splitter->setSizes({w / 2, 0, 0, 0, w - w / 2, 0});
+        splitter->setSizes({w / 2, 0, 0, 0, w - w / 2});
     } else {
         mm->hide();
         syncPreviewPaneVisibility(splitter);
@@ -2886,55 +2751,27 @@ void MainWindow::onToggleMindMapMode(bool checked)
 
 void MainWindow::syncPreviewPaneVisibility(QSplitter *splitter)
 {
-    if (!splitter || splitter->count() < 6)
+    if (!splitter || splitter->count() < 5)
         return;
     if (splitter->property(PROP_DIFF_MODE).toBool() || splitter->property(PROP_MINDMAP_MODE).toBool())
         return;
     auto *edit = dynamic_cast<TextEdit *>(splitter->widget(0));
-    auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1));
-    auto *previewProto = dynamic_cast<MarkdownPreview *>(splitter->widget(5));
-    if (!edit || !preview || !previewProto)
+    auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1));
+    if (!edit || !preview)
         return;
 
     const int w = qMax(200, splitter->width());
     if (!edit->markdownHighlight()) {
         preview->hide();
-        previewProto->hide();
-        splitter->setSizes({w, 0, 0, 0, 0, 0});
-    } else if (m_useRichTextEditPreview) {
-        preview->hide();
-        previewProto->setFont(preview->font());
-        previewProto->setBaseUrl(preview->document()->baseUrl());
-        previewProto->setHeadingStyle(m_headingStyle, isSystemDarkMode());
-        previewProto->setZoomPercent(m_previewZoomPercent);
-        previewProto->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
-        previewProto->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
-        previewProto->setPrintHeaderFooter(m_printHF);
-        previewProto->setPageLayoutMode(m_pageLayoutMode);
-        previewProto->setMarkdown(edit->document());
+        splitter->setSizes({w, 0, 0, 0, 0});
+    } else {
+        preview->setMarkdown(edit->document());
         const TextCursor tc = edit->textCursor();
-        previewProto->setCursorFromSrcPos(
+        preview->setCursorFromSrcPos(
             static_cast<int>(tc.position()),
             tc.hasSelection() ? static_cast<int>(tc.anchor()) : -1);
-        previewProto->show();
-        splitter->setSizes({w / 2, 0, 0, 0, 0, w - w / 2});
-    } else {
-        previewProto->hide();
-        preview->setMarkdown(edit->document());
         preview->show();
-        splitter->setSizes({w / 2, w - w / 2, 0, 0, 0, 0});
-    }
-}
-
-void MainWindow::onToggleRichTextEditPreview(bool checked)
-{
-    m_useRichTextEditPreview = checked;
-    QSettings().setValue(KEY_USE_RICHTEXTEDIT_PREVIEW, m_useRichTextEditPreview);
-    if (!m_tabWidget)
-        return;
-    for (int i = 0; i < m_tabWidget->count(); ++i) {
-        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i)))
-            syncPreviewPaneVisibility(splitter);
+        splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
     }
 }
 
@@ -3135,7 +2972,7 @@ void MainWindow::onSwitchPane()
 {
     TextEdit *edit = currentTextEdit();
     TextEdit *diffEdit = currentDiffEdit();
-    MarkdownPreviewQ *preview = currentPreviewEdit();
+    MarkdownPreview *preview = currentRichPreview();
     MindMapView *mindMap = currentMindMapView();
     QWidget *fw = QApplication::focusWidget();
     const bool focusInEdit = edit && fw && (fw == edit || edit->isAncestorOf(fw));
@@ -3161,21 +2998,16 @@ void MainWindow::onSwitchPane()
         }
         return;
     }
-    QWidget *activePreview = (m_useRichTextEditPreview && currentRichPreview())
-        ? static_cast<QWidget *>(currentRichPreview())
-        : static_cast<QWidget *>(preview);
-    if (!edit && !activePreview)
+    if (!edit && !preview)
         return;
-    if (focusInEdit && activePreview && activePreview->isVisible()) {
-        activePreview->setFocus();
-        if (auto *rp = dynamic_cast<MarkdownPreview *>(activePreview)) {
-            ScrollSyncGuard syncGuard(m_tabWidget ? m_tabWidget->currentWidget() : nullptr);
-            rp->ensureCursorVisible();
-        }
+    if (focusInEdit && preview && preview->isVisible()) {
+        preview->setFocus();
+        ScrollSyncGuard syncGuard(m_tabWidget ? m_tabWidget->currentWidget() : nullptr);
+        preview->ensureCursorVisible();
     } else if (edit) {
         focusEditorAndReveal(edit);
-    } else if (activePreview) {
-        activePreview->setFocus();
+    } else if (preview) {
+        preview->setFocus();
     }
 }
 
@@ -3201,7 +3033,16 @@ bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
             return false;
     }
     filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
-    if (findTabByFilePath(filePath) >= 0) {
+    bool alreadyOpen = (findTabByFilePath(filePath) >= 0);
+    if (!alreadyOpen) {
+        for (QWidget *topW : QApplication::topLevelWidgets()) {
+            if (auto *otherWin = qobject_cast<MainWindow *>(topW); otherWin && otherWin != this && otherWin->findTabByFilePath(filePath) >= 0) {
+                alreadyOpen = true;
+                break;
+            }
+        }
+    }
+    if (alreadyOpen) {
         QMessageBox::warning(this, tr("Save Error"),
             tr("Cannot overwrite a file that is currently open in a tab:\n%1").arg(filePath));
         return false;
@@ -3235,8 +3076,20 @@ bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
     }
     bool writeOk = true;
 #ifdef Q_OS_WIN
-    if (encoding == kEncodingEucJp) {
-        const QByteArray bytes = encodeEucJpWin(outText, writeOk);
+    if (encoding == kEncodingEucJp || encoding == static_cast<int>(QStringConverter::System)) {
+        const UINT cp = (encoding == kEncodingEucJp) ? 20932u : 932u;
+        bool lossy = false;
+        const QByteArray bytes = encodeWinCodePage(cp, outText, writeOk, &lossy);
+        if (writeOk && lossy) {
+            const QString encName = (encoding == kEncodingEucJp) ? QStringLiteral("EUC-JP") : QStringLiteral("Shift-JIS");
+            const auto ans = QMessageBox::warning(this, tr("Encoding Warning"),
+                tr("Some characters cannot be represented in %1 and will be replaced with '?'.\nContinue saving?").arg(encName),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) {
+                file.cancelWriting();
+                return false;
+            }
+        }
         if (writeOk && !bytes.isEmpty() && file.write(bytes) != bytes.size())
             writeOk = false;
     } else
@@ -3321,6 +3174,8 @@ void MainWindow::closeTabForce(int index)
         return;
     QWidget *w = m_tabWidget->widget(index);
     const QString oldPath = w ? w->property(PROP_FILE_PATH).toString() : QString();
+    if (m_fullScreenMindMapTab == w && m_fullScreenMindMapWin)
+        m_fullScreenMindMapWin->close();
     if (m_pendingDiffTab == w) {
         if (m_diffTimer)
             m_diffTimer->stop();
@@ -3392,7 +3247,7 @@ void MainWindow::applyActiveThemeColors()
         const bool dark = isSystemDarkMode();
         for (int i = 0; i < m_tabWidget->count(); ++i) {
             if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
+                if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
                     preview->setHeadingStyle(m_headingStyle, dark);
             }
         }
@@ -3495,17 +3350,9 @@ void MainWindow::applyTableColors(const QColor &header, const QColor &zebra1, co
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
-        auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
-        auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
-        if (preview) {
-            preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
-            if (edit && edit->markdownHighlight())
-                preview->setMarkdown(edit->document());
-        }
-        if (splitter && splitter->count() >= 6) {
-            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                proto->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                preview->setTableColors(tc.tableHeader, tc.tableZebra1, tc.tableZebra2);
         }
     }
 }
@@ -3518,12 +3365,9 @@ void MainWindow::applyPreviewBlockBgColors(const QColor &codeBg, const QColor &q
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
-        auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
-        if (auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr)
-            preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
-        if (splitter && splitter->count() >= 6) {
-            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                proto->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                preview->setBlockBgColors(tc.codeBlockBg, tc.quoteBg);
         }
     }
 }
@@ -3535,17 +3379,9 @@ void MainWindow::applyHeadingStyle(const MarkdownPreview::HeadingStyle &style)
         return;
     const bool dark = isSystemDarkMode();
     for (int i = 0; i < m_tabWidget->count(); ++i) {
-        auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
-        auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
-        if (preview) {
-            preview->setHeadingStyle(m_headingStyle, dark);
-            if (edit && edit->markdownHighlight())
-                preview->setMarkdown(edit->document());
-        }
-        if (splitter && splitter->count() >= 6) {
-            if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                proto->setHeadingStyle(m_headingStyle, dark);
+        if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                preview->setHeadingStyle(m_headingStyle, dark);
         }
     }
 }
@@ -3584,23 +3420,15 @@ void MainWindow::applyPreviewFont(const QString &family, int pointSize)
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i));
         auto *edit = splitter ? dynamic_cast<TextEdit *>(splitter->widget(0)) : nullptr;
-        auto *preview = splitter ? dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)) : nullptr;
+        auto *preview = splitter ? dynamic_cast<MarkdownPreview *>(splitter->widget(1)) : nullptr;
         if (preview) {
             QFont f = preview->font();
             if (!m_previewFontFamily.isEmpty())
                 f.setFamily(m_previewFontFamily);
             f.setPointSize(m_previewFontSize);
             preview->setFont(f);
-            preview->document()->setDefaultFont(f);
             if (edit && edit->markdownHighlight())
                 preview->setMarkdown(edit->document());
-            if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
-                    proto->setFont(f);
-                    if (edit && edit->markdownHighlight() && m_useRichTextEditPreview)
-                        proto->setMarkdown(edit->document());
-                }
-            }
         }
     }
 }
@@ -3612,10 +3440,8 @@ void MainWindow::applyPreviewLineSpacing(int percent)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-            if (splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                    proto->setLineSpacingPercent(m_previewLineSpacingPercent);
-            }
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
+                preview->setLineSpacingPercent(m_previewLineSpacingPercent);
         }
     }
 }
@@ -3627,12 +3453,8 @@ void MainWindow::applyPreviewZoom(int percent)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
                 preview->setZoomPercent(m_previewZoomPercent);
-            if (splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                    proto->setZoomPercent(m_previewZoomPercent);
-            }
         }
     }
 }
@@ -3643,12 +3465,8 @@ void MainWindow::applyPrintHeaderFooter()
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
         if (auto *splitter = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1)))
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)))
                 preview->setPrintHeaderFooter(m_printHF);
-            if (splitter->count() >= 6) {
-                if (auto *rich = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                    rich->setPrintHeaderFooter(m_printHF);
-            }
         }
     }
 }
@@ -3921,7 +3739,7 @@ void MainWindow::onSettings(int initialTab)
         m_lightColors.modifiedLine, m_darkColors.modifiedLine, applyLineNumColorsNow);
     groupsRow->addWidget(editorGroup, 1);
 
-    auto *previewGroup = new QGroupBox(tr("Preview"), &dlg);
+    auto *previewGroup = new QGroupBox(tr("Preview"), fontColorPage);
     auto *previewForm = new QFormLayout(previewGroup);
     auto *previewFontCombo = new QFontComboBox(previewGroup);
     if (!m_previewFontFamily.isEmpty())
@@ -4575,21 +4393,15 @@ void MainWindow::onSettings(int initialTab)
                 if (TextEdit *ed = textEditAt(i))
                     ed->setAutoSvgCompleter(m_autoSvgCompleter);
                 if (auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(i))) {
-                    if (auto *pv = dynamic_cast<MarkdownPreviewQ *>(sp->widget(1))) {
+                    if (auto *pv = dynamic_cast<MarkdownPreview *>(sp->widget(1))) {
                         pv->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
                         pv->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
-                    }
-                    if (sp->count() >= 6) {
-                        if (auto *rich = dynamic_cast<MarkdownPreview *>(sp->widget(5))) {
-                            rich->setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
-                            rich->setPrintPageFormat(m_printPageSizeId, m_printLandscape);
-                            rich->setPrintColumns(m_printColumns);
-                            rich->setJustifyBody(m_justifyBody);
-                            rich->setJaEnSpacingDiv(m_jaEnSpacingDiv);
-                            rich->setHangingPunctuation(m_hangingPunctuation);
-                            rich->setLineEndHalfWidth(m_lineEndHalfWidth);
-                            rich->setKnuthPlassEnabled(m_knuthPlassEnabled);
-                        }
+                        pv->setPrintColumns(m_printColumns);
+                        pv->setJustifyBody(m_justifyBody);
+                        pv->setJaEnSpacingDiv(m_jaEnSpacingDiv);
+                        pv->setHangingPunctuation(m_hangingPunctuation);
+                        pv->setLineEndHalfWidth(m_lineEndHalfWidth);
+                        pv->setKnuthPlassEnabled(m_knuthPlassEnabled);
                     }
                 }
             }
@@ -4670,8 +4482,24 @@ void MainWindow::onSettings(int initialTab)
         m_lightColors = origLightColors;
         m_darkColors = origDarkColors;
         m_headingStyle = origHeadingStyle;
+        applyHeadingStyle(origHeadingStyle);
         applyActiveThemeColors();
     }
+}
+
+void MainWindow::flushClipboardHistory()
+{
+    if (!m_clipboardHistDirty)
+        return;
+    m_clipboardHistDirty = false;
+    QStringList toSave;
+    toSave.reserve(m_clipboardHist.size());
+    for (const QString &s : m_clipboardHist) {
+        if (s.size() <= 65536)
+            toSave.append(s);
+    }
+    QSettings settings;
+    settings.setValue(KEY_CLIPBOARD_HISTORY, toSave);
 }
 
 void MainWindow::onClipboardDataChanged()
@@ -4690,14 +4518,14 @@ void MainWindow::onClipboardDataChanged()
     while (m_clipboardHist.size() > 50)
         m_clipboardHist.pop_back();
 
-    QStringList toSave;
-    toSave.reserve(m_clipboardHist.size());
-    for (const QString &s : m_clipboardHist) {
-        if (s.size() <= 65536)
-            toSave.append(s);
+    m_clipboardHistDirty = true;
+    if (!m_clipboardSaveTimer) {
+        m_clipboardSaveTimer = new QTimer(this);
+        m_clipboardSaveTimer->setSingleShot(true);
+        m_clipboardSaveTimer->setInterval(2000);
+        connect(m_clipboardSaveTimer, &QTimer::timeout, this, &MainWindow::flushClipboardHistory);
     }
-    QSettings settings;
-    settings.setValue(KEY_CLIPBOARD_HISTORY, toSave);
+    m_clipboardSaveTimer->start();
 }
 
 void MainWindow::onClipboardHistory()
@@ -5037,7 +4865,14 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     if (isNewPath) {
         filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
         const int other = findTabByFilePath(filePath);
-        if (other >= 0 && other != index) {
+        bool openInOtherWin = false;
+        for (QWidget *topW : QApplication::topLevelWidgets()) {
+            if (auto *otherWin = qobject_cast<MainWindow *>(topW); otherWin && otherWin != this && otherWin->findTabByFilePath(filePath) >= 0) {
+                openInOtherWin = true;
+                break;
+            }
+        }
+        if ((other >= 0 && other != index) || openInOtherWin) {
             QMessageBox::warning(this, tr("Save Error"),
                 tr("The file is already open in another tab:\n%1").arg(filePath));
             return false;
@@ -5075,8 +4910,21 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     }
     bool writeOk = true;
 #ifdef Q_OS_WIN
-    if (encoding == kEncodingEucJp) {
-        const QByteArray bytes = encodeEucJpWin(outText, writeOk);
+    if (encoding == kEncodingEucJp || encoding == static_cast<int>(QStringConverter::System)) {
+        const UINT cp = (encoding == kEncodingEucJp) ? 20932u : 932u;
+        bool lossy = false;
+        const QByteArray bytes = encodeWinCodePage(cp, outText, writeOk, &lossy);
+        if (writeOk && lossy) {
+            const QString encName = (encoding == kEncodingEucJp) ? QStringLiteral("EUC-JP") : QStringLiteral("Shift-JIS");
+            const auto ans = QMessageBox::warning(this, tr("Encoding Warning"),
+                tr("Some characters cannot be represented in %1 and will be replaced with '?'.\nContinue saving?").arg(encName),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) {
+                file.cancelWriting();
+                watchFilePath(filePath);
+                return false;
+            }
+        }
         if (writeOk && !bytes.isEmpty() && file.write(bytes) != bytes.size())
             writeOk = false;
     } else
@@ -5116,32 +4964,17 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
             setWindowTitle(fi.fileName() + QStringLiteral(" - viMarkdown ") + VER_STR);
         edit->setMarkdownHighlight(isMarkdown);
         if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
-            const bool inSpecialMode = tab->property(PROP_DIFF_MODE).toBool()
-                || tab->property(PROP_MINDMAP_MODE).toBool();
-            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1))) {
-                if (isMarkdown) {
-                    preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
-                    if (!inSpecialMode) {
-                        preview->show();
-                        const int w = qMax(200, splitter->width());
-                        if (splitter->count() >= 5)
-                            splitter->setSizes({w / 2, w - w / 2, 0, 0, 0});
-                        else
-                            splitter->setSizes({w / 2, w - w / 2, 0, 0});
-                    }
-                    preview->setMarkdown(edit->document());
-                    edit->updateSearchMarkers();
-                } else {
+            const QUrl dirUrl = QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/'));
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
+                if (isMarkdown)
+                    preview->setBaseUrl(dirUrl);
+                else
                     preview->clear();
-                    if (!inSpecialMode) {
-                        preview->hide();
-                        const int w = qMax(200, splitter->width());
-                        if (splitter->count() >= 5)
-                            splitter->setSizes({w, 0, 0, 0, 0});
-                        else
-                            splitter->setSizes({w, 0, 0, 0});
-                    }
-                }
+            }
+            syncPreviewPaneVisibility(splitter);
+            if (isMarkdown) {
+                edit->updateSearchMarkers();
+                edit->viewport()->update();
             }
         }
         updateOutlineForTab(tab);
@@ -5288,25 +5121,16 @@ bool MainWindow::openFile(const QString &filePath)
     edit->document()->setModified(false);
     m_loadingFile = false;
     updateTabTitle(activeTab);
-    if (MarkdownPreviewQ *preview = currentPreviewEdit()) {
+    if (MarkdownPreview *preview = currentRichPreview()) {
         auto *splitter = qobject_cast<QSplitter *>(activeTab);
         if (isMarkdown) {
-            preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
-            preview->setMarkdown(edit->document());
-            if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                    proto->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
-            }
+            preview->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
             if (splitter)
                 syncPreviewPaneVisibility(splitter);
             edit->updateSearchMarkers();
             edit->viewport()->update();
         } else {
             preview->clear();
-            if (splitter && splitter->count() >= 6) {
-                if (auto *proto = dynamic_cast<MarkdownPreview *>(splitter->widget(5)))
-                    proto->clear();
-            }
             if (splitter)
                 syncPreviewPaneVisibility(splitter);
         }
@@ -5372,10 +5196,20 @@ void MainWindow::checkExternalFileChanges(const QString &onlyPath)
     m_checkingExternalChanges = true;
     const QString filterPath = onlyPath.isEmpty() ? QString() : QDir::cleanPath(onlyPath);
 
-    for (int i = 0; i < m_tabWidget->count(); ++i) {
-        QWidget *tab = m_tabWidget->widget(i);
-        TextEdit *edit = textEditAt(i);
-        if (!tab || !edit)
+    QVector<QPointer<QWidget>> tabsSnapshot;
+    tabsSnapshot.reserve(m_tabWidget->count());
+    for (int i = 0; i < m_tabWidget->count(); ++i)
+        tabsSnapshot.append(m_tabWidget->widget(i));
+
+    for (const QPointer<QWidget> &tabPtr : tabsSnapshot) {
+        QWidget *tab = tabPtr.data();
+        if (!tab)
+            continue;
+        const int curIdx = m_tabWidget->indexOf(tab);
+        if (curIdx < 0)
+            continue;
+        TextEdit *edit = textEditAt(curIdx);
+        if (!edit)
             continue;
         const QString tabPath = QDir::cleanPath(tab->property(PROP_FILE_PATH).toString());
         if (tabPath.isEmpty())
@@ -5408,10 +5242,13 @@ void MainWindow::checkExternalFileChanges(const QString &onlyPath)
                 tr("'%1' has been modified outside viMarkdown.\nDo you want to reload it? (Unsaved changes will be lost.)").arg(fi.fileName()),
                 QMessageBox::Yes | QMessageBox::No,
                 QMessageBox::No);
-            if (ret == QMessageBox::Yes)
-                reloadTabFromDisk(i);
+            if (ret == QMessageBox::Yes && tabPtr) {
+                const int reloadIdx = m_tabWidget->indexOf(tabPtr.data());
+                if (reloadIdx >= 0)
+                    reloadTabFromDisk(reloadIdx);
+            }
         } else {
-            reloadTabFromDisk(i);
+            reloadTabFromDisk(curIdx);
         }
     }
     m_checkingExternalChanges = false;
@@ -5466,24 +5303,13 @@ bool MainWindow::reloadTabFromDisk(int index)
     m_loadingFile = false;
 
     if (auto *splitter = qobject_cast<QSplitter *>(tab)) {
-        if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1))) {
+        if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1))) {
             if (isMarkdown) {
-                preview->document()->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
+                preview->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
                 preview->setMarkdown(edit->document());
                 preview->setCursorFromSrcPos(static_cast<int>(edit->textCursor().position()), -1);
             } else {
                 preview->clear();
-            }
-        }
-        if (splitter->count() >= 6) {
-            if (auto *rich = dynamic_cast<MarkdownPreview *>(splitter->widget(5))) {
-                if (isMarkdown) {
-                    rich->setBaseUrl(QUrl::fromLocalFile(fi.absolutePath() + QLatin1Char('/')));
-                    rich->setMarkdown(edit->document());
-                    rich->setCursorFromSrcPos(static_cast<int>(edit->textCursor().position()), -1);
-                } else {
-                    rich->clear();
-                }
             }
         }
     }
@@ -5666,9 +5492,8 @@ void MainWindow::configureDefaultPrinter(QPrinter &printer) const
 
 void MainWindow::onExportPDF()
 {
-    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
-    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
-    if (!richPreview && !preview)
+    MarkdownPreview *preview = currentRichPreview();
+    if (!preview)
         return;
 
     QString defaultPath;
@@ -5699,18 +5524,14 @@ void MainWindow::onExportPDF()
     printer.setOutputFormat(QPrinter::PdfFormat);
     configureDefaultPrinter(printer);
     printer.setOutputFileName(fileName);
-    if (richPreview)
-        richPreview->print(&printer, m_previewFontSize, currentPrintDocFileName());
-    else
-        preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("PDF exported: %1").arg(fileName), 5000);
 }
 
 void MainWindow::onExportHTML()
 {
-    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
-    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
-    if (!richPreview && (!preview || !preview->document()))
+    MarkdownPreview *preview = currentRichPreview();
+    if (!preview)
         return;
 
     QString defaultPath;
@@ -5739,43 +5560,7 @@ void MainWindow::onExportHTML()
         fileName += QStringLiteral(".html");
     }
 
-    QString html;
-    if (richPreview) {
-        html = richPreview->toHtml(QFileInfo(fileName).completeBaseName());
-    } else {
-        QTextDocument *doc = preview->document();
-        html = doc->toHtml();
-
-        //	埋め込み画像・SVG ブロック（svg://... や file:///...）を Base64 Data URI に変換して単一 HTML 化
-        QSet<QString> processed;
-        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
-            for (QTextBlock::iterator it = b.begin(); !it.atEnd(); ++it) {
-                const QTextFragment frag = it.fragment();
-                if (!frag.isValid() || !frag.charFormat().isImageFormat())
-                    continue;
-                const QString name = frag.charFormat().toImageFormat().name();
-                if (name.isEmpty() || processed.contains(name))
-                    continue;
-                processed.insert(name);
-                const QImage img = doc->resource(QTextDocument::ImageResource, QUrl(name)).value<QImage>();
-                if (img.isNull())
-                    continue;
-                QByteArray pngBytes;
-                QBuffer buf(&pngBytes);
-                buf.open(QIODevice::WriteOnly);
-                if (!img.save(&buf, "PNG"))
-                    continue;
-                const QString dataUri = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
-                html.replace(QStringLiteral("src=\"%1\"").arg(name.toHtmlEscaped()), QStringLiteral("src=\"%1\"").arg(dataUri));
-                html.replace(QStringLiteral("src=\"%1\"").arg(name), QStringLiteral("src=\"%1\"").arg(dataUri));
-            }
-        }
-
-        const int headEnd = html.indexOf(QStringLiteral("</head>"), 0, Qt::CaseInsensitive);
-        if (headEnd >= 0) {
-            html.insert(headEnd, QStringLiteral("<style>body { max-width: 960px; margin: 24px auto; padding: 0 16px; } img { max-width: 100%; height: auto; }</style>\n"));
-        }
-    }
+    const QString html = preview->toHtml(QFileInfo(fileName).completeBaseName());
 
     QSaveFile file(fileName);
     file.setDirectWriteFallback(true);
@@ -5793,9 +5578,8 @@ void MainWindow::onExportHTML()
 
 void MainWindow::onExportODT()
 {
-    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
-    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
-    if (!richPreview && (!preview || !preview->document()))
+    MarkdownPreview *preview = currentRichPreview();
+    if (!preview)
         return;
 
     QString defaultPath;
@@ -5822,9 +5606,7 @@ void MainWindow::onExportODT()
     if (!fileName.endsWith(QStringLiteral(".odt"), Qt::CaseInsensitive))
         fileName += QStringLiteral(".odt");
 
-    const bool ok = richPreview
-        ? richPreview->exportOdt(fileName)
-        : QTextDocumentWriter(fileName, "ODF").write(preview->document());
+    const bool ok = preview->exportOdt(fileName);
     if (!ok) {
         QMessageBox::warning(this, tr("Export as ODT"), tr("Cannot write file:\n%1").arg(fileName));
         return;
@@ -5834,9 +5616,8 @@ void MainWindow::onExportODT()
 
 void MainWindow::onExportTeX()
 {
-    TextEdit *edit = currentTextEdit();
-    MarkdownPreview *richPreview = currentRichPreview();
-    if (!edit && !richPreview)
+    MarkdownPreview *preview = currentRichPreview();
+    if (!preview)
         return;
 
     QString defaultPath;
@@ -5864,18 +5645,7 @@ void MainWindow::onExportTeX()
         fileName += QStringLiteral(".tex");
 
     const QString docTitle = QFileInfo(fileName).completeBaseName();
-    QString tex;
-    if (richPreview && m_useRichTextEditPreview) {
-        tex = richPreview->toLaTeX(docTitle);
-    } else {
-        MarkdownPreview tmp;
-        tmp.setFont(QFont(m_previewFontFamily, m_previewFontSize));
-        tmp.setPrintMarginsMm(m_printMarginLeftMm, m_printMarginRightMm, m_printMarginTopMm, m_printMarginBottomMm);
-        tmp.setPrintPageFormat(m_printPageSizeId, m_printLandscape);
-        tmp.setPrintColumns(m_printColumns);
-        tmp.setMarkdown(edit ? edit->toPlainText() : QString());
-        tex = tmp.toLaTeX(docTitle);
-    }
+    const QString tex = preview->toLaTeX(docTitle);
 
     QSaveFile file(fileName);
     file.setDirectWriteFallback(true);
@@ -5893,9 +5663,8 @@ void MainWindow::onExportTeX()
 
 void MainWindow::onPrint()
 {
-    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
-    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
-    if (!richPreview && !preview)
+    MarkdownPreview *preview = currentRichPreview();
+    if (!preview)
         return;
 
     QPrinter printer(QPrinter::HighResolution);
@@ -5912,18 +5681,14 @@ void MainWindow::onPrint()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    if (richPreview)
-        richPreview->print(&printer, m_previewFontSize, currentPrintDocFileName());
-    else
-        preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
     statusBar()->showMessage(tr("Print completed."), 5000);
 }
 
 void MainWindow::onPrintPreview()
 {
-    MarkdownPreview *richPreview = m_useRichTextEditPreview ? currentRichPreview() : nullptr;
-    MarkdownPreviewQ *preview = richPreview ? nullptr : currentPreviewEdit();
-    if (!richPreview && !preview)
+    MarkdownPreview *preview = currentRichPreview();
+    if (!preview)
         return;
 
     QPrinter printer(QPrinter::HighResolution);
@@ -5984,11 +5749,8 @@ void MainWindow::onPrintPreview()
         });
     }
 
-    connect(&dialog, &QPrintPreviewDialog::paintRequested, this, [richPreview, preview, &previewPrintPt, docFileName](QPrinter *p) {
-        if (richPreview)
-            richPreview->print(p, previewPrintPt, docFileName);
-        else
-            preview->print(p, previewPrintPt, docFileName);
+    connect(&dialog, &QPrintPreviewDialog::paintRequested, this, [preview, &previewPrintPt, docFileName](QPrinter *p) {
+        preview->print(p, previewPrintPt, docFileName);
     });
     dialog.exec();
 }
@@ -6582,6 +6344,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             }
         }
     }
+    flushClipboardHistory();
     QSettings settings;
     settings.setValue(KEY_WINDOW_GEOMETRY, saveGeometry());
     settings.setValue(KEY_WINDOW_STATE, saveState());
@@ -6793,8 +6556,8 @@ void MainWindow::navigateJumpHistory(int delta)
     //	現在フォーカスがプレビュー側にあれば、復元後もプレビュー側へフォーカスを戻す
     bool focusWasPreview = false;
     if (QWidget *fw = QApplication::focusWidget()) {
-        if (MarkdownPreviewQ *curPrev = currentPreviewEdit())
-            focusWasPreview = (fw == curPrev || curPrev->isAncestorOf(fw));
+        if (MarkdownPreview *curRich = currentRichPreview(); curRich && (fw == curRich || curRich->isAncestorOf(fw)))
+            focusWasPreview = true;
     }
 
     m_navigatingJumpHistory = true;
@@ -6814,17 +6577,13 @@ void MainWindow::navigateJumpHistory(int delta)
                 const int vl = edit->displayRowForViewLine(mgr.lineToViewLine(ln));
                 sb->setValue(qBound(sb->minimum(), qMax(0, vl - 2), sb->maximum()));
             }
-            if (auto *preview = dynamic_cast<MarkdownPreviewQ *>(splitter->widget(1))) {
-                if (edit->markdownHighlight() && preview->isVisible()) {
-                    preview->setCursorFromSrcPos(static_cast<int>(targetPos), -1);
-                    preview->scrollToSourceLine(ln, 0.0);
-                    if (focusWasPreview)
-                        preview->setFocus();
-                    else
-                        edit->setFocus();
-                } else {
+            if (auto *preview = dynamic_cast<MarkdownPreview *>(splitter->widget(1)); preview && edit->markdownHighlight() && preview->isVisible()) {
+                preview->setCursorFromSrcPos(static_cast<int>(targetPos), -1);
+                preview->scrollToSourceLine(ln, 0.0);
+                if (focusWasPreview)
+                    preview->setFocus();
+                else
                     edit->setFocus();
-                }
             } else {
                 edit->setFocus();
             }
@@ -6877,7 +6636,7 @@ void MainWindow::onOutlineItemClicked(QTreeWidgetItem *item, int column)
             TextCursor cur(edit->document());
             cur.setPosition(dstPos);
             edit->setTextCursor(cur);
-            edit->verticalScrollBar()->setValue(mgr.lineToViewLine(targetLine));
+            edit->verticalScrollBar()->setValue(edit->displayRowForViewLine(mgr.lineToViewLine(targetLine)));
             if (prevTab)
                 recordJump(prevTab, prevPos, tabWidget, static_cast<int>(dstPos));
         }
@@ -7143,8 +6902,15 @@ void MainWindow::onSlideShow(bool fromCurrent)
     const QString md = edit->toPlainText();
     const int curLine = edit->document()->lineMgr().lineAtPos(edit->textCursor().position());
     QUrl baseUrl;
-    if (MarkdownPreviewQ *prev = currentPreviewEdit(); prev && prev->document())
-        baseUrl = prev->document()->baseUrl();
+    if (MarkdownPreview *prev = currentRichPreview())
+        baseUrl = prev->baseUrl();
+    if (baseUrl.isEmpty()) {
+        if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
+            const QString fp = curTab->property(PROP_FILE_PATH).toString();
+            if (!fp.isEmpty())
+                baseUrl = QUrl::fromLocalFile(QFileInfo(fp).absolutePath() + QLatin1Char('/'));
+        }
+    }
 
     const ThemeColors &tc = activeColors();
     auto *slide = new SlideShow(this);

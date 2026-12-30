@@ -1,5 +1,5 @@
 #include "SlideShow.h"
-#include "MarkdownPreviewQ.h"
+#include "MarkdownPreview.h"
 
 #include <QEvent>
 #include <QFont>
@@ -139,11 +139,18 @@ SlideShow::SlideShow(QWidget *parent)
 	rootLayout->setContentsMargins(72, 48, 72, 24);
 	rootLayout->setSpacing(12);
 
-	m_preview = new MarkdownPreviewQ(this);
+	m_preview = new MarkdownPreview(this);
 	m_preview->setReadOnly(true);
 	m_preview->setFrameStyle(QFrame::NoFrame);
-	m_preview->setTextInteractionFlags(Qt::TextBrowserInteraction);
-	m_preview->setStyleSheet(QStringLiteral("QTextEdit { background-color: #FFFFFF; border: none; }"));
+	{
+		QPalette pal = m_preview->palette();
+		pal.setColor(QPalette::Base, QColor(0xFF, 0xFF, 0xFF));
+		pal.setColor(QPalette::Window, QColor(0xFF, 0xFF, 0xFF));
+		pal.setColor(QPalette::Text, QColor(0x00, 0x00, 0x00));
+		m_preview->setPalette(pal);
+		m_preview->viewport()->setPalette(pal);
+		m_preview->viewport()->setAutoFillBackground(true);
+	}
 	m_preview->setFocusPolicy(Qt::NoFocus);
 	m_preview->setFontSizeChangeCallback([this](int delta) {
 		adjustFontSize(delta * 2);
@@ -183,7 +190,7 @@ void SlideShow::setSlidesFromMarkdown(
 	const QColor &quoteBg)
 {
 	m_fontFamily = fontFamily;
-	m_preview->document()->setBaseUrl(baseUrl);
+	m_preview->setBaseUrl(baseUrl);
 	m_preview->setTableColors(tableHeader, tableZebra1, tableZebra2);
 	m_preview->setBlockBgColors(codeBg, quoteBg);
 	applySlideFont();
@@ -318,7 +325,6 @@ void SlideShow::applySlideFont()
 		f.setFamily(m_fontFamily);
 	f.setPointSize(m_fontPointSize);
 	m_preview->setFont(f);
-	m_preview->document()->setDefaultFont(f);
 }
 
 void SlideShow::adjustFontSize(int deltaPt)
