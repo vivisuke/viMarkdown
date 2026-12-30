@@ -140,11 +140,15 @@ private:
 	int m_lastBlockAnchorCol = 0;
 	int m_lastBlockCursorVL = 0;
 	int m_lastBlockCursorCol = 0;
+	struct BlockInsertTarget {
+		int ln = 0;
+		int charOff = 0;
+		int padSpaces = 0;
+	};
 	bool m_blockInsertActive = false;
 	int m_blockInsertTopLn = 0;
-	int m_blockInsertBotLn = 0;
-	int m_blockInsertCol = 0;
 	TextDocument::pos_t m_blockInsertStartPos = 0;
+	QVector<BlockInsertTarget> m_blockInsertTargets;
 	bool m_changeUndoOpen = false;
 	RegisterEntry m_unnamedReg;			//	""（無名レジスタ）
 	RegisterEntry m_yankReg;			//	"0（直前ヤンク専用）

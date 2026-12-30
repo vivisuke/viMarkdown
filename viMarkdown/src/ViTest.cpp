@@ -4065,7 +4065,7 @@ const QVector<ViTestCase> kViTestCases = {
 	{ "Ex :g with newline-inserting :s",
 		"‖foo1\nbar\nfoo2\n",
 		{
-			":g/foo/s/foo/x\\ny/", "x\ny1\n‖bar\nx\ny2\n",
+			":g/foo/s/foo/x\\ny/", "x\ny1\nbar\nx\n‖y2\n",
 		}
 	},
 	{ "Indent/Unindent with non-linewise text object (>iw / <iw)",

@@ -721,5 +721,13 @@ SPR# 状 P Open Close ver     Type  概要
 0711 ◎ C 12/30 12/30 04017│問題│TextEdit：選択中の m_blinkTimer 500ms 全面再描画を停止（Gemini）
 0712 ◎ C 12/30 12/30 04017│問題│TextEdit：全角空白削除保護・強調正規表現・toggleHeading空白・Diff検索マーカー・CSV :br: 修正（Gemini）
 0713 ◎ C 12/30 12/30 04017│問題│renderKeisenBlockImage の vc 四捨五入統一・ダークモード対応と旧 MarkdownPreviewParser の除外（Gemini）
-0714 ● C 12/30            │ToDo│
+0714 ● C 12/30            │ToDo│:: プレビューフォントサイズ指定可能に
+0715 ● C 12/30            │ToDo│:: プレビュー行間指定可能に
+0716 ● C 12/30            │ToDo│:: ポップアップ：絞り込み可能に
+0717 ◎ C 12/30 12/30 04017│問題│ViEngine：o / O コマンドで applyPreviewEdit() 経由の handleReturnKey() が誤爆する問題（Gemini）
+0718 ◎ C 12/30 12/30 04017│問題│ViEngine：smartListPrefix() が旧 BOX 記法 [round] のままで []{round} に未対応（Gemini）
+0719 ◎ C 12/30 12/30 04017│問題│ViEngine：executeRegisterMacro() / replayDot() に QPointer<TextEdit> ガード追加（UAF防止）（Gemini）
+0720 ◎ C 12/30 12/30 04017│問題│ViEngine：Visual 選択および j / k / $ 移動でのサロゲートペア分断修正（Gemini）
+0721 ◎ C 12/30 12/30 04017│問題│ViEngine：VisualBlock の折り返し行 I/A 列ズレ・]]/[[ 漏れ・gi 折り畳み未展開修正（Gemini）
+0722 ◎ C 12/30 12/30 04017│問題│ViEngine：:g/pat/{subCmd} 範囲連結＆行数変動・:g/pat/d レジスタ未更新・デッドコード整理（Gemini）
 9999 ● C 12/30            │ToDo│
