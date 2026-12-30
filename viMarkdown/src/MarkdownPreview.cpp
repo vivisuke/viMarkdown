@@ -1069,8 +1069,14 @@ void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inO
 	}
 }
 
-//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF ディレクティブを判定・適用する
-bool parseColonLayoutDirective(const QString &line, int &inOutColumns, int &inOutPageLayout, int *inOutJustify = nullptr)
+//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF, ::fontsize=N[pt], ::linespacing=N[%] ディレクティブを判定・適用する
+bool parseColonLayoutDirective(
+	const QString &line,
+	int &inOutColumns,
+	int &inOutPageLayout,
+	int *inOutJustify = nullptr,
+	qreal *inOutFontSizePt = nullptr,
+	int *inOutLineSpacingPct = nullptr)
 {
 	const QString t = line.trimmed();
 	if( !t.startsWith(QStringLiteral("::")) || t.startsWith(QStringLiteral(":::")) )
@@ -1112,6 +1118,46 @@ bool parseColonLayoutDirective(const QString &line, int &inOutColumns, int &inOu
 			else
 				*inOutJustify = -1;
 		}
+		return true;
+	}
+	static const QRegularExpression reFontSize(
+		QStringLiteral(R"(^::(?:fontsize|font[-_]size)\s*=\s*(default|reset|auto|(?:(?:\d+(?:\.\d+)?|\.\d+)\s*(?:pt)?))$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reFontSize.match(t); m.hasMatch() ) {
+		QString val = m.captured(1).trimmed().toLower();
+		if( val == QStringLiteral("default") || val == QStringLiteral("reset") || val == QStringLiteral("auto") ) {
+			if( inOutFontSizePt )
+				*inOutFontSizePt = 0.0;
+			return true;
+		}
+		if( val.endsWith(QStringLiteral("pt")) )
+			val = val.left(val.size() - 2).trimmed();
+		bool ok = false;
+		const qreal pt = val.toDouble(&ok);
+		if( !ok || pt < 0.0 )
+			return false;
+		if( inOutFontSizePt )
+			*inOutFontSizePt = (pt == 0.0) ? 0.0 : qBound(4.0, pt, 72.0);
+		return true;
+	}
+	static const QRegularExpression reLineSpacing(
+		QStringLiteral(R"(^::(?:linespacing|line[-_]spacing)\s*=\s*(default|reset|auto|(?:(?:\d+(?:\.\d+)?|\.\d+)\s*%?))$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reLineSpacing.match(t); m.hasMatch() ) {
+		QString val = m.captured(1).trimmed().toLower();
+		if( val == QStringLiteral("default") || val == QStringLiteral("reset") || val == QStringLiteral("auto") ) {
+			if( inOutLineSpacingPct )
+				*inOutLineSpacingPct = -1;
+			return true;
+		}
+		if( val.endsWith(QChar('%')) )
+			val = val.left(val.size() - 1).trimmed();
+		bool ok = false;
+		const qreal pct = val.toDouble(&ok);
+		if( !ok || pct < 0.0 )
+			return false;
+		if( inOutLineSpacingPct )
+			*inOutLineSpacingPct = qBound(0, qRound(pct), 200);
 		return true;
 	}
 	return false;
@@ -3976,7 +4022,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	m_hasLayoutDirectives = false;
 	m_hasAozoraBlocks = false;
 
-	const qreal basePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
+	const qreal defaultBasePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
+	qreal basePt = defaultBasePt;
 	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
 	const QColor defaultFg = palette().color(QPalette::Text);
 	const QStringList lines = normalized.split(QChar('\n'));
@@ -4001,6 +4048,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	int activeColumnsOverride = 0;
 	int docPageLayoutOverride = -1;
 	int activeJustifyOverride = -1;
+	qreal activeFontSizePt = 0.0;
+	int activeLineSpacingOverride = -1;
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
 	QVector<ProtoDivStyle> divStack;
@@ -4349,8 +4398,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
-		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride) ) {
+		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride, &activeFontSizePt, &activeLineSpacingOverride) ) {
 			m_hasLayoutDirectives = true;
+			basePt = (activeFontSizePt > 0.0) ? activeFontSizePt : defaultBasePt;
 			activeListIndent = -1;
 			continue;
 		}
@@ -4372,22 +4422,58 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				line = strippedAozora;
 		}
 		const int totalAozoraIndent = (aozoraIndentStack.isEmpty() ? 0 : aozoraIndentStack.back()) + lineAozoraIndent;
-		const qreal aozoraIndentPx = totalAozoraIndent * aozoraEmPx;
+		const qreal aozoraIndentPx = totalAozoraIndent * (aozoraEmPx * (basePt / defaultBasePt));
 		const size_t blocksBeforeLine = blocks.size();
 		struct ColOverrideGuard {
 			std::vector<RichBlock> &blks;
 			size_t startIdx;
 			int colOverride;
 			qreal aozoraIndentPx;
+			qreal fontSizePt;
+			int lineSpacingOverride;
 			~ColOverrideGuard() {
 				for( size_t bi = startIdx; bi < blks.size(); ++bi ) {
+					RichBlock &b = blks[bi];
 					if( colOverride > 0 )
-						blks[bi].blockStyle.columnCountOverride = colOverride;
+						b.blockStyle.columnCountOverride = colOverride;
+					if( lineSpacingOverride >= 0 )
+						b.blockStyle.lineSpacingPercentOverride = lineSpacingOverride;
+					if( fontSizePt > 0.0 ) {
+						if( b.baseCharStyle.fontPointSize <= 0.0 )
+							b.baseCharStyle.fontPointSize = fontSizePt;
+						if( b.table ) {
+							for( RichTableCell &cell : b.table->cells ) {
+								if( cell.baseCharStyle.fontPointSize <= 0.0 )
+									cell.baseCharStyle.fontPointSize = fontSizePt;
+							}
+						}
+					}
+					if( b.box && (fontSizePt > 0.0 || lineSpacingOverride >= 0) ) {
+						auto applyBoxOverrides = [&](auto &&self, RichBoxData &bx) -> void {
+							for( RichBlock &hb : bx.headerBlocks ) {
+								if( fontSizePt > 0.0 && hb.baseCharStyle.fontPointSize <= 0.0 )
+									hb.baseCharStyle.fontPointSize = fontSizePt;
+								if( lineSpacingOverride >= 0 )
+									hb.blockStyle.lineSpacingPercentOverride = lineSpacingOverride;
+							}
+							for( auto &col : bx.children ) {
+								for( RichBlock &cb : col ) {
+									if( fontSizePt > 0.0 && cb.baseCharStyle.fontPointSize <= 0.0 )
+										cb.baseCharStyle.fontPointSize = fontSizePt;
+									if( lineSpacingOverride >= 0 )
+										cb.blockStyle.lineSpacingPercentOverride = lineSpacingOverride;
+									if( cb.box )
+										self(self, *cb.box);
+								}
+							}
+						};
+						applyBoxOverrides(applyBoxOverrides, *b.box);
+					}
 					if( aozoraIndentPx > 0.0 )
-						blks[bi].blockStyle.leftMargin += aozoraIndentPx;
+						b.blockStyle.leftMargin += aozoraIndentPx;
 				}
 			}
-		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride, aozoraIndentPx };
+		} colOverrideGuard{ blocks, blocksBeforeLine, activeColumnsOverride, aozoraIndentPx, activeFontSizePt, activeLineSpacingOverride };
 		//	図キャプション（Figure: ...）が直後の図（SVG / Keisen / 画像 / BOX）に先行、または単独配置される場合
 		if( !inCodeBlock ) {
 			QString figCapText;
@@ -4693,7 +4779,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 		}
 
-		//	:::abstract / :::abstruct ... ::: ブロック（本文フォント・ページエリア 75% 幅・中央配置）
+		//	:::abstract / :::abstruct ... ::: ブロック（本文フォント・ページエリア 85% 幅・中央配置）
 		if( isAbstractFenceOpen(line) ) {
 			activeListIndent = -1;
 			const bool effJustify = (activeJustifyOverride < 0) ? m_justifyBody : (activeJustifyOverride != 0);
@@ -4713,7 +4799,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				blk.srcEndLine = static_cast<int>(ln);
 				blk.blockStyle.alignment = absAlign;
 				blk.blockStyle.spanAllColumns = true;
-				blk.blockStyle.widthRatio = 0.75;
+				blk.blockStyle.widthRatio = 0.85;
 				blk.blockStyle.topMargin = firstAbsLine ? 8.0 : 0.0;
 				blk.blockStyle.bottomMargin = 4.0;
 				applyDivStackToBlock(blk, divStack);
@@ -5725,7 +5811,8 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 		return found;
 	};
 
-	const qreal basePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
+	const qreal defaultBasePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
+	qreal basePt = defaultBasePt;
 	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
 	const QColor defaultFg = palette().color(QPalette::Text);
 	const Qt::Alignment bodyAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
@@ -7271,13 +7358,13 @@ void MarkdownPreview::keyPressEvent(QKeyEvent *event)
 	RichTextEdit::keyPressEvent(event);
 }
 
-void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const QString &docFileName) const
+bool MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const QString &docFileName) const
 {
 	if( !printer )
-		return;
+		return false;
 	QPainter p(printer);
 	if( !p.isActive() )
-		return;
+		return false;
 
 	const qreal devDpiX = printer->logicalDpiX() > 0 ? printer->logicalDpiX() : 96.0;
 	const qreal devDpiY = printer->logicalDpiY() > 0 ? printer->logicalDpiY() : 96.0;
@@ -7289,7 +7376,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 	const qreal fullW = p.viewport().width() / scaleX;
 	const qreal fullH = p.viewport().height() / scaleY;
 	if( fullW <= 1.0 || fullH <= 1.0 )
-		return;
+		return false;
 
 	QMarginsF logMargins(0.0, 0.0, 0.0, 0.0);
 	if( auto *qp = dynamic_cast<QPrinter *>(printer); qp && qp->fullPage() ) {
@@ -7467,6 +7554,7 @@ void MarkdownPreview::print(QPagedPaintDevice *printer, qreal baseFontPt, const 
 		printView.paintPage(p, page - 1, true, screenDpiY);
 		p.restore();
 	}
+	return p.end();
 }
 
 namespace {

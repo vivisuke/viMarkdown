@@ -76,6 +76,8 @@ private:
 		bool isImagePreview = false;
 		bool isGroupDummy = false;
 		bool isTable = false;
+		bool isAbstract = false;
+		bool isAozoraHeading = false;
 		QString imagePath;
 		QPixmap inlinePixmap;
 		QSizeF imageDisplaySize;

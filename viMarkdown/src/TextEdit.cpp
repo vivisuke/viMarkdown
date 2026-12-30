@@ -785,6 +785,8 @@ public:
 			QStringLiteral("::columns=|"),
 			QStringLiteral("::justify=ON"),
 			QStringLiteral("::justify=OFF"),
+			QStringLiteral("::fontsize=|"),
+			QStringLiteral("::linespacing=|"),
 			QStringLiteral(R"(:::abstract\n|\n:::\n)"),
 			QStringLiteral(R"(:::style\n  |\n:::\n)"),
 		};
@@ -799,7 +801,9 @@ public:
 			QStringLiteral("::columns=           : column count (0=default, 1-4)"),
 			QStringLiteral("::justify=ON         : enable body text justification"),
 			QStringLiteral("::justify=OFF        : disable body text justification"),
-			QStringLiteral(":::abstract ... :::  : abstract block (75% width)"),
+			QStringLiteral("::fontsize=          : preview font size (e.g. 12pt, 0=default)"),
+			QStringLiteral("::linespacing=       : preview line spacing (e.g. 20%, default)"),
+			QStringLiteral(":::abstract ... :::  : abstract block (85% width)"),
 			QStringLiteral(":::style ... :::     : CSS style block"),
 		};
 		static const QStringList kColonInlineList = {
@@ -3135,9 +3139,9 @@ void TextEdit::checkSvgCompleter(bool force)
 		if( colonPrefixCount == 2 )
 			initialCurIx = 1;	//	::toc
 		else if( colonPrefixCount >= 3 )
-			initialCurIx = 10;	//	:::abstract
+			initialCurIx = 12;	//	:::abstract
 		popupW = 520;
-		popupH = 260;
+		popupH = 280;
 	} else if( prevCh == QChar(':') ) {
 		int colonCount = 0;
 		const TextDocument::pos_t lineStart = mgr.lineStartPos(curLine);
@@ -3160,9 +3164,9 @@ void TextEdit::checkSvgCompleter(bool force)
 			if( colonCount == 2 )
 				initialCurIx = 1;	//	::toc
 			else if( colonCount >= 3 )
-				initialCurIx = 10;	//	:::abstract
+				initialCurIx = 12;	//	:::abstract
 			popupW = 520;
-			popupH = 260;
+			popupH = 280;
 		} else {
 			mode = CompleterMode::ColonInline;
 			customReplaceBefore = 1;

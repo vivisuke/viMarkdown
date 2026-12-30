@@ -2742,8 +2742,9 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 				}
 			};
 			bool recordedStartRect = false;
-			qreal prevLineGap = (m_lineSpacingPercent > 0 && !hasBgBox && curY > m_margin + 0.5)
-				? (emptyLineH * m_lineSpacingPercent / 100.0) : 0.0;
+			const int effLineSpacingPct = (blk.blockStyle.lineSpacingPercentOverride >= 0) ? blk.blockStyle.lineSpacingPercentOverride : m_lineSpacingPercent;
+			qreal prevLineGap = (effLineSpacingPct > 0 && !hasBgBox && curY > m_margin + 0.5)
+				? (emptyLineH * effLineSpacingPct / 100.0) : 0.0;
 			QVector<KnuthPlassLineSpec> kpLines;
 			int kpIdx = 0;
 			if( m_knuthPlassEnabled && wantUniformJustify && allowHangingPunct ) {
@@ -2960,7 +2961,7 @@ bool RichTextEdit::relayoutBlocksRangeInPlace(int startIndex, int insertCount, q
 						}
 					}
 				}
-				const qreal lineGap = (m_lineSpacingPercent > 0) ? (lh * m_lineSpacingPercent / 100.0) : 0.0;
+				const qreal lineGap = (effLineSpacingPct > 0) ? (lh * effLineSpacingPct / 100.0) : 0.0;
 				extraBot += lineGap;
 				if( extraTop > 0.0 ) {
 					curY += extraTop;
@@ -4068,8 +4069,9 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 					}
 				}
 			};
-			qreal prevLineGap = (m_lineSpacingPercent > 0 && !hasBgBox && curY > curRect.top() + 0.5)
-				? (emptyLineH * m_lineSpacingPercent / 100.0) : 0.0;
+			const int effLineSpacingPct = (blk.blockStyle.lineSpacingPercentOverride >= 0) ? blk.blockStyle.lineSpacingPercentOverride : m_lineSpacingPercent;
+			qreal prevLineGap = (effLineSpacingPct > 0 && !hasBgBox && curY > curRect.top() + 0.5)
+				? (emptyLineH * effLineSpacingPct / 100.0) : 0.0;
 			QVector<KnuthPlassLineSpec> kpLines;
 			int kpIdx = 0;
 			const qreal kpInitLineW = effWidth();
@@ -4324,7 +4326,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 						}
 					}
 				}
-				const qreal lineGap = (m_lineSpacingPercent > 0) ? (lh * m_lineSpacingPercent / 100.0) : 0.0;
+				const qreal lineGap = (effLineSpacingPct > 0) ? (lh * effLineSpacingPct / 100.0) : 0.0;
 				extraBot += lineGap;
 				if( extraTop > 0.0 ) {
 					curY += extraTop;
@@ -7045,6 +7047,20 @@ void RichTextEdit::dropEvent(QDropEvent *event)
 	const bool wantCopy = (event->modifiers() & Qt::ControlModifier) != 0
 		|| (event->possibleActions() & Qt::MoveAction) == 0;
 	const bool isMoveFromSelf = m_dragOriginSelf && !wantCopy;
+	if( isMoveFromSelf ) {
+		RichCursorPos srcS = m_dragSrcStart;
+		RichCursorPos srcE = m_dragSrcEnd;
+		if( srcE < srcS )
+			std::swap(srcS, srcE);
+		if( !(dropPos < srcS) && !(srcE < dropPos) ) {
+			m_dragHandledInSelf = true;
+			event->setDropAction(Qt::IgnoreAction);
+			event->ignore();
+			if( viewport() )
+				viewport()->update();
+			return;
+		}
+	}
 	if( m_dragOriginSelf )
 		m_dragHandledInSelf = true;
 

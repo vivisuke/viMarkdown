@@ -721,8 +721,8 @@ SPR# 状 P Open Close ver     Type  概要
 0711 ◎ C 12/30 12/30 04017│問題│TextEdit：選択中の m_blinkTimer 500ms 全面再描画を停止（Gemini）
 0712 ◎ C 12/30 12/30 04017│問題│TextEdit：全角空白削除保護・強調正規表現・toggleHeading空白・Diff検索マーカー・CSV :br: 修正（Gemini）
 0713 ◎ C 12/30 12/30 04017│問題│renderKeisenBlockImage の vc 四捨五入統一・ダークモード対応と旧 MarkdownPreviewParser の除外（Gemini）
-0714 ● C 12/30            │ToDo│:: プレビューフォントサイズ指定可能に
-0715 ● C 12/30            │ToDo│:: プレビュー行間指定可能に
+0714 ● C 12/30            │ToDo│::fontsize=12pt プレビューフォントサイズ指定可能に（ptは省略可能）
+0715 ● C 12/30            │ToDo│::linespacing=20% プレビュー行間指定可能に（%は省略可能）
 0716 ◎ C 12/30 12/30 04018│ToDo│:: ポップアップ：絞り込み可能に
 0717 ◎ C 12/30 12/30 04017│問題│ViEngine：o / O コマンドで applyPreviewEdit() 経由の handleReturnKey() が誤爆する問題（Gemini）
 0718 ◎ C 12/30 12/30 04017│問題│ViEngine：smartListPrefix() が旧 BOX 記法 [round] のままで []{round} に未対応（Gemini）
@@ -749,13 +749,14 @@ SPR# 状 P Open Close ver     Type  概要
 0739 ◎ C 12/30 12/30 04017│問題│MainWindow_search：jumpToOutputLine() の折り畳み展開・Diff表示行対応・実在パス逆引き修正（Gemini）
 0740 ◎ C 12/30 12/30 04017│問題│MainWindow_search：expandReplaceText() の $$ / \$ エスケープ・doReplaceAll() の prohibitMergeUndo()・Diff置換対象統一（Gemini）
 0741 ◎ C 12/30 12/30 04018│ToDo│:文字 直後の Ctrl + Space 補完ダイアログ
-0742 ● C 12/30            │ToDo│
-0743 ● C 12/30            │ToDo│
-0744 ● C 12/30            │ToDo│
-0745 ● C 12/30            │ToDo│
-0746 ● C 12/30            │ToDo│
-0747 ● C 12/30            │ToDo│
-0748 ● C 12/30            │ToDo│
-0749 ● C 12/30            │ToDo│
-0750 ● C 12/30            │ToDo│
+0742 ◎ C 12/30 12/30 04018│ToDo│アブストラクトの表示幅を 75% → 85% に変更
+0743 ◎ C 12/30 12/30 04018│問題│MainWindow_search：Diff右ペイン編集中の検索・置換・ツールバー検索が左ペイン固定で作用する問題（Muse）
+0744 ◎ C 12/30 12/30 04018│問題│diff：改行を含む単語diff反映で相手側run全体が置換・消失する問題（Muse）
+0745 ◎ C 12/30 12/30 04018│問題│MindMapView：Abstractノード・青空文庫見出しノードのインライン編集でソースが破損する問題（Muse）
+0746 ◎ C 12/30 12/30 04018│問題│diff：m_pendingDiffTabが単一タブ保持のため別タブの更新予約で上書きされる問題（Muse）
+0747 ◎ C 12/30 12/30 04018│問題│RichTextEdit：プレビュー内D&Dで自分の選択範囲内へのMoveドロップガードが欠落している問題（Muse）
+0748 ◎ C 12/30 12/30 04018│問題│MainWindow：外部変更チェックでリロード前にmtime/sizeを更新するため失敗時に再試行されない問題（Muse）
+0749 ◎ C 12/30 12/30 04018│問題│MainWindow：Diffモード中の印刷・エクスポートが古いプレビューを使用＆PDF出力失敗でも成功表示する問題（Muse）
+0750 ◎ C 12/30 12/30 04018│問題│MainWindow：フルスクリーンMindMapのCtrl+Sが対象タブでなくカレントタブを保存＆成否無視でSaved表示する問題（Muse）
+0751 ◎ C 12/30 12/30 04018│問題│diff：空行のみのハンク反映が空文字挿入になり空文書・末尾改行なし末尾へ反映されない問題（Muse）
 9999 ● C 12/30            │ToDo│

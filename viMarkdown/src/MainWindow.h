@@ -71,6 +71,7 @@ private:
     TextEdit *currentTextEdit() const;
     TextEdit *currentDiffEdit() const;
     TextEdit *activeTextEdit() const;
+    TextEdit *lastActiveTextEdit() const;
     MarkdownPreview *currentRichPreview() const;
     MindMapView *currentMindMapView() const;
     void onToggleMindMapMode(bool checked);
@@ -137,9 +138,9 @@ private:
     void onClipboardHistory();
     void onSettings(int initialTab = -1);
     void onReplace();
-    bool findAndSelectMatch(const QString &src, bool forward);
-    void doReplaceNext(const QString &src, const QString &dst);
-    void doReplaceAll(const QString &src, const QString &dst);
+    bool findAndSelectMatch(const QString &src, bool forward, TextEdit *targetEdit = nullptr);
+    void doReplaceNext(const QString &src, const QString &dst, TextEdit *targetEdit = nullptr);
+    void doReplaceAll(const QString &src, const QString &dst, TextEdit *targetEdit = nullptr);
     void onGrep();
     void doGrep(const QString &searchText, const QString &dirPath, const QString &filterText, bool subDir, bool clearOutput);
     bool jumpToOutputLine(int blockNumber);
@@ -265,7 +266,8 @@ private:
     QPointer<QWidget> m_fullScreenMindMapTab;
     QMenu *m_recentDiffMenu = nullptr;
     QTimer *m_diffTimer = nullptr;
-    QPointer<QWidget> m_pendingDiffTab;
+    QVector<QPointer<QWidget>> m_pendingDiffTabs;
+    QPointer<TextEdit> m_lastFocusedTextEdit;
     QLineEdit *m_cmdLine = nullptr;
     QListWidget *m_cmdFilePopup = nullptr;
     QComboBox *m_encodingCombo = nullptr;

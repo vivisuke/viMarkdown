@@ -90,7 +90,7 @@ public:
 	void cutToSource();
 	void pasteToSource();
 
-	void print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
+	bool print(QPagedPaintDevice *printer, qreal baseFontPt = -1.0, const QString &docFileName = QString()) const;
 	QString toHtml(const QString &docTitle = QString()) const;
 	QString toLaTeX(const QString &docTitle = QString()) const;
 	bool exportOdt(const QString &fileName) const;

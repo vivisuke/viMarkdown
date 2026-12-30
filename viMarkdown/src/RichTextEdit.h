@@ -109,6 +109,7 @@ struct RichBlockStyle {
 	bool spanAllColumns = false;
 	qreal widthRatio = 0.0;			//	0 = 全幅(100%), (0, 1) = コンテナ幅に対する割合で中央配置（例: 0.75）
 	int columnCountOverride = 0;	//	0 = デフォルト段数, 1..4 = このブロック以降の段数上書き（ページレイアウト時のみ有効）
+	int lineSpacingPercentOverride = -1;	//	-1 = 設定値に従う, 0..200 = このブロックの行間(%)上書き
 	RichListMarker listMarker = RichListMarker::None;
 	int listIndent = 0;
 	QString listMarkerText;

@@ -1298,8 +1298,21 @@ MainWindow::MainWindow(QWidget *parent)
     m_diffTimer->setSingleShot(true);
     m_diffTimer->setInterval(100);
     connect(m_diffTimer, &QTimer::timeout, this, [this]() {
-        if (m_pendingDiffTab)
-            recomputeDiffForTab(m_pendingDiffTab);
+        const QVector<QPointer<QWidget>> pending = std::move(m_pendingDiffTabs);
+        m_pendingDiffTabs.clear();
+        for (const QPointer<QWidget> &tab : pending) {
+            if (tab)
+                recomputeDiffForTab(tab.data());
+        }
+    });
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget * /*old*/, QWidget *now) {
+        if (!now)
+            return;
+        if (TextEdit *de = currentDiffEdit(); de && de->isVisible() && (now == de || de->isAncestorOf(now))) {
+            m_lastFocusedTextEdit = de;
+        } else if (TextEdit *ed = currentTextEdit(); ed && (now == ed || ed->isAncestorOf(now))) {
+            m_lastFocusedTextEdit = ed;
+        }
     });
     m_actKeisenMode = ui->action_KeisenMode;
     connect(m_actKeisenMode, &QAction::toggled, this, [this](bool checked) {
@@ -1398,7 +1411,7 @@ MainWindow::MainWindow(QWidget *parent)
         applySearchOptsToAllTabs();
     });
     auto runToolbarSearch = [this](const QString &pat, bool forward) {
-        TextEdit *edit = currentTextEdit();
+        TextEdit *edit = lastActiveTextEdit();
         if (!edit || pat.isEmpty()) return;
         m_toolbarSearchHist.removeAll(pat);
         m_toolbarSearchHist.push_front(pat);
@@ -1420,7 +1433,7 @@ MainWindow::MainWindow(QWidget *parent)
         connect(le, &QLineEdit::returnPressed, this, [this, runToolbarSearch]() {
             const QString pat = m_searchCB->currentText();
             if (pat.isEmpty()) {
-                if (TextEdit *edit = currentTextEdit())
+                if (TextEdit *edit = lastActiveTextEdit())
                     edit->setFocus();
                 return;
             }
@@ -1433,13 +1446,13 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(m_searchCB, &QComboBox::editTextChanged, this, [this](const QString &text) {
         if (text.isEmpty()) {
-            if (TextEdit *edit = currentTextEdit())
+            if (TextEdit *edit = lastActiveTextEdit())
                 edit->clearSearchHighlight();
         }
     });
     connect(ui->action_Find, &QAction::triggered, this, [this]() {
         if (!m_searchCB) return;
-        if (TextEdit *edit = currentTextEdit()) {
+        if (TextEdit *edit = lastActiveTextEdit()) {
             const QString sel = edit->textCursor().selectedText();
             if (!sel.isEmpty() && !sel.contains(QChar('\n')))
                 m_searchCB->setCurrentText(sel);
@@ -1449,7 +1462,7 @@ MainWindow::MainWindow(QWidget *parent)
             le->selectAll();
     });
     connect(ui->action_FindNext, &QAction::triggered, this, [this, runToolbarSearch]() {
-        TextEdit *edit = currentTextEdit();
+        TextEdit *edit = lastActiveTextEdit();
         if (!edit) return;
         const QString pat = m_searchCB ? m_searchCB->currentText() : QString();
         if (!pat.isEmpty())
@@ -1458,7 +1471,7 @@ MainWindow::MainWindow(QWidget *parent)
             edit->viEngine()->searchNext(edit, true);
     });
     connect(ui->action_FindPrev, &QAction::triggered, this, [this, runToolbarSearch]() {
-        TextEdit *edit = currentTextEdit();
+        TextEdit *edit = lastActiveTextEdit();
         if (!edit) return;
         const QString pat = m_searchCB ? m_searchCB->currentText() : QString();
         if (!pat.isEmpty())
@@ -1467,7 +1480,7 @@ MainWindow::MainWindow(QWidget *parent)
             edit->viEngine()->searchNext(edit, false);
     });
     connect(ui->action_FindWord, &QAction::triggered, this, [this, runToolbarSearch]() {
-        TextEdit *edit = currentTextEdit();
+        TextEdit *edit = lastActiveTextEdit();
         if (!edit) return;
         QString word = edit->textCursor().hasSelection()
             ? edit->textCursor().selectedText()
@@ -2353,11 +2366,9 @@ QWidget *MainWindow::detachTabAt(int index, QString &outTitle, QString &outToolT
 
     if (m_fullScreenMindMapTab == w && m_fullScreenMindMapWin)
         m_fullScreenMindMapWin->close();
-    if (m_pendingDiffTab == w) {
-        if (m_diffTimer)
-            m_diffTimer->stop();
-        m_pendingDiffTab = nullptr;
-    }
+    m_pendingDiffTabs.removeIf([w](const QPointer<QWidget> &p) { return !p || p == w; });
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.isEmpty())
+        m_diffTimer->stop();
     for (int i = m_tabHistory.size() - 1; i >= 0; --i) {
         if (!m_tabHistory[i] || m_tabHistory[i] == w)
             m_tabHistory.removeAt(i);
@@ -2505,6 +2516,19 @@ TextEdit *MainWindow::activeTextEdit() const
     QWidget *fw = QApplication::focusWidget();
     if (de && de->isVisible() && fw && (fw == de || de->isAncestorOf(fw)))
         return de;
+    return currentTextEdit();
+}
+
+TextEdit *MainWindow::lastActiveTextEdit() const
+{
+    TextEdit *de = currentDiffEdit();
+    if (de && de->isVisible()) {
+        QWidget *fw = QApplication::focusWidget();
+        if (fw && (fw == de || de->isAncestorOf(fw)))
+            return de;
+        if (m_lastFocusedTextEdit == de)
+            return de;
+    }
     return currentTextEdit();
 }
 
@@ -2685,9 +2709,13 @@ void MainWindow::onFullScreenMindMapMode()
             pEdit->setCursorPosition(pos);
         }
     });
-    win->setSaveCallback([this, pWin]() {
-        onSave();
-        if (pWin) {
+    QPointer<QWidget> pTab(splitter);
+    win->setSaveCallback([this, pWin, pTab]() {
+        if (!m_tabWidget || !pTab)
+            return;
+        const int idx = m_tabWidget->indexOf(pTab.data());
+        const bool saved = (idx >= 0) ? saveTab(idx) : false;
+        if (saved && pWin) {
             pWin->setStatusMessage(tr("Saved"));
             QTimer::singleShot(2000, pWin, [pWin]() {
                 if (pWin)
@@ -3199,11 +3227,9 @@ void MainWindow::closeTabForce(int index)
     const QString oldPath = w ? w->property(PROP_FILE_PATH).toString() : QString();
     if (m_fullScreenMindMapTab == w && m_fullScreenMindMapWin)
         m_fullScreenMindMapWin->close();
-    if (m_pendingDiffTab == w) {
-        if (m_diffTimer)
-            m_diffTimer->stop();
-        m_pendingDiffTab = nullptr;
-    }
+    m_pendingDiffTabs.removeIf([w](const QPointer<QWidget> &p) { return !p || p == w; });
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.isEmpty())
+        m_diffTimer->stop();
     removeOutlineForTab(w);
     m_tabWidget->removeTab(index);
     if (!oldPath.isEmpty())
@@ -5258,9 +5284,20 @@ void MainWindow::checkExternalFileChanges(const QString &onlyPath)
         if (hasMeta && curMtime == prevMtime && curSize == prevSize)
             continue;
 
-        //	同じ変更に対して重複ダイアログが出ないよう先にメタデータを更新
+        //	同じ変更に対して重複ダイアログが出ないよう先にメタデータを更新（リロード失敗時は復元して再試行可能に）
         tab->setProperty(PROP_FILE_MTIME, curMtime);
         tab->setProperty(PROP_FILE_SIZE, curSize);
+        auto restoreMeta = [&]() {
+            if (!tabPtr)
+                return;
+            if (hasMeta) {
+                tabPtr->setProperty(PROP_FILE_MTIME, prevMtime);
+                tabPtr->setProperty(PROP_FILE_SIZE, prevSize);
+            } else {
+                tabPtr->setProperty(PROP_FILE_MTIME, QVariant());
+                tabPtr->setProperty(PROP_FILE_SIZE, QVariant());
+            }
+        };
 
         if (edit->document()->isModified()) {
             const QMessageBox::StandardButton ret = QMessageBox::question(
@@ -5271,11 +5308,12 @@ void MainWindow::checkExternalFileChanges(const QString &onlyPath)
                 QMessageBox::No);
             if (ret == QMessageBox::Yes && tabPtr) {
                 const int reloadIdx = m_tabWidget->indexOf(tabPtr.data());
-                if (reloadIdx >= 0)
-                    reloadTabFromDisk(reloadIdx);
+                if (reloadIdx >= 0 && !reloadTabFromDisk(reloadIdx))
+                    restoreMeta();
             }
         } else {
-            reloadTabFromDisk(curIdx);
+            if (!reloadTabFromDisk(curIdx))
+                restoreMeta();
         }
     }
     m_checkingExternalChanges = false;
@@ -5522,6 +5560,8 @@ void MainWindow::onExportPDF()
     MarkdownPreview *preview = currentRichPreview();
     if (!preview)
         return;
+    if (TextEdit *edit = currentTextEdit(); edit && edit->isDiffMode())
+        preview->setMarkdown(edit->document());
 
     QString defaultPath;
     if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
@@ -5551,7 +5591,12 @@ void MainWindow::onExportPDF()
     printer.setOutputFormat(QPrinter::PdfFormat);
     configureDefaultPrinter(printer);
     printer.setOutputFileName(fileName);
-    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    const bool ok = preview->print(&printer, m_previewFontSize, currentPrintDocFileName())
+        && printer.printerState() != QPrinter::Error;
+    if (!ok) {
+        QMessageBox::warning(this, tr("Export as PDF"), tr("Cannot write file:\n%1").arg(fileName));
+        return;
+    }
     statusBar()->showMessage(tr("PDF exported: %1").arg(fileName), 5000);
 }
 
@@ -5560,6 +5605,8 @@ void MainWindow::onExportHTML()
     MarkdownPreview *preview = currentRichPreview();
     if (!preview)
         return;
+    if (TextEdit *edit = currentTextEdit(); edit && edit->isDiffMode())
+        preview->setMarkdown(edit->document());
 
     QString defaultPath;
     if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
@@ -5608,6 +5655,8 @@ void MainWindow::onExportODT()
     MarkdownPreview *preview = currentRichPreview();
     if (!preview)
         return;
+    if (TextEdit *edit = currentTextEdit(); edit && edit->isDiffMode())
+        preview->setMarkdown(edit->document());
 
     QString defaultPath;
     if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
@@ -5646,6 +5695,8 @@ void MainWindow::onExportTeX()
     MarkdownPreview *preview = currentRichPreview();
     if (!preview)
         return;
+    if (TextEdit *edit = currentTextEdit(); edit && edit->isDiffMode())
+        preview->setMarkdown(edit->document());
 
     QString defaultPath;
     if (QWidget *curTab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr) {
@@ -5693,6 +5744,8 @@ void MainWindow::onPrint()
     MarkdownPreview *preview = currentRichPreview();
     if (!preview)
         return;
+    if (TextEdit *edit = currentTextEdit(); edit && edit->isDiffMode())
+        preview->setMarkdown(edit->document());
 
     QPrinter printer(QPrinter::HighResolution);
     configureDefaultPrinter(printer);
@@ -5708,7 +5761,12 @@ void MainWindow::onPrint()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    preview->print(&printer, m_previewFontSize, currentPrintDocFileName());
+    const bool ok = preview->print(&printer, m_previewFontSize, currentPrintDocFileName())
+        && printer.printerState() != QPrinter::Error;
+    if (!ok) {
+        QMessageBox::warning(this, tr("Print Document"), tr("Printing failed."));
+        return;
+    }
     statusBar()->showMessage(tr("Print completed."), 5000);
 }
 
@@ -5717,6 +5775,8 @@ void MainWindow::onPrintPreview()
     MarkdownPreview *preview = currentRichPreview();
     if (!preview)
         return;
+    if (TextEdit *edit = currentTextEdit(); edit && edit->isDiffMode())
+        preview->setMarkdown(edit->document());
 
     QPrinter printer(QPrinter::HighResolution);
     configureDefaultPrinter(printer);

@@ -81,9 +81,9 @@ QString expandReplaceText(const QString &dst, const QRegularExpressionMatch &mat
 }
 }
 
-bool MainWindow::findAndSelectMatch(const QString &src, bool forward)
+bool MainWindow::findAndSelectMatch(const QString &src, bool forward, TextEdit *targetEdit)
 {
-    TextEdit *edit = currentTextEdit();
+    TextEdit *edit = targetEdit ? targetEdit : lastActiveTextEdit();
     if (!edit || src.isEmpty())
         return false;
 
@@ -177,9 +177,9 @@ bool MainWindow::findAndSelectMatch(const QString &src, bool forward)
     return true;
 }
 
-void MainWindow::doReplaceNext(const QString &src, const QString &dst)
+void MainWindow::doReplaceNext(const QString &src, const QString &dst, TextEdit *targetEdit)
 {
-    TextEdit *edit = currentTextEdit();
+    TextEdit *edit = targetEdit ? targetEdit : lastActiveTextEdit();
     if (!edit || src.isEmpty())
         return;
 
@@ -211,16 +211,16 @@ void MainWindow::doReplaceNext(const QString &src, const QString &dst)
         if (m.hasMatch() && m.capturedStart() == selStart && m.capturedLength() == (selEnd - selStart)) {
             const QString rep = expandReplaceText(dst, m, m_searchRegExp);
             edit->applyRawEdit(selStart, selEnd, rep);
-            findAndSelectMatch(src, true);
+            findAndSelectMatch(src, true, edit);
             return;
         }
     }
-    findAndSelectMatch(src, true);
+    findAndSelectMatch(src, true, edit);
 }
 
-void MainWindow::doReplaceAll(const QString &src, const QString &dst)
+void MainWindow::doReplaceAll(const QString &src, const QString &dst, TextEdit *targetEdit)
 {
-    TextEdit *edit = currentTextEdit();
+    TextEdit *edit = targetEdit ? targetEdit : lastActiveTextEdit();
     if (!edit || src.isEmpty())
         return;
 
@@ -296,7 +296,8 @@ void MainWindow::doReplaceAll(const QString &src, const QString &dst)
 
 void MainWindow::onReplace()
 {
-    if (!currentTextEdit())
+    QPointer<TextEdit> targetEdit(lastActiveTextEdit());
+    if (!targetEdit)
         return;
 
     QDialog dlg(this);
@@ -310,8 +311,8 @@ void MainWindow::onReplace()
     srcCombo->setInsertPolicy(QComboBox::NoInsert);
     srcCombo->addItems(m_toolbarSearchHist);
     QString initSrc;
-    if (TextEdit *edit = currentTextEdit()) {
-        const QString sel = edit->textCursor().selectedText();
+    {
+        const QString sel = targetEdit->textCursor().selectedText();
         if (!sel.isEmpty() && !sel.contains(QChar('\n')))
             initSrc = sel;
     }
@@ -388,41 +389,41 @@ void MainWindow::onReplace()
         }
     };
 
-    connect(btnPrev, &QPushButton::clicked, &dlg, [this, srcCombo, dstCombo, refreshCombos]() {
+    connect(btnPrev, &QPushButton::clicked, &dlg, [this, targetEdit, srcCombo, dstCombo, refreshCombos]() {
         const QString src = srcCombo->currentText();
-        if (src.isEmpty()) return;
-        findAndSelectMatch(src, false);
+        if (src.isEmpty() || !targetEdit) return;
+        findAndSelectMatch(src, false, targetEdit.data());
         refreshCombos(src, dstCombo->currentText());
     });
-    connect(btnNext, &QPushButton::clicked, &dlg, [this, srcCombo, dstCombo, refreshCombos]() {
+    connect(btnNext, &QPushButton::clicked, &dlg, [this, targetEdit, srcCombo, dstCombo, refreshCombos]() {
         const QString src = srcCombo->currentText();
-        if (src.isEmpty()) return;
-        findAndSelectMatch(src, true);
+        if (src.isEmpty() || !targetEdit) return;
+        findAndSelectMatch(src, true, targetEdit.data());
         refreshCombos(src, dstCombo->currentText());
     });
-    connect(btnReplace, &QPushButton::clicked, &dlg, [this, srcCombo, dstCombo, refreshCombos]() {
+    connect(btnReplace, &QPushButton::clicked, &dlg, [this, targetEdit, srcCombo, dstCombo, refreshCombos]() {
         const QString src = srcCombo->currentText();
         const QString dst = dstCombo->currentText();
-        if (src.isEmpty()) return;
-        doReplaceNext(src, dst);
+        if (src.isEmpty() || !targetEdit) return;
+        doReplaceNext(src, dst, targetEdit.data());
         refreshCombos(src, dst);
     });
-    connect(btnReplaceAll, &QPushButton::clicked, &dlg, [this, srcCombo, dstCombo, refreshCombos]() {
+    connect(btnReplaceAll, &QPushButton::clicked, &dlg, [this, targetEdit, srcCombo, dstCombo, refreshCombos]() {
         const QString src = srcCombo->currentText();
         const QString dst = dstCombo->currentText();
-        if (src.isEmpty()) return;
-        doReplaceAll(src, dst);
+        if (src.isEmpty() || !targetEdit) return;
+        doReplaceAll(src, dst, targetEdit.data());
         refreshCombos(src, dst);
     });
-    auto undoTargetEdit = [this]() {
-        if (TextEdit *edit = currentTextEdit()) {
-            edit->undo();
+    auto undoTargetEdit = [this, targetEdit]() {
+        if (targetEdit) {
+            targetEdit->undo();
             updateUndoRedoEnabled();
         }
     };
-    auto redoTargetEdit = [this]() {
-        if (TextEdit *edit = currentTextEdit()) {
-            edit->redo();
+    auto redoTargetEdit = [this, targetEdit]() {
+        if (targetEdit) {
+            targetEdit->redo();
             updateUndoRedoEnabled();
         }
     };
@@ -437,8 +438,8 @@ void MainWindow::onReplace()
 
     srcCombo->setFocus();
     dlg.exec();
-    if (TextEdit *edit = currentTextEdit())
-        edit->setFocus();
+    if (targetEdit)
+        targetEdit->setFocus();
 }
 
 void MainWindow::onGrep()

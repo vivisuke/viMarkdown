@@ -189,8 +189,9 @@ bool isFenceClose(const QString &line, QChar fenceChar, int minLen)
 	return true;
 }
 
-int parseHeadingLine(const QString &line, QString &outText, QString &outPrefix)
+int parseHeadingLine(const QString &line, QString &outText, QString &outPrefix, bool *outIsAozora = nullptr)
 {
+	if( outIsAozora ) *outIsAozora = false;
 	qsizetype lead = 0;
 	while( lead < line.size() && lead < 3 && line[lead] == QChar(' ') )
 		++lead;
@@ -215,6 +216,7 @@ int parseHeadingLine(const QString &line, QString &outText, QString &outPrefix)
 		const QString kind = am.captured(2);
 		outPrefix.clear();
 		outText = am.captured(1).trimmed();
+		if( outIsAozora ) *outIsAozora = true;
 		if( kind == QStringLiteral("大") ) return 2;
 		if( kind == QStringLiteral("中") ) return 3;
 		return 4;
@@ -959,6 +961,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 					auto n = std::make_shared<Node>();
 					n->text = QStringLiteral("Abstract");
 					n->srcLine = ln;
+					n->isAbstract = true;
 					currentHeadingParent()->children.append(n);
 					abstractParent = n.get();
 					continue;
@@ -986,7 +989,7 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				inHtmlComment = true;
 			continue;
 		}
-		//	レイアウト制御ディレクティブ（::pagelayout / ::columns / ::justify / ::toc）はマインドマップ非表示
+		//	レイアウト制御ディレクティブ（::pagelayout / ::columns / ::justify / ::fontsize / ::linespacing / ::toc）はマインドマップ非表示
 		if( trimmed.startsWith(QStringLiteral("::")) && !trimmed.startsWith(QStringLiteral(":::")) ) {
 			const QString low = trimmed.toLower();
 			if( low.startsWith(QStringLiteral("::pagelayout="))
@@ -994,6 +997,12 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 				|| low.startsWith(QStringLiteral("::page_layout="))
 				|| low.startsWith(QStringLiteral("::columns="))
 				|| low.startsWith(QStringLiteral("::justify="))
+				|| low.startsWith(QStringLiteral("::fontsize="))
+				|| low.startsWith(QStringLiteral("::font-size="))
+				|| low.startsWith(QStringLiteral("::font_size="))
+				|| low.startsWith(QStringLiteral("::linespacing="))
+				|| low.startsWith(QStringLiteral("::line-spacing="))
+				|| low.startsWith(QStringLiteral("::line_spacing="))
 				|| low == QStringLiteral("::toc")
 				|| low.startsWith(QStringLiteral("::toc ")) )
 			{
@@ -1003,11 +1012,13 @@ void MindMapView::setMarkdown(const QString &markdown, const QString &docTitle, 
 
 		QString parsed;
 		QString rawPref;
-		if( const int hLevel = parseHeadingLine(line, parsed, rawPref); hLevel > 0 ) {
+		bool isAozoraHead = false;
+		if( const int hLevel = parseHeadingLine(line, parsed, rawPref, &isAozoraHead); hLevel > 0 ) {
 			listStack.clear();
 			while( !headingStack.isEmpty() && headingStack.back().level >= hLevel )
 				headingStack.pop_back();
 			auto n = std::make_shared<Node>();
+			n->isAozoraHeading = isAozoraHead;
 			QString displayParsed = parsed;
 			if( parsed.size() >= 2 && parsed[0] == QChar('1') && parsed[1] == QChar('.')
 				&& (parsed.size() == 2 || parsed[2] == QChar(' ') || parsed[2] == QChar('\t')) )
@@ -2040,7 +2051,7 @@ void MindMapView::startInlineEdit(Node *node, EditStartMode mode)
 				return;
 		}
 	}
-	if( (!isVirtualRoot && node->srcLine < 0) || node->isGroupDummy || node->isImagePreview || node->isImage || node->isTable || node->isCode )
+	if( (!isVirtualRoot && node->srcLine < 0) || node->isGroupDummy || node->isImagePreview || node->isImage || node->isTable || node->isCode || node->isAbstract || node->isAozoraHeading )
 		return;
 
 	ensureNodeVisible(*node);

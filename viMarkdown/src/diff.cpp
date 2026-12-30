@@ -244,16 +244,11 @@ void computeWordDiff(
             if (len2 > 0 && l2s >= 0 && l2s < info2.size())
                 info2[l2s].ranges.append({c2s, len2, l1s, c1s, len1});
         } else {
-            const int p2Line = (ok2 && l2s == l2e) ? l2s : -1;
-            const int p2Start = (p2Line >= 0) ? c2s : -1;
-            const int p2Len = (p2Line >= 0) ? qMax(0, c2e - c2s) : 0;
-            const int p1Line = (ok1 && l1s == l1e) ? l1s : -1;
-            const int p1Start = (p1Line >= 0) ? c1s : -1;
-            const int p1Len = (p1Line >= 0) ? qMax(0, c1e - c1s) : 0;
+            //	改行を含む複数行またぎの run は単語単位の1対1対応が成立しないためハイライトのみ行い単語反映は無効化
             for (const auto &tok : delToks)
-                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()), p2Line, p2Start, p2Len);
+                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()), -1, -1, 0);
             for (const auto &tok : addToks)
-                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()), p1Line, p1Start, p1Len);
+                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()), -1, -1, 0);
         }
 
         const int delNonNL = runDel - runDelNL;
@@ -622,16 +617,23 @@ void MainWindow::scheduleDiffUpdate(QWidget *tab)
 {
     if (!tab || !m_diffTimer)
         return;
-    m_pendingDiffTab = tab;
+    bool found = false;
+    for (const QPointer<QWidget> &p : m_pendingDiffTabs) {
+        if (p == tab) {
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        m_pendingDiffTabs.append(tab);
     m_diffTimer->start();
 }
 
 void MainWindow::recomputeDiffForTab(QWidget *tab)
 {
-    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == tab) {
+    m_pendingDiffTabs.removeIf([tab](const QPointer<QWidget> &p) { return !p || p == tab; });
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.isEmpty())
         m_diffTimer->stop();
-        m_pendingDiffTab = nullptr;
-    }
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
@@ -672,7 +674,7 @@ void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
-    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.contains(splitter)) {
         recomputeDiffForTab(splitter);
         statusBar()->showMessage(tr("Diff refreshed. Please retry."), 3000);
         return;
@@ -771,12 +773,16 @@ void MainWindow::applyDiffHunk(QWidget *tab, bool fromRight, int dispRow)
         if (dstDoc->characterCount() == 0) {
             dstStartPos = dstEndPos = 0;
             insertText = srcLines.join(QChar('\n'));
+            if (srcLines.last().isEmpty())
+                insertText.append(QChar('\n'));
         } else if (insertLine < dstMgr.lineCount()) {
             dstStartPos = dstEndPos = dstMgr.lineStartPos(insertLine);
             insertText = srcLines.join(QChar('\n')) + QChar('\n');
         } else {
             dstStartPos = dstEndPos = dstDoc->characterCount();
             insertText = QChar('\n') + srcLines.join(QChar('\n'));
+            if (srcLines.last().isEmpty())
+                insertText.append(QChar('\n'));
         }
     } else {
         return;
@@ -802,7 +808,7 @@ void MainWindow::reflectDiffWord(QWidget *tab, bool fromRight, int srcLine, int 
     auto *splitter = qobject_cast<QSplitter *>(tab);
     if (!splitter || splitter->count() < 4)
         return;
-    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.contains(splitter)) {
         recomputeDiffForTab(splitter);
         statusBar()->showMessage(tr("Diff refreshed. Please retry."), 3000);
         return;
@@ -1024,10 +1030,9 @@ void MainWindow::onToggleDiffMode(bool checked)
             }
             return;
         }
-        if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTab == splitter) {
+        m_pendingDiffTabs.removeIf([splitter](const QPointer<QWidget> &p) { return !p || p == splitter; });
+        if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.isEmpty())
             m_diffTimer->stop();
-            m_pendingDiffTab = nullptr;
-        }
         splitter->setProperty(PROP_DIFF_MODE, false);
         edit->setDiffMode(false);
         diffEdit->setDiffMode(false);
