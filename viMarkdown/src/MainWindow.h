@@ -109,6 +109,7 @@ private:
     void setupEncodingCombo();
     void updateEncodingCombo();
     void onEncodingChanged(int ix);
+    void onEolChanged(int ix);
     void updateTabTitle(QWidget *tab);
     void onSwitchToAltFile();
     void onSwitchPane();
@@ -271,6 +272,7 @@ private:
     QLineEdit *m_cmdLine = nullptr;
     QListWidget *m_cmdFilePopup = nullptr;
     QComboBox *m_encodingCombo = nullptr;
+    QComboBox *m_eolCombo = nullptr;
     QComboBox *m_searchCB = nullptr;
     QAction *m_actIgnoreCase = nullptr;
     QAction *m_actRegExp = nullptr;

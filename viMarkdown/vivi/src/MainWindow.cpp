@@ -3,6 +3,7 @@
 #include "ver.h"
 
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -275,7 +276,17 @@ bool readTextFileWithMeta(const QString &filePath, QString &outText, int &outEnc
 #endif
     }
 
-    outUseCRLF = outText.contains(QStringLiteral("\r\n"));
+#ifdef Q_OS_WIN
+    constexpr bool kDefaultUseCRLF = true;
+#else
+    constexpr bool kDefaultUseCRLF = false;
+#endif
+    if (outText.contains(QStringLiteral("\r\n")))
+        outUseCRLF = true;
+    else if (outText.contains(QChar('\n')))
+        outUseCRLF = false;
+    else
+        outUseCRLF = kDefaultUseCRLF;
     outText.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     outText.replace(QChar('\r'), QChar('\n'));
     return true;
@@ -302,7 +313,10 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(m_tabWidget);
 
     connect(m_tabWidget, &QTabWidget::tabCloseRequested, this, &MainWindow::onTabCloseRequested);
-    connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int) { updateUndoRedoEnabled(); });
+    connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int) {
+        updateUndoRedoEnabled();
+        updateEncodingCombo();
+    });
     connect(ui->action_New, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
@@ -333,9 +347,12 @@ MainWindow::MainWindow(QWidget *parent)
             edit->paste();
     });
 
+    setupEncodingCombo();
+
     if (VTextEdit *edit = addEditorTab())
         edit->setFocus();
     updateUndoRedoEnabled();
+    updateEncodingCombo();
 }
 
 MainWindow::~MainWindow()
@@ -461,6 +478,102 @@ void MainWindow::updateUndoRedoEnabled()
     ui->action_Redo->setEnabled(doc && doc->canRedo());
 }
 
+void MainWindow::setupEncodingCombo()
+{
+    m_encodingCombo = new QComboBox(this);
+    m_encodingCombo->setFrame(false);
+    m_encodingCombo->setFocusPolicy(Qt::NoFocus);
+    m_encodingCombo->addItem(QStringLiteral("UTF-8"),              static_cast<int>(QStringConverter::Utf8) * 2);
+    m_encodingCombo->addItem(QStringLiteral("UTF-8 with BOM"),     static_cast<int>(QStringConverter::Utf8) * 2 + 1);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 LE"),          static_cast<int>(QStringConverter::Utf16LE) * 2);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 LE with BOM"), static_cast<int>(QStringConverter::Utf16LE) * 2 + 1);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 BE"),          static_cast<int>(QStringConverter::Utf16BE) * 2);
+    m_encodingCombo->addItem(QStringLiteral("UTF-16 BE with BOM"), static_cast<int>(QStringConverter::Utf16BE) * 2 + 1);
+#ifdef Q_OS_WIN
+    const QString sysEncLabel = (GetACP() == 932) ? QStringLiteral("Shift-JIS") : QStringLiteral("System");
+#else
+    const QString sysEncLabel = QStringLiteral("System");
+#endif
+    m_encodingCombo->addItem(sysEncLabel,                          static_cast<int>(QStringConverter::System) * 2);
+#ifdef Q_OS_WIN
+    m_encodingCombo->addItem(QStringLiteral("EUC-JP"),             kEncodingEucJp * 2);
+#endif
+    statusBar()->addPermanentWidget(m_encodingCombo);
+    connect(m_encodingCombo, &QComboBox::activated, this, &MainWindow::onEncodingChanged);
+
+    m_eolCombo = new QComboBox(this);
+    m_eolCombo->setFrame(false);
+    m_eolCombo->setFocusPolicy(Qt::NoFocus);
+    m_eolCombo->addItem(QStringLiteral("CRLF"), true);
+    m_eolCombo->addItem(QStringLiteral("LF"),   false);
+    statusBar()->addPermanentWidget(m_eolCombo);
+    connect(m_eolCombo, &QComboBox::activated, this, &MainWindow::onEolChanged);
+}
+
+void MainWindow::updateEncodingCombo()
+{
+    VTextEdit *edit = currentTextEdit();
+    if (m_encodingCombo) {
+        m_encodingCombo->setEnabled(edit != nullptr);
+        if (edit) {
+            const int encoding = edit->property(PROP_ENCODING).isValid()
+                ? edit->property(PROP_ENCODING).toInt()
+                : static_cast<int>(QStringConverter::Utf8);
+            const bool withBOM = edit->property(PROP_WITH_BOM).isValid()
+                ? edit->property(PROP_WITH_BOM).toBool()
+                : false;
+            const int data = encoding * 2 + (withBOM ? 1 : 0);
+            int ix = m_encodingCombo->findData(data);
+            if (ix < 0)
+                ix = 0;
+            const QSignalBlocker sb(m_encodingCombo);
+            m_encodingCombo->setCurrentIndex(ix);
+        }
+    }
+    if (m_eolCombo) {
+        m_eolCombo->setEnabled(edit != nullptr);
+        if (edit) {
+#ifdef Q_OS_WIN
+            constexpr bool kDefaultUseCRLF = true;
+#else
+            constexpr bool kDefaultUseCRLF = false;
+#endif
+            const bool useCRLF = edit->property(PROP_USE_CRLF).isValid()
+                ? edit->property(PROP_USE_CRLF).toBool()
+                : kDefaultUseCRLF;
+            int ix = m_eolCombo->findData(useCRLF);
+            if (ix < 0)
+                ix = 0;
+            const QSignalBlocker sb(m_eolCombo);
+            m_eolCombo->setCurrentIndex(ix);
+        }
+    }
+}
+
+void MainWindow::onEncodingChanged(int ix)
+{
+    if (!m_encodingCombo)
+        return;
+    VTextEdit *edit = currentTextEdit();
+    if (!edit)
+        return;
+    const int data = m_encodingCombo->itemData(ix).toInt();
+    const int encoding = data / 2;
+    const bool withBOM = (data & 1) != 0;
+    edit->setProperty(PROP_ENCODING, encoding);
+    edit->setProperty(PROP_WITH_BOM, withBOM);
+}
+
+void MainWindow::onEolChanged(int ix)
+{
+    if (!m_eolCombo)
+        return;
+    VTextEdit *edit = currentTextEdit();
+    if (!edit)
+        return;
+    edit->setProperty(PROP_USE_CRLF, m_eolCombo->itemData(ix).toBool());
+}
+
 void MainWindow::applyEditorFont(const QString &family, int pointSize)
 {
     m_editorFontFamily = family;
@@ -566,6 +679,7 @@ bool MainWindow::openFile(const QString &filePath)
     targetEdit->onSaved();
     updateTabTitle(targetEdit);
     updateUndoRedoEnabled();
+    updateEncodingCombo();
     addToRecentFiles(cleanPath);
     targetEdit->setFocus();
 

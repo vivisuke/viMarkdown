@@ -553,7 +553,17 @@ bool readTextFileWithMeta(const QString &filePath, QString &content,
     if (outDecodeError)
         *outDecodeError = decodeErr;
     content = decoded;
-    useCRLF = content.contains(QStringLiteral("\r\n"));
+#ifdef Q_OS_WIN
+    constexpr bool kDefaultUseCRLF = true;
+#else
+    constexpr bool kDefaultUseCRLF = false;
+#endif
+    if (content.contains(QStringLiteral("\r\n")))
+        useCRLF = true;
+    else if (content.contains(QChar('\n')))
+        useCRLF = false;
+    else
+        useCRLF = kDefaultUseCRLF;
     content.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     content.replace(QChar('\r'), QChar('\n'));
     return true;
@@ -2933,7 +2943,6 @@ void MainWindow::setupEncodingCombo()
     m_encodingCombo = new QComboBox(this);
     m_encodingCombo->setFrame(false);
     m_encodingCombo->setFocusPolicy(Qt::NoFocus);	//	エディタからフォーカスを奪わない
-    m_encodingCombo->setStyleSheet(QStringLiteral("QComboBox { background: transparent; padding: 0px 5px; }"));
     m_encodingCombo->addItem(QStringLiteral("UTF-8"),              static_cast<int>(QStringConverter::Utf8) * 2);
     m_encodingCombo->addItem(QStringLiteral("UTF-8 with BOM"),     static_cast<int>(QStringConverter::Utf8) * 2 + 1);
     m_encodingCombo->addItem(QStringLiteral("UTF-16 LE"),          static_cast<int>(QStringConverter::Utf16LE) * 2);
@@ -2951,28 +2960,55 @@ void MainWindow::setupEncodingCombo()
 #endif
     statusBar()->addPermanentWidget(m_encodingCombo);
     connect(m_encodingCombo, &QComboBox::activated, this, &MainWindow::onEncodingChanged);
+
+    m_eolCombo = new QComboBox(this);
+    m_eolCombo->setFrame(false);
+    m_eolCombo->setFocusPolicy(Qt::NoFocus);	//	エディタからフォーカスを奪わない
+    m_eolCombo->addItem(QStringLiteral("CRLF"), true);
+    m_eolCombo->addItem(QStringLiteral("LF"),   false);
+    statusBar()->addPermanentWidget(m_eolCombo);
+    connect(m_eolCombo, &QComboBox::activated, this, &MainWindow::onEolChanged);
+    updateEncodingCombo();
 }
 
 void MainWindow::updateEncodingCombo()
 {
-    if (!m_encodingCombo)
-        return;
     QWidget *tab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
-    m_encodingCombo->setEnabled(tab != nullptr);
-    if (!tab)
-        return;
-    const int encoding = tab->property(PROP_ENCODING).isValid()
-        ? tab->property(PROP_ENCODING).toInt()
-        : static_cast<int>(QStringConverter::Utf8);
-    const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
-        ? tab->property(PROP_WITH_BOM).toBool()
-        : false;
-    const int data = encoding * 2 + (withBOM ? 1 : 0);
-    int ix = m_encodingCombo->findData(data);
-    if (ix < 0)
-        ix = 0;
-    const QSignalBlocker sb(m_encodingCombo);
-    m_encodingCombo->setCurrentIndex(ix);
+    if (m_encodingCombo) {
+        m_encodingCombo->setEnabled(tab != nullptr);
+        if (tab) {
+            const int encoding = tab->property(PROP_ENCODING).isValid()
+                ? tab->property(PROP_ENCODING).toInt()
+                : static_cast<int>(QStringConverter::Utf8);
+            const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
+                ? tab->property(PROP_WITH_BOM).toBool()
+                : false;
+            const int data = encoding * 2 + (withBOM ? 1 : 0);
+            int ix = m_encodingCombo->findData(data);
+            if (ix < 0)
+                ix = 0;
+            const QSignalBlocker sb(m_encodingCombo);
+            m_encodingCombo->setCurrentIndex(ix);
+        }
+    }
+    if (m_eolCombo) {
+        m_eolCombo->setEnabled(tab != nullptr);
+        if (tab) {
+#ifdef Q_OS_WIN
+            constexpr bool kDefaultUseCRLF = true;
+#else
+            constexpr bool kDefaultUseCRLF = false;
+#endif
+            const bool useCRLF = tab->property(PROP_USE_CRLF).isValid()
+                ? tab->property(PROP_USE_CRLF).toBool()
+                : kDefaultUseCRLF;
+            int ix = m_eolCombo->findData(useCRLF);
+            if (ix < 0)
+                ix = 0;
+            const QSignalBlocker sb(m_eolCombo);
+            m_eolCombo->setCurrentIndex(ix);
+        }
+    }
 }
 
 void MainWindow::onEncodingChanged(int ix)
@@ -2987,6 +3023,16 @@ void MainWindow::onEncodingChanged(int ix)
     const bool withBOM = (data & 1) != 0;
     tab->setProperty(PROP_ENCODING, encoding);
     tab->setProperty(PROP_WITH_BOM, withBOM);
+}
+
+void MainWindow::onEolChanged(int ix)
+{
+    if (!m_eolCombo || !m_tabWidget)
+        return;
+    QWidget *tab = m_tabWidget->currentWidget();
+    if (!tab)
+        return;
+    tab->setProperty(PROP_USE_CRLF, m_eolCombo->itemData(ix).toBool());
 }
 
 void MainWindow::updateTabTitle(QWidget *tab)

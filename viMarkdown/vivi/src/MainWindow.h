@@ -8,6 +8,7 @@ QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindowClass; };
 QT_END_NAMESPACE
 
+class QComboBox;
 class QTabWidget;
 class VTextEdit;
 
@@ -31,6 +32,10 @@ private:
     int findTabByFilePath(const QString &cleanPath) const;
     void updateTabTitle(VTextEdit *edit);
     void updateUndoRedoEnabled();
+    void setupEncodingCombo();
+    void updateEncodingCombo();
+    void onEncodingChanged(int ix);
+    void onEolChanged(int ix);
     void applyEditorFont(const QString &family, int pointSize);
     bool saveTab(int index, const QString &explicitPath = QString());
     bool maybeSaveTab(int index);
@@ -46,6 +51,8 @@ private:
 
     Ui::MainWindowClass *ui;
     QTabWidget *m_tabWidget = nullptr;
+    QComboBox *m_encodingCombo = nullptr;
+    QComboBox *m_eolCombo = nullptr;
     int m_tabNumber = 0;
     QString m_editorFontFamily;
     int m_editorFontSize = 10;
