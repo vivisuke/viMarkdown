@@ -21,6 +21,7 @@ public:
     ~MainWindow();
 
     bool openFile(const QString &filePath);
+    void do_output(const QString &txt);
 
 protected:
     void closeEvent(QCloseEvent *event) override;

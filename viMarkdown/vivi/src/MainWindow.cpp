@@ -300,6 +300,10 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
     setWindowTitle(QStringLiteral("ViVi " VER_STR));
+    if (ui->plainTextEdit) {
+        ui->plainTextEdit->setReadOnly(true);
+        ui->plainTextEdit->setFont(QFont(QStringLiteral("Courier New"), 10));
+    }
 
     {
         QSettings settings;
@@ -388,6 +392,15 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     delete ui;
+}
+
+void MainWindow::do_output(const QString &txt)
+{
+    if (!ui || !ui->plainTextEdit)
+        return;
+    ui->plainTextEdit->appendPlainText(txt);
+    if (ui->outputBar && ui->outputBar->isHidden())
+        ui->outputBar->show();
 }
 
 VTextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath)
