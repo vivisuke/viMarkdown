@@ -99,6 +99,8 @@
    <addaction name="action_Open" />
    <addaction name="action_Save" />
    <addaction name="action_Close" />
+   <addaction name="separator" />
+   <addaction name="action_AboutVivi" />
   </widget>
   <widget class="QWidget" name="centralWidget" />
   <widget class="QStatusBar" name="statusBar" />
@@ -263,6 +265,10 @@
    </property>
   </action>
   <action name="action_AboutVivi" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/info_48.png</normaloff>:/MainWindow/images/info_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;About vivi</string>
    </property>

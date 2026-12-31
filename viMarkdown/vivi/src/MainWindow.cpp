@@ -1007,7 +1007,7 @@ void MainWindow::onAbout()
         QStringLiteral("About ViVi"),
         QStringLiteral("<p><big><b>ViVi</b></big> ") + QStringLiteral(VER_STR) + QStringLiteral("</p>"
             "<p>The efficient visual editor"
-            "<br>Copyright (C) 2026, 2027 by N.Tsuda"
+            "<br>Copyright (C) 2027 by N.Tsuda"
             "<br>Powered by C++ and <a href=\"https://www.qt.io/\">Qt ")
             + QString::fromLatin1(qVersion()) + QStringLiteral("</a></p>"));
 }

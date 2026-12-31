@@ -10,5 +10,6 @@
         <file>images/content_cut_48.png</file>
         <file>images/content_copy_48.png</file>
         <file>images/content_paste_48.png</file>
+        <file>images/info_48.png</file>
     </qresource>
 </RCC>
