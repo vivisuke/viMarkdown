@@ -6908,7 +6908,7 @@ void MainWindow::onAction_About() {
 		
 		"<p><big><b>viMarkdown</b></big> " + VER_STR + "</p>"
 		"<p>The efficient visual Markdown editor"
-		"<br>Copyright (C) 2025, 2026 by N.Tsuda"
+		"<br>Copyright (C) 2025 - 2027 by N.Tsuda"
 		"<br>Powered by C++, <a href=\"https://www.qt.io/\">Qt " + QString::fromLatin1(qVersion()) + "</a>, "
 		"<a href=\"https://github.com/cubicdaiya/dtl\">dtl</a>, "
 		"<a href=\"https://github.com/sammycage/lunasvg\">LunaSVG</a>, "
