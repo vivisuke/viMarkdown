@@ -16,6 +16,7 @@
 #include <QStringDecoder>
 #include <QTabWidget>
 #include <QTextStream>
+#include <QToolButton>
 #include <optional>
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -324,6 +325,35 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
     connect(ui->menu_RecentFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentFiles);
+    {
+        auto *recentFilesBtn = new QToolButton(ui->mainToolBar);
+        recentFilesBtn->setArrowType(Qt::DownArrow);
+        recentFilesBtn->setAutoRaise(true);
+        recentFilesBtn->setFocusPolicy(Qt::ClickFocus);
+        recentFilesBtn->setToolTip(tr("Recent Files"));
+        auto syncRecentBtnSize = [recentFilesBtn](Qt::Orientation ori) {
+            if (ori == Qt::Vertical) {
+                recentFilesBtn->setMinimumSize(0, 14);
+                recentFilesBtn->setMaximumSize(QWIDGETSIZE_MAX, 14);
+                recentFilesBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            } else {
+                recentFilesBtn->setMinimumSize(16, 0);
+                recentFilesBtn->setMaximumSize(16, QWIDGETSIZE_MAX);
+                recentFilesBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            }
+        };
+        syncRecentBtnSize(ui->mainToolBar->orientation());
+        connect(ui->mainToolBar, &QToolBar::orientationChanged, recentFilesBtn, syncRecentBtnSize);
+        connect(recentFilesBtn, &QToolButton::clicked, this, [this, recentFilesBtn]() {
+            if (!ui || !ui->menu_RecentFiles)
+                return;
+            const QPoint pos = (ui->mainToolBar->orientation() == Qt::Vertical)
+                ? recentFilesBtn->mapToGlobal(QPoint(recentFilesBtn->width(), 0))
+                : recentFilesBtn->mapToGlobal(QPoint(0, recentFilesBtn->height()));
+            ui->menu_RecentFiles->exec(pos);
+        });
+        ui->mainToolBar->insertWidget(ui->action_Save, recentFilesBtn);
+    }
     connect(ui->action_Undo, &QAction::triggered, this, [this]() {
         if (VTextEdit *edit = currentTextEdit())
             edit->undo();
