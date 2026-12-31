@@ -47,6 +47,10 @@
   <widget class="QWidget" name="centralWidget" />
   <widget class="QStatusBar" name="statusBar" />
   <action name="action_New" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/new_main_window_48.png</normaloff>:/MainWindow/images/new_main_window_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;New</string>
    </property>
@@ -55,6 +59,10 @@
    </property>
   </action>
   <action name="action_NewTab" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/new_tab_48.png</normaloff>:/MainWindow/images/new_tab_48.png</iconset>
+   </property>
    <property name="text" >
     <string>New &amp;Tab</string>
    </property>
@@ -63,6 +71,10 @@
    </property>
   </action>
   <action name="action_Open" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/file_open_48.png</normaloff>:/MainWindow/images/file_open_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Open...</string>
    </property>
@@ -71,6 +83,10 @@
    </property>
   </action>
   <action name="action_Save" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/save_48.png</normaloff>:/MainWindow/images/save_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Save</string>
    </property>
@@ -79,6 +95,10 @@
    </property>
   </action>
   <action name="action_Close" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/close_48.png</normaloff>:/MainWindow/images/close_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Close</string>
    </property>
@@ -95,6 +115,10 @@
    </property>
   </action>
   <action name="action_Undo" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/undo_48.png</normaloff>:/MainWindow/images/undo_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Undo</string>
    </property>
@@ -103,6 +127,10 @@
    </property>
   </action>
   <action name="action_Redo" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/redo_48.png</normaloff>:/MainWindow/images/redo_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Redo</string>
    </property>
@@ -111,6 +139,10 @@
    </property>
   </action>
   <action name="action_Cut" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/content_cut_48.png</normaloff>:/MainWindow/images/content_cut_48.png</iconset>
+   </property>
    <property name="text" >
     <string>Cu&amp;t</string>
    </property>
@@ -119,6 +151,10 @@
    </property>
   </action>
   <action name="action_Copy" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/content_copy_48.png</normaloff>:/MainWindow/images/content_copy_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Copy</string>
    </property>
@@ -127,6 +163,10 @@
    </property>
   </action>
   <action name="action_Paste" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/content_paste_48.png</normaloff>:/MainWindow/images/content_paste_48.png</iconset>
+   </property>
    <property name="text" >
     <string>&amp;Paste</string>
    </property>
