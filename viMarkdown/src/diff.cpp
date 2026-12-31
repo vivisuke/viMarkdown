@@ -244,11 +244,20 @@ void computeWordDiff(
             if (len2 > 0 && l2s >= 0 && l2s < info2.size())
                 info2[l2s].ranges.append({c2s, len2, l1s, c1s, len1});
         } else {
-            //	改行を含む複数行またぎの run は単語単位の1対1対応が成立しないためハイライトのみ行い単語反映は無効化
+            //	改行を含む複数行またぎの run では、相手側が単一行かつ単一トークン（または空）のときのみ単語反映を許可し、
+            //	相手側が複数トークン／複数行にまたがる場合は巻き込み消失を防ぐためハイライトのみとする
+            const bool canMapToRight = ok2 && runAddNL == 0 && l2s == l2e && runAdd <= 1;
+            const bool canMapToLeft = ok1 && runDelNL == 0 && l1s == l1e && runDel <= 1;
+            const int rPeerLine = canMapToRight ? l2s : -1;
+            const int rPeerStart = canMapToRight ? c2s : -1;
+            const int rPeerLen = canMapToRight ? qMax(0, c2e - c2s) : 0;
+            const int lPeerLine = canMapToLeft ? l1s : -1;
+            const int lPeerStart = canMapToLeft ? c1s : -1;
+            const int lPeerLen = canMapToLeft ? qMax(0, c1e - c1s) : 0;
             for (const auto &tok : delToks)
-                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()), -1, -1, 0);
+                appendRange(spans1, info1, tok.start, static_cast<int>(tok.text.size()), rPeerLine, rPeerStart, rPeerLen);
             for (const auto &tok : addToks)
-                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()), -1, -1, 0);
+                appendRange(spans2, info2, tok.start, static_cast<int>(tok.text.size()), lPeerLine, lPeerStart, lPeerLen);
         }
 
         const int delNonNL = runDel - runDelNL;

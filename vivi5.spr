@@ -1,0 +1,15 @@
+﻿※ ●：Open状態、◎：Fixed & Closed、○：not Fixed & Closed、NPTF：No Plan To Fix
+year=2026
+SPR# 状 P Open Close ver     Type  概要
+-------------------------------------------------------------------------------
+0001 ◎ C 12/31 12/31 50001│ToDo│vivi サブプロジェクト作成
+0002 ● C 12/31            │ToDo│
+0003 ● C 12/31            │ToDo│
+0004 ● C 12/31            │ToDo│
+0005 ● C 12/31            │ToDo│
+0006 ● C 12/31            │ToDo│
+0007 ● C 12/31            │ToDo│
+0008 ● C 12/31            │ToDo│
+0009 ● C 12/31            │ToDo│
+0010 ● C 12/31            │ToDo│
+9999 ● C 12/31            │ToDo│
