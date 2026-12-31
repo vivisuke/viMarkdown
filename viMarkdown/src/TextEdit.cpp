@@ -1194,7 +1194,7 @@ private:
 };
 
 TextEdit::TextEdit(QWidget *parent)
-	: QAbstractScrollArea(parent), m_cursor(&m_doc)
+	: QAbstractScrollArea(parent), m_cursor(&m_doc), m_placeholderText(tr("Enter Markdown here..."))
 {
 	setFont(defaultEditorFont());
 	setFocusPolicy(Qt::StrongFocus);
@@ -4442,9 +4442,9 @@ void TextEdit::paintEvent(QPaintEvent *event)
 	const int yOff = m_lineSpacing / 2;
 	const QRect clipRect = event ? event->rect() : viewport()->rect();
 	painter.fillRect(clipRect, palette().base());
-	if( !m_diffMode && m_doc.characterCount() == 0 && m_preedit.isEmpty() ) {
+	if( !m_diffMode && !m_placeholderText.isEmpty() && m_doc.characterCount() == 0 && m_preedit.isEmpty() ) {
 		painter.setPen(QColor(0x99, 0x99, 0x99));
-		painter.drawText(LEFT_MARGIN, fm.ascent() + yOff, tr("Enter Markdown here..."));
+		painter.drawText(LEFT_MARGIN, fm.ascent() + yOff, m_placeholderText);
 	}
 	static const QColor kDiffBgDeleted(0xE8, 0xE8, 0xE8);	//	ダミー行・パディング行（明るいグレー）
 	static const QColor kDiffBgAdded(0xFF, 0xEC, 0xEC);		//	片側のみ存在する行（明るい赤）

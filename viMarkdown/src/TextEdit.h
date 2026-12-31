@@ -81,6 +81,9 @@ public:
 	void setMarkdownHighlight(bool enabled);
 	bool markdownHighlight() const { return m_markdownHighlight; }
 
+	void setPlaceholderText(const QString &text) { m_placeholderText = text; viewport()->update(); }
+	QString placeholderText() const { return m_placeholderText; }
+
 	void setHeadingColor(const QColor &color);
 	QColor headingColor() const { return m_headingColor; }
 
@@ -262,6 +265,7 @@ private:
 	int m_lineSpacing = 0;
 	int m_hintEditedLine = -1;
 	bool m_markdownHighlight = true;
+	QString m_placeholderText;
 	QColor m_headingColor = QColor(0x80, 0x00, 0x00);
 	QColor m_emphasisColor = QColor(0x00, 0x33, 0xAA);
 	QColor m_selectionColor = QColor(0xC8, 0xF0, 0xC8);

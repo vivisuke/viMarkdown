@@ -9,7 +9,7 @@ SPR# 状 P Open Close ver     Type  概要
 0005 ◎ C 12/31 12/31 50001│ToDo│QApplication：会社名・アプリ名登録
 0006 ◎ C 12/31 12/31 50001│ToDo│File > Open... Ctrl + O
 0007 ◎ C 12/31 12/31 50001│ToDo│File > E&xit Alt + F4
-0008 ● C 12/31            │問題│TextEdit: viMarkdown のプレースホルダが表示されている
+0008 ◎ C 12/31 12/31 50001│問題│TextEdit: viMarkdown のプレースホルダが表示されている
 0009 ● C 12/31            │ToDo│
 0010 ● C 12/31            │ToDo│
 9999 ● C 12/31            │ToDo│

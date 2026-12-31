@@ -273,6 +273,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         return nullptr;
 
     auto *edit = new TextEdit(m_tabWidget);
+    edit->setPlaceholderText(QString());
     edit->setMarkdownHighlight(false);
     edit->setViEnabled(true);
     edit->viEngine()->setCallbacks({
