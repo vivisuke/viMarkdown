@@ -380,6 +380,14 @@ MainWindow::MainWindow(QWidget *parent)
         if (VTextEdit *edit = currentTextEdit())
             edit->paste();
     });
+    if (ui->outputBar && ui->menu_View) {
+        QAction *outputAct = ui->outputBar->toggleViewAction();
+        outputAct->setText(tr("&OutputBar"));
+        ui->menu_View->addAction(outputAct);
+    }
+    connect(ui->action_ViCheatSheet, &QAction::triggered, this, [this]() {
+        do_output(ViEngine::cheatSheet());
+    });
 
     setupEncodingCombo();
 

@@ -46,8 +46,27 @@
     <addaction name="action_Copy" />
     <addaction name="action_Paste" />
    </widget>
+   <widget class="QMenu" name="menu_View" >
+    <property name="title" >
+     <string>&amp;View</string>
+    </property>
+   </widget>
+   <widget class="QMenu" name="menu_Other" >
+    <property name="title" >
+     <string>&amp;Other</string>
+    </property>
+    <widget class="QMenu" name="menu_CheatSheet" >
+     <property name="title" >
+      <string>&amp;CheatSheet</string>
+     </property>
+     <addaction name="action_ViCheatSheet" />
+    </widget>
+    <addaction name="menu_CheatSheet" />
+   </widget>
    <addaction name="menu_File" />
    <addaction name="menu_Edit" />
+   <addaction name="menu_View" />
+   <addaction name="menu_Other" />
   </widget>
   <widget class="QToolBar" name="mainToolBar" >
    <attribute name="toolBarArea" >
@@ -224,6 +243,11 @@
    </property>
    <property name="shortcut" >
     <string>Ctrl+V</string>
+   </property>
+  </action>
+  <action name="action_ViCheatSheet" >
+   <property name="text" >
+    <string>&amp;vi</string>
    </property>
   </action>
  </widget>
