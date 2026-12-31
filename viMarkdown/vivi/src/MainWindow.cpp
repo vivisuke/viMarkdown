@@ -293,15 +293,39 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(m_tabWidget);
 
     connect(m_tabWidget, &QTabWidget::tabCloseRequested, this, &MainWindow::onTabCloseRequested);
+    connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int) { updateUndoRedoEnabled(); });
     connect(ui->action_New, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
     connect(ui->action_Save, &QAction::triggered, this, &MainWindow::onSave);
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
+    connect(ui->action_Undo, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = currentTextEdit())
+            edit->undo();
+        updateUndoRedoEnabled();
+    });
+    connect(ui->action_Redo, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = currentTextEdit())
+            edit->redo();
+        updateUndoRedoEnabled();
+    });
+    connect(ui->action_Cut, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = currentTextEdit())
+            edit->cut();
+    });
+    connect(ui->action_Copy, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = currentTextEdit())
+            edit->copy();
+    });
+    connect(ui->action_Paste, &QAction::triggered, this, [this]() {
+        if (TextEdit *edit = currentTextEdit())
+            edit->paste();
+    });
 
     if (TextEdit *edit = addEditorTab())
         edit->setFocus();
+    updateUndoRedoEnabled();
 }
 
 MainWindow::~MainWindow()
@@ -371,6 +395,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
 
     edit->setTextChangedCallback([this, edit]() {
         updateTabTitle(edit);
+        updateUndoRedoEnabled();
     });
 
     if (!filePath.isEmpty())
@@ -403,6 +428,14 @@ void MainWindow::updateTabTitle(TextEdit *edit)
     if (edit->document()->isModified())
         baseTitle += QStringLiteral(" *");
     m_tabWidget->setTabText(idx, baseTitle);
+}
+
+void MainWindow::updateUndoRedoEnabled()
+{
+    TextEdit *edit = currentTextEdit();
+    TextDocument *doc = edit ? edit->document() : nullptr;
+    ui->action_Undo->setEnabled(doc && doc->canUndo());
+    ui->action_Redo->setEnabled(doc && doc->canRedo());
 }
 
 TextEdit *MainWindow::textEditAt(int index) const
@@ -492,6 +525,7 @@ bool MainWindow::openFile(const QString &filePath)
     targetEdit->setPlainText(text);
     targetEdit->onSaved();
     updateTabTitle(targetEdit);
+    updateUndoRedoEnabled();
     targetEdit->setFocus();
 
     if (decodeErr)

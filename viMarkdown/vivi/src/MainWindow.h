@@ -30,6 +30,7 @@ private:
     TextEdit *currentTextEdit() const;
     int findTabByFilePath(const QString &cleanPath) const;
     void updateTabTitle(TextEdit *edit);
+    void updateUndoRedoEnabled();
     bool saveTab(int index, const QString &explicitPath = QString());
     bool maybeSaveTab(int index);
     void closeTabForce(int index);

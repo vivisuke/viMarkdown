@@ -13,8 +13,8 @@ SPR# 状 P Open Close ver     Type  概要
 0009 ◎ C 12/31 12/31 50001│ToDo│File > Close Ctrl + W
 0010 ◎ C 12/31 12/31 50001│ToDo│File > Save Ctrl + S
 0011 ◎ C 12/31 12/31 50001│ToDo│文書編集・未保存の場合は、タブファイル名末尾に " *" 付加
-0012 ● C 12/31            │ToDo│
-0013 ● C 12/31            │ToDo│
+0012 ◎ C 12/31 12/31 50001│ToDo│&Edit > &Undo Ctrl + Z, &Redo Ctrl + Y
+0013 ◎ C 12/31 12/31 50001│ToDo│Edit > Cu&t Ctrl + X, &Copy Ctrl + C, &Paste Ctrl + V
 0014 ● C 12/31            │ToDo│
 0015 ● C 12/31            │ToDo│
 0016 ● C 12/31            │ToDo│
