@@ -332,7 +332,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
     connect(ui->menu_RecentFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentFiles);
     {
-        auto *recentFilesBtn = new QToolButton(ui->mainToolBar);
+        auto *recentFilesBtn = new QToolButton(ui->fileToolBar);
         recentFilesBtn->setArrowType(Qt::DownArrow);
         recentFilesBtn->setAutoRaise(true);
         recentFilesBtn->setFocusPolicy(Qt::ClickFocus);
@@ -348,17 +348,17 @@ MainWindow::MainWindow(QWidget *parent)
                 recentFilesBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
             }
         };
-        syncRecentBtnSize(ui->mainToolBar->orientation());
-        connect(ui->mainToolBar, &QToolBar::orientationChanged, recentFilesBtn, syncRecentBtnSize);
+        syncRecentBtnSize(ui->fileToolBar->orientation());
+        connect(ui->fileToolBar, &QToolBar::orientationChanged, recentFilesBtn, syncRecentBtnSize);
         connect(recentFilesBtn, &QToolButton::clicked, this, [this, recentFilesBtn]() {
             if (!ui || !ui->menu_RecentFiles)
                 return;
-            const QPoint pos = (ui->mainToolBar->orientation() == Qt::Vertical)
+            const QPoint pos = (ui->fileToolBar->orientation() == Qt::Vertical)
                 ? recentFilesBtn->mapToGlobal(QPoint(recentFilesBtn->width(), 0))
                 : recentFilesBtn->mapToGlobal(QPoint(0, recentFilesBtn->height()));
             ui->menu_RecentFiles->exec(pos);
         });
-        ui->mainToolBar->insertWidget(ui->action_Save, recentFilesBtn);
+        ui->fileToolBar->insertWidget(ui->action_Save, recentFilesBtn);
     }
     connect(ui->action_Undo, &QAction::triggered, this, [this]() {
         if (VTextEdit *edit = currentTextEdit())

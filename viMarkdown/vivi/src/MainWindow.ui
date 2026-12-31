@@ -77,18 +77,28 @@
    <attribute name="toolBarBreak" >
     <bool>false</bool>
    </attribute>
-   <addaction name="action_New" />
-   <addaction name="action_NewTab" />
-   <addaction name="action_Open" />
-   <addaction name="action_Save" />
-   <addaction name="action_Close" />
-   <addaction name="separator" />
    <addaction name="action_Undo" />
    <addaction name="action_Redo" />
    <addaction name="separator" />
    <addaction name="action_Cut" />
    <addaction name="action_Copy" />
    <addaction name="action_Paste" />
+  </widget>
+  <widget class="QToolBar" name="fileToolBar" >
+   <property name="windowTitle" >
+    <string>FileToolBar</string>
+   </property>
+   <attribute name="toolBarArea" >
+    <enum>LeftToolBarArea</enum>
+   </attribute>
+   <attribute name="toolBarBreak" >
+    <bool>false</bool>
+   </attribute>
+   <addaction name="action_New" />
+   <addaction name="action_NewTab" />
+   <addaction name="action_Open" />
+   <addaction name="action_Save" />
+   <addaction name="action_Close" />
   </widget>
   <widget class="QWidget" name="centralWidget" />
   <widget class="QStatusBar" name="statusBar" />
