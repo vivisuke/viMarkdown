@@ -73,6 +73,9 @@
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>src;..\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -87,6 +90,9 @@
       <ConformanceMode>true</ConformanceMode>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>src;..\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -96,12 +102,26 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <QtRcc Include="MainWindow.qrc"/>
-    <QtUic Include="MainWindow.ui"/>
-    <QtMoc Include="MainWindow.h"/>
-    <ClCompile Include="MainWindow.cpp"/>
-    <ClCompile Include="main.cpp"/>
-
+    <QtRcc Include="src\MainWindow.qrc"/>
+    <QtUic Include="src\MainWindow.ui"/>
+    <QtMoc Include="src\MainWindow.h"/>
+    <ClCompile Include="src\MainWindow.cpp"/>
+    <ClCompile Include="src\main.cpp"/>
+    <ClInclude Include="src\ver.h"/>
+    <ClCompile Include="..\src\TextEdit.cpp"/>
+    <ClCompile Include="..\src\TextDocument.cpp"/>
+    <ClCompile Include="..\src\UndoMgr.cpp"/>
+    <ClCompile Include="..\src\ViEngine.cpp"/>
+    <ClInclude Include="..\src\TextEdit.h"/>
+    <ClInclude Include="..\src\TextDocument.h"/>
+    <ClInclude Include="..\src\TextCursor.h"/>
+    <ClInclude Include="..\src\UndoMgr.h"/>
+    <ClInclude Include="..\src\ViEngine.h"/>
+    <ClInclude Include="..\src\gap_buffer.h"/>
+    <ClInclude Include="..\src\LineBlock.h"/>
+    <ClInclude Include="..\src\LineMgr.h"/>
+    <ClInclude Include="..\src\ViewLineBlock.h"/>
+    <ClInclude Include="..\src\ViewLineMgr.h"/>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Condition="Exists('$(QtMsBuild)\qt.targets')">
