@@ -11,5 +11,15 @@ SPR# 状 P Open Close ver     Type  概要
 0007 ◎ C 12/31 12/31 50001│ToDo│File > E&xit Alt + F4
 0008 ◎ C 12/31 12/31 50001│問題│TextEdit: viMarkdown のプレースホルダが表示されている
 0009 ◎ C 12/31 12/31 50001│ToDo│File > Close Ctrl + W
-0010 ● C 12/31            │ToDo│
+0010 ◎ C 12/31 12/31 50001│ToDo│File > Save Ctrl + S
+0011 ◎ C 12/31 12/31 50001│ToDo│文書編集・未保存の場合は、タブファイル名末尾に " *" 付加
+0012 ● C 12/31            │ToDo│
+0013 ● C 12/31            │ToDo│
+0014 ● C 12/31            │ToDo│
+0015 ● C 12/31            │ToDo│
+0016 ● C 12/31            │ToDo│
+0017 ● C 12/31            │ToDo│
+0018 ● C 12/31            │ToDo│
+0019 ● C 12/31            │ToDo│
+0020 ● C 12/31            │ToDo│
 9999 ● C 12/31            │ToDo│

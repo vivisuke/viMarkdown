@@ -24,6 +24,7 @@
     <addaction name="action_New" />
     <addaction name="action_NewTab" />
     <addaction name="action_Open" />
+    <addaction name="action_Save" />
     <addaction name="action_Close" />
     <addaction name="separator" />
     <addaction name="action_Exit" />
@@ -55,6 +56,14 @@
    </property>
    <property name="shortcut" >
     <string>Ctrl+O</string>
+   </property>
+  </action>
+  <action name="action_Save" >
+   <property name="text" >
+    <string>&amp;Save</string>
+   </property>
+   <property name="shortcut" >
+    <string>Ctrl+S</string>
    </property>
   </action>
   <action name="action_Close" >

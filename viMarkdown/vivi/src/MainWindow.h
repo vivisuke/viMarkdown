@@ -21,14 +21,22 @@ public:
 
     bool openFile(const QString &filePath);
 
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
 private:
     TextEdit *addEditorTab(const QString &title = QString(), const QString &filePath = QString());
     TextEdit *textEditAt(int index) const;
     TextEdit *currentTextEdit() const;
     int findTabByFilePath(const QString &cleanPath) const;
+    void updateTabTitle(TextEdit *edit);
+    bool saveTab(int index, const QString &explicitPath = QString());
+    bool maybeSaveTab(int index);
+    void closeTabForce(int index);
     void onNewWindow();
     void onNewTab();
     void onOpen();
+    void onSave();
     void onClose();
     void onTabCloseRequested(int index);
 

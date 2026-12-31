@@ -2,15 +2,18 @@
 #include "TextEdit.h"
 #include "ver.h"
 
+#include <QCloseEvent>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QSaveFile>
 #include <QStatusBar>
 #include <QStringConverter>
 #include <QStringDecoder>
 #include <QTabWidget>
+#include <QTextStream>
 #include <optional>
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -21,6 +24,7 @@
 
 namespace {
 constexpr const char *PROP_FILE_PATH = "filePath";
+constexpr const char *PROP_BASE_TITLE = "baseTitle";
 constexpr const char *PROP_ENCODING = "encoding";
 constexpr const char *PROP_WITH_BOM = "withBOM";
 constexpr const char *PROP_USE_CRLF = "useCRLF";
@@ -125,6 +129,42 @@ QString decodeWinCodePage(UINT cp, const QByteArray &data, bool &ok)
     QString out(n2, Qt::Uninitialized);
     MultiByteToWideChar(cp, 0, data.constData(), static_cast<int>(data.size()),
                         reinterpret_cast<wchar_t *>(out.data()), n2);
+    return out;
+}
+
+QByteArray encodeWinCodePage(UINT cp, const QString &text, bool &ok, bool *outLossy = nullptr)
+{
+    ok = true;
+    if (outLossy)
+        *outLossy = false;
+    if (text.isEmpty())
+        return QByteArray();
+    const wchar_t *wptr = reinterpret_cast<const wchar_t *>(text.utf16());
+    const int wlen = static_cast<int>(text.size());
+    BOOL usedDef = FALSE;
+    const DWORD flags = (cp == 932u) ? WC_NO_BEST_FIT_CHARS : 0;
+    BOOL *pUsedDef = (cp == 932u) ? &usedDef : nullptr;
+    const int n = WideCharToMultiByte(cp, flags, wptr, wlen, nullptr, 0, nullptr, pUsedDef);
+    if (n <= 0) {
+        ok = false;
+        return QByteArray();
+    }
+    QByteArray out(n, Qt::Uninitialized);
+    const int n2 = WideCharToMultiByte(cp, flags, wptr, wlen, out.data(), n, nullptr, pUsedDef);
+    if (n2 <= 0) {
+        ok = false;
+        return QByteArray();
+    }
+    if (outLossy) {
+        if (usedDef) {
+            *outLossy = true;
+        } else if (cp == 20932u) {
+            bool rtOk = true;
+            const QString rt = decodeWinCodePage(cp, out, rtOk);
+            if (!rtOk || rt != text)
+                *outLossy = true;
+        }
+    }
     return out;
 }
 #endif
@@ -256,6 +296,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_New, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
+    connect(ui->action_Save, &QAction::triggered, this, &MainWindow::onSave);
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
 
@@ -280,8 +321,13 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->viEngine()->setCallbacks({
         [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
         nullptr,
-        [this](bool) { onClose(); },
-        nullptr,
+        [this](bool force) {
+            if (!m_tabWidget) return;
+            const int ix = m_tabWidget->currentIndex();
+            if (force) closeTabForce(ix);
+            else onTabCloseRequested(ix);
+        },
+        [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; },
         nullptr,
         [this](int delta, int absIdx) {
             if (!m_tabWidget || m_tabWidget->count() == 0)
@@ -323,17 +369,40 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         }
     });
 
+    edit->setTextChangedCallback([this, edit]() {
+        updateTabTitle(edit);
+    });
+
     if (!filePath.isEmpty())
         edit->setProperty(PROP_FILE_PATH, filePath);
 
     const QString tabTitle = title.isEmpty()
         ? QStringLiteral("Untitled-%1").arg(++m_tabNumber)
         : title;
+    edit->setProperty(PROP_BASE_TITLE, tabTitle);
     const int idx = m_tabWidget->addTab(edit, tabTitle);
     if (!filePath.isEmpty())
         m_tabWidget->setTabToolTip(idx, filePath);
     m_tabWidget->setCurrentIndex(idx);
     return edit;
+}
+
+void MainWindow::updateTabTitle(TextEdit *edit)
+{
+    if (!m_tabWidget || !edit)
+        return;
+    const int idx = m_tabWidget->indexOf(edit);
+    if (idx < 0)
+        return;
+    const QString fp = edit->property(PROP_FILE_PATH).toString();
+    QString baseTitle = !fp.isEmpty()
+        ? QFileInfo(fp).fileName()
+        : edit->property(PROP_BASE_TITLE).toString();
+    if (baseTitle.isEmpty())
+        baseTitle = QStringLiteral("Untitled");
+    if (edit->document()->isModified())
+        baseTitle += QStringLiteral(" *");
+    m_tabWidget->setTabText(idx, baseTitle);
 }
 
 TextEdit *MainWindow::textEditAt(int index) const
@@ -416,11 +485,13 @@ bool MainWindow::openFile(const QString &filePath)
         return false;
 
     targetEdit->setProperty(PROP_FILE_PATH, cleanPath);
+    targetEdit->setProperty(PROP_BASE_TITLE, fileName);
     targetEdit->setProperty(PROP_ENCODING, encoding);
     targetEdit->setProperty(PROP_WITH_BOM, withBOM);
     targetEdit->setProperty(PROP_USE_CRLF, useCRLF);
     targetEdit->setPlainText(text);
     targetEdit->onSaved();
+    updateTabTitle(targetEdit);
     targetEdit->setFocus();
 
     if (decodeErr)
@@ -456,13 +527,126 @@ void MainWindow::onOpen()
         openFile(p);
 }
 
-void MainWindow::onClose()
+bool MainWindow::saveTab(int index, const QString &explicitPath)
 {
-    if (m_tabWidget && m_tabWidget->currentIndex() >= 0)
-        onTabCloseRequested(m_tabWidget->currentIndex());
+    TextEdit *edit = textEditAt(index);
+    if (!edit || !m_tabWidget)
+        return false;
+
+    QString filePath = explicitPath.isEmpty()
+        ? edit->property(PROP_FILE_PATH).toString()
+        : explicitPath;
+    if (filePath.isEmpty()) {
+        const QString dir = m_lastDir.isEmpty() ? QDir::currentPath() : m_lastDir;
+        filePath = QFileDialog::getSaveFileName(
+            this,
+            tr("Save File"),
+            dir,
+            tr("All Files (*);;Text Files (*.txt);;Markdown Files (*.md *.markdown);;C/C++ Files (*.h *.hpp *.c *.cpp)"));
+        if (filePath.isEmpty())
+            return false;
+    }
+    filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
+
+    const int encoding = edit->property(PROP_ENCODING).isValid()
+        ? edit->property(PROP_ENCODING).toInt()
+        : static_cast<int>(QStringConverter::Utf8);
+    const bool withBOM = edit->property(PROP_WITH_BOM).isValid()
+        ? edit->property(PROP_WITH_BOM).toBool()
+        : false;
+#ifdef Q_OS_WIN
+    const bool defaultCRLF = true;
+#else
+    const bool defaultCRLF = false;
+#endif
+    const bool useCRLF = edit->property(PROP_USE_CRLF).isValid()
+        ? edit->property(PROP_USE_CRLF).toBool()
+        : defaultCRLF;
+
+    QString outText = edit->toPlainText();
+    if (useCRLF)
+        outText.replace(QChar('\n'), QStringLiteral("\r\n"));
+
+    QSaveFile file(filePath);
+    file.setDirectWriteFallback(true);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
+        return false;
+    }
+
+    bool writeOk = true;
+#ifdef Q_OS_WIN
+    if (encoding == kEncodingEucJp || encoding == static_cast<int>(QStringConverter::System)) {
+        const UINT cp = (encoding == kEncodingEucJp) ? 20932u : 932u;
+        bool lossy = false;
+        const QByteArray bytes = encodeWinCodePage(cp, outText, writeOk, &lossy);
+        if (writeOk && lossy) {
+            const QString encName = (encoding == kEncodingEucJp) ? QStringLiteral("EUC-JP") : QStringLiteral("Shift-JIS");
+            const auto ans = QMessageBox::warning(this, tr("Encoding Warning"),
+                tr("Some characters cannot be represented in %1 and will be replaced with '?'.\nContinue saving?").arg(encName),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) {
+                file.cancelWriting();
+                return false;
+            }
+        }
+        if (writeOk && !bytes.isEmpty() && file.write(bytes) != bytes.size())
+            writeOk = false;
+    } else
+#endif
+    {
+        QTextStream out(&file);
+        out.setEncoding(static_cast<QStringConverter::Encoding>(encoding));
+        out.setGenerateByteOrderMark(withBOM);
+        out << outText;
+        out.flush();
+        if (out.status() != QTextStream::Ok)
+            writeOk = false;
+    }
+
+    if (!writeOk || !file.commit()) {
+        file.cancelWriting();
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
+        return false;
+    }
+
+    m_lastDir = QFileInfo(filePath).absolutePath();
+    edit->setProperty(PROP_FILE_PATH, filePath);
+    edit->setProperty(PROP_BASE_TITLE, QFileInfo(filePath).fileName());
+    edit->setProperty(PROP_ENCODING, encoding);
+    edit->setProperty(PROP_WITH_BOM, withBOM);
+    edit->setProperty(PROP_USE_CRLF, useCRLF);
+    edit->onSaved();
+    m_tabWidget->setTabToolTip(index, filePath);
+    updateTabTitle(edit);
+    statusBar()->showMessage(tr("Saved: %1").arg(filePath), 3000);
+    return true;
 }
 
-void MainWindow::onTabCloseRequested(int index)
+bool MainWindow::maybeSaveTab(int index)
+{
+    TextEdit *edit = textEditAt(index);
+    if (!edit || !edit->document()->isModified())
+        return true;
+    m_tabWidget->setCurrentIndex(index);
+    const QString fp = edit->property(PROP_FILE_PATH).toString();
+    const QString name = !fp.isEmpty() ? QFileInfo(fp).fileName() : edit->property(PROP_BASE_TITLE).toString();
+    const auto ret = QMessageBox::warning(
+        this,
+        tr("Unsaved Changes"),
+        tr("'%1' has unsaved changes.\nDo you want to save your changes?").arg(name),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+        QMessageBox::Save);
+    if (ret == QMessageBox::Save)
+        return saveTab(index);
+    if (ret == QMessageBox::Cancel)
+        return false;
+    return true;
+}
+
+void MainWindow::closeTabForce(int index)
 {
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return;
@@ -473,4 +657,36 @@ void MainWindow::onTabCloseRequested(int index)
         if (TextEdit *edit = addEditorTab())
             edit->setFocus();
     }
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (m_tabWidget) {
+        for (int i = 0; i < m_tabWidget->count(); ++i) {
+            if (!maybeSaveTab(i)) {
+                event->ignore();
+                return;
+            }
+        }
+    }
+    event->accept();
+}
+
+void MainWindow::onSave()
+{
+    if (m_tabWidget && m_tabWidget->currentIndex() >= 0)
+        saveTab(m_tabWidget->currentIndex());
+}
+
+void MainWindow::onClose()
+{
+    if (m_tabWidget && m_tabWidget->currentIndex() >= 0)
+        onTabCloseRequested(m_tabWidget->currentIndex());
+}
+
+void MainWindow::onTabCloseRequested(int index)
+{
+    if (!maybeSaveTab(index))
+        return;
+    closeTabForce(index);
 }
