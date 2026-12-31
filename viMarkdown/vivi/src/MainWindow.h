@@ -19,14 +19,21 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
+    bool openFile(const QString &filePath);
+
 private:
-    TextEdit *addEditorTab(const QString &title = QString());
+    TextEdit *addEditorTab(const QString &title = QString(), const QString &filePath = QString());
+    TextEdit *textEditAt(int index) const;
+    TextEdit *currentTextEdit() const;
+    int findTabByFilePath(const QString &cleanPath) const;
     void onNewWindow();
     void onNewTab();
+    void onOpen();
     void onTabCloseRequested(int index);
 
     Ui::MainWindowClass *ui;
     QTabWidget *m_tabWidget = nullptr;
     int m_tabNumber = 0;
+    QString m_lastDir;
     QString m_lastViPendingCmd;
 };
