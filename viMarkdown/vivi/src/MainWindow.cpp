@@ -30,6 +30,8 @@ constexpr const char *PROP_ENCODING = "encoding";
 constexpr const char *PROP_WITH_BOM = "withBOM";
 constexpr const char *PROP_USE_CRLF = "useCRLF";
 constexpr int kEncodingEucJp = 10001;
+constexpr int N_RECENT_FILES = 10 + 26;
+const QStringView KEY_RECENT_FILES(u"recentFilePaths");
 
 bool isValidUtf8Bytes(const QByteArray &data)
 {
@@ -307,6 +309,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Save, &QAction::triggered, this, &MainWindow::onSave);
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
+    connect(ui->menu_RecentFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentFiles);
     connect(ui->action_Undo, &QAction::triggered, this, [this]() {
         if (VTextEdit *edit = currentTextEdit())
             edit->undo();
@@ -563,6 +566,7 @@ bool MainWindow::openFile(const QString &filePath)
     targetEdit->onSaved();
     updateTabTitle(targetEdit);
     updateUndoRedoEnabled();
+    addToRecentFiles(cleanPath);
     targetEdit->setFocus();
 
     if (decodeErr)
@@ -604,9 +608,11 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     if (!edit || !m_tabWidget)
         return false;
 
+    const QString oldPath = edit->property(PROP_FILE_PATH).toString();
     QString filePath = explicitPath.isEmpty()
-        ? edit->property(PROP_FILE_PATH).toString()
+        ? oldPath
         : explicitPath;
+    const bool isNewPath = !explicitPath.isEmpty() || filePath.isEmpty();
     if (filePath.isEmpty()) {
         const QString dir = m_lastDir.isEmpty() ? QDir::currentPath() : m_lastDir;
         filePath = QFileDialog::getSaveFileName(
@@ -692,6 +698,8 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     edit->onSaved();
     m_tabWidget->setTabToolTip(index, filePath);
     updateTabTitle(edit);
+    if (isNewPath)
+        addToRecentFiles(filePath);
     statusBar()->showMessage(tr("Saved: %1").arg(filePath), 3000);
     return true;
 }
@@ -760,4 +768,53 @@ void MainWindow::onTabCloseRequested(int index)
     if (!maybeSaveTab(index))
         return;
     closeTabForce(index);
+}
+
+void MainWindow::addToRecentFiles(const QString &fullPath)
+{
+    if (fullPath.isEmpty())
+        return;
+    const QString clean = QDir::cleanPath(fullPath);
+    QSettings settings;
+    QStringList recentFilePaths = settings.value(KEY_RECENT_FILES).toStringList();
+    int ix;
+    while ((ix = recentFilePaths.indexOf(clean)) >= 0)
+        recentFilePaths.removeAt(ix);
+    recentFilePaths.push_front(clean);
+    while (recentFilePaths.size() > N_RECENT_FILES)
+        recentFilePaths.pop_back();
+    settings.setValue(KEY_RECENT_FILES, recentFilePaths);
+}
+
+void MainWindow::onAboutToShow_RecentFiles()
+{
+    if (!ui || !ui->menu_RecentFiles)
+        return;
+    ui->menu_RecentFiles->clear();
+    QSettings settings;
+    const QStringList recentFilePaths = settings.value(KEY_RECENT_FILES).toStringList();
+    if (recentFilePaths.isEmpty()) {
+        QAction *emptyAct = ui->menu_RecentFiles->addAction(tr("(Empty)"));
+        emptyAct->setEnabled(false);
+        return;
+    }
+    int k = 0;
+    for (const QString &fullPathRaw : recentFilePaths) {
+        QString key;
+        if (++k <= 10)
+            key = QString::number(k % 10);
+        else
+            key = QChar(u'A' + k - 11);
+        const QString fullPath = QDir::cleanPath(fullPathRaw);
+        QAction *act = ui->menu_RecentFiles->addAction(QStringLiteral("&%1 %2").arg(key, fullPath));
+        connect(act, &QAction::triggered, this, [this, fullPath, fullPathRaw]() {
+            if (!openFile(fullPath)) {
+                QSettings s;
+                QStringList list = s.value(KEY_RECENT_FILES).toStringList();
+                list.removeAll(fullPath);
+                list.removeAll(fullPathRaw);
+                s.setValue(KEY_RECENT_FILES, list);
+            }
+        });
+    }
 }

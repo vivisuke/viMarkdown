@@ -41,6 +41,8 @@ private:
     void onSave();
     void onClose();
     void onTabCloseRequested(int index);
+    void addToRecentFiles(const QString &fullPath);
+    void onAboutToShow_RecentFiles();
 
     Ui::MainWindowClass *ui;
     QTabWidget *m_tabWidget = nullptr;

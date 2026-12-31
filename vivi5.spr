@@ -19,7 +19,7 @@ SPR# 状 P Open Close ver     Type  概要
 0015 ◎ C 12/31 12/31 50001│ToDo│File, Edit 下アクションをツールバーに設置
 year=2027
 0016 ◎ C 01/01 01/01 50001│ToDo│Ctrl + ホイール：フォント拡大・縮小
-0017 ● C 01/01            │ToDo│
+0017 ◎ C 01/01 01/01 50001│ToDo│File > RecentFile(&1) 
 0018 ● C 01/01            │ToDo│
 0019 ● C 01/01            │ToDo│
 0020 ● C 01/01            │ToDo│
