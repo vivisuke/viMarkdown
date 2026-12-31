@@ -16,10 +16,35 @@
   <property name="windowTitle" >
    <string>vivi</string>
   </property>
-  <widget class="QMenuBar" name="menuBar" />
+  <widget class="QMenuBar" name="menuBar" >
+   <widget class="QMenu" name="menu_File" >
+    <property name="title" >
+     <string>&amp;File</string>
+    </property>
+    <addaction name="action_New" />
+    <addaction name="action_NewTab" />
+   </widget>
+   <addaction name="menu_File" />
+  </widget>
   <widget class="QToolBar" name="mainToolBar" />
   <widget class="QWidget" name="centralWidget" />
   <widget class="QStatusBar" name="statusBar" />
+  <action name="action_New" >
+   <property name="text" >
+    <string>&amp;New</string>
+   </property>
+   <property name="shortcut" >
+    <string>Ctrl+N</string>
+   </property>
+  </action>
+  <action name="action_NewTab" >
+   <property name="text" >
+    <string>New &amp;Tab</string>
+   </property>
+   <property name="shortcut" >
+    <string>Ctrl+T</string>
+   </property>
+  </action>
  </widget>
  <layoutDefault spacing="6" margin="11" />
  <pixmapfunction></pixmapfunction>

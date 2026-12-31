@@ -21,6 +21,8 @@ public:
 
 private:
     TextEdit *addEditorTab(const QString &title = QString());
+    void onNewWindow();
+    void onNewTab();
     void onTabCloseRequested(int index);
 
     Ui::MainWindowClass *ui;

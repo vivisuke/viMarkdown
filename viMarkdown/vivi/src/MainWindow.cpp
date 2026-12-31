@@ -19,6 +19,8 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(m_tabWidget);
 
     connect(m_tabWidget, &QTabWidget::tabCloseRequested, this, &MainWindow::onTabCloseRequested);
+    connect(ui->action_New, &QAction::triggered, this, &MainWindow::onNewWindow);
+    connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
 
     if (TextEdit *edit = addEditorTab())
         edit->setFocus();
@@ -75,6 +77,20 @@ TextEdit *MainWindow::addEditorTab(const QString &title)
     const int idx = m_tabWidget->addTab(edit, tabTitle);
     m_tabWidget->setCurrentIndex(idx);
     return edit;
+}
+
+void MainWindow::onNewWindow()
+{
+    auto *w = new MainWindow();
+    w->setAttribute(Qt::WA_DeleteOnClose, true);
+    w->move(pos() + QPoint(24, 24));
+    w->show();
+}
+
+void MainWindow::onNewTab()
+{
+    if (TextEdit *edit = addEditorTab())
+        edit->setFocus();
 }
 
 void MainWindow::onTabCloseRequested(int index)
