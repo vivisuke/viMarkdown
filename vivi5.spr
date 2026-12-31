@@ -26,8 +26,8 @@ year=2027
 0021 ◎ C 01/01 01/01 50001│ToDo│MainWindow 下部にドッキングバー（アウトプットバー QPlainTextEdit）設置
 0022 ◎ C 01/01 01/01 50001│ToDo│&View > &OutputBar トグルメニュー追加
 0023 ◎ C 01/01 01/01 50001│ToDo│&Other > &CheatSeet > &vi メニュー・機能追加
-0024 ● C 01/01            │ToDo│
-0025 ● C 01/01            │ToDo│
+0024 ◎ C 01/01 01/01 50001│ToDo│ツールバー・ドッキングバー：アプリ終了時状態保存・起動時復帰
+0025 ◎ C 01/01 01/01 50001│ToDo│&Other > About ViVi...
 0026 ● C 01/01            │ToDo│
 0027 ● C 01/01            │ToDo│
 0028 ● C 01/01            │ToDo│

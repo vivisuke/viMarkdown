@@ -34,6 +34,8 @@ constexpr const char *PROP_USE_CRLF = "useCRLF";
 constexpr int kEncodingEucJp = 10001;
 constexpr int N_RECENT_FILES = 10 + 26;
 const QStringView KEY_RECENT_FILES(u"recentFilePaths");
+const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
+const QStringView KEY_WINDOW_STATE(u"window/state");
 
 bool isValidUtf8Bytes(const QByteArray &data)
 {
@@ -388,8 +390,19 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_ViCheatSheet, &QAction::triggered, this, [this]() {
         do_output(ViEngine::cheatSheet());
     });
+    connect(ui->action_AboutVivi, &QAction::triggered, this, &MainWindow::onAbout);
 
     setupEncodingCombo();
+
+    {
+        QSettings settings;
+        const QByteArray geom = settings.value(KEY_WINDOW_GEOMETRY).toByteArray();
+        if (!geom.isEmpty())
+            restoreGeometry(geom);
+        const QByteArray state = settings.value(KEY_WINDOW_STATE).toByteArray();
+        if (!state.isEmpty())
+            restoreState(state);
+    }
 
     if (VTextEdit *edit = addEditorTab())
         edit->setFocus();
@@ -913,6 +926,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
             }
         }
     }
+    QSettings settings;
+    settings.setValue(KEY_WINDOW_GEOMETRY, saveGeometry());
+    settings.setValue(KEY_WINDOW_STATE, saveState());
     event->accept();
 }
 
@@ -982,4 +998,16 @@ void MainWindow::onAboutToShow_RecentFiles()
             }
         });
     }
+}
+
+void MainWindow::onAbout()
+{
+    QMessageBox::about(
+        this,
+        QStringLiteral("About ViVi"),
+        QStringLiteral("<p><big><b>ViVi</b></big> ") + QStringLiteral(VER_STR) + QStringLiteral("</p>"
+            "<p>The efficient visual editor"
+            "<br>Copyright (C) 2026, 2027 by N.Tsuda"
+            "<br>Powered by C++ and <a href=\"https://www.qt.io/\">Qt ")
+            + QString::fromLatin1(qVersion()) + QStringLiteral("</a></p>"));
 }
