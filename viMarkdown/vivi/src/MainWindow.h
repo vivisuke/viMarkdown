@@ -9,7 +9,7 @@ namespace Ui { class MainWindowClass; };
 QT_END_NAMESPACE
 
 class QTabWidget;
-class TextEdit;
+class VTextEdit;
 
 class MainWindow : public QMainWindow
 {
@@ -25,12 +25,13 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
-    TextEdit *addEditorTab(const QString &title = QString(), const QString &filePath = QString());
-    TextEdit *textEditAt(int index) const;
-    TextEdit *currentTextEdit() const;
+    VTextEdit *addEditorTab(const QString &title = QString(), const QString &filePath = QString());
+    VTextEdit *textEditAt(int index) const;
+    VTextEdit *currentTextEdit() const;
     int findTabByFilePath(const QString &cleanPath) const;
-    void updateTabTitle(TextEdit *edit);
+    void updateTabTitle(VTextEdit *edit);
     void updateUndoRedoEnabled();
+    void applyEditorFont(const QString &family, int pointSize);
     bool saveTab(int index, const QString &explicitPath = QString());
     bool maybeSaveTab(int index);
     void closeTabForce(int index);
@@ -44,6 +45,8 @@ private:
     Ui::MainWindowClass *ui;
     QTabWidget *m_tabWidget = nullptr;
     int m_tabNumber = 0;
+    QString m_editorFontFamily;
+    int m_editorFontSize = 10;
     QString m_lastDir;
     QString m_lastViPendingCmd;
 };

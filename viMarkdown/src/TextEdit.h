@@ -231,6 +231,7 @@ protected:
 	void focusOutEvent(QFocusEvent *event) override;
 	bool focusNextPrevChild(bool next) override;
 	bool event(QEvent *event) override;
+	void emitFontSizeChange(int delta) { if( m_onFontSizeChange ) m_onFontSizeChange(delta); }
 
 private:
 	void doKeisenLeft(bool erase, bool thick);

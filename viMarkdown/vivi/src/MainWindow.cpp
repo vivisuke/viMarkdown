@@ -1,5 +1,5 @@
 #include "MainWindow.h"
-#include "TextEdit.h"
+#include "VTextEdit.h"
 #include "ver.h"
 
 #include <QCloseEvent>
@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStatusBar>
 #include <QStringConverter>
 #include <QStringDecoder>
@@ -286,6 +287,12 @@ MainWindow::MainWindow(QWidget *parent)
     ui->setupUi(this);
     setWindowTitle(QStringLiteral("ViVi " VER_STR));
 
+    {
+        QSettings settings;
+        m_editorFontFamily = settings.value(QStringLiteral("editorFontFamily")).toString();
+        m_editorFontSize = qBound(3, settings.value(QStringLiteral("editorFontSize"), 10).toInt(), 64);
+    }
+
     m_tabWidget = new QTabWidget(this);
     m_tabWidget->setTabsClosable(true);
     m_tabWidget->setMovable(true);
@@ -301,29 +308,29 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
     connect(ui->action_Undo, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = currentTextEdit())
             edit->undo();
         updateUndoRedoEnabled();
     });
     connect(ui->action_Redo, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = currentTextEdit())
             edit->redo();
         updateUndoRedoEnabled();
     });
     connect(ui->action_Cut, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = currentTextEdit())
             edit->cut();
     });
     connect(ui->action_Copy, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = currentTextEdit())
             edit->copy();
     });
     connect(ui->action_Paste, &QAction::triggered, this, [this]() {
-        if (TextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = currentTextEdit())
             edit->paste();
     });
 
-    if (TextEdit *edit = addEditorTab())
+    if (VTextEdit *edit = addEditorTab())
         edit->setFocus();
     updateUndoRedoEnabled();
 }
@@ -333,15 +340,19 @@ MainWindow::~MainWindow()
     delete ui;
 }
 
-TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath)
+VTextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath)
 {
     if (!m_tabWidget)
         return nullptr;
 
-    auto *edit = new TextEdit(m_tabWidget);
-    edit->setPlaceholderText(QString());
-    edit->setMarkdownHighlight(false);
-    edit->setViEnabled(true);
+    auto *edit = new VTextEdit(m_tabWidget);
+    {
+        QFont f = edit->font();
+        if (!m_editorFontFamily.isEmpty())
+            f.setFamily(m_editorFontFamily);
+        f.setPointSize(m_editorFontSize);
+        edit->setEditorFont(f);
+    }
     edit->viEngine()->setCallbacks({
         [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
         nullptr,
@@ -397,6 +408,15 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
         updateTabTitle(edit);
         updateUndoRedoEnabled();
     });
+    edit->setFontSizeChangeCallback([this](int delta) {
+        const int newSize = qBound(3, m_editorFontSize + delta, 64);
+        if (newSize != m_editorFontSize) {
+            applyEditorFont(m_editorFontFamily, newSize);
+            QSettings settings;
+            settings.setValue(QStringLiteral("editorFontSize"), m_editorFontSize);
+        }
+        statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
+    });
 
     if (!filePath.isEmpty())
         edit->setProperty(PROP_FILE_PATH, filePath);
@@ -412,7 +432,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     return edit;
 }
 
-void MainWindow::updateTabTitle(TextEdit *edit)
+void MainWindow::updateTabTitle(VTextEdit *edit)
 {
     if (!m_tabWidget || !edit)
         return;
@@ -432,20 +452,37 @@ void MainWindow::updateTabTitle(TextEdit *edit)
 
 void MainWindow::updateUndoRedoEnabled()
 {
-    TextEdit *edit = currentTextEdit();
+    VTextEdit *edit = currentTextEdit();
     TextDocument *doc = edit ? edit->document() : nullptr;
     ui->action_Undo->setEnabled(doc && doc->canUndo());
     ui->action_Redo->setEnabled(doc && doc->canRedo());
 }
 
-TextEdit *MainWindow::textEditAt(int index) const
+void MainWindow::applyEditorFont(const QString &family, int pointSize)
+{
+    m_editorFontFamily = family;
+    m_editorFontSize = qBound(3, pointSize, 64);
+    if (!m_tabWidget)
+        return;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        if (VTextEdit *ed = textEditAt(i)) {
+            QFont f = ed->font();
+            if (!m_editorFontFamily.isEmpty())
+                f.setFamily(m_editorFontFamily);
+            f.setPointSize(m_editorFontSize);
+            ed->setEditorFont(f);
+        }
+    }
+}
+
+VTextEdit *MainWindow::textEditAt(int index) const
 {
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return nullptr;
-    return dynamic_cast<TextEdit *>(m_tabWidget->widget(index));
+    return dynamic_cast<VTextEdit *>(m_tabWidget->widget(index));
 }
 
-TextEdit *MainWindow::currentTextEdit() const
+VTextEdit *MainWindow::currentTextEdit() const
 {
     return m_tabWidget ? textEditAt(m_tabWidget->currentIndex()) : nullptr;
 }
@@ -455,7 +492,7 @@ int MainWindow::findTabByFilePath(const QString &cleanPath) const
     if (!m_tabWidget || cleanPath.isEmpty())
         return -1;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
-        if (TextEdit *ed = textEditAt(i)) {
+        if (VTextEdit *ed = textEditAt(i)) {
             const QString fp = ed->property(PROP_FILE_PATH).toString();
 #ifdef Q_OS_WIN
             if (fp.compare(cleanPath, Qt::CaseInsensitive) == 0)
@@ -477,7 +514,7 @@ bool MainWindow::openFile(const QString &filePath)
     const int existing = findTabByFilePath(cleanPath);
     if (existing >= 0) {
         m_tabWidget->setCurrentIndex(existing);
-        if (TextEdit *ed = textEditAt(existing))
+        if (VTextEdit *ed = textEditAt(existing))
             ed->setFocus();
         return true;
     }
@@ -497,9 +534,9 @@ bool MainWindow::openFile(const QString &filePath)
     m_lastDir = QFileInfo(cleanPath).absolutePath();
     const QString fileName = QFileInfo(cleanPath).fileName();
 
-    TextEdit *targetEdit = nullptr;
+    VTextEdit *targetEdit = nullptr;
     int targetIdx = -1;
-    if (TextEdit *cur = currentTextEdit()) {
+    if (VTextEdit *cur = currentTextEdit()) {
         const bool isUntitledEmpty = cur->property(PROP_FILE_PATH).toString().isEmpty()
             && !cur->document()->isModified()
             && cur->document()->characterCount() == 0;
@@ -545,7 +582,7 @@ void MainWindow::onNewWindow()
 
 void MainWindow::onNewTab()
 {
-    if (TextEdit *edit = addEditorTab())
+    if (VTextEdit *edit = addEditorTab())
         edit->setFocus();
 }
 
@@ -563,7 +600,7 @@ void MainWindow::onOpen()
 
 bool MainWindow::saveTab(int index, const QString &explicitPath)
 {
-    TextEdit *edit = textEditAt(index);
+    VTextEdit *edit = textEditAt(index);
     if (!edit || !m_tabWidget)
         return false;
 
@@ -661,7 +698,7 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
 
 bool MainWindow::maybeSaveTab(int index)
 {
-    TextEdit *edit = textEditAt(index);
+    VTextEdit *edit = textEditAt(index);
     if (!edit || !edit->document()->isModified())
         return true;
     m_tabWidget->setCurrentIndex(index);
@@ -688,7 +725,7 @@ void MainWindow::closeTabForce(int index)
     m_tabWidget->removeTab(index);
     delete w;
     if (m_tabWidget->count() == 0) {
-        if (TextEdit *edit = addEditorTab())
+        if (VTextEdit *edit = addEditorTab())
             edit->setFocus();
     }
 }

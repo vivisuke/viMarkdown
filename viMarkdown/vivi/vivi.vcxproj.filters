@@ -35,9 +35,15 @@
     <ClCompile Include="src\MainWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\VTextEdit.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\main.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClInclude Include="src\VTextEdit.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\ver.h">
       <Filter>Header Files</Filter>
     </ClInclude>
