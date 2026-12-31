@@ -67,6 +67,7 @@ private:
     void onNewTab();
     void onOpen();
     void onSave();
+    void onSaveAs();
     void onClose();
     void onTabCloseRequested(int index);
     void addToRecentFiles(const QString &fullPath);

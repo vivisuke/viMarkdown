@@ -30,6 +30,7 @@
     <addaction name="action_NewTab" />
     <addaction name="action_Open" />
     <addaction name="action_Save" />
+    <addaction name="action_SaveAs" />
     <addaction name="action_Close" />
     <addaction name="menu_RecentFiles" />
     <addaction name="separator" />
@@ -113,6 +114,7 @@
    <addaction name="action_NewTab" />
    <addaction name="action_Open" />
    <addaction name="action_Save" />
+   <addaction name="action_SaveAs" />
    <addaction name="action_Close" />
    <addaction name="separator" />
    <addaction name="action_DiffMode" />
@@ -196,6 +198,18 @@
    </property>
    <property name="shortcut" >
     <string>Ctrl+S</string>
+   </property>
+  </action>
+  <action name="action_SaveAs" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/save_as_48.png</normaloff>:/MainWindow/images/save_as_48.png</iconset>
+   </property>
+   <property name="text" >
+    <string>Save &amp;As...</string>
+   </property>
+   <property name="shortcut" >
+    <string>Ctrl+Shift+S</string>
    </property>
   </action>
   <action name="action_Close" >
