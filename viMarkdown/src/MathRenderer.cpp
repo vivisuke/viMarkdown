@@ -115,7 +115,7 @@ MathRenderResult MathRenderer::render(
 	//	MicroTeX の setTextSize() はピクセル単位（Font_qt::setPixelSize）のため pt → px (96/72) へ換算する
 	const qreal bodyPx = textPt * (96.0 / 72.0);
 	const qreal effPx = qBound(6.0, bodyPx * (displayMode ? 1.25 : 1.08), 128.0);
-	const qreal dpr = qBound(1.0, devicePixelRatio, 3.0);
+	const qreal dpr = qBound(2.0, devicePixelRatio, 4.0);
 	const QColor fg = fgColor.isValid() ? fgColor : QColor(Qt::black);
 	const int maxWKey = (displayMode && maxWidthPx > 0.0) ? qRound(maxWidthPx) : 0;
 
@@ -174,7 +174,9 @@ MathRenderResult MathRenderer::render(
 
 		const qreal logW = qBound(1.0, static_cast<qreal>(rw + padLeft + padRight), 4096.0);
 		const qreal logH = qBound(1.0, static_cast<qreal>(rh + padTop + padBot), 4096.0);
-		const qreal effDpr = (logW <= 2048.0 && logH <= 2048.0) ? dpr : 1.0;
+		const qreal effDpr = (logW * dpr <= 4096.0 && logH * dpr <= 4096.0)
+			? dpr
+			: qMax(1.0, qMin(dpr, qMin(4096.0 / logW, 4096.0 / logH)));
 		const int pxW = qMax(1, qRound(logW * effDpr));
 		const int pxH = qMax(1, qRound(logH * effDpr));
 

@@ -1634,8 +1634,10 @@ void drawRichBlock(
 		} else {
 			const QTransform tx = p.worldTransform();
 			const qreal dpr = p.device() ? p.device()->devicePixelRatioF() : 1.0;
-			const int devW = qMax(1, qRound(blk.imageRect.width() * qAbs(tx.m11()) * dpr));
-			const int devH = qMax(1, qRound(blk.imageRect.height() * qAbs(tx.m22()) * dpr));
+			const qreal scaleX = qAbs(tx.m11()) * dpr;
+			const qreal scaleY = qAbs(tx.m22()) * dpr;
+			const int devW = qMax(1, qRound(blk.imageRect.width() * scaleX));
+			const int devH = qMax(1, qRound(blk.imageRect.height() * scaleY));
 			const QSize targetDevSize(devW, devH);
 			if( blk.cachedPixmap.isNull() || blk.cachedPixmapSize != targetDevSize ) {
 				QImage scaled = (blk.image.size() == targetDevSize)
@@ -1645,7 +1647,27 @@ void drawRichBlock(
 				blk.cachedPixmap = QPixmap::fromImage(scaled);
 				blk.cachedPixmapSize = targetDevSize;
 			}
-			p.drawPixmap(blk.imageRect, blk.cachedPixmap, QRectF(blk.cachedPixmap.rect()));
+			QRectF drawR = blk.imageRect;
+			if( scaleX > 0.0 && scaleY > 0.0 ) {
+				drawR = QRectF(
+					std::round(blk.imageRect.left() * scaleX) / scaleX,
+					std::round(blk.imageRect.top() * scaleY) / scaleY,
+					static_cast<qreal>(devW) / scaleX,
+					static_cast<qreal>(devH) / scaleY);
+			}
+			p.drawPixmap(drawR, blk.cachedPixmap, QRectF(blk.cachedPixmap.rect()));
+		}
+		if( !blk.equationNumber.isEmpty() && blk.startColumnRect.isValid() ) {
+			QFont eqFont = baseFont;
+			if( blk.baseCharStyle.fontPointSize > 0.0 )
+				eqFont.setPointSizeF(blk.baseCharStyle.fontPointSize);
+			p.setFont(forPrint ? toLogicalPixelFont(eqFont, screenDpiY) : eqFont);
+			const QColor eqCol = blk.baseCharStyle.foreground.isValid() ? blk.baseCharStyle.foreground : textCol;
+			p.setPen(eqCol);
+			const qreal eqRight = blk.startColumnRect.right() - blk.blockStyle.rightMargin;
+			const QRectF numR(blk.startColumnRect.left(), blk.imageRect.top(),
+			                  qMax(10.0, eqRight - blk.startColumnRect.left()), blk.imageRect.height());
+			p.drawText(numR, Qt::AlignRight | Qt::AlignVCenter, blk.equationNumber);
 		}
 		p.restore();
 		return;
@@ -1672,9 +1694,22 @@ void drawRichBlock(
 				cell.layout->draw(&p, cell.textPos);
 				if( !cell.inlineObjects.empty() ) {
 					p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+					const QTransform tx = p.worldTransform();
+					const qreal dpr = (!forPrint && p.device()) ? p.device()->devicePixelRatioF() : 1.0;
+					const qreal scaleX = qAbs(tx.m11()) * dpr;
+					const qreal scaleY = qAbs(tx.m22()) * dpr;
 					for( const RichInlineObject &obj : cell.inlineObjects ) {
-						if( !obj.image.isNull() && obj.drawRect.isValid() )
-							p.drawImage(obj.drawRect, obj.image);
+						if( !obj.image.isNull() && obj.drawRect.isValid() ) {
+							QRectF drawR = obj.drawRect;
+							if( !forPrint && scaleX > 0.0 && scaleY > 0.0 ) {
+								drawR = QRectF(
+									std::round(obj.drawRect.left() * scaleX) / scaleX,
+									std::round(obj.drawRect.top() * scaleY) / scaleY,
+									qMax(1.0, std::round(obj.drawRect.width() * scaleX)) / scaleX,
+									qMax(1.0, std::round(obj.drawRect.height() * scaleY)) / scaleY);
+							}
+							p.drawImage(drawR, obj.image);
+						}
 					}
 				}
 				p.restore();
@@ -1795,9 +1830,22 @@ void drawRichBlock(
 	if( !blk.inlineObjects.empty() ) {
 		p.save();
 		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		const QTransform tx = p.worldTransform();
+		const qreal dpr = (!forPrint && p.device()) ? p.device()->devicePixelRatioF() : 1.0;
+		const qreal scaleX = qAbs(tx.m11()) * dpr;
+		const qreal scaleY = qAbs(tx.m22()) * dpr;
 		for( const RichInlineObject &obj : blk.inlineObjects ) {
-			if( !obj.image.isNull() && obj.drawRect.isValid() )
-				p.drawImage(obj.drawRect, obj.image);
+			if( !obj.image.isNull() && obj.drawRect.isValid() ) {
+				QRectF drawR = obj.drawRect;
+				if( !forPrint && scaleX > 0.0 && scaleY > 0.0 ) {
+					drawR = QRectF(
+						std::round(obj.drawRect.left() * scaleX) / scaleX,
+						std::round(obj.drawRect.top() * scaleY) / scaleY,
+						qMax(1.0, std::round(obj.drawRect.width() * scaleX)) / scaleX,
+						qMax(1.0, std::round(obj.drawRect.height() * scaleY)) / scaleY);
+				}
+				p.drawImage(drawR, obj.image);
+			}
 		}
 		p.restore();
 	}
@@ -3630,8 +3678,13 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			blk.layout.reset();
 			const qreal leftM = blk.blockStyle.leftMargin;
 			const qreal rightM = blk.blockStyle.rightMargin;
+			const qreal eqNumReserve = blk.equationNumber.isEmpty()
+				? 0.0
+				: (QFontMetricsF(blkFont).horizontalAdvance(blk.equationNumber) + 12.0);
 			auto calcImgSize = [&]() -> QSizeF {
-				const qreal availW = qMax(10.0, curRect.width() - leftM - rightM);
+				const qreal rawAvailW = qMax(10.0, curRect.width() - leftM - rightM);
+				const qreal availW = (eqNumReserve > 0.0 && rawAvailW > eqNumReserve + 20.0)
+					? (rawAvailW - eqNumReserve) : rawAvailW;
 				QSizeF sz = computeImageTargetSize(blk.image.deviceIndependentSize(), availW, blk.imageWidthSpec, blk.imageHeightSpec);
 				if( m_pageColumnsEnabled && pageContentH > 10.0 && sz.height() > pageContentH ) {
 					const qreal scaleDown = pageContentH / sz.height();
@@ -3645,10 +3698,16 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 
 			const qreal availW = qMax(10.0, curRect.width() - leftM - rightM);
 			qreal imgX = curRect.left() + leftM;
-			if( (blk.blockStyle.alignment & Qt::AlignHCenter) != 0 )
+			if( (blk.blockStyle.alignment & Qt::AlignHCenter) != 0 ) {
 				imgX += qMax(0.0, (availW - targetSz.width()) * 0.5);
-			else if( (blk.blockStyle.alignment & Qt::AlignRight) != 0 )
-				imgX += qMax(0.0, availW - targetSz.width());
+				if( eqNumReserve > 0.0 ) {
+					const qreal maxImgRight = curRect.right() - rightM - eqNumReserve;
+					if( imgX + targetSz.width() > maxImgRight )
+						imgX = qMax(curRect.left() + leftM, maxImgRight - targetSz.width());
+				}
+			} else if( (blk.blockStyle.alignment & Qt::AlignRight) != 0 ) {
+				imgX += qMax(0.0, availW - eqNumReserve - targetSz.width());
+			}
 
 			blk.startColumnRect = curRect;
 			blk.imageRect = QRectF(imgX, curY, targetSz.width(), targetSz.height());
@@ -3656,7 +3715,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 			blk.maxY = curY + targetSz.height();
 			blk.firstLineY = curY;
 			blk.firstLineH = targetSz.height();
-			maxRight = qMax(maxRight, blk.imageRect.right());
+			maxRight = qMax(maxRight, blk.equationNumber.isEmpty() ? blk.imageRect.right() : (curRect.right() - rightM));
 			maxBottom = qMax(maxBottom, blk.maxY);
 			curY += targetSz.height() + blk.blockStyle.bottomMargin;
 

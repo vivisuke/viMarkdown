@@ -1647,6 +1647,23 @@ QString extractCaptionLabel(const QString &capText, QString *outLabelKey = nullp
 	return cleaned.trimmed();
 }
 
+QString extractEquationLabel(const QString &text, QString *outLabelKey = nullptr)
+{
+	if( outLabelKey )
+		outLabelKey->clear();
+	static const QRegularExpression kEqLabelRe(
+		QStringLiteral(R"(\s*\{\s*#(eq:[^\s\}]+)\s*\})"),
+		QRegularExpression::CaseInsensitiveOption);
+	const QRegularExpressionMatch m = kEqLabelRe.match(text);
+	if( !m.hasMatch() )
+		return text;
+	if( outLabelKey )
+		*outLabelKey = m.captured(1).toLower();
+	QString cleaned = text;
+	cleaned.remove(m.capturedStart(0), m.capturedLength(0));
+	return cleaned.trimmed();
+}
+
 bool isRubyKanjiChar(QChar c)
 {
 	const ushort u = c.unicode();
@@ -3494,20 +3511,28 @@ QImage renderSvgToImage(const QString &svgSource)
 	return img;
 }
 
-bool isMathFenceStartLine(const QString &line, QString *outFirstFormula = nullptr, bool *outSingleLine = nullptr)
+bool isMathFenceStartLine(const QString &line, QString *outFirstFormula = nullptr, bool *outSingleLine = nullptr, QString *outEqLabel = nullptr)
 {
 	if( outFirstFormula ) outFirstFormula->clear();
 	if( outSingleLine ) *outSingleLine = false;
+	if( outEqLabel ) outEqLabel->clear();
 	qsizetype i = 0;
 	while( i < line.size() && i < 3 && line[i] == QChar(' ') ) ++i;
 	const QStringView rest = QStringView(line).mid(i);
 	if( !rest.startsWith(u"$$") )
 		return false;
-	const QString after = rest.mid(2).trimmed().toString();
+	QString eqLbl;
+	const QString after = extractEquationLabel(rest.mid(2).trimmed().toString(), &eqLbl);
+	if( outEqLabel && !eqLbl.isEmpty() )
+		*outEqLabel = eqLbl;
 	if( after.isEmpty() )
 		return true;
 	if( after.size() >= 2 && after.endsWith(u"$$") && !(after.size() >= 3 && after[after.size() - 3] == QChar('\\')) ) {
-		if( outFirstFormula ) *outFirstFormula = after.left(after.size() - 2).trimmed();
+		QString innerLbl;
+		const QString inner = extractEquationLabel(after.left(after.size() - 2).trimmed(), &innerLbl);
+		if( outEqLabel && outEqLabel->isEmpty() && !innerLbl.isEmpty() )
+			*outEqLabel = innerLbl;
+		if( outFirstFormula ) *outFirstFormula = inner;
 		if( outSingleLine ) *outSingleLine = true;
 		return true;
 	}
@@ -3515,14 +3540,21 @@ bool isMathFenceStartLine(const QString &line, QString *outFirstFormula = nullpt
 	return true;
 }
 
-bool isMathFenceEndLine(const QString &line, QString *outBeforeClose = nullptr)
+bool isMathFenceEndLine(const QString &line, QString *outBeforeClose = nullptr, QString *outEqLabel = nullptr)
 {
 	if( outBeforeClose ) outBeforeClose->clear();
-	const QString t = line.trimmed();
-	if( t == QStringLiteral("$$") )
+	if( outEqLabel ) outEqLabel->clear();
+	QString eqLbl;
+	const QString t = extractEquationLabel(line.trimmed(), &eqLbl);
+	if( t == QStringLiteral("$$") ) {
+		if( outEqLabel && !eqLbl.isEmpty() )
+			*outEqLabel = eqLbl;
 		return true;
+	}
 	if( t.size() > 2 && t.endsWith(QStringLiteral("$$")) && t[t.size() - 3] != QChar('\\') ) {
 		if( outBeforeClose ) *outBeforeClose = t.left(t.size() - 2).trimmed();
+		if( outEqLabel && !eqLbl.isEmpty() )
+			*outEqLabel = eqLbl;
 		return true;
 	}
 	return false;
@@ -4458,7 +4490,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 
 	const qreal defaultBasePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
 	qreal basePt = defaultBasePt;
-	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
+	const qreal dpr = qBound(2.0, devicePixelRatioF() * 2.0, 4.0);
 	const QColor defaultFg = palette().color(QPalette::Text);
 	const QStringList lines = normalized.split(QChar('\n'));
 	m_srcLines = lines;
@@ -4502,6 +4534,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	}();
 	int tableAutoNum = 0;
 	int figureAutoNum = 0;
+	int eqAutoNum = 0;
 	auto nextTableCaptionPrefix = [&](const QString &capText) -> QString {
 		++tableAutoNum;
 		static const QRegularExpression kAlreadyNumberedTbl(
@@ -4602,6 +4635,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		int preTblNum = 0;
 		int preFigNum = 0;
 		int preRefNum = 0;
+		int preEqNum = 0;
 		bool prePendingTblCap = false;
 		bool prePendingFigCap = false;
 		auto scanRefDefsInLine = [&](const QString &srcLine) {
@@ -4746,6 +4780,33 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				QChar fCh; int fLen = 0;
 				if( parseCodeFenceOpen(pl, fCh, fLen) ) {
 					while( ++pln < lines.size() && !isMatchingCodeFenceClose(lines[pln], fCh, fLen) ) {}
+					continue;
+				}
+			}
+			{
+				QString preFirstMath, preEqLabel;
+				bool preSingleMath = false;
+				if( isMathFenceStartLine(pl, &preFirstMath, &preSingleMath, &preEqLabel) ) {
+					if( !preSingleMath ) {
+						while( ++pln < lines.size() ) {
+							QString preBefore, preEndLbl;
+							if( isMathFenceEndLine(lines[pln], &preBefore, &preEndLbl) ) {
+								if( preEqLabel.isEmpty() && !preEndLbl.isEmpty() )
+									preEqLabel = preEndLbl;
+								if( preEqLabel.isEmpty() && !preBefore.isEmpty() )
+									extractEquationLabel(preBefore, &preEqLabel);
+								break;
+							}
+							if( preEqLabel.isEmpty() )
+								extractEquationLabel(lines[pln], &preEqLabel);
+						}
+					}
+					if( !preEqLabel.isEmpty() ) {
+						++preEqNum;
+						refLabels.insert(preEqLabel, isJapaneseUi
+							? QStringLiteral("式(%1)").arg(preEqNum)
+							: QStringLiteral("Eq. (%1)").arg(preEqNum));
+					}
 					continue;
 				}
 			}
@@ -5251,11 +5312,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			}
 		}
 
-		//	ディスプレイ数式ブロック（$$ ... $$）
+		//	ディスプレイ数式ブロック（$$ ... $$ {#eq:name}）
 		{
 			QString firstMath;
 			bool singleLineMath = false;
-			if( isMathFenceStartLine(line, &firstMath, &singleLineMath) ) {
+			QString eqLabel;
+			if( isMathFenceStartLine(line, &firstMath, &singleLineMath, &eqLabel) ) {
 				activeListIndent = -1;
 				const int startLn = static_cast<int>(ln);
 				QStringList mathLines;
@@ -5264,7 +5326,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				if( !singleLineMath ) {
 					while( ++ln < lines.size() ) {
 						QString beforeClose;
-						if( isMathFenceEndLine(lines[ln], &beforeClose) ) {
+						QString endEqLbl;
+						if( isMathFenceEndLine(lines[ln], &beforeClose, &endEqLbl) ) {
+							if( eqLabel.isEmpty() && !endEqLbl.isEmpty() )
+								eqLabel = endEqLbl;
 							if( !beforeClose.isEmpty() )
 								mathLines.append(beforeClose);
 							break;
@@ -5273,7 +5338,15 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					}
 				}
 				const int endLn = static_cast<int>(qMin(ln, lines.size() - 1));
-				const QString formula = mathLines.join(QChar('\n')).trimmed();
+				QString innerEqLbl;
+				const QString formula = extractEquationLabel(mathLines.join(QChar('\n')).trimmed(), &innerEqLbl);
+				if( eqLabel.isEmpty() && !innerEqLbl.isEmpty() )
+					eqLabel = innerEqLbl;
+				QString eqNumText;
+				if( !eqLabel.isEmpty() ) {
+					++eqAutoNum;
+					eqNumText = QStringLiteral("(%1)").arg(eqAutoNum);
+				}
 				RichBlock blk;
 				blk.srcStartLine = startLn;
 				blk.srcEndLine = endLn;
@@ -5285,12 +5358,15 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					: MathRenderResult{};
 				if( mr.ok && !mr.image.isNull() ) {
 					blk.image = mr.image;
+					blk.equationNumber = eqNumText;
 				} else {
 					blk.baseCharStyle.monospace = true;
 					blk.baseCharStyle.foreground = QColor(0xA0, 0x40, 0x40);
 					blk.displayText = formula.isEmpty()
 						? QStringLiteral("$$ $$")
 						: QStringLiteral("$$ %1 $$").arg(formula);
+					if( !eqNumText.isEmpty() )
+						blk.displayText += QStringLiteral("  ") + eqNumText;
 				}
 				blocks.push_back(std::move(blk));
 				continue;
@@ -6331,7 +6407,7 @@ void MarkdownPreview::updateMarkdown(TextDocument *srcDoc, int hintSrcLine, bool
 
 	const qreal defaultBasePt = (font().pointSizeF() > 0.0) ? font().pointSizeF() : 10.0;
 	qreal basePt = defaultBasePt;
-	const qreal dpr = qBound(1.0, devicePixelRatioF(), 3.0);
+	const qreal dpr = qBound(2.0, devicePixelRatioF() * 2.0, 4.0);
 	const QColor defaultFg = palette().color(QPalette::Text);
 	const Qt::Alignment bodyAlign = m_justifyBody ? Qt::AlignJustify : Qt::AlignLeft;
 	constexpr qreal kListIndentStep = 20.0;
@@ -8447,10 +8523,33 @@ QString renderRichBlockListToHtml(
 							.arg(qRound(dip.width())).arg(qRound(dip.height()));
 					}
 				}
-				out += QStringLiteral("<p style=\"margin:%1px 0 %2px 0;text-align:%3;\"><img src=\"%4\"%5 style=\"max-width:100%;%6\"/></p>\n")
-					.arg(bs.topMargin, 0, 'f', 0)
-					.arg(bs.bottomMargin, 0, 'f', 0)
-					.arg(cssAlignStr(bs.alignment), src, sizeAttrs, imgStyle);
+				if( !blk.equationNumber.isEmpty() ) {
+					const QString eqEsc = blk.equationNumber.toHtmlEscaped();
+					if( forOdt ) {
+						out += QStringLiteral("<table width=\"100%\" style=\"border:none;margin:%1px 0 %2px 0;\"><tr>"
+							"<td style=\"border:none;width:15%;\"></td>"
+							"<td style=\"border:none;text-align:center;\"><img src=\"%3\"%4 style=\"max-width:100%;%5\"/></td>"
+							"<td style=\"border:none;width:15%;text-align:right;vertical-align:middle;\">%6</td>"
+							"</tr></table>\n")
+							.arg(bs.topMargin, 0, 'f', 0)
+							.arg(bs.bottomMargin, 0, 'f', 0)
+							.arg(src, sizeAttrs, imgStyle, eqEsc);
+					} else {
+						out += QStringLiteral("<div style=\"display:flex;align-items:center;margin:%1px 0 %2px 0;\">"
+							"<span style=\"flex:1;\"></span>"
+							"<img src=\"%3\"%4 style=\"max-width:100%;%5\"/>"
+							"<span style=\"flex:1;text-align:right;\">%6</span>"
+							"</div>\n")
+							.arg(bs.topMargin, 0, 'f', 0)
+							.arg(bs.bottomMargin, 0, 'f', 0)
+							.arg(src, sizeAttrs, imgStyle, eqEsc);
+					}
+				} else {
+					out += QStringLiteral("<p style=\"margin:%1px 0 %2px 0;text-align:%3;\"><img src=\"%4\"%5 style=\"max-width:100%;%6\"/></p>\n")
+						.arg(bs.topMargin, 0, 'f', 0)
+						.arg(bs.bottomMargin, 0, 'f', 0)
+						.arg(cssAlignStr(bs.alignment), src, sizeAttrs, imgStyle);
+				}
 			}
 			continue;
 		}
@@ -9043,7 +9142,7 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0, bool inMovingAr
 			}
 		}
 
-		//	図表相互参照（{@tbl:name} / {@fig:name}）
+		//	図表・数式相互参照（{@tbl:name} / {@fig:name} / {@eq:name}）
 		if( ch == QChar('{') && i + 4 < len && text[i + 1] == QChar('@') ) {
 			qsizetype closeBrace = -1;
 			for( qsizetype pos = i + 2; pos < len; ++pos ) {
@@ -9061,6 +9160,14 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0, bool inMovingAr
 						? (isJa ? QStringLiteral("表") : QStringLiteral("Table~"))
 						: (isJa ? QStringLiteral("図") : QStringLiteral("Figure~"));
 					out += pref + QStringLiteral("\\ref{%1}.").arg(lowerKey);
+					i = closeBrace + 1;
+					continue;
+				}
+				if( lowerKey.startsWith(QStringLiteral("eq:")) && lowerKey.size() > 3 ) {
+					const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+					const bool isJa = (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+					const QString pref = isJa ? QStringLiteral("式") : QStringLiteral("Eq.~");
+					out += pref + QStringLiteral("\\eqref{%1}").arg(lowerKey);
 					i = closeBrace + 1;
 					continue;
 				}
@@ -9880,11 +9987,12 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			}
 		}
 
-		//	ディスプレイ数式（$$ ... $$）
+		//	ディスプレイ数式（$$ ... $$ {#eq:name}）
 		{
 			QString firstMath;
 			bool singleLineMath = false;
-			if( isMathFenceStartLine(line, &firstMath, &singleLineMath) ) {
+			QString eqLabel;
+			if( isMathFenceStartLine(line, &firstMath, &singleLineMath, &eqLabel) ) {
 				endParagraph();
 				closeAllLists();
 				flushMaketitleIfNeeded();
@@ -9895,7 +10003,10 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 				if( !singleLineMath ) {
 					while( ++ln < lines.size() ) {
 						QString beforeClose;
-						if( isMathFenceEndLine(lines[ln], &beforeClose) ) {
+						QString endEqLbl;
+						if( isMathFenceEndLine(lines[ln], &beforeClose, &endEqLbl) ) {
+							if( eqLabel.isEmpty() && !endEqLbl.isEmpty() )
+								eqLabel = endEqLbl;
 							if( !beforeClose.isEmpty() )
 								mathLines.append(beforeClose);
 							break;
@@ -9903,7 +10014,15 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 						mathLines.append(lines[ln]);
 					}
 				}
-				body += QStringLiteral("\\[\n") + mathLines.join(QChar('\n')).trimmed() + QStringLiteral("\n\\]\n\n");
+				QString innerEqLbl;
+				const QString formula = extractEquationLabel(mathLines.join(QChar('\n')).trimmed(), &innerEqLbl);
+				if( eqLabel.isEmpty() && !innerEqLbl.isEmpty() )
+					eqLabel = innerEqLbl;
+				if( !eqLabel.isEmpty() ) {
+					body += QStringLiteral("\\begin{equation}\n\\label{%1}\n%2\n\\end{equation}\n\n").arg(eqLabel, formula);
+				} else {
+					body += QStringLiteral("\\[\n") + formula + QStringLiteral("\n\\]\n\n");
+				}
 				continue;
 			}
 		}

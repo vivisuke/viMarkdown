@@ -202,6 +202,7 @@ struct RichBlock {
 	QImage image;
 	QString imageWidthSpec;
 	QString imageHeightSpec;
+	QString equationNumber;		//	ブロック数式の右端式番号（例: "(1)"）
 	mutable QPixmap cachedPixmap;
 	mutable QSize cachedPixmapSize;
 
