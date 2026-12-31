@@ -286,6 +286,7 @@ private:
     QTimer *m_clipboardSaveTimer = nullptr;
     bool m_clipboardHistDirty = false;
     QChar m_cmdPrefix;
+    QString m_lastViPendingCmd;
     bool m_incSearchActive = false;
     QPointer<QWidget> m_incSearchEdit;
     int m_incSearchOrigPos = 0;

@@ -33,6 +33,7 @@ public:
 		std::function<void(ViMode, bool)> onModeChanged;	//	(mode, keisenThick)
 		std::function<void(int, int)> switchTab;			//	(delta, absoluteIndex; >=0 なら絶対指定)
 		std::function<void(const QString &)> openFile;		//	gf 用ファイルオープン
+		std::function<void(const QString &)> showPendingCmd;	//	ノーマルモード入力中コマンド表示
 	};
 
 	ViEngine() = default;
@@ -46,6 +47,12 @@ public:
 	void enterInsertFromIme(TextEdit *edit);
 	void setKeisenMode(bool enabled, bool thick, TextEdit *edit = nullptr);
 	QString modeLabel() const;
+	QString pendingCommandText() const;
+	struct PendingCmdCandidate {
+		QString display;
+		QString sendKeys;
+	};
+	QVector<PendingCmdCandidate> pendingCommandCandidates(bool isDiffMode) const;
 	TextDocument::pos_t visualAnchor() const { return m_visualAnchor; }
 	TextDocument::pos_t visualCursor() const { return m_visualCursor; }
 	int blockCursorVL() const { return m_blockCursorVL; }

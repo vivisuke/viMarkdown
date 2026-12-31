@@ -2157,6 +2157,16 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
             } else {
                 statusBar()->showMessage(tr("File not found: %1").arg(trimmed), 4000);
             }
+        },
+        [this](const QString &pending) {
+            if (!pending.isEmpty()) {
+                m_lastViPendingCmd = pending;
+                statusBar()->showMessage(pending);
+            } else {
+                if (!m_lastViPendingCmd.isEmpty() && statusBar()->currentMessage() == m_lastViPendingCmd)
+                    statusBar()->clearMessage();
+                m_lastViPendingCmd.clear();
+            }
         }
     });
 
@@ -2301,6 +2311,25 @@ void MainWindow::bindTabToWindow(QSplitter *splitter)
     diffEdit->setKeisenMode(m_keisenMode);
     diffEdit->setThickKeisen(m_thickKeisen);
     diffEdit->viEngine()->setSearchOptions(m_searchIgnoreCase, m_searchRegExp);
+    diffEdit->viEngine()->setCallbacks({
+        [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
+        [this](QChar prefix) { openViCmdLine(prefix); },
+        nullptr,
+        nullptr,
+        [this](ViMode mode, bool thick) { syncKeisenActionsFromVi(mode == ViMode::Keisen, thick); },
+        nullptr,
+        nullptr,
+        [this](const QString &pending) {
+            if (!pending.isEmpty()) {
+                m_lastViPendingCmd = pending;
+                statusBar()->showMessage(pending);
+            } else {
+                if (!m_lastViPendingCmd.isEmpty() && statusBar()->currentMessage() == m_lastViPendingCmd)
+                    statusBar()->clearMessage();
+                m_lastViPendingCmd.clear();
+            }
+        }
+    });
     diffEdit->setTextChangedCallback([this, splitter, diffEdit]() {
         if (diffEdit->isDiffMode())
             scheduleDiffUpdate(splitter);

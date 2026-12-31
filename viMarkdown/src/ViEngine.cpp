@@ -974,6 +974,214 @@ QString ViEngine::modeLabel() const
 	return QString();
 }
 
+QString ViEngine::pendingCommandText() const
+{
+	if( !m_enabled || m_mode != ViMode::Normal )
+		return QString();
+	QString s;
+	if( !m_register.isNull() ) {
+		s.append(QChar('"'));
+		s.append(m_register);
+	}
+	if( !m_operator.isNull() ) {
+		if( m_opCount > 1 )
+			s.append(QString::number(m_opCount));
+		s.append(m_operator);
+	}
+	if( m_repeatCount > 0 )
+		s.append(QString::number(m_repeatCount));
+	if( !m_prefix.isNull() )
+		s.append(m_prefix);
+	return s;
+}
+
+QVector<ViEngine::PendingCmdCandidate> ViEngine::pendingCommandCandidates(bool isDiffMode) const
+{
+	QVector<PendingCmdCandidate> out;
+	const QString pending = pendingCommandText();
+	if( pending.isEmpty() )
+		return out;
+
+	auto add = [&](const QString &sendKeys, const QString &desc) {
+		const QString fullCmd = pending + sendKeys;
+		const QString padded = fullCmd.leftJustified(10, QChar(' '));
+		out.push_back({padded + QStringLiteral(" : ") + desc, sendKeys});
+	};
+
+	//	1) レジスタ名待ち（"）
+	if( m_prefix == QChar('"') ) {
+		add(QStringLiteral("\""), QStringLiteral("Unnamed register (default)"));
+		add(QStringLiteral("0"), QStringLiteral("Yank register"));
+		add(QStringLiteral("+"), QStringLiteral("System clipboard"));
+		add(QStringLiteral("_"), QStringLiteral("Black hole register"));
+		for( char ch = 'a'; ch <= 'z'; ++ch )
+			add(QString(QChar(ch)), QStringLiteral("Named register '%1'").arg(QChar(ch)));
+		for( char ch = '1'; ch <= '9'; ++ch )
+			add(QString(QChar(ch)), QStringLiteral("Delete history register %1").arg(QChar(ch)));
+		return out;
+	}
+
+	//	2) マクロ実行待ち（@）
+	if( m_prefix == QChar('@') ) {
+		add(QStringLiteral("@"), QStringLiteral("Repeat last macro"));
+		add(QStringLiteral("\""), QStringLiteral("Execute unnamed register"));
+		add(QStringLiteral("+"), QStringLiteral("Execute clipboard as macro"));
+		for( char ch = 'a'; ch <= 'z'; ++ch )
+			add(QString(QChar(ch)), QStringLiteral("Execute macro in register '%1'").arg(QChar(ch)));
+		return out;
+	}
+
+	//	3) テキストオブジェクト待ち（di / da / ci / ca / yi / ya / >i / <i 等）
+	if( m_prefix == QChar('i') || m_prefix == QChar('a') ) {
+		const QString scope = (m_prefix == QChar('i')) ? QStringLiteral("inner") : QStringLiteral("around");
+		add(QStringLiteral("w"), QStringLiteral("%1 word").arg(scope));
+		add(QStringLiteral("W"), QStringLiteral("%1 WORD").arg(scope));
+		add(QStringLiteral("p"), QStringLiteral("%1 paragraph").arg(scope));
+		add(QStringLiteral("("), QStringLiteral("%1 (...) parentheses").arg(scope));
+		add(QStringLiteral("["), QStringLiteral("%1 [...] brackets").arg(scope));
+		add(QStringLiteral("{"), QStringLiteral("%1 {...} braces").arg(scope));
+		add(QStringLiteral("<"), QStringLiteral("%1 <...> angle brackets").arg(scope));
+		add(QStringLiteral("\""), QStringLiteral("%1 \"...\" double quotes").arg(scope));
+		add(QStringLiteral("'"), QStringLiteral("%1 '...' single quotes").arg(scope));
+		add(QStringLiteral("`"), QStringLiteral("%1 `...` backticks").arg(scope));
+		return out;
+	}
+
+	//	4) g プレフィックス待ち
+	if( m_prefix == QChar('g') ) {
+		add(QStringLiteral("g"), QStringLiteral("Go to first line (or line N)"));
+		add(QStringLiteral("j"), QStringLiteral("Move down by display line"));
+		add(QStringLiteral("k"), QStringLiteral("Move up by display line"));
+		add(QStringLiteral("0"), QStringLiteral("Start of display line"));
+		add(QStringLiteral("^"), QStringLiteral("First non-blank of display line"));
+		add(QStringLiteral("$"), QStringLiteral("End of display line"));
+		if( m_operator.isNull() ) {
+			add(QStringLiteral("J"), QStringLiteral("Join lines without space"));
+			add(QStringLiteral("i"), QStringLiteral("Resume Insert at last insert pos"));
+			add(QStringLiteral("v"), QStringLiteral("Reselect last visual selection"));
+			add(QStringLiteral("b"), QStringLiteral("Visual Block (BOX) selection"));
+			add(QStringLiteral("l"), QStringLiteral("Keisen draw mode (thin)"));
+			add(QStringLiteral("L"), QStringLiteral("Keisen draw mode (thick)"));
+			add(QStringLiteral("t"), QStringLiteral("Next tab (or N-th tab)"));
+			add(QStringLiteral("T"), QStringLiteral("Previous tab"));
+			add(QStringLiteral("f"), QStringLiteral("Open file under cursor"));
+		}
+		return out;
+	}
+
+	//	5) [ / ] プレフィックス待ち
+	if( m_prefix == QChar(']') || m_prefix == QChar('[') ) {
+		const bool fwd = (m_prefix == QChar(']'));
+		add(QString(m_prefix), fwd ? QStringLiteral("Next heading") : QStringLiteral("Previous heading"));
+		if( isDiffMode ) {
+			add(QStringLiteral("c"), fwd ? QStringLiteral("Next diff hunk") : QStringLiteral("Previous diff hunk"));
+			add(QStringLiteral("w"), fwd ? QStringLiteral("Next diff word") : QStringLiteral("Previous diff word"));
+		}
+		return out;
+	}
+
+	//	6) z プレフィックス待ち
+	if( m_prefix == QChar('z') ) {
+		add(QStringLiteral("a"), QStringLiteral("Toggle fold at cursor"));
+		add(QStringLiteral("c"), QStringLiteral("Close fold at cursor"));
+		add(QStringLiteral("o"), QStringLiteral("Open fold at cursor"));
+		add(QStringLiteral("M"), QStringLiteral("Close all folds"));
+		add(QStringLiteral("R"), QStringLiteral("Open all folds"));
+		add(QStringLiteral("m"), QStringLiteral("Fold more (one level)"));
+		add(QStringLiteral("r"), QStringLiteral("Fold less (one level)"));
+		add(QStringLiteral("0"), QStringLiteral("Unfold all headings"));
+		add(QStringLiteral("1"), QStringLiteral("Fold to H1"));
+		add(QStringLiteral("2"), QStringLiteral("Fold to H2"));
+		add(QStringLiteral("3"), QStringLiteral("Fold to H3"));
+		add(QStringLiteral("z"), QStringLiteral("Center current line on screen"));
+		add(QStringLiteral("t"), QStringLiteral("Scroll current line to top"));
+		add(QStringLiteral("b"), QStringLiteral("Scroll current line to bottom"));
+		add(QStringLiteral("."), QStringLiteral("Center line & move to first non-blank"));
+		add(QStringLiteral("-"), QStringLiteral("Scroll line to bottom & first non-blank"));
+		return out;
+	}
+
+	//	7) Z プレフィックス待ち
+	if( m_prefix == QChar('Z') ) {
+		add(QStringLiteral("Z"), QStringLiteral("Save and close tab"));
+		add(QStringLiteral("Q"), QStringLiteral("Close tab without saving"));
+		return out;
+	}
+
+	//	8) マーク定義・ジャンプ待ち（m / ' / `）
+	if( m_prefix == QChar('m') || m_prefix == QChar('\'') || m_prefix == QChar('`') ) {
+		if( m_prefix != QChar('m') )
+			add(QString(m_prefix), QStringLiteral("Jump back to previous position"));
+		for( char ch = 'a'; ch <= 'z'; ++ch ) {
+			add(QString(QChar(ch)),
+				(m_prefix == QChar('m'))
+					? QStringLiteral("Set mark '%1'").arg(QChar(ch))
+					: QStringLiteral("Jump to mark '%1'").arg(QChar(ch)));
+		}
+		return out;
+	}
+
+	//	9) オペレータ待ち（d / c / y / > / <）
+	if( !m_operator.isNull() ) {
+		const QString opName = (m_operator == QChar('d')) ? QStringLiteral("Delete")
+			: (m_operator == QChar('c')) ? QStringLiteral("Change")
+			: (m_operator == QChar('y')) ? QStringLiteral("Yank")
+			: (m_operator == QChar('>')) ? QStringLiteral("Indent")
+			: QStringLiteral("Unindent");
+		add(QString(m_operator), QStringLiteral("%1 line(s)").arg(opName));
+		if( m_operator == QChar('d') && isDiffMode ) {
+			add(QStringLiteral("p"), QStringLiteral("Diff put block to peer"));
+			add(QStringLiteral("o"), QStringLiteral("Diff obtain block from peer"));
+			add(QStringLiteral("P"), QStringLiteral("Diff put word to peer"));
+			add(QStringLiteral("O"), QStringLiteral("Diff obtain word from peer"));
+		}
+		add(QStringLiteral("w"), QStringLiteral("%1 to next word").arg(opName));
+		add(QStringLiteral("W"), QStringLiteral("%1 to next WORD").arg(opName));
+		add(QStringLiteral("e"), QStringLiteral("%1 to end of word").arg(opName));
+		add(QStringLiteral("b"), QStringLiteral("%1 to previous word").arg(opName));
+		add(QStringLiteral("$"), QStringLiteral("%1 to end of line").arg(opName));
+		add(QStringLiteral("0"), QStringLiteral("%1 to start of line").arg(opName));
+		add(QStringLiteral("^"), QStringLiteral("%1 to first non-blank").arg(opName));
+		add(QStringLiteral("j"), QStringLiteral("%1 current and next line").arg(opName));
+		add(QStringLiteral("k"), QStringLiteral("%1 current and previous line").arg(opName));
+		add(QStringLiteral("G"), QStringLiteral("%1 to end of file").arg(opName));
+		add(QStringLiteral("gg"), QStringLiteral("%1 to start of file").arg(opName));
+		add(QStringLiteral("%"), QStringLiteral("%1 to matching bracket").arg(opName));
+		add(QStringLiteral("iw"), QStringLiteral("%1 inner word").arg(opName));
+		add(QStringLiteral("aw"), QStringLiteral("%1 around word").arg(opName));
+		add(QStringLiteral("ip"), QStringLiteral("%1 inner paragraph").arg(opName));
+		add(QStringLiteral("ap"), QStringLiteral("%1 around paragraph").arg(opName));
+		add(QStringLiteral("i("), QStringLiteral("%1 inner (...)").arg(opName));
+		add(QStringLiteral("a("), QStringLiteral("%1 around (...)").arg(opName));
+		add(QStringLiteral("i\""), QStringLiteral("%1 inner \"...\"").arg(opName));
+		add(QStringLiteral("a\""), QStringLiteral("%1 around \"...\"").arg(opName));
+		return out;
+	}
+
+	//	10) カウントまたはレジスタ指定直後
+	add(QStringLiteral("dd"), QStringLiteral("Delete line(s)"));
+	add(QStringLiteral("yy"), QStringLiteral("Yank line(s)"));
+	add(QStringLiteral("cc"), QStringLiteral("Change line(s)"));
+	add(QStringLiteral("p"), QStringLiteral("Paste after cursor"));
+	add(QStringLiteral("P"), QStringLiteral("Paste before cursor"));
+	add(QStringLiteral("x"), QStringLiteral("Delete character(s)"));
+	add(QStringLiteral("dw"), QStringLiteral("Delete word(s)"));
+	add(QStringLiteral("yw"), QStringLiteral("Yank word(s)"));
+	add(QStringLiteral("cw"), QStringLiteral("Change word(s)"));
+	add(QStringLiteral(">>"), QStringLiteral("Indent line(s)"));
+	add(QStringLiteral("<<"), QStringLiteral("Unindent line(s)"));
+	if( m_register.isNull() ) {
+		add(QStringLiteral("G"), QStringLiteral("Go to line N"));
+		add(QStringLiteral("gg"), QStringLiteral("Go to line N"));
+		add(QStringLiteral("j"), QStringLiteral("Move down N lines"));
+		add(QStringLiteral("k"), QStringLiteral("Move up N lines"));
+		add(QStringLiteral("w"), QStringLiteral("Move forward N words"));
+		add(QStringLiteral("b"), QStringLiteral("Move backward N words"));
+		add(QStringLiteral("u"), QStringLiteral("Undo N times"));
+	}
+	return out;
+}
+
 void ViEngine::resetPending()
 {
 	m_repeatCount = 0;
@@ -2103,6 +2311,19 @@ bool ViEngine::handleKeyPress(TextEdit *edit, QKeyEvent *event)
 {
 	if( !m_enabled || !edit )
 		return false;
+
+	struct PendingCmdGuard {
+		QPointer<TextEdit> editGuard;
+		ViEngine *self;
+		QString prev;
+		~PendingCmdGuard() {
+			if( !editGuard || !self || self->m_replayingDot || self->m_macroDepth > 0 )
+				return;
+			const QString cur = self->pendingCommandText();
+			if( cur != prev && self->m_cb.showPendingCmd )
+				self->m_cb.showPendingCmd(cur);
+		}
+	} pendingGuard{ edit, this, (m_replayingDot || m_macroDepth > 0) ? QString() : pendingCommandText() };
 
 	const int key = event->key();
 	const bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
