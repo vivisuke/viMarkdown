@@ -16,7 +16,7 @@ SPR# 状 P Open Close ver     Type  概要
 0012 ◎ C 12/31 12/31 50001│ToDo│&Edit > &Undo Ctrl + Z, &Redo Ctrl + Y
 0013 ◎ C 12/31 12/31 50001│ToDo│Edit > Cu&t Ctrl + X, &Copy Ctrl + C, &Paste Ctrl + V
 0014 ◎ C 12/31 12/31 50001│ToDo│File, Edit 下各メニューにアイコン設定
-0015 ● C 12/31            │ToDo│
+0015 ◎ C 12/31 12/31 50001│ToDo│File, Edit 下アクションをツールバーに設置
 0016 ● C 12/31            │ToDo│
 0017 ● C 12/31            │ToDo│
 0018 ● C 12/31            │ToDo│

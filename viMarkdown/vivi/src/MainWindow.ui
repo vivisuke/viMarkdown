@@ -43,7 +43,26 @@
    <addaction name="menu_File" />
    <addaction name="menu_Edit" />
   </widget>
-  <widget class="QToolBar" name="mainToolBar" />
+  <widget class="QToolBar" name="mainToolBar" >
+   <attribute name="toolBarArea" >
+    <enum>TopToolBarArea</enum>
+   </attribute>
+   <attribute name="toolBarBreak" >
+    <bool>false</bool>
+   </attribute>
+   <addaction name="action_New" />
+   <addaction name="action_NewTab" />
+   <addaction name="action_Open" />
+   <addaction name="action_Save" />
+   <addaction name="action_Close" />
+   <addaction name="separator" />
+   <addaction name="action_Undo" />
+   <addaction name="action_Redo" />
+   <addaction name="separator" />
+   <addaction name="action_Cut" />
+   <addaction name="action_Copy" />
+   <addaction name="action_Paste" />
+  </widget>
   <widget class="QWidget" name="centralWidget" />
   <widget class="QStatusBar" name="statusBar" />
   <action name="action_New" >
