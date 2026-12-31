@@ -24,6 +24,7 @@
     <addaction name="action_New" />
     <addaction name="action_NewTab" />
     <addaction name="action_Open" />
+    <addaction name="action_Close" />
     <addaction name="separator" />
     <addaction name="action_Exit" />
    </widget>
@@ -54,6 +55,14 @@
    </property>
    <property name="shortcut" >
     <string>Ctrl+O</string>
+   </property>
+  </action>
+  <action name="action_Close" >
+   <property name="text" >
+    <string>&amp;Close</string>
+   </property>
+   <property name="shortcut" >
+    <string>Ctrl+W</string>
    </property>
   </action>
   <action name="action_Exit" >

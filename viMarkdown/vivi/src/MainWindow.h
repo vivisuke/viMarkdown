@@ -29,6 +29,7 @@ private:
     void onNewWindow();
     void onNewTab();
     void onOpen();
+    void onClose();
     void onTabCloseRequested(int index);
 
     Ui::MainWindowClass *ui;

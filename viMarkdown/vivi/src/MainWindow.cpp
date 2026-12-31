@@ -256,6 +256,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_New, &QAction::triggered, this, &MainWindow::onNewWindow);
     connect(ui->action_NewTab, &QAction::triggered, this, &MainWindow::onNewTab);
     connect(ui->action_Open, &QAction::triggered, this, &MainWindow::onOpen);
+    connect(ui->action_Close, &QAction::triggered, this, &MainWindow::onClose);
     connect(ui->action_Exit, &QAction::triggered, this, &QWidget::close);
 
     if (TextEdit *edit = addEditorTab())
@@ -279,7 +280,7 @@ TextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePath
     edit->viEngine()->setCallbacks({
         [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
         nullptr,
-        nullptr,
+        [this](bool) { onClose(); },
         nullptr,
         nullptr,
         [this](int delta, int absIdx) {
@@ -453,6 +454,12 @@ void MainWindow::onOpen()
         tr("All Files (*);;Text Files (*.txt);;Markdown Files (*.md *.markdown);;C/C++ Files (*.h *.hpp *.c *.cpp)"));
     for (const QString &p : paths)
         openFile(p);
+}
+
+void MainWindow::onClose()
+{
+    if (m_tabWidget && m_tabWidget->currentIndex() >= 0)
+        onTabCloseRequested(m_tabWidget->currentIndex());
 }
 
 void MainWindow::onTabCloseRequested(int index)
