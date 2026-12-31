@@ -1,7 +1,9 @@
 #include "MainWindow.h"
 #include "VTextEdit.h"
+#include "diff.h"
 #include "ver.h"
 
+#include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDir>
@@ -10,13 +12,18 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QScrollBar>
 #include <QSettings>
+#include <QSignalBlocker>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QStringConverter>
 #include <QStringDecoder>
 #include <QTabWidget>
 #include <QTextStream>
+#include <QTimer>
 #include <QToolButton>
+#include <memory>
 #include <optional>
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,14 +33,9 @@
 #endif
 
 namespace {
-constexpr const char *PROP_FILE_PATH = "filePath";
-constexpr const char *PROP_BASE_TITLE = "baseTitle";
-constexpr const char *PROP_ENCODING = "encoding";
-constexpr const char *PROP_WITH_BOM = "withBOM";
-constexpr const char *PROP_USE_CRLF = "useCRLF";
-constexpr int kEncodingEucJp = 10001;
 constexpr int N_RECENT_FILES = 10 + 26;
 const QStringView KEY_RECENT_FILES(u"recentFilePaths");
+const QStringView KEY_RECENT_DIFF_FILES(u"recentDiffFilePaths");
 const QStringView KEY_WINDOW_GEOMETRY(u"window/geometry");
 const QStringView KEY_WINDOW_STATE(u"window/state");
 
@@ -176,8 +178,10 @@ QByteArray encodeWinCodePage(UINT cp, const QString &text, bool &ok, bool *outLo
 }
 #endif
 
+} // namespace
+
 bool readTextFileWithMeta(const QString &filePath, QString &outText, int &outEncoding,
-                          bool &outWithBOM, bool &outUseCRLF, QString &outError, bool *outDecodeError = nullptr)
+                          bool &outWithBOM, bool &outUseCRLF, QString &outError, bool *outDecodeError)
 {
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -294,7 +298,6 @@ bool readTextFileWithMeta(const QString &filePath, QString &outText, int &outEnc
     outText.replace(QChar('\r'), QChar('\n'));
     return true;
 }
-} // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -320,7 +323,12 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(m_tabWidget);
 
     connect(m_tabWidget, &QTabWidget::tabCloseRequested, this, &MainWindow::onTabCloseRequested);
-    connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int) {
+    connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int index) {
+        if (m_actDiffMode) {
+            QWidget *w = (m_tabWidget && index >= 0) ? m_tabWidget->widget(index) : nullptr;
+            const QSignalBlocker sb(m_actDiffMode);
+            m_actDiffMode->setChecked(w && w->property(PROP_DIFF_MODE).toBool());
+        }
         updateUndoRedoEnabled();
         updateEncodingCombo();
     });
@@ -361,25 +369,25 @@ MainWindow::MainWindow(QWidget *parent)
         ui->fileToolBar->insertWidget(ui->action_Save, recentFilesBtn);
     }
     connect(ui->action_Undo, &QAction::triggered, this, [this]() {
-        if (VTextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = activeTextEdit())
             edit->undo();
         updateUndoRedoEnabled();
     });
     connect(ui->action_Redo, &QAction::triggered, this, [this]() {
-        if (VTextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = activeTextEdit())
             edit->redo();
         updateUndoRedoEnabled();
     });
     connect(ui->action_Cut, &QAction::triggered, this, [this]() {
-        if (VTextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = activeTextEdit())
             edit->cut();
     });
     connect(ui->action_Copy, &QAction::triggered, this, [this]() {
-        if (VTextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = activeTextEdit())
             edit->copy();
     });
     connect(ui->action_Paste, &QAction::triggered, this, [this]() {
-        if (VTextEdit *edit = currentTextEdit())
+        if (VTextEdit *edit = activeTextEdit())
             edit->paste();
     });
     if (ui->outputBar && ui->menu_View) {
@@ -387,6 +395,52 @@ MainWindow::MainWindow(QWidget *parent)
         outputAct->setText(tr("&OutputBar"));
         ui->menu_View->addAction(outputAct);
     }
+    m_actDiffMode = ui->action_DiffMode;
+    connect(m_actDiffMode, &QAction::toggled, this, &MainWindow::onToggleDiffMode);
+    connect(ui->action_DiffWithFile, &QAction::triggered, this, &MainWindow::onDiffWithFile);
+    m_recentDiffMenu = ui->menu_RecentDiffFiles;
+    connect(m_recentDiffMenu, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_RecentDiffFiles);
+    {
+        auto *recentDiffBtn = new QToolButton(ui->fileToolBar);
+        recentDiffBtn->setArrowType(Qt::DownArrow);
+        recentDiffBtn->setAutoRaise(true);
+        recentDiffBtn->setFocusPolicy(Qt::ClickFocus);
+        recentDiffBtn->setToolTip(tr("Recent diff files"));
+        auto syncRecentDiffBtnSize = [recentDiffBtn](Qt::Orientation ori) {
+            if (ori == Qt::Vertical) {
+                recentDiffBtn->setMinimumSize(0, 14);
+                recentDiffBtn->setMaximumSize(QWIDGETSIZE_MAX, 14);
+                recentDiffBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            } else {
+                recentDiffBtn->setMinimumSize(16, 0);
+                recentDiffBtn->setMaximumSize(16, QWIDGETSIZE_MAX);
+                recentDiffBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            }
+        };
+        syncRecentDiffBtnSize(ui->fileToolBar->orientation());
+        connect(ui->fileToolBar, &QToolBar::orientationChanged, recentDiffBtn, syncRecentDiffBtnSize);
+        connect(recentDiffBtn, &QToolButton::clicked, this, [this, recentDiffBtn]() {
+            if (!m_recentDiffMenu)
+                return;
+            const QPoint pos = (ui->fileToolBar->orientation() == Qt::Vertical)
+                ? recentDiffBtn->mapToGlobal(QPoint(recentDiffBtn->width(), 0))
+                : recentDiffBtn->mapToGlobal(QPoint(0, recentDiffBtn->height()));
+            m_recentDiffMenu->exec(pos);
+        });
+        ui->fileToolBar->insertWidget(ui->action_DiffWithClipboard, recentDiffBtn);
+    }
+    connect(ui->action_DiffWithClipboard, &QAction::triggered, this, &MainWindow::onDiffWithClipboard);
+    m_diffTimer = new QTimer(this);
+    m_diffTimer->setSingleShot(true);
+    m_diffTimer->setInterval(100);
+    connect(m_diffTimer, &QTimer::timeout, this, [this]() {
+        const QVector<QPointer<QWidget>> pending = std::move(m_pendingDiffTabs);
+        m_pendingDiffTabs.clear();
+        for (const QPointer<QWidget> &tab : pending) {
+            if (tab)
+                recomputeDiffForTab(tab.data());
+        }
+    });
     connect(ui->action_ViCheatSheet, &QAction::triggered, this, [this]() {
         do_output(ViEngine::cheatSheet());
     });
@@ -429,14 +483,54 @@ VTextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePat
     if (!m_tabWidget)
         return nullptr;
 
-    auto *edit = new VTextEdit(m_tabWidget);
-    {
-        QFont f = edit->font();
+    auto *splitter = new QSplitter(Qt::Horizontal, m_tabWidget);
+    splitter->setChildrenCollapsible(false);
+
+    auto *edit = new VTextEdit(splitter);
+    auto *miniMap = new DiffMiniMap(splitter);
+    auto *diffEdit = new VTextEdit(splitter);
+    miniMap->hide();
+    diffEdit->hide();
+
+    splitter->addWidget(edit);
+    splitter->addWidget(miniMap);
+    splitter->addWidget(diffEdit);
+    splitter->setSizes({1000, 0, 0});
+
+    auto applyFontTo = [this](VTextEdit *ed) {
+        QFont f = ed->font();
         if (!m_editorFontFamily.isEmpty())
             f.setFamily(m_editorFontFamily);
         f.setPointSize(m_editorFontSize);
-        edit->setEditorFont(f);
-    }
+        ed->setEditorFont(f);
+    };
+    applyFontTo(edit);
+    applyFontTo(diffEdit);
+
+    auto onPendingCmd = [this](const QString &pending) {
+        if (!pending.isEmpty()) {
+            m_lastViPendingCmd = pending;
+            statusBar()->showMessage(pending);
+        } else {
+            if (!m_lastViPendingCmd.isEmpty() && statusBar()->currentMessage() == m_lastViPendingCmd)
+                statusBar()->clearMessage();
+            m_lastViPendingCmd.clear();
+        }
+    };
+    auto onSwitchTab = [this](int delta, int absIdx) {
+        if (!m_tabWidget || m_tabWidget->count() == 0)
+            return;
+        const int n = m_tabWidget->count();
+        if (absIdx >= 0) {
+            if (absIdx < n)
+                m_tabWidget->setCurrentIndex(absIdx);
+        } else if (delta != 0) {
+            const int cur = m_tabWidget->currentIndex();
+            const int next = ((cur + delta) % n + n) % n;
+            m_tabWidget->setCurrentIndex(next);
+        }
+    };
+
     edit->viEngine()->setCallbacks({
         [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
         nullptr,
@@ -448,23 +542,11 @@ VTextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePat
         },
         [this]() { return m_tabWidget ? saveTab(m_tabWidget->currentIndex()) : false; },
         nullptr,
-        [this](int delta, int absIdx) {
-            if (!m_tabWidget || m_tabWidget->count() == 0)
-                return;
-            const int n = m_tabWidget->count();
-            if (absIdx >= 0) {
-                if (absIdx < n)
-                    m_tabWidget->setCurrentIndex(absIdx);
-            } else if (delta != 0) {
-                const int cur = m_tabWidget->currentIndex();
-                const int next = ((cur + delta) % n + n) % n;
-                m_tabWidget->setCurrentIndex(next);
-            }
-        },
-        [this, edit](const QString &rawPath) {
+        onSwitchTab,
+        [this, splitter](const QString &rawPath) {
             const QString trimmed = rawPath.trimmed();
             if (trimmed.isEmpty()) return;
-            const QString curFp = edit ? edit->property(PROP_FILE_PATH).toString() : QString();
+            const QString curFp = splitter ? splitter->property(PROP_FILE_PATH).toString() : QString();
             const QString baseDir = !curFp.isEmpty()
                 ? QFileInfo(curFp).absolutePath()
                 : (!m_lastDir.isEmpty() ? m_lastDir : QDir::currentPath());
@@ -476,23 +558,25 @@ VTextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePat
             else
                 statusBar()->showMessage(tr("File not found: %1").arg(trimmed), 4000);
         },
-        [this](const QString &pending) {
-            if (!pending.isEmpty()) {
-                m_lastViPendingCmd = pending;
-                statusBar()->showMessage(pending);
-            } else {
-                if (!m_lastViPendingCmd.isEmpty() && statusBar()->currentMessage() == m_lastViPendingCmd)
-                    statusBar()->clearMessage();
-                m_lastViPendingCmd.clear();
-            }
-        }
+        onPendingCmd
     });
 
-    edit->setTextChangedCallback([this, edit]() {
-        updateTabTitle(edit);
-        updateUndoRedoEnabled();
+    diffEdit->viEngine()->setCallbacks({
+        [this](const QString &msg) { statusBar()->showMessage(msg, 5000); },
+        nullptr,
+        [this](bool force) {
+            Q_UNUSED(force);
+            if (m_actDiffMode) m_actDiffMode->setChecked(false);
+            else onToggleDiffMode(false);
+        },
+        [this]() { return m_tabWidget ? saveDiffPeer(m_tabWidget->currentIndex()) : false; },
+        nullptr,
+        onSwitchTab,
+        nullptr,
+        onPendingCmd
     });
-    edit->setFontSizeChangeCallback([this](int delta) {
+
+    auto onFontZoom = [this](int delta) {
         const int newSize = qBound(3, m_editorFontSize + delta, 64);
         if (newSize != m_editorFontSize) {
             applyEditorFont(m_editorFontFamily, newSize);
@@ -500,43 +584,166 @@ VTextEdit *MainWindow::addEditorTab(const QString &title, const QString &filePat
             settings.setValue(QStringLiteral("editorFontSize"), m_editorFontSize);
         }
         statusBar()->showMessage(tr("Editor Font Size: %1 pt").arg(m_editorFontSize), 5000);
+    };
+    edit->setFontSizeChangeCallback(onFontZoom);
+    diffEdit->setFontSizeChangeCallback(onFontZoom);
+
+    edit->setTextChangedCallback([this, splitter]() {
+        updateTabTitle(splitter);
+        updateUndoRedoEnabled();
+        if (splitter->property(PROP_DIFF_MODE).toBool())
+            scheduleDiffUpdate(splitter);
+    });
+    diffEdit->setTextChangedCallback([this, splitter]() {
+        updateTabTitle(splitter);
+        updateUndoRedoEnabled();
+        if (splitter->property(PROP_DIFF_MODE).toBool())
+            scheduleDiffUpdate(splitter);
+    });
+
+    edit->setApplyDiffHunkCallback([this, splitter](bool fromRight, int dispRow) {
+        applyDiffHunk(splitter, fromRight, dispRow);
+    });
+    diffEdit->setApplyDiffHunkCallback([this, splitter](bool fromRight, int dispRow) {
+        applyDiffHunk(splitter, fromRight, dispRow);
+    });
+    edit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx, bool reverse) {
+        reflectDiffWord(splitter, false, srcLine, rangeIdx, reverse);
+    });
+    diffEdit->setReflectDiffWordCallback([this, splitter](int srcLine, int rangeIdx, bool reverse) {
+        reflectDiffWord(splitter, true, srcLine, rangeIdx, reverse);
+    });
+    auto getPeerWord = [](VTextEdit *peerEdit, int peerLine, int peerStart, int peerLen) -> QString {
+        if (!peerEdit || !peerEdit->document() || peerLine < 0 || peerStart < 0 || peerLen <= 0)
+            return QString();
+        const TextDocument *doc = peerEdit->document();
+        if (peerLine >= doc->lineMgr().lineCount())
+            return QString();
+        QString s = doc->findBlockByNumber(peerLine).text();
+        if (s.endsWith(QChar('\n'))) s.chop(1);
+        if (s.endsWith(QChar('\r'))) s.chop(1);
+        if (peerStart + peerLen > s.size())
+            return QString();
+        return s.mid(peerStart, peerLen);
+    };
+    edit->setPeerDiffWordCallback([diffEdit, getPeerWord](int pl, int ps, int pn) {
+        return getPeerWord(diffEdit, pl, ps, pn);
+    });
+    diffEdit->setPeerDiffWordCallback([edit, getPeerWord](int pl, int ps, int pn) {
+        return getPeerWord(edit, pl, ps, pn);
+    });
+    edit->setLayoutChangedCallback([this, splitter]() {
+        if (splitter->property(PROP_DIFF_MODE).toBool())
+            scheduleDiffUpdate(splitter);
+    });
+    diffEdit->setLayoutChangedCallback([this, splitter]() {
+        if (splitter->property(PROP_DIFF_MODE).toBool())
+            scheduleDiffUpdate(splitter);
+    });
+
+    auto syncingCursor = std::make_shared<bool>(false);
+    edit->setCursorChangedCallback([this, edit, diffEdit, syncingCursor]() {
+        if (*syncingCursor || !edit->isDiffMode())
+            return;
+        *syncingCursor = true;
+        syncDiffPeerCursor(edit, diffEdit);
+        *syncingCursor = false;
+    });
+    diffEdit->setCursorChangedCallback([this, edit, diffEdit, syncingCursor]() {
+        if (*syncingCursor || !diffEdit->isDiffMode())
+            return;
+        *syncingCursor = true;
+        syncDiffPeerCursor(diffEdit, edit);
+        *syncingCursor = false;
+    });
+
+    auto syncingScroll = std::make_shared<bool>(false);
+    connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, this, [edit, diffEdit, miniMap, syncingScroll](int val) {
+        if (*syncingScroll || !edit->isDiffMode())
+            return;
+        *syncingScroll = true;
+        if (QScrollBar *sb2 = diffEdit->verticalScrollBar())
+            sb2->setValue(qBound(sb2->minimum(), val, sb2->maximum()));
+        miniMap->setViewportRange(val, edit->visibleLineCount());
+        *syncingScroll = false;
+    });
+    connect(diffEdit->verticalScrollBar(), &QScrollBar::valueChanged, this, [edit, diffEdit, miniMap, syncingScroll](int val) {
+        if (*syncingScroll || !diffEdit->isDiffMode())
+            return;
+        *syncingScroll = true;
+        if (QScrollBar *sb1 = edit->verticalScrollBar())
+            sb1->setValue(qBound(sb1->minimum(), val, sb1->maximum()));
+        miniMap->setViewportRange(val, edit->visibleLineCount());
+        *syncingScroll = false;
+    });
+    miniMap->setScrollCallback([edit, diffEdit, miniMap, syncingScroll](int firstLine) {
+        *syncingScroll = true;
+        int clamped = firstLine;
+        if (QScrollBar *sb1 = edit->verticalScrollBar()) {
+            clamped = qBound(sb1->minimum(), firstLine, sb1->maximum());
+            sb1->setValue(clamped);
+        }
+        if (QScrollBar *sb2 = diffEdit->verticalScrollBar())
+            sb2->setValue(qBound(sb2->minimum(), clamped, sb2->maximum()));
+        miniMap->setViewportRange(clamped, edit->visibleLineCount());
+        *syncingScroll = false;
     });
 
     if (!filePath.isEmpty())
-        edit->setProperty(PROP_FILE_PATH, filePath);
+        splitter->setProperty(PROP_FILE_PATH, filePath);
 
     const QString tabTitle = title.isEmpty()
         ? QStringLiteral("Untitled-%1").arg(++m_tabNumber)
         : title;
-    edit->setProperty(PROP_BASE_TITLE, tabTitle);
-    const int idx = m_tabWidget->addTab(edit, tabTitle);
+    splitter->setProperty(PROP_BASE_TITLE, tabTitle);
+    const int idx = m_tabWidget->addTab(splitter, tabTitle);
     if (!filePath.isEmpty())
         m_tabWidget->setTabToolTip(idx, filePath);
     m_tabWidget->setCurrentIndex(idx);
     return edit;
 }
 
-void MainWindow::updateTabTitle(VTextEdit *edit)
+void MainWindow::updateTabTitle(QWidget *tab)
 {
-    if (!m_tabWidget || !edit)
+    if (!m_tabWidget || !tab)
         return;
-    const int idx = m_tabWidget->indexOf(edit);
+    const int idx = m_tabWidget->indexOf(tab);
     if (idx < 0)
         return;
-    const QString fp = edit->property(PROP_FILE_PATH).toString();
+    const QString fp = tab->property(PROP_FILE_PATH).toString();
     QString baseTitle = !fp.isEmpty()
         ? QFileInfo(fp).fileName()
-        : edit->property(PROP_BASE_TITLE).toString();
+        : tab->property(PROP_BASE_TITLE).toString();
     if (baseTitle.isEmpty())
         baseTitle = QStringLiteral("Untitled");
-    if (edit->document()->isModified())
-        baseTitle += QStringLiteral(" *");
-    m_tabWidget->setTabText(idx, baseTitle);
+    VTextEdit *edit = textEditAt(idx);
+    const bool modified = (edit && edit->document()->isModified());
+    QString display = modified ? (baseTitle + QStringLiteral(" *")) : baseTitle;
+    QString tip = fp;
+    if (tab->property(PROP_DIFF_MODE).toBool()) {
+        QString peerLabel = tab->property(PROP_DIFF_PEER_LABEL).toString();
+        if (peerLabel.isEmpty())
+            peerLabel = QStringLiteral("(Empty)");
+        VTextEdit *diffEdit = diffEditAt(idx);
+        const bool peerMod = (diffEdit && diffEdit->document()->isModified());
+        const QString peerDisplay = peerMod ? (peerLabel + QStringLiteral(" *")) : peerLabel;
+        display += QStringLiteral(" \u2194 ") + peerDisplay;
+        const QString peerPath = tab->property(PROP_DIFF_PEER_PATH).toString();
+        if (!peerPath.isEmpty()) {
+            tip = tip.isEmpty()
+                ? (QStringLiteral("\u2194 ") + peerPath)
+                : (tip + QStringLiteral("\n\u2194 ") + peerPath);
+        }
+    }
+    if (m_tabWidget->tabText(idx) != display)
+        m_tabWidget->setTabText(idx, display);
+    if (m_tabWidget->tabToolTip(idx) != tip)
+        m_tabWidget->setTabToolTip(idx, tip);
 }
 
 void MainWindow::updateUndoRedoEnabled()
 {
-    VTextEdit *edit = currentTextEdit();
+    VTextEdit *edit = activeTextEdit();
     TextDocument *doc = edit ? edit->document() : nullptr;
     ui->action_Undo->setEnabled(doc && doc->canUndo());
     ui->action_Redo->setEnabled(doc && doc->canRedo());
@@ -576,15 +783,15 @@ void MainWindow::setupEncodingCombo()
 
 void MainWindow::updateEncodingCombo()
 {
-    VTextEdit *edit = currentTextEdit();
+    QWidget *tab = m_tabWidget ? m_tabWidget->currentWidget() : nullptr;
     if (m_encodingCombo) {
-        m_encodingCombo->setEnabled(edit != nullptr);
-        if (edit) {
-            const int encoding = edit->property(PROP_ENCODING).isValid()
-                ? edit->property(PROP_ENCODING).toInt()
+        m_encodingCombo->setEnabled(tab != nullptr);
+        if (tab) {
+            const int encoding = tab->property(PROP_ENCODING).isValid()
+                ? tab->property(PROP_ENCODING).toInt()
                 : static_cast<int>(QStringConverter::Utf8);
-            const bool withBOM = edit->property(PROP_WITH_BOM).isValid()
-                ? edit->property(PROP_WITH_BOM).toBool()
+            const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
+                ? tab->property(PROP_WITH_BOM).toBool()
                 : false;
             const int data = encoding * 2 + (withBOM ? 1 : 0);
             int ix = m_encodingCombo->findData(data);
@@ -595,15 +802,15 @@ void MainWindow::updateEncodingCombo()
         }
     }
     if (m_eolCombo) {
-        m_eolCombo->setEnabled(edit != nullptr);
-        if (edit) {
+        m_eolCombo->setEnabled(tab != nullptr);
+        if (tab) {
 #ifdef Q_OS_WIN
             constexpr bool kDefaultUseCRLF = true;
 #else
             constexpr bool kDefaultUseCRLF = false;
 #endif
-            const bool useCRLF = edit->property(PROP_USE_CRLF).isValid()
-                ? edit->property(PROP_USE_CRLF).toBool()
+            const bool useCRLF = tab->property(PROP_USE_CRLF).isValid()
+                ? tab->property(PROP_USE_CRLF).toBool()
                 : kDefaultUseCRLF;
             int ix = m_eolCombo->findData(useCRLF);
             if (ix < 0)
@@ -616,26 +823,26 @@ void MainWindow::updateEncodingCombo()
 
 void MainWindow::onEncodingChanged(int ix)
 {
-    if (!m_encodingCombo)
+    if (!m_encodingCombo || !m_tabWidget)
         return;
-    VTextEdit *edit = currentTextEdit();
-    if (!edit)
+    QWidget *tab = m_tabWidget->currentWidget();
+    if (!tab)
         return;
     const int data = m_encodingCombo->itemData(ix).toInt();
     const int encoding = data / 2;
     const bool withBOM = (data & 1) != 0;
-    edit->setProperty(PROP_ENCODING, encoding);
-    edit->setProperty(PROP_WITH_BOM, withBOM);
+    tab->setProperty(PROP_ENCODING, encoding);
+    tab->setProperty(PROP_WITH_BOM, withBOM);
 }
 
 void MainWindow::onEolChanged(int ix)
 {
-    if (!m_eolCombo)
+    if (!m_eolCombo || !m_tabWidget)
         return;
-    VTextEdit *edit = currentTextEdit();
-    if (!edit)
+    QWidget *tab = m_tabWidget->currentWidget();
+    if (!tab)
         return;
-    edit->setProperty(PROP_USE_CRLF, m_eolCombo->itemData(ix).toBool());
+    tab->setProperty(PROP_USE_CRLF, m_eolCombo->itemData(ix).toBool());
 }
 
 void MainWindow::applyEditorFont(const QString &family, int pointSize)
@@ -645,13 +852,16 @@ void MainWindow::applyEditorFont(const QString &family, int pointSize)
     if (!m_tabWidget)
         return;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
-        if (VTextEdit *ed = textEditAt(i)) {
+        auto applyTo = [this](VTextEdit *ed) {
+            if (!ed) return;
             QFont f = ed->font();
             if (!m_editorFontFamily.isEmpty())
                 f.setFamily(m_editorFontFamily);
             f.setPointSize(m_editorFontSize);
             ed->setEditorFont(f);
-        }
+        };
+        applyTo(textEditAt(i));
+        applyTo(diffEditAt(i));
     }
 }
 
@@ -659,7 +869,20 @@ VTextEdit *MainWindow::textEditAt(int index) const
 {
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return nullptr;
-    return dynamic_cast<VTextEdit *>(m_tabWidget->widget(index));
+    auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(index));
+    if (!sp || sp->count() < 1)
+        return nullptr;
+    return dynamic_cast<VTextEdit *>(sp->widget(0));
+}
+
+VTextEdit *MainWindow::diffEditAt(int index) const
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return nullptr;
+    auto *sp = qobject_cast<QSplitter *>(m_tabWidget->widget(index));
+    if (!sp || sp->count() < 3)
+        return nullptr;
+    return dynamic_cast<VTextEdit *>(sp->widget(2));
 }
 
 VTextEdit *MainWindow::currentTextEdit() const
@@ -667,13 +890,26 @@ VTextEdit *MainWindow::currentTextEdit() const
     return m_tabWidget ? textEditAt(m_tabWidget->currentIndex()) : nullptr;
 }
 
+VTextEdit *MainWindow::currentDiffEdit() const
+{
+    return m_tabWidget ? diffEditAt(m_tabWidget->currentIndex()) : nullptr;
+}
+
+VTextEdit *MainWindow::activeTextEdit() const
+{
+    QWidget *fw = QApplication::focusWidget();
+    if (VTextEdit *de = currentDiffEdit(); de && de->isVisible() && fw && (fw == de || de->isAncestorOf(fw)))
+        return de;
+    return currentTextEdit();
+}
+
 int MainWindow::findTabByFilePath(const QString &cleanPath) const
 {
     if (!m_tabWidget || cleanPath.isEmpty())
         return -1;
     for (int i = 0; i < m_tabWidget->count(); ++i) {
-        if (VTextEdit *ed = textEditAt(i)) {
-            const QString fp = ed->property(PROP_FILE_PATH).toString();
+        if (QWidget *w = m_tabWidget->widget(i)) {
+            const QString fp = w->property(PROP_FILE_PATH).toString();
 #ifdef Q_OS_WIN
             if (fp.compare(cleanPath, Qt::CaseInsensitive) == 0)
                 return i;
@@ -715,33 +951,39 @@ bool MainWindow::openFile(const QString &filePath)
     const QString fileName = QFileInfo(cleanPath).fileName();
 
     VTextEdit *targetEdit = nullptr;
+    QWidget *targetTab = nullptr;
     int targetIdx = -1;
-    if (VTextEdit *cur = currentTextEdit()) {
-        const bool isUntitledEmpty = cur->property(PROP_FILE_PATH).toString().isEmpty()
-            && !cur->document()->isModified()
-            && cur->document()->characterCount() == 0;
-        if (isUntitledEmpty) {
-            targetEdit = cur;
-            targetIdx = m_tabWidget->currentIndex();
-            m_tabWidget->setTabText(targetIdx, fileName);
-            m_tabWidget->setTabToolTip(targetIdx, cleanPath);
+    if (QWidget *curTab = m_tabWidget->currentWidget()) {
+        if (VTextEdit *cur = currentTextEdit()) {
+            const bool isUntitledEmpty = curTab->property(PROP_FILE_PATH).toString().isEmpty()
+                && !curTab->property(PROP_DIFF_MODE).toBool()
+                && !cur->document()->isModified()
+                && cur->document()->characterCount() == 0;
+            if (isUntitledEmpty) {
+                targetEdit = cur;
+                targetTab = curTab;
+                targetIdx = m_tabWidget->currentIndex();
+                m_tabWidget->setTabText(targetIdx, fileName);
+                m_tabWidget->setTabToolTip(targetIdx, cleanPath);
+            }
         }
     }
     if (!targetEdit) {
         targetEdit = addEditorTab(fileName, cleanPath);
         targetIdx = m_tabWidget->currentIndex();
+        targetTab = m_tabWidget->currentWidget();
     }
-    if (!targetEdit)
+    if (!targetEdit || !targetTab)
         return false;
 
-    targetEdit->setProperty(PROP_FILE_PATH, cleanPath);
-    targetEdit->setProperty(PROP_BASE_TITLE, fileName);
-    targetEdit->setProperty(PROP_ENCODING, encoding);
-    targetEdit->setProperty(PROP_WITH_BOM, withBOM);
-    targetEdit->setProperty(PROP_USE_CRLF, useCRLF);
+    targetTab->setProperty(PROP_FILE_PATH, cleanPath);
+    targetTab->setProperty(PROP_BASE_TITLE, fileName);
+    targetTab->setProperty(PROP_ENCODING, encoding);
+    targetTab->setProperty(PROP_WITH_BOM, withBOM);
+    targetTab->setProperty(PROP_USE_CRLF, useCRLF);
     targetEdit->setPlainText(text);
     targetEdit->onSaved();
-    updateTabTitle(targetEdit);
+    updateTabTitle(targetTab);
     updateUndoRedoEnabled();
     updateEncodingCombo();
     addToRecentFiles(cleanPath);
@@ -782,11 +1024,14 @@ void MainWindow::onOpen()
 
 bool MainWindow::saveTab(int index, const QString &explicitPath)
 {
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return false;
+    QWidget *tab = m_tabWidget->widget(index);
     VTextEdit *edit = textEditAt(index);
-    if (!edit || !m_tabWidget)
+    if (!tab || !edit)
         return false;
 
-    const QString oldPath = edit->property(PROP_FILE_PATH).toString();
+    const QString oldPath = tab->property(PROP_FILE_PATH).toString();
     QString filePath = explicitPath.isEmpty()
         ? oldPath
         : explicitPath;
@@ -803,19 +1048,19 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     }
     filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
 
-    const int encoding = edit->property(PROP_ENCODING).isValid()
-        ? edit->property(PROP_ENCODING).toInt()
+    const int encoding = tab->property(PROP_ENCODING).isValid()
+        ? tab->property(PROP_ENCODING).toInt()
         : static_cast<int>(QStringConverter::Utf8);
-    const bool withBOM = edit->property(PROP_WITH_BOM).isValid()
-        ? edit->property(PROP_WITH_BOM).toBool()
+    const bool withBOM = tab->property(PROP_WITH_BOM).isValid()
+        ? tab->property(PROP_WITH_BOM).toBool()
         : false;
 #ifdef Q_OS_WIN
     const bool defaultCRLF = true;
 #else
     const bool defaultCRLF = false;
 #endif
-    const bool useCRLF = edit->property(PROP_USE_CRLF).isValid()
-        ? edit->property(PROP_USE_CRLF).toBool()
+    const bool useCRLF = tab->property(PROP_USE_CRLF).isValid()
+        ? tab->property(PROP_USE_CRLF).toBool()
         : defaultCRLF;
 
     QString outText = edit->toPlainText();
@@ -868,39 +1113,175 @@ bool MainWindow::saveTab(int index, const QString &explicitPath)
     }
 
     m_lastDir = QFileInfo(filePath).absolutePath();
-    edit->setProperty(PROP_FILE_PATH, filePath);
-    edit->setProperty(PROP_BASE_TITLE, QFileInfo(filePath).fileName());
-    edit->setProperty(PROP_ENCODING, encoding);
-    edit->setProperty(PROP_WITH_BOM, withBOM);
-    edit->setProperty(PROP_USE_CRLF, useCRLF);
+    tab->setProperty(PROP_FILE_PATH, filePath);
+    tab->setProperty(PROP_BASE_TITLE, QFileInfo(filePath).fileName());
+    tab->setProperty(PROP_ENCODING, encoding);
+    tab->setProperty(PROP_WITH_BOM, withBOM);
+    tab->setProperty(PROP_USE_CRLF, useCRLF);
     edit->onSaved();
     m_tabWidget->setTabToolTip(index, filePath);
-    updateTabTitle(edit);
+    updateTabTitle(tab);
     if (isNewPath)
         addToRecentFiles(filePath);
     statusBar()->showMessage(tr("Saved: %1").arg(filePath), 3000);
     return true;
 }
 
-bool MainWindow::maybeSaveTab(int index)
+bool MainWindow::saveDiffPeer(int index, const QString &explicitPath)
 {
-    VTextEdit *edit = textEditAt(index);
-    if (!edit || !edit->document()->isModified())
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return false;
+    QWidget *tab = m_tabWidget->widget(index);
+    VTextEdit *diffEdit = diffEditAt(index);
+    if (!tab || !diffEdit)
+        return false;
+
+    QString filePath = explicitPath.isEmpty()
+        ? tab->property(PROP_DIFF_PEER_PATH).toString()
+        : explicitPath;
+    const bool isNewPath = !explicitPath.isEmpty() || filePath.isEmpty();
+    if (filePath.isEmpty()) {
+        const QString dir = m_lastDir.isEmpty() ? QDir::currentPath() : m_lastDir;
+        filePath = QFileDialog::getSaveFileName(
+            this,
+            tr("Save Diff Peer File"),
+            dir,
+            tr("All Files (*);;Text Files (*.txt);;Markdown Files (*.md *.markdown);;C/C++ Files (*.h *.hpp *.c *.cpp)"));
+        if (filePath.isEmpty())
+            return false;
+    }
+    filePath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
+    if (findTabByFilePath(filePath) >= 0) {
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Cannot overwrite a file that is currently open in a tab:\n%1").arg(filePath));
+        return false;
+    }
+
+    const int encoding = tab->property(PROP_DIFF_PEER_ENCODING).isValid()
+        ? tab->property(PROP_DIFF_PEER_ENCODING).toInt()
+        : static_cast<int>(QStringConverter::Utf8);
+    const bool withBOM = tab->property(PROP_DIFF_PEER_WITH_BOM).isValid()
+        ? tab->property(PROP_DIFF_PEER_WITH_BOM).toBool()
+        : false;
+#ifdef Q_OS_WIN
+    const bool defaultCRLF = true;
+#else
+    const bool defaultCRLF = false;
+#endif
+    const bool useCRLF = tab->property(PROP_DIFF_PEER_USE_CRLF).isValid()
+        ? tab->property(PROP_DIFF_PEER_USE_CRLF).toBool()
+        : defaultCRLF;
+
+    QString outText = diffEdit->toPlainText();
+    if (useCRLF)
+        outText.replace(QChar('\n'), QStringLiteral("\r\n"));
+
+    QSaveFile file(filePath);
+    file.setDirectWriteFallback(true);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
+        return false;
+    }
+
+    bool writeOk = true;
+#ifdef Q_OS_WIN
+    if (encoding == kEncodingEucJp || encoding == static_cast<int>(QStringConverter::System)) {
+        const UINT cp = (encoding == kEncodingEucJp) ? 20932u : 932u;
+        bool lossy = false;
+        const QByteArray bytes = encodeWinCodePage(cp, outText, writeOk, &lossy);
+        if (writeOk && lossy) {
+            const QString encName = (encoding == kEncodingEucJp) ? QStringLiteral("EUC-JP") : QStringLiteral("Shift-JIS");
+            const auto ans = QMessageBox::warning(this, tr("Encoding Warning"),
+                tr("Some characters cannot be represented in %1 and will be replaced with '?'.\nContinue saving?").arg(encName),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) {
+                file.cancelWriting();
+                return false;
+            }
+        }
+        if (writeOk && !bytes.isEmpty() && file.write(bytes) != bytes.size())
+            writeOk = false;
+    } else
+#endif
+    {
+        QTextStream out(&file);
+        out.setEncoding(static_cast<QStringConverter::Encoding>(encoding));
+        out.setGenerateByteOrderMark(withBOM);
+        out << outText;
+        out.flush();
+        if (out.status() != QTextStream::Ok)
+            writeOk = false;
+    }
+
+    if (!writeOk || !file.commit()) {
+        file.cancelWriting();
+        QMessageBox::warning(this, tr("Save Error"),
+            tr("Could not save file:\n%1\n\n%2").arg(filePath, file.errorString()));
+        return false;
+    }
+
+    if (isNewPath) {
+        const QFileInfo fi(filePath);
+        tab->setProperty(PROP_DIFF_PEER_PATH, filePath);
+        tab->setProperty(PROP_DIFF_PEER_LABEL, fi.fileName());
+        m_lastDir = fi.absolutePath();
+    }
+    diffEdit->onSaved();
+    updateTabTitle(tab);
+    statusBar()->showMessage(tr("Saved: %1").arg(filePath), 3000);
+    return true;
+}
+
+bool MainWindow::maybeSaveDiffPeer(int index)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return true;
+    QWidget *tab = m_tabWidget->widget(index);
+    VTextEdit *diffEdit = diffEditAt(index);
+    if (!tab || !diffEdit || !tab->property(PROP_DIFF_MODE).toBool() || !diffEdit->document()->isModified())
         return true;
     m_tabWidget->setCurrentIndex(index);
-    const QString fp = edit->property(PROP_FILE_PATH).toString();
-    const QString name = !fp.isEmpty() ? QFileInfo(fp).fileName() : edit->property(PROP_BASE_TITLE).toString();
+    QString peerName = tab->property(PROP_DIFF_PEER_LABEL).toString();
+    if (peerName.isEmpty())
+        peerName = tr("Diff Peer");
     const auto ret = QMessageBox::warning(
         this,
         tr("Unsaved Changes"),
-        tr("'%1' has unsaved changes.\nDo you want to save your changes?").arg(name),
+        tr("'%1' (diff peer) has unsaved changes.\nDo you want to save your changes?").arg(peerName),
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
         QMessageBox::Save);
     if (ret == QMessageBox::Save)
-        return saveTab(index);
-    if (ret == QMessageBox::Cancel)
-        return false;
-    return true;
+        return saveDiffPeer(index);
+    if (ret == QMessageBox::Discard)
+        return true;
+    return false;
+}
+
+bool MainWindow::maybeSaveTab(int index)
+{
+    if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
+        return true;
+    QWidget *tab = m_tabWidget->widget(index);
+    VTextEdit *edit = textEditAt(index);
+    if (edit && edit->document()->isModified()) {
+        m_tabWidget->setCurrentIndex(index);
+        const QString fp = tab ? tab->property(PROP_FILE_PATH).toString() : QString();
+        const QString name = !fp.isEmpty() ? QFileInfo(fp).fileName() : (tab ? tab->property(PROP_BASE_TITLE).toString() : QString());
+        const auto ret = QMessageBox::warning(
+            this,
+            tr("Unsaved Changes"),
+            tr("'%1' has unsaved changes.\nDo you want to save your changes?").arg(name),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (ret == QMessageBox::Save) {
+            if (!saveTab(index))
+                return false;
+        } else if (ret == QMessageBox::Cancel) {
+            return false;
+        }
+    }
+    return maybeSaveDiffPeer(index);
 }
 
 void MainWindow::closeTabForce(int index)
@@ -908,6 +1289,9 @@ void MainWindow::closeTabForce(int index)
     if (!m_tabWidget || index < 0 || index >= m_tabWidget->count())
         return;
     QWidget *w = m_tabWidget->widget(index);
+    m_pendingDiffTabs.removeIf([w](const QPointer<QWidget> &p) { return !p || p == w; });
+    if (m_diffTimer && m_diffTimer->isActive() && m_pendingDiffTabs.isEmpty())
+        m_diffTimer->stop();
     m_tabWidget->removeTab(index);
     delete w;
     if (m_tabWidget->count() == 0) {
@@ -934,8 +1318,14 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::onSave()
 {
-    if (m_tabWidget && m_tabWidget->currentIndex() >= 0)
-        saveTab(m_tabWidget->currentIndex());
+    if (!m_tabWidget || m_tabWidget->currentIndex() < 0)
+        return;
+    const int index = m_tabWidget->currentIndex();
+    VTextEdit *de = currentDiffEdit();
+    if (de && de->isVisible() && activeTextEdit() == de)
+        saveDiffPeer(index);
+    else
+        saveTab(index);
 }
 
 void MainWindow::onClose()
@@ -995,6 +1385,55 @@ void MainWindow::onAboutToShow_RecentFiles()
                 list.removeAll(fullPath);
                 list.removeAll(fullPathRaw);
                 s.setValue(KEY_RECENT_FILES, list);
+            }
+        });
+    }
+}
+
+void MainWindow::addToRecentDiffFiles(const QString &fullPath)
+{
+    if (fullPath.isEmpty())
+        return;
+    const QString clean = QDir::cleanPath(fullPath);
+    QSettings settings;
+    QStringList recent = settings.value(KEY_RECENT_DIFF_FILES).toStringList();
+    int ix;
+    while ((ix = recent.indexOf(clean)) >= 0)
+        recent.removeAt(ix);
+    recent.push_front(clean);
+    while (recent.size() > N_RECENT_FILES)
+        recent.pop_back();
+    settings.setValue(KEY_RECENT_DIFF_FILES, recent);
+}
+
+void MainWindow::onAboutToShow_RecentDiffFiles()
+{
+    if (!m_recentDiffMenu)
+        return;
+    m_recentDiffMenu->clear();
+    QSettings settings;
+    const QStringList recent = settings.value(KEY_RECENT_DIFF_FILES).toStringList();
+    if (recent.isEmpty()) {
+        QAction *emptyAct = m_recentDiffMenu->addAction(tr("(Empty)"));
+        emptyAct->setEnabled(false);
+        return;
+    }
+    int k = 0;
+    for (const QString &fullPathRaw : recent) {
+        QString key;
+        if (++k <= 10)
+            key = QString::number(k % 10);
+        else
+            key = QChar(u'A' + k - 11);
+        const QString fullPath = QDir::cleanPath(fullPathRaw);
+        QAction *act = m_recentDiffMenu->addAction(QStringLiteral("&%1 %2").arg(key, fullPath));
+        connect(act, &QAction::triggered, this, [this, fullPath, fullPathRaw]() {
+            if (!diffWithFilePath(fullPath)) {
+                QSettings s;
+                QStringList list = s.value(KEY_RECENT_DIFF_FILES).toStringList();
+                list.removeAll(fullPath);
+                list.removeAll(fullPathRaw);
+                s.setValue(KEY_RECENT_DIFF_FILES, list);
             }
         });
     }

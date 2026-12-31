@@ -107,8 +107,10 @@
     <QtMoc Include="src\MainWindow.h"/>
     <ClCompile Include="src\MainWindow.cpp"/>
     <ClCompile Include="src\VTextEdit.cpp"/>
+    <ClCompile Include="src\diff.cpp"/>
     <ClCompile Include="src\main.cpp"/>
     <ClInclude Include="src\VTextEdit.h"/>
+    <ClInclude Include="src\diff.h"/>
     <ClInclude Include="src\ver.h"/>
     <ClCompile Include="..\src\TextEdit.cpp"/>
     <ClCompile Include="..\src\TextDocument.cpp"/>

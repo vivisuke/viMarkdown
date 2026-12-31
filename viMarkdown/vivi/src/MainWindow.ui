@@ -51,6 +51,20 @@
      <string>&amp;View</string>
     </property>
    </widget>
+   <widget class="QMenu" name="menu_Tool" >
+    <property name="title" >
+     <string>&amp;Tool</string>
+    </property>
+    <widget class="QMenu" name="menu_RecentDiffFiles" >
+     <property name="title" >
+      <string>&amp;Recent diff files</string>
+     </property>
+    </widget>
+    <addaction name="action_DiffMode" />
+    <addaction name="action_DiffWithFile" />
+    <addaction name="menu_RecentDiffFiles" />
+    <addaction name="action_DiffWithClipboard" />
+   </widget>
    <widget class="QMenu" name="menu_Other" >
     <property name="title" >
      <string>&amp;Other</string>
@@ -68,6 +82,7 @@
    <addaction name="menu_File" />
    <addaction name="menu_Edit" />
    <addaction name="menu_View" />
+   <addaction name="menu_Tool" />
    <addaction name="menu_Other" />
   </widget>
   <widget class="QToolBar" name="mainToolBar" >
@@ -99,6 +114,10 @@
    <addaction name="action_Open" />
    <addaction name="action_Save" />
    <addaction name="action_Close" />
+   <addaction name="separator" />
+   <addaction name="action_DiffMode" />
+   <addaction name="action_DiffWithFile" />
+   <addaction name="action_DiffWithClipboard" />
    <addaction name="separator" />
    <addaction name="action_AboutVivi" />
   </widget>
@@ -271,6 +290,36 @@
    </property>
    <property name="text" >
     <string>&amp;About vivi</string>
+   </property>
+  </action>
+  <action name="action_DiffMode" >
+   <property name="checkable" >
+    <bool>true</bool>
+   </property>
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/difference.png</normaloff>:/MainWindow/images/difference.png</iconset>
+   </property>
+   <property name="text" >
+    <string>&amp;Diff Mode</string>
+   </property>
+  </action>
+  <action name="action_DiffWithFile" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/diffWithFile.png</normaloff>:/MainWindow/images/diffWithFile.png</iconset>
+   </property>
+   <property name="text" >
+    <string>Diff with &amp;File...</string>
+   </property>
+  </action>
+  <action name="action_DiffWithClipboard" >
+   <property name="icon" >
+    <iconset resource="MainWindow.qrc" >
+     <normaloff>:/MainWindow/images/diffWithClipboard.png</normaloff>:/MainWindow/images/diffWithClipboard.png</iconset>
+   </property>
+   <property name="text" >
+    <string>Diff with &amp;Clipboard</string>
    </property>
   </action>
  </widget>
