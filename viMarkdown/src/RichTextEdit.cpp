@@ -1944,22 +1944,39 @@ int findPageIndexForY(const QVector<QRectF> &pageRects, qreal y)
 void collectFootnoteRefsInBlock(
 	const RichBlock &blk,
 	const QVector<QRectF> &pageRects,
-	QMap<int, QVector<int>> &perPageNums)
+	const QMarginsF &pageMargins,
+	qreal pageContentW,
+	qreal columnGap,
+	int defaultCols,
+	QMap<QPair<int, int>, QVector<int>> &perColNums,
+	QMap<QPair<int, int>, QPair<qreal, qreal>> &perColGeom)
 {
-	auto addNum = [&](int pg, int num) {
+	const int blkCols = (blk.blockStyle.columnCountOverride > 0)
+		? qBound(1, blk.blockStyle.columnCountOverride, 8)
+		: qBound(1, defaultCols, 8);
+	auto addNum = [&](qreal probeX, qreal probeY, int num) {
+		const int pg = findPageIndexForY(pageRects, probeY);
 		if( pg < 0 || num <= 0 )
 			return;
-		auto &vec = perPageNums[pg];
+		const qreal contentLeft = pageRects[pg].left() + pageMargins.left();
+		const qreal colW = qMax(20.0, (pageContentW - columnGap * (blkCols - 1)) / blkCols);
+		int colIdx = 0;
+		if( blkCols > 1 )
+			colIdx = qBound(0, static_cast<int>((probeX - contentLeft + columnGap * 0.5) / (colW + columnGap)), blkCols - 1);
+		const QPair<int, int> key(pg, colIdx);
+		auto &vec = perColNums[key];
 		if( !vec.contains(num) )
 			vec.append(num);
+		if( !perColGeom.contains(key) )
+			perColGeom.insert(key, {contentLeft + colIdx * (colW + columnGap), colW});
 	};
 
 	if( blk.box ) {
 		for( const RichBlock &hb : blk.box->headerBlocks )
-			collectFootnoteRefsInBlock(hb, pageRects, perPageNums);
+			collectFootnoteRefsInBlock(hb, pageRects, pageMargins, pageContentW, columnGap, blkCols, perColNums, perColGeom);
 		for( const auto &col : blk.box->children ) {
 			for( const RichBlock &cb : col )
-				collectFootnoteRefsInBlock(cb, pageRects, perPageNums);
+				collectFootnoteRefsInBlock(cb, pageRects, pageMargins, pageContentW, columnGap, blkCols, perColNums, perColGeom);
 		}
 		return;
 	}
@@ -1969,14 +1986,18 @@ void collectFootnoteRefsInBlock(
 			if( cell.footnoteRefs.empty() )
 				continue;
 			const qreal baseY = cell.cellRect.isValid() ? cell.cellRect.top() : blk.minY;
+			const qreal baseX = cell.cellRect.isValid() ? cell.cellRect.center().x() : (blk.startColumnRect.left() + 4.0);
 			for( const RichFootnoteRef &ref : cell.footnoteRefs ) {
 				qreal probeY = baseY + 4.0;
+				qreal probeX = baseX;
 				if( cell.layout ) {
 					const QTextLine ln = cell.layout->lineForTextPosition(ref.charIndex);
-					if( ln.isValid() )
+					if( ln.isValid() ) {
 						probeY = cell.textPos.y() + ln.y() + ln.height() * 0.5;
+						probeX = cell.textPos.x() + ln.cursorToX(qBound(0, ref.charIndex, static_cast<int>(cell.displayText.size())));
+					}
 				}
-				addNum(findPageIndexForY(pageRects, probeY), ref.number);
+				addNum(probeX, probeY, ref.number);
 			}
 		}
 		return;
@@ -1987,6 +2008,7 @@ void collectFootnoteRefsInBlock(
 
 	for( const RichFootnoteRef &ref : blk.footnoteRefs ) {
 		qreal probeY = blk.minY + qMin(12.0, (blk.maxY - blk.minY) * 0.5);
+		qreal probeX = blk.startColumnRect.left() + 4.0;
 		if( !blk.lineLayouts.empty() ) {
 			int fallbackOff = 0;
 			for( size_t li = 0; li < blk.lineLayouts.size(); ++li ) {
@@ -2000,16 +2022,19 @@ void collectFootnoteRefsInBlock(
 				if( ref.charIndex <= charOffset + lineLen ) {
 					const QTextLine ln = ll->lineAt(0);
 					probeY = ln.position().y() + ln.height() * 0.5;
+					probeX = ln.position().x() + ln.cursorToX(qBound(0, ref.charIndex - charOffset, lineLen));
 					break;
 				}
 				fallbackOff = charOffset + lineLen;
 			}
 		} else if( blk.layout ) {
 			const QTextLine ln = blk.layout->lineForTextPosition(ref.charIndex);
-			if( ln.isValid() )
+			if( ln.isValid() ) {
 				probeY = ln.position().y() + ln.height() * 0.5;
+				probeX = ln.position().x() + ln.cursorToX(qBound(0, ref.charIndex, static_cast<int>(blk.displayText.size())));
+			}
 		}
-		addNum(findPageIndexForY(pageRects, probeY), ref.number);
+		addNum(probeX, probeY, ref.number);
 	}
 }
 
@@ -3251,7 +3276,7 @@ void RichTextEdit::restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int b
 		const qreal pageColW = qMax(20.0, (pageContentW - m_columnGap * (cols - 1)) / cols);
 		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
 		const qreal rawBot = m_pageRects[pg].bottom() - m_pageMargins.bottom();
-		const qreal fnRes = m_layoutState.pageFnReserve.value(pg, 0.0);
+		const qreal fnRes = m_layoutState.pageFnReserve.value({pg, m_layoutState.curColIdx}, 0.0);
 		const qreal bot = qMax(m_pageRects[pg].top() + m_pageMargins.top() + 40.0, rawBot - fnRes);
 		const qreal colX = m_layoutState.pageX + m_pageMargins.left() + m_layoutState.curColIdx * (pageColW + m_columnGap);
 		m_layoutState.curRect = QRectF(colX, m_layoutState.sectionTopY, pageColW, qMax(1.0, bot - m_layoutState.sectionTopY));
@@ -3261,7 +3286,7 @@ void RichTextEdit::restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int b
 	}
 }
 
-void RichTextEdit::resetLayoutState(const QMap<int, qreal> &pageFnReserve)
+void RichTextEdit::resetLayoutState(const QMap<QPair<int, int>, qreal> &pageFnReserve)
 {
 	const qreal scale = zoomScale();
 	const qreal vpW = viewport() ? static_cast<qreal>(viewport()->width()) : 600.0;
@@ -3288,7 +3313,7 @@ void RichTextEdit::resetLayoutState(const QMap<int, qreal> &pageFnReserve)
 		m_layoutState.sectionTopY = pageR.top() + m_pageMargins.top();
 		m_layoutState.sectionMaxY = m_layoutState.sectionTopY;
 		const qreal rawBot = pageR.bottom() - m_pageMargins.bottom();
-		const qreal fnRes = m_layoutState.pageFnReserve.value(0, 0.0);
+		const qreal fnRes = m_layoutState.pageFnReserve.value({0, 0}, 0.0);
 		const qreal bot = qMax(m_layoutState.sectionTopY + 40.0, rawBot - fnRes);
 		m_layoutState.curRect = QRectF(m_layoutState.pageX + m_pageMargins.left(), m_layoutState.sectionTopY, pageColW, qMax(1.0, bot - m_layoutState.sectionTopY));
 		m_layoutState.curY = m_layoutState.sectionTopY;
@@ -3339,20 +3364,28 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 	auto pageContentTop = [&](int pageIdx) -> qreal {
 		return m_pageRects[pageIdx].top() + m_pageMargins.top();
 	};
-	auto pageContentBottom = [&](int pageIdx) -> qreal {
+	auto maxPageFnReserve = [&](int pageIdx) -> qreal {
+		qreal res = 0.0;
+		for( auto it = pageFnReserve.constBegin(); it != pageFnReserve.constEnd(); ++it ) {
+			if( it.key().first == pageIdx )
+				res = qMax(res, it.value());
+		}
+		return res;
+	};
+	auto pageContentBottom = [&](int pageIdx, int colIdx = -1) -> qreal {
 		const qreal rawBot = m_pageRects[pageIdx].bottom() - m_pageMargins.bottom();
-		const qreal fnRes = pageFnReserve.value(pageIdx, 0.0);
+		const qreal fnRes = (colIdx >= 0) ? pageFnReserve.value({pageIdx, colIdx}, 0.0) : maxPageFnReserve(pageIdx);
 		qreal bot = qMax(pageContentTop(pageIdx) + 40.0, rawBot - fnRes);
 		if( m_layoutState.balancePageIdx == pageIdx && m_layoutState.balancePageBotY > 0.0 )
 			bot = qMin(bot, m_layoutState.balancePageBotY);
 		return bot;
 	};
 	auto pageFullRect = [&](int pageIdx, qreal topY) -> QRectF {
-		const qreal bot = pageContentBottom(pageIdx);
+		const qreal bot = pageContentBottom(pageIdx, -1);
 		return QRectF(pageX + m_pageMargins.left(), topY, pageContentW, qMax(1.0, bot - topY));
 	};
 	auto pageColRect = [&](int pageIdx, int colIdx, qreal topY) -> QRectF {
-		const qreal bot = pageContentBottom(pageIdx);
+		const qreal bot = pageContentBottom(pageIdx, colIdx);
 		const qreal colW = calcColW(activeColCount);
 		const qreal colX = pageX + m_pageMargins.left() + colIdx * (colW + m_columnGap);
 		return QRectF(colX, topY, colW, qMax(1.0, bot - topY));
@@ -3360,8 +3393,9 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 	auto flushGuideSpan = [&](qreal endY) {
 		if( !m_pageColumnsEnabled || activeColCount <= 1 || !hasColumnContentInSection )
 			return;
+		const qreal rawBot = m_pageRects[curPageIdx].bottom() - m_pageMargins.bottom();
 		const qreal clampedTop = qMax(pageContentTop(curPageIdx), sectionTopY);
-		const qreal clampedBot = qMin(pageContentBottom(curPageIdx), endY);
+		const qreal clampedBot = qMin(rawBot, endY);
 		if( clampedBot > clampedTop + 4.0 )
 			m_pageGuideSpans.append({curPageIdx, clampedTop, clampedBot, activeColCount});
 	};
@@ -3506,11 +3540,12 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 
 		auto advanceRectIfNeeded = [&](qreal itemH) -> bool {
 			if( m_pageColumnsEnabled ) {
-				const qreal pageBot = pageContentBottom(curPageIdx);
+				const qreal pageBot = isSpanAll ? pageContentBottom(curPageIdx, -1) : pageContentBottom(curPageIdx, curColIdx);
+				const qreal rawPageBot = m_pageRects[curPageIdx].bottom() - m_pageMargins.bottom();
 				const qreal minTop = isSpanAll ? pageContentTop(curPageIdx) : sectionTopY;
 				if( curY + itemH > pageBot && curY > minTop ) {
 					if( isSpanAll ) {
-						flushGuideSpan(pageBot);
+						flushGuideSpan(rawPageBot);
 						curPageIdx = appendPage();
 						curColIdx = 0;
 						sectionTopY = pageContentTop(curPageIdx);
@@ -3527,7 +3562,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 						curY = sectionTopY;
 						return true;
 					}
-					flushGuideSpan(pageBot);
+					flushGuideSpan(rawPageBot);
 					curPageIdx = appendPage();
 					curColIdx = 0;
 					sectionTopY = pageContentTop(curPageIdx);
@@ -4547,7 +4582,11 @@ void RichTextEdit::balanceCurrentMultiColumnSection(int lastIncludedBlkIdx, cons
 		return;
 	const qreal pageTop = m_pageRects[lastPg].top() + m_pageMargins.top();
 	const qreal rawBot = m_pageRects[lastPg].bottom() - m_pageMargins.bottom();
-	const qreal fnRes = m_layoutState.pageFnReserve.value(lastPg, 0.0);
+	qreal fnRes = 0.0;
+	for( auto it = m_layoutState.pageFnReserve.constBegin(); it != m_layoutState.pageFnReserve.constEnd(); ++it ) {
+		if( it.key().first == lastPg )
+			fnRes = qMax(fnRes, it.value());
+	}
 	const qreal naturalPageBot = qMax(pageTop + 40.0, rawBot - fnRes);
 	const bool hasRoomToBalance = (m_layoutState.curColIdx < cols - 1)
 		|| (m_layoutState.curY < m_layoutState.sectionMaxY - bodyLineSpacing * 1.5);
@@ -4730,11 +4769,9 @@ void RichTextEdit::finalizeLayout()
 			return;
 		const int pg = qBound(0, m_layoutState.curPageIdx, static_cast<int>(m_pageRects.size()) - 1);
 		const qreal rawBot = m_pageRects[pg].bottom() - m_pageMargins.bottom();
-		const qreal fnRes = m_layoutState.pageFnReserve.value(pg, 0.0);
 		const qreal pageTop = m_pageRects[pg].top() + m_pageMargins.top();
-		const qreal pageBot = qMax(pageTop + 40.0, rawBot - fnRes);
 		const qreal clampedTop = qMax(pageTop, m_layoutState.sectionTopY);
-		const qreal clampedBot = qMin(pageBot, m_layoutState.sectionMaxY);
+		const qreal clampedBot = qMin(rawBot, m_layoutState.sectionMaxY);
 		if( clampedBot > clampedTop + 4.0 )
 			m_pageGuideSpans.append({pg, clampedTop, clampedBot, m_layoutState.activeColumnCount});
 	};
@@ -4743,10 +4780,11 @@ void RichTextEdit::finalizeLayout()
 	for( const RichFootnoteEntry &fe : m_footnotes )
 		fnByNum.insert(fe.number, &fe.block);
 
-	QMap<int, QVector<int>> finalPerPageNums;
+	QMap<QPair<int, int>, QVector<int>> finalPerColNums;
+	QMap<QPair<int, int>, QPair<qreal, qreal>> finalPerColGeom;
 	if( m_pageColumnsEnabled && !m_footnotes.empty() && !m_layoutState.inFootnotePass ) {
 		m_layoutState.inFootnotePass = true;
-		QMap<int, qreal> pageFnReserve = m_layoutState.pageFnReserve;
+		QMap<QPair<int, int>, qreal> pageFnReserve = m_layoutState.pageFnReserve;
 		for( int pass = 0; pass < 6; ++pass ) {
 			if( pass > 0 ) {
 				resetLayoutState(pageFnReserve);
@@ -4756,15 +4794,18 @@ void RichTextEdit::finalizeLayout()
 					m_layoutState.nextIndex = static_cast<int>(bi) + 1;
 				}
 			}
-			QMap<int, QVector<int>> perPageNums;
+			QMap<QPair<int, int>, QVector<int>> perColNums;
+			QMap<QPair<int, int>, QPair<qreal, qreal>> perColGeom;
 			for( const RichBlock &blk : m_blocks )
-				collectFootnoteRefsInBlock(blk, m_pageRects, perPageNums);
-			finalPerPageNums = perPageNums;
+				collectFootnoteRefsInBlock(blk, m_pageRects, m_pageMargins, pageContentW, m_columnGap, m_columnCount, perColNums, perColGeom);
+			finalPerColNums = perColNums;
+			finalPerColGeom = perColGeom;
 
-			const qreal fnTextW = qMax(40.0, pageContentW - 8.0);
 			const qreal maxFnReserve = pageContentH * 0.55;
-			QMap<int, qreal> nextReserve;
-			for( auto it = perPageNums.constBegin(); it != perPageNums.constEnd(); ++it ) {
+			QMap<QPair<int, int>, qreal> nextReserve;
+			for( auto it = perColNums.constBegin(); it != perColNums.constEnd(); ++it ) {
+				const qreal colW = perColGeom.value(it.key(), {0.0, pageContentW}).second;
+				const qreal fnTextW = qMax(40.0, colW - 8.0);
 				qreal sumH = 12.0;
 				for( int num : it.value() ) {
 					const RichBlock *srcBlk = fnByNum.value(num, nullptr);
@@ -4777,13 +4818,13 @@ void RichTextEdit::finalizeLayout()
 				nextReserve[it.key()] = qMin(maxFnReserve, sumH + 6.0);
 			}
 			bool converged = true;
-			QSet<int> allPages;
+			QSet<QPair<int, int>> allKeys;
 			for( auto it = pageFnReserve.constBegin(); it != pageFnReserve.constEnd(); ++it )
-				allPages.insert(it.key());
+				allKeys.insert(it.key());
 			for( auto it = nextReserve.constBegin(); it != nextReserve.constEnd(); ++it )
-				allPages.insert(it.key());
-			for( int pg : allPages ) {
-				if( qAbs(nextReserve.value(pg, 0.0) - pageFnReserve.value(pg, 0.0)) >= 1.0 ) {
+				allKeys.insert(it.key());
+			for( const auto &k : allKeys ) {
+				if( qAbs(nextReserve.value(k, 0.0) - pageFnReserve.value(k, 0.0)) >= 1.0 ) {
 					converged = false;
 					break;
 				}
@@ -4791,8 +4832,8 @@ void RichTextEdit::finalizeLayout()
 			if( converged )
 				break;
 			if( pass >= 3 ) {
-				for( int pg : allPages )
-					nextReserve[pg] = qMax(pageFnReserve.value(pg, 0.0), nextReserve.value(pg, 0.0));
+				for( const auto &k : allKeys )
+					nextReserve[k] = qMax(pageFnReserve.value(k, 0.0), nextReserve.value(k, 0.0));
 			}
 			pageFnReserve = std::move(nextReserve);
 		}
@@ -4807,19 +4848,21 @@ void RichTextEdit::finalizeLayout()
 
 	flushCurrentGuideSpan();
 
-	//	脚注エリアの最終配置（ページレイアウト ON：各ページ最下部、OFF：文書末尾）
+	//	脚注エリアの最終配置（ページレイアウト ON：各段最下部、OFF：文書末尾）
 	qreal maxRight = m_layoutState.maxRight;
 	qreal maxBottom = m_layoutState.maxBottom;
 	m_pageFootnotes.clear();
 	if( !m_footnotes.empty() ) {
 		if( m_pageColumnsEnabled ) {
-			const qreal fnTextW = qMax(40.0, pageContentW - 8.0);
-			for( auto it = finalPerPageNums.constBegin(); it != finalPerPageNums.constEnd(); ++it ) {
-				const int pg = it.key();
+			for( auto it = finalPerColNums.constBegin(); it != finalPerColNums.constEnd(); ++it ) {
+				const int pg = it.key().first;
 				if( pg < 0 || pg >= m_pageRects.size() )
 					continue;
 				const QRectF &pr = m_pageRects[pg];
-				const qreal contentLeft = pr.left() + m_pageMargins.left();
+				const auto geom = finalPerColGeom.value(it.key(), {pr.left() + m_pageMargins.left(), pageContentW});
+				const qreal colLeft = geom.first;
+				const qreal colW = geom.second;
+				const qreal fnTextW = qMax(40.0, colW - 8.0);
 				const qreal rawBottom = pr.bottom() - m_pageMargins.bottom();
 
 				std::vector<RichBlock> fnBlocks;
@@ -4829,7 +4872,7 @@ void RichTextEdit::finalizeLayout()
 					if( !srcBlk )
 						continue;
 					RichBlock nb = cloneRichBlockForFootnote(*srcBlk);
-					totalTextH += layoutBlockInsideBox(nb, contentLeft + 4.0, 0.0, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache) + 2.0;
+					totalTextH += layoutBlockInsideBox(nb, colLeft + 4.0, 0.0, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache) + 2.0;
 					fnBlocks.push_back(std::move(nb));
 				}
 				if( fnBlocks.empty() )
@@ -4839,15 +4882,15 @@ void RichTextEdit::finalizeLayout()
 				const qreal fnTop = qMax(pr.top() + m_pageMargins.top() + 40.0, rawBottom - areaH);
 				qreal fy = fnTop + 12.0;
 				for( RichBlock &nb : fnBlocks ) {
-					const qreal h = layoutBlockInsideBox(nb, contentLeft + 4.0, fy, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
+					const qreal h = layoutBlockInsideBox(nb, colLeft + 4.0, fy, fnTextW, baseFont, isDark, m_jaEnSpacingDiv, m_lineEndHalfWidth, &m_jaEnFontCache);
 					fy += h + 2.0;
 				}
 				PageFootnoteArea area;
 				area.pageIndex = pg;
-				area.areaRect = QRectF(contentLeft, fnTop, pageContentW, rawBottom - fnTop);
+				area.areaRect = QRectF(colLeft, fnTop, colW, rawBottom - fnTop);
 				area.sepLineY = fnTop + 6.0;
-				area.sepLineX1 = contentLeft + 4.0;
-				area.sepLineX2 = contentLeft + 4.0 + qMin(pageContentW * 0.35, 160.0);
+				area.sepLineX1 = colLeft + 4.0;
+				area.sepLineX2 = colLeft + 4.0 + qMin(colW * 0.35, 160.0);
 				area.blocks = std::move(fnBlocks);
 				m_pageFootnotes.push_back(std::move(area));
 			}

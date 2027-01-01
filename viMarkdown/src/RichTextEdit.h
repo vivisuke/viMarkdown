@@ -421,7 +421,7 @@ protected:
 
 	void updateScrollBars();
 	bool relayoutBlocksRangeInPlace(int startIndex, int insertCount, qreal oldStartY, qreal oldEndY);
-	void resetLayoutState(const QMap<int, qreal> &pageFnReserve = {});
+	void resetLayoutState(const QMap<QPair<int, int>, qreal> &pageFnReserve = {});
 	void restoreLayoutCheckpoint(const RichLayoutCheckpoint &cp, int blockIndex);
 	RichLayoutCheckpoint captureLayoutCheckpoint() const;
 	void layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bodyLineSpacing, bool isDark,
@@ -505,7 +505,7 @@ protected:
 		qreal maxBottom = 0.0;
 		QRectF curRect;
 		QVector<QRectF> activeRects;
-		QMap<int, qreal> pageFnReserve;
+		QMap<QPair<int, int>, qreal> pageFnReserve;
 		int balancePageIdx = -1;
 		qreal balancePageBotY = 0.0;
 		bool initialized = false;
