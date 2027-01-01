@@ -1281,14 +1281,16 @@ void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inO
 	}
 }
 
-//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF, ::fontsize=N[pt], ::linespacing=N[%] ディレクティブを判定・適用する
+//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF, ::fontsize=N[pt], ::linespacing=N[%], ::table-style=..., ::table-align=... ディレクティブを判定・適用する
 bool parseColonLayoutDirective(
 	const QString &line,
 	int &inOutColumns,
 	int &inOutPageLayout,
 	int *inOutJustify = nullptr,
 	qreal *inOutFontSizePt = nullptr,
-	int *inOutLineSpacingPct = nullptr)
+	int *inOutLineSpacingPct = nullptr,
+	RichTableStyle *inOutTableStyle = nullptr,
+	Qt::Alignment *inOutTableAlign = nullptr)
 {
 	const QString t = line.trimmed();
 	if( !t.startsWith(QStringLiteral("::")) || t.startsWith(QStringLiteral(":::")) )
@@ -1370,6 +1372,36 @@ bool parseColonLayoutDirective(
 			return false;
 		if( inOutLineSpacingPct )
 			*inOutLineSpacingPct = qBound(0, qRound(pct), 200);
+		return true;
+	}
+	static const QRegularExpression reTableStyle(
+		QStringLiteral(R"(^::table[-_]?style\s*=\s*(grid|default|reset|auto|booktabs|academic[-_]?jp|double)$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reTableStyle.match(t); m.hasMatch() ) {
+		if( inOutTableStyle ) {
+			const QString val = m.captured(1).toLower();
+			if( val == QStringLiteral("booktabs") )
+				*inOutTableStyle = RichTableStyle::Booktabs;
+			else if( val == QStringLiteral("double") || val.startsWith(QStringLiteral("academic")) )
+				*inOutTableStyle = RichTableStyle::AcademicJp;
+			else
+				*inOutTableStyle = RichTableStyle::Grid;
+		}
+		return true;
+	}
+	static const QRegularExpression reTableAlign(
+		QStringLiteral(R"(^::table[-_]?align\s*=\s*(left|center|right|default|reset|auto)$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reTableAlign.match(t); m.hasMatch() ) {
+		if( inOutTableAlign ) {
+			const QString val = m.captured(1).toLower();
+			if( val == QStringLiteral("center") )
+				*inOutTableAlign = Qt::AlignHCenter;
+			else if( val == QStringLiteral("right") )
+				*inOutTableAlign = Qt::AlignRight;
+			else
+				*inOutTableAlign = Qt::AlignLeft;
+		}
 		return true;
 	}
 	return false;
@@ -3777,10 +3809,12 @@ QImage decodeBase64Image(const QString &fmt, const QString &b64Text)
 	return img;
 }
 
-bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *outWidthSpec = nullptr)
+bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *outWidthSpec = nullptr, Qt::Alignment *outAlign = nullptr, bool *outHasAlign = nullptr)
 {
 	if( outHeaderRows ) *outHeaderRows = 1;
 	if( outWidthSpec ) outWidthSpec->clear();
+	if( outAlign ) *outAlign = Qt::AlignLeft;
+	if( outHasAlign ) *outHasAlign = false;
 	qsizetype i = 0;
 	while( i < line.size() && i < 3 && line[i] == QChar(' ') )
 		++i;
@@ -3798,6 +3832,8 @@ bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *
 	const QStringView body = after.mid(1, after.size() - 2);
 	int headerRows = 1;
 	QString widthSpec;
+	Qt::Alignment tblAlign = Qt::AlignLeft;
+	bool hasAlign = false;
 	qsizetype p = 0;
 	const qsizetype blen = body.size();
 	while( p < blen ) {
@@ -3830,11 +3866,22 @@ bool isCsvFenceLine(const QString &line, int *outHeaderRows = nullptr, QString *
 				if( ok && n >= 0 ) headerRows = n;
 			} else if( key == QStringLiteral("width") ) {
 				widthSpec = val.trimmed();
+			} else if( key == QStringLiteral("align") ) {
+				const QString av = val.trimmed().toLower();
+				if( av == QStringLiteral("center") ) { tblAlign = Qt::AlignHCenter; hasAlign = true; }
+				else if( av == QStringLiteral("right") ) { tblAlign = Qt::AlignRight; hasAlign = true; }
+				else if( av == QStringLiteral("left") ) { tblAlign = Qt::AlignLeft; hasAlign = true; }
 			}
+		} else {
+			if( key == QStringLiteral("center") ) { tblAlign = Qt::AlignHCenter; hasAlign = true; }
+			else if( key == QStringLiteral("right") ) { tblAlign = Qt::AlignRight; hasAlign = true; }
+			else if( key == QStringLiteral("left") ) { tblAlign = Qt::AlignLeft; hasAlign = true; }
 		}
 	}
 	if( outHeaderRows ) *outHeaderRows = headerRows;
 	if( outWidthSpec ) *outWidthSpec = widthSpec;
+	if( outAlign ) *outAlign = tblAlign;
+	if( outHasAlign ) *outHasAlign = hasAlign;
 	return true;
 }
 
@@ -4030,11 +4077,14 @@ RichBlock buildRichTableBlock(
 	qreal dpr,
 	const QColor &defaultFg,
 	ProtoFootnoteCollector *fnCollector = nullptr,
-	const QList<QVector<int>> *cellSrcStarts = nullptr)
+	const QList<QVector<int>> *cellSrcStarts = nullptr,
+	RichTableStyle tableStyle = RichTableStyle::Grid,
+	Qt::Alignment tableAlign = Qt::AlignLeft)
 {
 	RichBlock blk;
 	blk.srcStartLine = srcStartLine;
 	blk.srcEndLine = srcEndLine;
+	blk.blockStyle.alignment = tableAlign;
 	blk.blockStyle.topMargin = hasTopCaption ? 2.0 : 6.0;
 	blk.blockStyle.bottomMargin = hasBottomFooter ? 2.0 : 6.0;
 	if( rows.isEmpty() )
@@ -4054,6 +4104,7 @@ RichBlock buildRichTableBlock(
 	tbl->rowCount = nRows;
 	tbl->colCount = maxCols;
 	tbl->headerRows = headerRows;
+	tbl->style = tableStyle;
 	tbl->widthSpec = widthSpec;
 
 	static const QRegularExpression kNumberRe(QStringLiteral(R"(^[+-]?(\d+\.\d*|\d+|\.\d+)%?$)"));
@@ -4096,11 +4147,13 @@ RichBlock buildRichTableBlock(
 			cell.isHeader = (r < headerRows);
 			const int bodyRowIdx = r - headerRows;
 			if( cell.isHeader ) {
-				cell.background = headerBg;
+				if( tableStyle == RichTableStyle::Grid )
+					cell.background = headerBg;
 				cell.baseCharStyle.bold = true;
 				cell.alignment = (c < aligns.size()) ? aligns[c] : Qt::AlignCenter;
 			} else {
-				cell.background = ((bodyRowIdx % 2) == 0) ? zebraBg1 : zebraBg2;
+				if( tableStyle == RichTableStyle::Grid )
+					cell.background = ((bodyRowIdx % 2) == 0) ? zebraBg1 : zebraBg2;
 				const QString rawText = cellTextAt(r, c);
 				if( c < aligns.size() )
 					cell.alignment = aligns[c];
@@ -4516,6 +4569,8 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	int activeJustifyOverride = -1;
 	qreal activeFontSizePt = 0.0;
 	int activeLineSpacingOverride = -1;
+	RichTableStyle activeTableStyle = RichTableStyle::Grid;
+	Qt::Alignment activeTableAlign = Qt::AlignLeft;
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
 	QVector<ProtoDivStyle> divStack;
@@ -4897,7 +4952,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
-		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride, &activeFontSizePt, &activeLineSpacingOverride) ) {
+		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride, &activeFontSizePt, &activeLineSpacingOverride, &activeTableStyle, &activeTableAlign) ) {
 			m_hasLayoutDirectives = true;
 			basePt = (activeFontSizePt > 0.0) ? activeFontSizePt : defaultBasePt;
 			activeListIndent = -1;
@@ -5099,10 +5154,12 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				continue;
 			}
 		}
-		//	CSV フェンス表（```csv / ```csv{header=N width=...}）
+		//	CSV フェンス表（```csv / ```csv{header=N width=... align=center}）
 		int csvHeaderRows = 1;
 		QString csvWidthSpec;
-		if( !inCodeBlock && isCsvFenceLine(line, &csvHeaderRows, &csvWidthSpec) ) {
+		Qt::Alignment csvAlign = Qt::AlignLeft;
+		bool csvHasAlign = false;
+		if( !inCodeBlock && isCsvFenceLine(line, &csvHeaderRows, &csvWidthSpec, &csvAlign, &csvHasAlign) ) {
 			activeListIndent = -1;
 			const int startLn = static_cast<int>(ln);
 			QList<QStringList> rows;
@@ -5137,15 +5194,21 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			pendingTableCaption = false;
 			QString footText;
 			const bool hasFooter = (ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footText));
+			const Qt::Alignment effCsvAlign = csvHasAlign ? csvAlign : activeTableAlign;
 			if( !rows.isEmpty() ) {
+				if( hasTopCap && !blocks.empty() && effCsvAlign != Qt::AlignLeft )
+					blocks.back().blockStyle.alignment = effCsvAlign;
 				blocks.push_back(buildRichTableBlock(
 					rows, {}, csvHeaderRows, csvWidthSpec, startLn, endLn, basePt,
 					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
-					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector, &rowCellStarts));
+					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector, &rowCellStarts, activeTableStyle, effCsvAlign));
 			}
 			if( hasFooter ) {
 				++ln;
-				blocks.push_back(makeTableFooterBlock(static_cast<int>(ln), lines[ln], footText, hasTopCap));
+				RichBlock fBlk = makeTableFooterBlock(static_cast<int>(ln), lines[ln], footText, hasTopCap);
+				if( effCsvAlign != Qt::AlignLeft )
+					fBlk.blockStyle.alignment = effCsvAlign;
+				blocks.push_back(std::move(fBlk));
 			}
 			continue;
 		}
@@ -6080,13 +6143,18 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 				pendingTableCaption = false;
 				QString footText;
 				const bool hasFooter = (ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footText));
+				if( hasTopCap && !blocks.empty() && activeTableAlign != Qt::AlignLeft )
+					blocks.back().blockStyle.alignment = activeTableAlign;
 				blocks.push_back(buildRichTableBlock(
 					rows, aligns, gfmHeaderRows, QString(), startLn, endLn, basePt,
 					m_tableHeaderColor, m_tableZebraColor1, m_tableZebraColor2, &cssRules,
-					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector, &rowCellStarts));
+					hasTopCap, hasFooter, dpr, defaultFg, &fnCollector, &rowCellStarts, activeTableStyle, activeTableAlign));
 				if( hasFooter ) {
 					++ln;
-					blocks.push_back(makeTableFooterBlock(static_cast<int>(ln), lines[ln], footText, hasTopCap));
+					RichBlock fBlk = makeTableFooterBlock(static_cast<int>(ln), lines[ln], footText, hasTopCap);
+					if( activeTableAlign != Qt::AlignLeft )
+						fBlk.blockStyle.alignment = activeTableAlign;
+					blocks.push_back(std::move(fBlk));
 				}
 				continue;
 			}
@@ -8474,8 +8542,18 @@ QString renderRichBlockListToHtml(
 		//	テーブルブロック
 		if( blk.table ) {
 			const RichTableData &td = *blk.table;
-			QString tblStyle = QStringLiteral("border-collapse:collapse;margin:%1px 0 %2px 0;")
-				.arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0);
+			const bool isGrid = (td.style == RichTableStyle::Grid);
+			const QString marginCss = ((bs.alignment & Qt::AlignHCenter) != 0)
+				? QStringLiteral("margin:%1px auto %2px auto;")
+				: (((bs.alignment & Qt::AlignRight) != 0)
+					? QStringLiteral("margin:%1px 0 %2px auto;")
+					: QStringLiteral("margin:%1px 0 %2px 0;"));
+			QString tblStyle = QStringLiteral("border-collapse:collapse;")
+				+ marginCss.arg(bs.topMargin, 0, 'f', 0).arg(bs.bottomMargin, 0, 'f', 0);
+			if( td.style == RichTableStyle::Booktabs )
+				tblStyle += QStringLiteral("border-top:2px solid #222222;border-bottom:2px solid #222222;");
+			else if( td.style == RichTableStyle::AcademicJp )
+				tblStyle += QStringLiteral("border-top:3px double #222222;border-bottom:1px solid #222222;");
 			if( !td.widthSpec.trimmed().isEmpty() )
 				tblStyle += QStringLiteral("width:%1;").arg(td.widthSpec.trimmed().toHtmlEscaped());
 			out += QStringLiteral("<table style=\"%1\">\n").arg(tblStyle);
@@ -8490,8 +8568,19 @@ QString renderRichBlockListToHtml(
 					QString attrs;
 					if( cell.colSpan > 1 ) attrs += QStringLiteral(" colspan=\"%1\"").arg(cell.colSpan);
 					if( cell.rowSpan > 1 ) attrs += QStringLiteral(" rowspan=\"%1\"").arg(cell.rowSpan);
-					QString cellCss = QStringLiteral("border:1px solid %1;padding:%2px;text-align:%3;")
-						.arg(bdCol).arg(pad, 0, 'f', 0).arg(cssAlignStr(cell.alignment));
+					QString cellCss;
+					if( isGrid ) {
+						cellCss = QStringLiteral("border:1px solid %1;padding:%2px;text-align:%3;")
+							.arg(bdCol).arg(pad, 0, 'f', 0).arg(cssAlignStr(cell.alignment));
+					} else {
+						cellCss = QStringLiteral("border:none;padding:%1px;text-align:%2;")
+							.arg(pad, 0, 'f', 0).arg(cssAlignStr(cell.alignment));
+						if( td.headerRows > 0 && td.headerRows < td.rowCount
+							&& cell.row + cell.rowSpan == td.headerRows )
+						{
+							cellCss += QStringLiteral("border-bottom:1px solid #222222;");
+						}
+					}
 					if( cell.background.isValid() )
 						cellCss += QStringLiteral("background-color:%1;").arg(cssColorStr(cell.background));
 					if( cell.isHeader )
@@ -9488,7 +9577,8 @@ QString renderTableToLaTeX(
 	int headerRows,
 	const QString &topCaption,
 	const QString &bottomCaption,
-	bool inMulticols = false)
+	bool inMulticols = false,
+	RichTableStyle tableStyle = RichTableStyle::Grid)
 {
 	if( rows.isEmpty() )
 		return QString();
@@ -9499,18 +9589,19 @@ QString renderTableToLaTeX(
 		return QString();
 
 	const int nRows = static_cast<int>(rows.size());
+	const bool isGrid = (tableStyle == RichTableStyle::Grid);
 	QVector<QVector<QString>> grid(nRows, QVector<QString>(nCols));
 	for( int r = 0; r < nRows; ++r ) {
 		for( int c = 0; c < rows[r].size() && c < nCols; ++c )
 			grid[r][c] = rows[r][c].trimmed();
 	}
 
-	QString colSpec = QStringLiteral("|");
+	QString colSpec = isGrid ? QStringLiteral("|") : QString();
 	for( int c = 0; c < nCols; ++c ) {
 		const Qt::Alignment al = (c < aligns.size()) ? aligns[c] : Qt::AlignLeft;
-		if( (al & Qt::AlignHCenter) != 0 ) colSpec += QStringLiteral("c|");
-		else if( (al & Qt::AlignRight) != 0 ) colSpec += QStringLiteral("r|");
-		else colSpec += QStringLiteral("l|");
+		const QString ch = ((al & Qt::AlignHCenter) != 0) ? QStringLiteral("c")
+			: (((al & Qt::AlignRight) != 0) ? QStringLiteral("r") : QStringLiteral("l"));
+		colSpec += isGrid ? (ch + QStringLiteral("|")) : ch;
 	}
 
 	auto formatTableCaption = [](const QString &cap) -> QString {
@@ -9541,7 +9632,16 @@ QString renderTableToLaTeX(
 		out += formatTableCaption(topCaption);
 	if( inMulticols )
 		out += QStringLiteral("\\resizebox{\\ifdim\\width>\\linewidth\\linewidth\\else\\width\\fi}{!}{%\n");
-	out += QStringLiteral("\\begin{tabular}{%1}\n\\hline\n").arg(colSpec);
+	const QString topRule = (tableStyle == RichTableStyle::Booktabs)
+		? QStringLiteral("\\toprule\n")
+		: ((tableStyle == RichTableStyle::AcademicJp) ? QStringLiteral("\\hline\\hline\n") : QStringLiteral("\\hline\n"));
+	out += QStringLiteral("\\begin{tabular}{%1}\n%2").arg(colSpec, topRule);
+
+	auto makeMcSpec = [isGrid](int c, const QString &alCh) -> QString {
+		if( !isGrid )
+			return alCh;
+		return (c == 0) ? (QStringLiteral("|") + alCh + QStringLiteral("|")) : (alCh + QStringLiteral("|"));
+	};
 
 	QVector<QVector<int>> coveredColSpan(nRows, QVector<int>(nCols, 0));
 	for( int r = 0; r < nRows; ++r ) {
@@ -9551,7 +9651,7 @@ QString renderTableToLaTeX(
 			if( coveredColSpan[r][c] > 0 ) {
 				const int span = coveredColSpan[r][c];
 				if( span > 1 ) {
-					const QString mcSpec = (c == 0) ? QStringLiteral("|c|") : QStringLiteral("c|");
+					const QString mcSpec = makeMcSpec(c, QStringLiteral("c"));
 					cellStrs.append(QStringLiteral(R"(\multicolumn{%1}{%2}{})").arg(span).arg(mcSpec));
 				} else {
 					cellStrs.append(QString());
@@ -9564,7 +9664,7 @@ QString renderTableToLaTeX(
 				while( c + span < nCols && grid[r][c + span] == QStringLiteral("<") )
 					++span;
 				if( span > 1 ) {
-					const QString mcSpec = (c == 0) ? QStringLiteral("|c|") : QStringLiteral("c|");
+					const QString mcSpec = makeMcSpec(c, QStringLiteral("c"));
 					cellStrs.append(QStringLiteral(R"(\multicolumn{%1}{%2}{})").arg(span).arg(mcSpec));
 				} else {
 					cellStrs.append(QString());
@@ -9591,13 +9691,24 @@ QString renderTableToLaTeX(
 				const Qt::Alignment al = (c < aligns.size()) ? aligns[c] : Qt::AlignLeft;
 				const QString alCh = ((al & Qt::AlignHCenter) != 0) ? QStringLiteral("c")
 					: (((al & Qt::AlignRight) != 0) ? QStringLiteral("r") : QStringLiteral("l"));
-				const QString mcSpec = (c == 0) ? (QStringLiteral("|") + alCh + QStringLiteral("|")) : (alCh + QStringLiteral("|"));
+				const QString mcSpec = makeMcSpec(c, alCh);
 				content = QStringLiteral(R"(\multicolumn{%1}{%2}{%3})").arg(colSpan).arg(mcSpec, content);
 			}
 			cellStrs.append(content);
 			c += colSpan;
 		}
-		out += cellStrs.join(QStringLiteral(" & ")) + QStringLiteral(" \\\\\n\\hline\n");
+		out += cellStrs.join(QStringLiteral(" & ")) + QStringLiteral(" \\\\\n");
+		if( isGrid ) {
+			out += QStringLiteral("\\hline\n");
+		} else if( r == headerRows - 1 && headerRows > 0 && headerRows < nRows ) {
+			out += (tableStyle == RichTableStyle::Booktabs)
+				? QStringLiteral("\\midrule\n")
+				: QStringLiteral("\\hline\n");
+		} else if( r == nRows - 1 ) {
+			out += (tableStyle == RichTableStyle::Booktabs)
+				? QStringLiteral("\\bottomrule\n")
+				: QStringLiteral("\\hline\n");
+		}
 	}
 	if( inMulticols )
 		out += QStringLiteral("\\end{tabular}%\n}\n");
@@ -9683,6 +9794,9 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	int docPageLayoutOverride = -1;
 	int activeMulticols = 0;
 	bool usedMulticols = false;
+	RichTableStyle activeTableStyle = RichTableStyle::Grid;
+	Qt::Alignment activeTableAlign = Qt::AlignLeft;
+	bool usedBooktabs = false;
 
 	QString body;
 	QVector<QString> listStack;	//	"itemize" / "enumerate"
@@ -9775,7 +9889,7 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			continue;
 		{
 			int colTmp = (desiredCols == m_printColumns) ? 0 : desiredCols;
-			if( parseColonLayoutDirective(line, colTmp, docPageLayoutOverride) ) {
+			if( parseColonLayoutDirective(line, colTmp, docPageLayoutOverride, nullptr, nullptr, nullptr, &activeTableStyle) ) {
 				desiredCols = (colTmp > 0) ? qBound(1, colTmp, 4) : qBound(1, m_printColumns, 4);
 				continue;
 			}
@@ -9937,7 +10051,9 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			QString footCap;
 			if( ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footCap) )
 				++ln;
-			body += renderTableToLaTeX(rows, {}, csvHeaderRows, pendingTopCaption, footCap, activeMulticols >= 2);
+			body += renderTableToLaTeX(rows, {}, csvHeaderRows, pendingTopCaption, footCap, activeMulticols >= 2, activeTableStyle);
+			if( activeTableStyle == RichTableStyle::Booktabs )
+				usedBooktabs = true;
 			pendingTopCaption.clear();
 			continue;
 		}
@@ -10081,7 +10197,9 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 				QString footCap;
 				if( ln + 1 < lines.size() && parseTableCaption(lines[ln + 1], footCap) )
 					++ln;
-				body += renderTableToLaTeX(rows, aligns, gfmHeaderRows, pendingTopCaption, footCap, activeMulticols >= 2);
+				body += renderTableToLaTeX(rows, aligns, gfmHeaderRows, pendingTopCaption, footCap, activeMulticols >= 2, activeTableStyle);
+				if( activeTableStyle == RichTableStyle::Booktabs )
+					usedBooktabs = true;
 				pendingTopCaption.clear();
 				continue;
 			}
@@ -10300,6 +10418,8 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	tex += QStringLiteral("\\usepackage{amsmath,amssymb}\n");
 	tex += QStringLiteral("\\usepackage{graphicx}\n");
 	tex += QStringLiteral("\\usepackage{array,multirow}\n");
+	if( usedBooktabs )
+		tex += QStringLiteral("\\usepackage{booktabs}\n");
 	tex += QStringLiteral("\\usepackage{caption}\n");
 	if( usedMulticols )
 		tex += QStringLiteral("\\usepackage{multicol}\n");

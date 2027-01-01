@@ -1675,7 +1675,9 @@ void drawRichBlock(
 
 	if( blk.table ) {
 		const RichTableData &tbl = *blk.table;
+		const bool isGrid = (tbl.style == RichTableStyle::Grid);
 		const QColor bCol = isDark ? QColor(0x52, 0x58, 0x66) : tbl.borderColor;
+		const QColor ruleCol = isDark ? QColor(0xD8, 0xDC, 0xE4) : QColor(0x1A, 0x1A, 0x1A);
 		for( const RichTableCell &cell : tbl.cells ) {
 			if( !cell.cellRect.isValid() )
 				continue;
@@ -1683,9 +1685,11 @@ void drawRichBlock(
 				continue;
 			if( cell.background.isValid() )
 				p.fillRect(cell.cellRect, cell.background);
-			p.setPen(QPen(bCol, 1.0));
-			p.setBrush(Qt::NoBrush);
-			p.drawRect(cell.cellRect);
+			if( isGrid ) {
+				p.setPen(QPen(bCol, 1.0));
+				p.setBrush(Qt::NoBrush);
+				p.drawRect(cell.cellRect);
+			}
 			if( cell.layout ) {
 				p.save();
 				p.setClipRect(cell.cellRect, Qt::IntersectClip);
@@ -1714,6 +1718,36 @@ void drawRichBlock(
 				}
 				p.restore();
 			}
+		}
+		if( !isGrid && tbl.tableRect.isValid() ) {
+			const qreal xL = tbl.tableRect.left();
+			const qreal xR = tbl.tableRect.right();
+			const qreal yT = tbl.tableRect.top();
+			const qreal yB = tbl.tableRect.bottom();
+			p.save();
+			if( tbl.style == RichTableStyle::Booktabs ) {
+				//	TeX booktabs: 上下太線（\toprule / \bottomrule）＋ヘッダ下細線（\midrule）
+				p.setPen(QPen(ruleCol, 1.6, Qt::SolidLine, Qt::FlatCap));
+				p.drawLine(QPointF(xL, yT), QPointF(xR, yT));
+				p.drawLine(QPointF(xL, yB), QPointF(xR, yB));
+			} else {
+				//	academic-jp: 上端二重線（\hline\hline）＋ヘッダ下細線＋下端細線
+				p.setPen(QPen(ruleCol, 0.9, Qt::SolidLine, Qt::FlatCap));
+				p.drawLine(QPointF(xL, yT), QPointF(xR, yT));
+				p.drawLine(QPointF(xL, yT + 2.4), QPointF(xR, yT + 2.4));
+				p.setPen(QPen(ruleCol, 1.0, Qt::SolidLine, Qt::FlatCap));
+				p.drawLine(QPointF(xL, yB), QPointF(xR, yB));
+			}
+			if( tbl.headerRows > 0 && tbl.headerRows < tbl.rowCount
+				&& tbl.headerRows <= static_cast<int>(tbl.rowHeights.size()) )
+			{
+				qreal midY = yT;
+				for( int hr = 0; hr < tbl.headerRows; ++hr )
+					midY += tbl.rowHeights[hr];
+				p.setPen(QPen(ruleCol, 0.8, Qt::SolidLine, Qt::FlatCap));
+				p.drawLine(QPointF(xL, midY), QPointF(xR, midY));
+			}
+			p.restore();
 		}
 		return;
 	}
@@ -3921,6 +3955,15 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				accX += tbl.colWidths[c];
 			}
 			const qreal totalTableW = accX;
+			auto calcTableBaseX = [&](const QRectF &rRect) -> qreal {
+				const qreal avail = qMax(0.0, rRect.width() - leftM - rightM);
+				qreal bx = rRect.left() + leftM;
+				if( (blk.blockStyle.alignment & Qt::AlignHCenter) != 0 )
+					bx += qMax(0.0, (avail - totalTableW) * 0.5);
+				else if( (blk.blockStyle.alignment & Qt::AlignRight) != 0 )
+					bx += qMax(0.0, avail - totalTableW);
+				return bx;
+			};
 
 			blk.startColumnRect = rowColRect[0];
 			blk.firstLineY = rowY[0];
@@ -3929,7 +3972,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				if( cell.row < 0 || cell.row >= nRows || cell.col < 0 || cell.col >= nCols )
 					continue;
 				const QRectF &rRect = rowColRect[cell.row];
-				const qreal baseX = rRect.left() + leftM;
+				const qreal baseX = calcTableBaseX(rRect);
 				const qreal cx = baseX + colX[cell.col];
 				const qreal cy = rowY[cell.row];
 				qreal cw = 0.0;
@@ -3959,7 +4002,7 @@ void RichTextEdit::layoutOneBlock(size_t blkIdx, const QFont &baseFont, qreal bo
 				blk.maxY = qMax(blk.maxY, cy + ch);
 				maxRight = qMax(maxRight, cx + cw);
 			}
-			tbl.tableRect = QRectF(rowColRect[0].left() + leftM, rowY[0], totalTableW,
+			tbl.tableRect = QRectF(calcTableBaseX(rowColRect[0]), rowY[0], totalTableW,
 			                       (blk.maxY > blk.minY) ? (blk.maxY - blk.minY) : totalTableH);
 			if( blk.maxY > blk.minY )
 				maxBottom = qMax(maxBottom, blk.maxY);

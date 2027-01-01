@@ -145,10 +145,17 @@ struct RichTableCell {
 	QPointF textPos;
 };
 
+enum class RichTableStyle : uint8_t {
+	Grid = 0,
+	Booktabs,
+	AcademicJp,
+};
+
 struct RichTableData {
 	int rowCount = 0;
 	int colCount = 0;
 	int headerRows = 1;
+	RichTableStyle style = RichTableStyle::Grid;
 	QString widthSpec;
 	qreal cellPadding = 5.0;
 	QColor borderColor = QColor(0xB8, 0xC4, 0xD0);
