@@ -47,6 +47,7 @@ private:
     void onEncodingChanged(int ix);
     void onEolChanged(int ix);
     void applyEditorFont(const QString &family, int pointSize);
+    void applyToolbarStyle();
     bool saveTab(int index, const QString &explicitPath = QString());
     bool saveDiffPeer(int index, const QString &explicitPath = QString());
     bool maybeSaveDiffPeer(int index);

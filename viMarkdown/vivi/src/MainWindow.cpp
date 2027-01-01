@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QMessageBox>
 #include <QSaveFile>
 #include <QScrollBar>
@@ -19,9 +20,11 @@
 #include <QStatusBar>
 #include <QStringConverter>
 #include <QStringDecoder>
+#include <QStyleHints>
 #include <QTabWidget>
 #include <QTextStream>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <memory>
 #include <optional>
@@ -606,6 +609,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->action_AboutVivi, &QAction::triggered, this, &MainWindow::onAbout);
 
     setupEncodingCombo();
+    applyToolbarStyle();
+    if (QStyleHints *hints = QGuiApplication::styleHints()) {
+        connect(hints, &QStyleHints::colorSchemeChanged, this, &MainWindow::applyToolbarStyle);
+    }
 
     {
         QSettings settings;
@@ -1021,6 +1028,37 @@ void MainWindow::applyEditorFont(const QString &family, int pointSize)
         };
         applyTo(textEditAt(i));
         applyTo(diffEditAt(i));
+    }
+}
+
+void MainWindow::applyToolbarStyle()
+{
+    const bool dark = QGuiApplication::styleHints()
+        && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    const QString tbStyle = dark
+        ? QStringLiteral(
+            "QToolButton:checked {"
+            "   background-color: rgba(0, 120, 215, 90);"
+            "   border: 1px solid #4aa3ff;"
+            "   border-radius: 2px;"
+            "   color: white;"
+            "}"
+            "QToolButton:hover {"
+            "   background-color: rgba(255, 255, 255, 30);"
+            "}")
+        : QStringLiteral(
+            "QToolButton:checked {"
+            "   background-color: rgba(0, 120, 215, 60);"
+            "   border: 1px solid #0078d7;"
+            "   border-radius: 2px;"
+            "   color: black;"
+            "}"
+            "QToolButton:hover {"
+            "   background-color: rgba(0, 120, 215, 30);"
+            "}");
+    for (QToolBar *tb : findChildren<QToolBar *>()) {
+        if (tb)
+            tb->setStyleSheet(tbStyle);
     }
 }
 
