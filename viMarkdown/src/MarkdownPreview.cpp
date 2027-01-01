@@ -1281,7 +1281,7 @@ void parseHtmlCommentDirectives(const QString &line, int &inOutColumns, int &inO
 	}
 }
 
-//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF, ::fontsize=N[pt], ::linespacing=N[%], ::table-style=..., ::table-align=... ディレクティブを判定・適用する
+//	行頭の ::pagelayout=ON/OFF, ::columns=0..4, ::justify=ON/OFF, ::fontsize=N[pt], ::linespacing=N[%], ::table-style=..., ::table-align=..., ::lang=en/jp ディレクティブを判定・適用する
 bool parseColonLayoutDirective(
 	const QString &line,
 	int &inOutColumns,
@@ -1290,7 +1290,8 @@ bool parseColonLayoutDirective(
 	qreal *inOutFontSizePt = nullptr,
 	int *inOutLineSpacingPct = nullptr,
 	RichTableStyle *inOutTableStyle = nullptr,
-	Qt::Alignment *inOutTableAlign = nullptr)
+	Qt::Alignment *inOutTableAlign = nullptr,
+	int *inOutLang = nullptr)
 {
 	const QString t = line.trimmed();
 	if( !t.startsWith(QStringLiteral("::")) || t.startsWith(QStringLiteral(":::")) )
@@ -1401,6 +1402,21 @@ bool parseColonLayoutDirective(
 				*inOutTableAlign = Qt::AlignRight;
 			else
 				*inOutTableAlign = Qt::AlignLeft;
+		}
+		return true;
+	}
+	static const QRegularExpression reLang(
+		QStringLiteral(R"(^::lang\s*=\s*(en|jp|ja|default|reset|auto)$)"),
+		QRegularExpression::CaseInsensitiveOption);
+	if( const auto m = reLang.match(t); m.hasMatch() ) {
+		if( inOutLang ) {
+			const QString val = m.captured(1).toLower();
+			if( val == QStringLiteral("en") )
+				*inOutLang = 0;
+			else if( val == QStringLiteral("jp") || val == QStringLiteral("ja") )
+				*inOutLang = 1;
+			else
+				*inOutLang = -1;
 		}
 		return true;
 	}
@@ -4571,6 +4587,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 	int activeLineSpacingOverride = -1;
 	RichTableStyle activeTableStyle = RichTableStyle::Grid;
 	Qt::Alignment activeTableAlign = Qt::AlignLeft;
+	int activeLangOverride = -1;	//	-1=既定(UI言語), 0=en, 1=jp
 	QString styleBuf;
 	QVector<ProtoCssRule> cssRules;
 	QVector<ProtoDivStyle> divStack;
@@ -4587,6 +4604,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
 		return (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
 	}();
+	auto isJapaneseActive = [&]() -> bool {
+		return (activeLangOverride < 0) ? isJapaneseUi : (activeLangOverride != 0);
+	};
 	int tableAutoNum = 0;
 	int figureAutoNum = 0;
 	int eqAutoNum = 0;
@@ -4597,7 +4617,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			QRegularExpression::CaseInsensitiveOption);
 		if( kAlreadyNumberedTbl.match(capText).hasMatch() )
 			return QString();
-		return isJapaneseUi
+		return isJapaneseActive()
 			? QStringLiteral("表%1. ").arg(tableAutoNum)
 			: QStringLiteral("Table %1. ").arg(tableAutoNum);
 	};
@@ -4608,7 +4628,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			QRegularExpression::CaseInsensitiveOption);
 		if( kAlreadyNumberedFig.match(capText).hasMatch() )
 			return QString();
-		return isJapaneseUi
+		return isJapaneseActive()
 			? QStringLiteral("図%1. ").arg(figureAutoNum)
 			: QStringLiteral("Figure %1. ").arg(figureAutoNum);
 	};
@@ -4691,6 +4711,10 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		int preFigNum = 0;
 		int preRefNum = 0;
 		int preEqNum = 0;
+		int preLangOverride = -1;
+		auto isPreJapanese = [&]() -> bool {
+			return (preLangOverride < 0) ? isJapaneseUi : (preLangOverride != 0);
+		};
 		bool prePendingTblCap = false;
 		bool prePendingFigCap = false;
 		auto scanRefDefsInLine = [&](const QString &srcLine) {
@@ -4747,9 +4771,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			QString key;
 			extractCaptionLabel(cap, &key);
 			if( !key.isEmpty() ) {
-				refLabels.insert(key, isJapaneseUi
-					? QStringLiteral("表%1.").arg(preTblNum)
-					: QStringLiteral("Table %1.").arg(preTblNum));
+				refLabels.insert(key, isPreJapanese()
+					? QStringLiteral("表%1").arg(preTblNum)
+					: QStringLiteral("Table %1").arg(preTblNum));
 			}
 		};
 		auto regFigLabel = [&](const QString &cap) {
@@ -4757,9 +4781,9 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			QString key;
 			extractCaptionLabel(cap, &key);
 			if( !key.isEmpty() ) {
-				refLabels.insert(key, isJapaneseUi
-					? QStringLiteral("図%1.").arg(preFigNum)
-					: QStringLiteral("Figure %1.").arg(preFigNum));
+				refLabels.insert(key, isPreJapanese()
+					? QStringLiteral("図%1").arg(preFigNum)
+					: QStringLiteral("Figure %1").arg(preFigNum));
 			}
 		};
 		for( qsizetype pln = 0; pln < lines.size(); ++pln ) {
@@ -4775,6 +4799,11 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 			bool cmtOnly = false;
 			const QString pl = stripHtmlComments(rawL, preInHtmlCmt, cmtOnly);
 			if( cmtOnly ) continue;
+			{
+				int dummyCols = 0, dummyPl = -1;
+				if( parseColonLayoutDirective(pl, dummyCols, dummyPl, nullptr, nullptr, nullptr, nullptr, nullptr, &preLangOverride) )
+					continue;
+			}
 			if( isStyleFenceOpen(pl) ) { preInStyle = true; preStyleFence = true; continue; }
 			const QString pts = pl.trimmed();
 			if( pts.startsWith(QStringLiteral("<style"), Qt::CaseInsensitive)
@@ -4858,7 +4887,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 					}
 					if( !preEqLabel.isEmpty() ) {
 						++preEqNum;
-						refLabels.insert(preEqLabel, isJapaneseUi
+						refLabels.insert(preEqLabel, isPreJapanese()
 							? QStringLiteral("式(%1)").arg(preEqNum)
 							: QStringLiteral("Eq. (%1)").arg(preEqNum));
 					}
@@ -4952,7 +4981,7 @@ void MarkdownPreview::setMarkdown(const QString &markdown)
 		QString line = stripHtmlComments(rawLine, inHtmlComment, commentOnly);
 		if( commentOnly )
 			continue;
-		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride, &activeFontSizePt, &activeLineSpacingOverride, &activeTableStyle, &activeTableAlign) ) {
+		if( !inCodeBlock && parseColonLayoutDirective(line, activeColumnsOverride, docPageLayoutOverride, &activeJustifyOverride, &activeFontSizePt, &activeLineSpacingOverride, &activeTableStyle, &activeTableAlign, &activeLangOverride) ) {
 			m_hasLayoutDirectives = true;
 			basePt = (activeFontSizePt > 0.0) ? activeFontSizePt : defaultBasePt;
 			activeListIndent = -1;
@@ -8907,6 +8936,14 @@ bool MarkdownPreview::exportOdt(const QString &fileName) const
 
 namespace {
 
+thread_local int s_activeLaTeXLang = -1;	//	-1=既定(UI言語), 0=en, 1=jp
+
+struct ScopedLaTeXLang {
+	int prev = -1;
+	explicit ScopedLaTeXLang(int lang) : prev(s_activeLaTeXLang) { s_activeLaTeXLang = lang; }
+	~ScopedLaTeXLang() { s_activeLaTeXLang = prev; }
+};
+
 QString escapeLaTeXText(const QString &s)
 {
 	QString out;
@@ -9243,18 +9280,26 @@ QString convertInlineToLaTeX(const QString &text, int depth = 0, bool inMovingAr
 				const QString lowerKey = key.toLower();
 				if( lowerKey.startsWith(QStringLiteral("tbl:")) || lowerKey.startsWith(QStringLiteral("fig:")) ) {
 					const bool isTbl = lowerKey.startsWith(QStringLiteral("tbl:"));
-					const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
-					const bool isJa = (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+					const bool isJa = (s_activeLaTeXLang >= 0)
+						? (s_activeLaTeXLang != 0)
+						: ([]() {
+							const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+							return (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+						}());
 					const QString pref = isTbl
 						? (isJa ? QStringLiteral("表") : QStringLiteral("Table~"))
 						: (isJa ? QStringLiteral("図") : QStringLiteral("Figure~"));
-					out += pref + QStringLiteral("\\ref{%1}.").arg(lowerKey);
+					out += pref + QStringLiteral("\\ref{%1}").arg(lowerKey);
 					i = closeBrace + 1;
 					continue;
 				}
 				if( lowerKey.startsWith(QStringLiteral("eq:")) && lowerKey.size() > 3 ) {
-					const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
-					const bool isJa = (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+					const bool isJa = (s_activeLaTeXLang >= 0)
+						? (s_activeLaTeXLang != 0)
+						: ([]() {
+							const int lang = QSettings().value(QStringLiteral("language"), 0).toInt();
+							return (lang == 2) || (lang == 0 && QLocale::system().language() == QLocale::Japanese);
+						}());
 					const QString pref = isJa ? QStringLiteral("式") : QStringLiteral("Eq.~");
 					out += pref + QStringLiteral("\\eqref{%1}").arg(lowerKey);
 					i = closeBrace + 1;
@@ -9796,6 +9841,9 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	bool usedMulticols = false;
 	RichTableStyle activeTableStyle = RichTableStyle::Grid;
 	Qt::Alignment activeTableAlign = Qt::AlignLeft;
+	int activeLangOverride = -1;
+	bool usedEnglishLang = false;
+	ScopedLaTeXLang latexLangGuard(-1);
 	bool usedBooktabs = false;
 
 	QString body;
@@ -9889,8 +9937,11 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 			continue;
 		{
 			int colTmp = (desiredCols == m_printColumns) ? 0 : desiredCols;
-			if( parseColonLayoutDirective(line, colTmp, docPageLayoutOverride, nullptr, nullptr, nullptr, &activeTableStyle) ) {
+			if( parseColonLayoutDirective(line, colTmp, docPageLayoutOverride, nullptr, nullptr, nullptr, &activeTableStyle, &activeTableAlign, &activeLangOverride) ) {
 				desiredCols = (colTmp > 0) ? qBound(1, colTmp, 4) : qBound(1, m_printColumns, 4);
+				s_activeLaTeXLang = activeLangOverride;
+				if( activeLangOverride == 0 )
+					usedEnglishLang = true;
 				continue;
 			}
 		}
@@ -10421,6 +10472,10 @@ QString MarkdownPreview::toLaTeX(const QString &docTitle) const
 	if( usedBooktabs )
 		tex += QStringLiteral("\\usepackage{booktabs}\n");
 	tex += QStringLiteral("\\usepackage{caption}\n");
+	if( usedEnglishLang ) {
+		tex += QStringLiteral("\\renewcommand{\\tablename}{Table}\n");
+		tex += QStringLiteral("\\renewcommand{\\figurename}{Figure}\n");
+	}
 	if( usedMulticols )
 		tex += QStringLiteral("\\usepackage{multicol}\n");
 	if( body.contains(QStringLiteral("\\ruby{")) )

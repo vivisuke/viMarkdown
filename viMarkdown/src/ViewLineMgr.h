@@ -121,6 +121,36 @@ public:
 	}
 	int tabWidth() const { return m_tabWidth; }
 
+	//	Diff カラム揃え用の仮想ダミー幅（半角単位）
+	struct InlineColPad {
+		pos_t offset = 0;
+		int cols = 0;
+	};
+	void clearInlineColPads() {
+		bool any = false;
+		for( auto &info : m_vinfo ) {
+			if( !info.inlinePads.empty() ) {
+				info.inlinePads.clear();
+				any = true;
+			}
+		}
+		if( any )
+			rewrapAll();
+	}
+	void setInlineColPads(int line, std::vector<InlineColPad> pads) {
+		if( line < 0 || line >= lineCount() ) return;
+		if( m_vinfo[line].inlinePads.empty() && pads.empty() ) return;
+		m_vinfo[line].inlinePads = std::move(pads);
+		const int oldCount = segCount(line);
+		rewrapLine(line);
+		const int delta = segCount(line) - oldCount;
+		if( delta != 0 ) {
+			moveVGap(line + 1);
+			m_vOffset += delta;
+			m_viewLineTotal += delta;
+		}
+	}
+
 	//	表示行情報
 	int viewLineCount() const { return m_viewLineTotal; }
 	int viewLineCountIn(int line) const { return segCount(line); }	//	論理行内の表示行数
@@ -438,6 +468,7 @@ public:
 private:
 	struct SegInfo {
 		std::vector<pos_t> breaks;	//	表示行の切れ目（行先頭からの文字オフセット、昇順）
+		std::vector<InlineColPad> inlinePads;	//	仮想ダミー幅（空なら通常ラップ）
 		bool folded = false;		//	見出し行が折り畳まれているか
 		bool hidden = false;		//	上位見出しの折り畳みで非表示か
 	};
@@ -497,8 +528,33 @@ private:
 		if( m_lineWidth <= 0 ) return;	//	折り返しなし
 		pos_t start = lineStartPos(line);
 		pos_t len = lineLength(line);
+		const std::vector<InlineColPad> &pads = m_vinfo[line].inlinePads;
+		size_t pi = 0;
 		int width = 0;
 		for( pos_t i = 0; i < len; ) {
+			if( pi < pads.size() ) {
+				int padCols = 0;
+				while( pi < pads.size() && pads[pi].offset < i ) ++pi;
+				while( pi < pads.size() && pads[pi].offset == i ) {
+					padCols += pads[pi].cols;
+					++pi;
+				}
+				if( padCols > 0 ) {
+					if( width > 0 && width + padCols > m_lineWidth ) {
+						const int room = m_lineWidth - width;
+						const int rem = padCols - room;
+						breaks.push_back(i);
+						width = (rem < m_lineWidth) ? rem : (m_lineWidth - 1);
+					} else {
+						const int addCols = (width == 0 && padCols >= m_lineWidth) ? (m_lineWidth - 1) : padCols;
+						width += addCols;
+						if( width >= m_lineWidth ) {
+							breaks.push_back(i);
+							width = 0;
+						}
+					}
+				}
+			}
 			QChar ch = (*this)[start + i];
 			int cw;
 			pos_t adv;
@@ -510,9 +566,11 @@ private:
 				adv = 1;
 			}
 			if( width > 0 && width + cw > m_lineWidth ) {
-				breaks.push_back(i);	//	この文字の手前で切る
-				width = 0;
-				if( ch == QChar('\t') ) cw = charWidth(ch, 0);
+				if( breaks.empty() || breaks.back() != i ) {
+					breaks.push_back(i);	//	この文字の手前で切る
+					width = 0;
+					if( ch == QChar('\t') ) cw = charWidth(ch, 0);
+				}
 			}
 			width += cw;
 			i += adv;

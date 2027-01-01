@@ -27,8 +27,8 @@ bool readTextFileWithMeta(const QString &filePath, QString &outText,
                           bool *outDecodeError = nullptr);
 
 void computeDiffLayout(
-    const TextEdit *leftEdit,
-    const TextEdit *rightEdit,
+    TextEdit *leftEdit,
+    TextEdit *rightEdit,
     QVector<DiffDisplayRow> &rows1,
     QVector<DiffLineInfo> &info1,
     QVector<DiffDisplayRow> &rows2,

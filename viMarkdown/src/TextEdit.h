@@ -28,10 +28,20 @@ struct DiffWordRange {
 	int peerLength = 0;	//	相手側の対応長さ（0 なら挿入）
 };
 
+struct DiffInlinePad {
+	int offset = 0;		//	論理行内オフセット（この位置の直前に仮想ダミー幅を挿入）
+	int widthPx = 0;	//	送り幅（px）
+	int seg = -1;		//	対象折り返し段番号（-1=全段共通、0..=指定段のみ）
+	int peerLine = -1;	//	相手側の対応論理行番号（ギャップ時の右クリック反映用）
+	int peerStart = -1;	//	相手側の対応開始オフセット
+	int peerLength = 0;	//	相手側の対応長さ
+};
+
 struct DiffLineInfo {
 	uchar flag = DIFF_NONE;
 	QVector<DiffWordRange> ranges;	//	単語差分ハイライト範囲
 	QVector<int> gaps;				//	相手側のみにある単語の欠落位置（論理行内文字位置）
+	QVector<DiffInlinePad> inlinePads;	//	カラム揃え用の仮想ダミー送り
 };
 
 struct DiffDisplayRow {
@@ -246,7 +256,7 @@ private:
 	int pageLines() const;
 	int tabStopPixels(const QFontMetrics &fm) const;
 	int drawLineText(QPainter &painter, int x, int yBaseline, const QString &text, const QFontMetrics &fm, int tabPx) const;
-	int xOfPosInViewLine(int viewLine, TextDocument::pos_t pos) const;
+	int xOfPosInViewLine(int viewLine, TextDocument::pos_t pos, bool afterPadAtPos = false) const;
 	int xOfPos(TextDocument::pos_t pos) const;	//	位置の x 座標（左マージン込み）
 	TextDocument::pos_t posFromPoint(const QPoint &pt) const;
 	bool isPointInSelection(const QPoint &pt) const;

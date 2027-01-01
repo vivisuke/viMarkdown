@@ -6,10 +6,9 @@
 - **Integrated Vi Keybindings (Vi Commands)**
   Full support for standard vi commands, enabling rapid text editing and cursor navigation without ever having to move your hands from the home row.
 - **Powerful Grep (Global Search) Functionality**
-  Instantly extract target text across multiple files or entire directories, strongly supporting efficient document search and bulk editing.
+  Instantly extract target text across multiple files or entire directories, strongly supporting efficient document search bulk editing.
 - **Custom Blocks & SVG Rendering Support**
   In addition to text-based "Keisen" (ruled line) and "CSV" blocks, it features built-in support for rendering SVG, allowing you to represent diagrams directly via code.
 - **Native Implementation with Qt6/C++**
-  Unlike Electron-based text editors, this app is built natively using C++ and Qt6, delivering lightweight performance and outstanding responsiveness.
 - **Smart Keisen (Ruled Line) Table Protection**
   Features a unique algorithm that automatically aligns text-based table borders while you type, preventing layouts from collapsing.

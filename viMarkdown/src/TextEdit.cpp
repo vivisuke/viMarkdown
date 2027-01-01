@@ -795,6 +795,8 @@ public:
 			QStringLiteral("::table-align=left"),
 			QStringLiteral("::table-align=center"),
 			QStringLiteral("::table-align=right"),
+			QStringLiteral("::lang=en"),
+			QStringLiteral("::lang=jp"),
 			QStringLiteral(R"(:::abstract\n|\n:::\n)"),
 			QStringLiteral(R"(:::style\n  |\n:::\n)"),
 		};
@@ -817,6 +819,8 @@ public:
 			QStringLiteral("::table-align=left        : align tables left (default)"),
 			QStringLiteral("::table-align=center      : center-align tables"),
 			QStringLiteral("::table-align=right       : right-align tables"),
+			QStringLiteral("::lang=en                 : English labels (Table / Figure / Eq.)"),
+			QStringLiteral("::lang=jp                 : Japanese labels (表 / 図 / 式)"),
 			QStringLiteral(":::abstract ... :::  : abstract block (85% width)"),
 			QStringLiteral(":::style ... :::     : CSS style block"),
 		};
@@ -3611,14 +3615,34 @@ int TextEdit::drawLineText(QPainter &painter, int x, int yBaseline, const QStrin
 	return x;
 }
 
-int TextEdit::xOfPosInViewLine(int viewLine, TextDocument::pos_t pos) const
+int TextEdit::xOfPosInViewLine(int viewLine, TextDocument::pos_t pos, bool afterPadAtPos) const
 {
 	const ViewLineMgr &mgr = m_doc.lineMgr();
 	TextDocument::pos_t s = mgr.viewLineStartPos(viewLine);
 	const QFontMetrics fm = fontMetrics();
 	const int tabPx = tabStopPixels(fm);
+	const int ln = mgr.viewLineToLine(viewLine);
+	const int seg = viewLine - mgr.lineToViewLine(ln);
+	const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+	const QVector<DiffInlinePad> *pads = (m_diffMode && !m_diffRows.isEmpty() && ln >= 0 && ln < m_diffLineInfos.size() && !m_diffLineInfos[ln].inlinePads.isEmpty())
+		? &m_diffLineInfos[ln].inlinePads
+		: nullptr;
+	int padIdx = 0;
 	int x = LEFT_MARGIN;
+	if( pads ) {
+		const int startOff = static_cast<int>(s - lineStart);
+		while( padIdx < pads->size() && ((*pads)[padIdx].offset < startOff || ((*pads)[padIdx].seg >= 0 && (*pads)[padIdx].seg < seg)) )
+			++padIdx;
+	}
 	for( TextDocument::pos_t i = s; i < pos; ++i ) {
+		if( pads ) {
+			const int curOff = static_cast<int>(i - lineStart);
+			while( padIdx < pads->size() && (*pads)[padIdx].offset == curOff ) {
+				if( (*pads)[padIdx].seg < 0 || (*pads)[padIdx].seg == seg )
+					x += (*pads)[padIdx].widthPx;
+				++padIdx;
+			}
+		}
 		const QChar ch = m_doc.characterAt(i);
 		if( ch == QChar('\t') ) {
 			int rel = x - LEFT_MARGIN;
@@ -3629,6 +3653,14 @@ int TextEdit::xOfPosInViewLine(int viewLine, TextDocument::pos_t pos) const
 			++i;
 		} else {
 			x += fm.horizontalAdvance(ch);
+		}
+	}
+	if( pads && afterPadAtPos ) {
+		const int endOff = static_cast<int>(pos - lineStart);
+		while( padIdx < pads->size() && (*pads)[padIdx].offset == endOff ) {
+			if( (*pads)[padIdx].seg < 0 || (*pads)[padIdx].seg == seg )
+				x += (*pads)[padIdx].widthPx;
+			++padIdx;
 		}
 	}
 	return x;
@@ -3647,6 +3679,7 @@ void TextEdit::setDiffMode(bool enabled, bool isRightPane)
 	if( enabled ) {
 		m_doc.lineMgr().unfoldAll();
 	} else {
+		m_doc.lineMgr().clearInlineColPads();
 		m_diffRows.clear();
 		m_diffLineInfos.clear();
 		m_viewLineToDisplayRow.clear();
@@ -3678,6 +3711,7 @@ void TextEdit::setDiffData(QVector<DiffDisplayRow> rows, QVector<DiffLineInfo> l
 
 void TextEdit::clearDiffData()
 {
+	m_doc.lineMgr().clearInlineColPads();
 	m_diffRows.clear();
 	m_diffLineInfos.clear();
 	m_viewLineToDisplayRow.clear();
@@ -3756,8 +3790,31 @@ TextDocument::pos_t TextEdit::posFromPoint(const QPoint &pt) const
 	TextDocument::pos_t len = mgr.viewLineLength(viewLine);
 	const QFontMetrics fm = fontMetrics();
 	const int tabPx = tabStopPixels(fm);
+	const int ln = mgr.viewLineToLine(viewLine);
+	const int seg = viewLine - mgr.lineToViewLine(ln);
+	const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
+	const QVector<DiffInlinePad> *pads = (m_diffMode && !m_diffRows.isEmpty() && ln >= 0 && ln < m_diffLineInfos.size() && !m_diffLineInfos[ln].inlinePads.isEmpty())
+		? &m_diffLineInfos[ln].inlinePads
+		: nullptr;
+	int padIdx = 0;
+	if( pads ) {
+		const int startOff = static_cast<int>(s - lineStart);
+		while( padIdx < pads->size() && ((*pads)[padIdx].offset < startOff || ((*pads)[padIdx].seg >= 0 && (*pads)[padIdx].seg < seg)) )
+			++padIdx;
+	}
 	int x = LEFT_MARGIN;
 	for( TextDocument::pos_t i = 0; i < len; ) {
+		if( pads ) {
+			const int curOff = static_cast<int>((s + i) - lineStart);
+			while( padIdx < pads->size() && (*pads)[padIdx].offset == curOff ) {
+				if( (*pads)[padIdx].seg < 0 || (*pads)[padIdx].seg == seg ) {
+					const int pw = (*pads)[padIdx].widthPx;
+					if( pt.x() < x + pw ) return s + i;
+					x += pw;
+				}
+				++padIdx;
+			}
+		}
 		const QChar ch = m_doc.characterAt(s + i);
 		int step = 1;
 		int w = 0;
@@ -4502,8 +4559,8 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				if( re <= linePos || rs >= visEnd ) continue;
 				const TextDocument::pos_t s = rs > linePos ? rs : linePos;
 				const TextDocument::pos_t e = re < visEnd ? re : visEnd;
-				int xs = xOfPosInViewLine(viewLine, s);
-				int xe = xOfPosInViewLine(viewLine, e);
+				int xs = xOfPosInViewLine(viewLine, s, true);
+				int xe = xOfPosInViewLine(viewLine, e, false);
 				//	隣接する差分単語の境界に 1px 隙間を空けて区別する（v0.3 #1359）
 				if( ri + 1 < wr.size() && wr[ri].start + wr[ri].length == wr[ri + 1].start && re <= visEnd && xe - xs > 2 )
 					xe -= 1;
@@ -4539,8 +4596,8 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				if( me <= linePos || ms >= visEnd ) continue;
 				const TextDocument::pos_t s = ms > linePos ? ms : linePos;
 				const TextDocument::pos_t e = me < visEnd ? me : visEnd;
-				int xs = xOfPosInViewLine(viewLine, s);
-				int xe = xOfPosInViewLine(viewLine, e);
+				int xs = xOfPosInViewLine(viewLine, s, true);
+				int xe = xOfPosInViewLine(viewLine, e, false);
 				if( xe > xs )
 					painter.fillRect(xs, y, xe - xs, lh, m_searchMatchColor);
 			}
@@ -4626,7 +4683,27 @@ void TextEdit::paintEvent(QPaintEvent *event)
 				painter.drawText(xEnd + 2, yBase, QStringLiteral("EOF"));
 			}
 		} else {
-			int xEnd = drawColoredSegment(LEFT_MARGIN, yBase, text, segOff);
+			int xEnd = LEFT_MARGIN;
+			const bool hasInlinePads = useDiffRows && ln < m_diffLineInfos.size() && !m_diffLineInfos[ln].inlinePads.isEmpty();
+			if( hasInlinePads ) {
+				const int seg = viewLine - mgr.lineToViewLine(ln);
+				qsizetype chunkStart = 0;
+				for( const DiffInlinePad &pad : m_diffLineInfos[ln].inlinePads ) {
+					if( pad.widthPx <= 0 ) continue;
+					if( pad.seg >= 0 && pad.seg != seg ) continue;
+					const qsizetype localOff = pad.offset - segOff;
+					if( localOff < chunkStart || localOff > text.size() ) continue;
+					if( localOff > chunkStart )
+						xEnd = drawColoredSegment(xEnd, yBase, text.mid(chunkStart, localOff - chunkStart), segOff + chunkStart);
+					painter.fillRect(xEnd, y, pad.widthPx, lh, kDiffBgDeleted);
+					xEnd += pad.widthPx;
+					chunkStart = localOff;
+				}
+				if( chunkStart < text.size() )
+					xEnd = drawColoredSegment(xEnd, yBase, text.mid(chunkStart), segOff + chunkStart);
+			} else {
+				xEnd = drawColoredSegment(LEFT_MARGIN, yBase, text, segOff);
+			}
 			if( hasNewline )
 				xEnd = drawReturnMark(xEnd + 1);
 			if( mdHL && mgr.isFolded(ln)
@@ -4649,7 +4726,16 @@ void TextEdit::paintEvent(QPaintEvent *event)
 			const TextDocument::pos_t lineStart = mgr.lineStartPos(ln);
 			const TextDocument::pos_t visEnd = linePos + mgr.viewLineLength(viewLine);
 			const bool isLastSeg = (viewLine == mgr.lineToViewLine(ln) + mgr.viewLineCountIn(ln) - 1);
+			const auto &pads = m_diffLineInfos[ln].inlinePads;
 			for( int gapOff : m_diffLineInfos[ln].gaps ) {
+				bool coveredByPad = false;
+				for( const DiffInlinePad &pad : pads ) {
+					if( pad.offset == gapOff && pad.widthPx > 0 ) {
+						coveredByPad = true;
+						break;
+					}
+				}
+				if( coveredByPad ) continue;
 				const TextDocument::pos_t gp = lineStart + gapOff;
 				if( gp < linePos ) continue;
 				if( gp > visEnd || (!isLastSeg && gp == visEnd) ) continue;
@@ -6529,6 +6615,53 @@ void TextEdit::contextMenuEvent(QContextMenuEvent *event)
 							connect(actWordRtoL, &QAction::triggered, this, [this, ln, ri, revRtoL]() {
 								if( m_onReflectDiffWord )
 									m_onReflectDiffWord(ln, ri, revRtoL);
+							});
+							addedDiffMenu = true;
+							break;
+						}
+					}
+					//	相手側のみに単語がある位置の仮想ダミー幅を右クリックした場合も単語反映メニューを表示
+					if( !addedDiffMenu && !m_diffLineInfos[ln].inlinePads.isEmpty() ) {
+						const int total = totalDisplayRows();
+						int dispRow = verticalScrollBar()->value() + vpPos.y() / lineHeight();
+						dispRow = qBound(0, dispRow, qMax(0, total - 1));
+						const int vl = viewLineForDisplayRow(dispRow);
+						const int seg = (vl >= 0 && mgr.viewLineToLine(vl) == ln) ? (vl - mgr.lineToViewLine(ln)) : -1;
+						auto ellipsize = [](QString s) -> QString {
+							if( s.size() > 30 )
+								s = s.left(30) + QStringLiteral("...");
+							return s;
+						};
+						for( const DiffInlinePad &pad : m_diffLineInfos[ln].inlinePads ) {
+							if( pad.widthPx <= 0 || pad.peerLine < 0 || pad.peerLength <= 0 )
+								continue;
+							if( pad.seg >= 0 && seg >= 0 && pad.seg != seg )
+								continue;
+							if( pad.offset != col )
+								continue;
+							const QString peerWord = m_onGetPeerDiffWord
+								? ellipsize(m_onGetPeerDiffWord(pad.peerLine, pad.peerStart, pad.peerLength))
+								: QString();
+							const int gapIdx = -(pad.offset + 1);
+
+							const bool revLtoR = m_diffRightPane;
+							const QString labelLtoR = m_diffRightPane
+								? tr("Copy Word '%1' to Right (\u226B)").arg(peerWord)
+								: tr("Delete Word '%1' to Match Left (\u226B)").arg(peerWord);
+							QAction *actWordLtoR = menu->addAction(labelLtoR);
+							connect(actWordLtoR, &QAction::triggered, this, [this, ln, gapIdx, revLtoR]() {
+								if( m_onReflectDiffWord )
+									m_onReflectDiffWord(ln, gapIdx, revLtoR);
+							});
+
+							const bool revRtoL = !m_diffRightPane;
+							const QString labelRtoL = m_diffRightPane
+								? tr("Delete Word '%1' to Match Right (\u226A)").arg(peerWord)
+								: tr("Copy Word '%1' to Left (\u226A)").arg(peerWord);
+							QAction *actWordRtoL = menu->addAction(labelRtoL);
+							connect(actWordRtoL, &QAction::triggered, this, [this, ln, gapIdx, revRtoL]() {
+								if( m_onReflectDiffWord )
+									m_onReflectDiffWord(ln, gapIdx, revRtoL);
 							});
 							addedDiffMenu = true;
 							break;

@@ -138,6 +138,8 @@ std::vector<DiffWordToken> tokenizeDiffWords(const QString &text)
 void computeWordDiff(
     const std::vector<QString> &lines1, int s1, int n1,
     const std::vector<QString> &lines2, int s2, int n2,
+    const ViewLineMgr &mgr1, const ViewLineMgr &mgr2,
+    const QFontMetrics &fm, int tabPx,
     QVector<DiffLineInfo> &info1,
     QVector<DiffLineInfo> &info2)
 {
@@ -212,6 +214,29 @@ void computeWordDiff(
         return true;
     };
 
+    auto measureVisualX = [&fm, tabPx](const QString &line, int targetOff, const QVector<DiffInlinePad> &pads) -> int {
+        const int lim = qBound(0, targetOff, static_cast<int>(line.size()));
+        int padIdx = 0;
+        int x = 0;
+        for (int i = 0; i < lim; ++i) {
+            while (padIdx < pads.size() && pads[padIdx].offset == i) {
+                x += pads[padIdx].widthPx;
+                ++padIdx;
+            }
+            const QChar ch = line[i];
+            if (ch == QChar('\t')) {
+                x += tabPx - (x % tabPx);
+            } else if (ch.isHighSurrogate() && i + 1 < lim && line[i + 1].isLowSurrogate()) {
+                const QChar pair[2] = { ch, line[i + 1] };
+                x += fm.horizontalAdvance(QString(pair, 2));
+                ++i;
+            } else {
+                x += fm.horizontalAdvance(ch);
+            }
+        }
+        return x;
+    };
+
     std::vector<int> gaps1, gaps2;
     int pos1 = 0, pos2 = 0;
     std::vector<DiffWordToken> delToks, addToks;
@@ -237,6 +262,18 @@ void computeWordDiff(
                 info1[l1s].ranges.append({c1s, len1, l2s, c2s, len2});
             if (len2 > 0 && l2s >= 0 && l2s < info2.size())
                 info2[l2s].ranges.append({c2s, len2, l1s, c1s, len1});
+
+            //	単一行同士の差分で、後続文字がある側のみ仮想ダミー幅を入れてカラムを揃える（折り返し行にも対応）
+            if (l1s >= 0 && l1s < static_cast<int>(lines1.size()) && l1s < info1.size()
+                && l2s >= 0 && l2s < static_cast<int>(lines2.size()) && l2s < info2.size())
+            {
+                const int x1 = measureVisualX(lines1[l1s], c1e, info1[l1s].inlinePads);
+                const int x2 = measureVisualX(lines2[l2s], c2e, info2[l2s].inlinePads);
+                if (x1 < x2 && c1e < static_cast<int>(lines1[l1s].size()))
+                    info1[l1s].inlinePads.append({c1e, x2 - x1, -1, l2s, c2s, len2});
+                else if (x2 < x1 && c2e < static_cast<int>(lines2[l2s].size()))
+                    info2[l2s].inlinePads.append({c2e, x1 - x2, -1, l1s, c1s, len1});
+            }
         } else {
             const bool canMapToRight = ok2 && runAddNL == 0 && l2s == l2e && runAdd <= 1;
             const bool canMapToLeft = ok1 && runDelNL == 0 && l1s == l1e && runDel <= 1;
@@ -309,8 +346,8 @@ void computeWordDiff(
 } // namespace
 
 void computeDiffLayout(
-    const TextEdit *leftEdit,
-    const TextEdit *rightEdit,
+    TextEdit *leftEdit,
+    TextEdit *rightEdit,
     QVector<DiffDisplayRow> &rows1,
     QVector<DiffLineInfo> &info1,
     QVector<DiffDisplayRow> &rows2,
@@ -323,10 +360,12 @@ void computeDiffLayout(
         info2.clear();
         return;
     }
-    const TextDocument *doc1 = leftEdit->document();
-    const TextDocument *doc2 = rightEdit->document();
-    const ViewLineMgr &mgr1 = doc1->lineMgr();
-    const ViewLineMgr &mgr2 = doc2->lineMgr();
+    TextDocument *doc1 = leftEdit->document();
+    TextDocument *doc2 = rightEdit->document();
+    ViewLineMgr &mgr1 = doc1->lineMgr();
+    ViewLineMgr &mgr2 = doc2->lineMgr();
+    mgr1.clearInlineColPads();
+    mgr2.clearInlineColPads();
     const int n1 = mgr1.lineCount();
     const int n2 = mgr2.lineCount();
 
@@ -389,7 +428,88 @@ void computeDiffLayout(
                 emitDummies(vc, DIFF_DELETED, rows1);
             }
         } else {
-            computeWordDiff(lines1, cur1, nDelete, lines2, cur2, nAdd, info1, info2);
+            const QFontMetrics fm = leftEdit->fontMetrics();
+            const int spW = qMax(1, fm.horizontalAdvance(QChar(' ')));
+            const int tabPx = spW * qMax(1, mgr1.tabWidth());
+            computeWordDiff(lines1, cur1, nDelete, lines2, cur2, nAdd, mgr1, mgr2, fm, tabPx, info1, info2);
+
+            auto applyInlinePadsToWrap = [&](ViewLineMgr &mgr, int ln, const QString &lineStr, QVector<DiffInlinePad> &pads) {
+                if (pads.isEmpty())
+                    return;
+                std::vector<ViewLineMgr::InlineColPad> colPads;
+                colPads.reserve(pads.size());
+                for (const DiffInlinePad &p : pads) {
+                    if (p.widthPx > 0)
+                        colPads.push_back({p.offset, qMax(1, (p.widthPx + spW / 2) / spW)});
+                }
+                if (colPads.empty())
+                    return;
+                mgr.setInlineColPads(ln, std::move(colPads));
+                const int lineW = mgr.lineWidth();
+                if (lineW <= 0 || mgr.viewLineCountIn(ln) <= 1)
+                    return;
+                QVector<DiffInlinePad> out;
+                out.reserve(pads.size() + 2);
+                int seg = 0;
+                int width = 0;
+                int pi = 0;
+                const int len = static_cast<int>(lineStr.size());
+                for (int i = 0; i < len; ) {
+                    while (pi < pads.size() && pads[pi].offset < i) ++pi;
+                    while (pi < pads.size() && pads[pi].offset == i) {
+                        const int pPx = pads[pi].widthPx;
+                        const int pCols = qMax(1, (pPx + spW / 2) / spW);
+                        const int pLine = pads[pi].peerLine;
+                        const int pStart = pads[pi].peerStart;
+                        const int pLen = pads[pi].peerLength;
+                        if (width > 0 && width + pCols > lineW) {
+                            const int room = lineW - width;
+                            const int remCols = pCols - room;
+                            const int firstPx = qMin(pPx, room * spW);
+                            const int secondPx = qMax(0, pPx - firstPx);
+                            if (firstPx > 0)
+                                out.append({i, firstPx, seg, pLine, pStart, pLen});
+                            ++seg;
+                            if (secondPx > 0) {
+                                const int clampedCols = qMin(remCols, qMax(1, lineW - 1));
+                                out.append({i, qMin(secondPx, clampedCols * spW), seg, pLine, pStart, pLen});
+                                width = clampedCols;
+                            } else {
+                                width = 0;
+                            }
+                        } else {
+                            const int clampedCols = (width == 0 && pCols >= lineW) ? qMax(1, lineW - 1) : pCols;
+                            out.append({i, qMin(pPx, clampedCols * spW), seg, pLine, pStart, pLen});
+                            width += clampedCols;
+                            if (width >= lineW) {
+                                ++seg;
+                                width = 0;
+                            }
+                        }
+                        ++pi;
+                    }
+                    const QChar ch = lineStr[i];
+                    int cw = 1, adv = 1;
+                    if (ch.isHighSurrogate() && i + 1 < len && lineStr[i + 1].isLowSurrogate()) {
+                        cw = 2; adv = 2;
+                    } else {
+                        cw = mgr.charWidth(ch, width);
+                    }
+                    if (width > 0 && width + cw > lineW) {
+                        ++seg;
+                        width = 0;
+                        if (ch == QChar('\t')) cw = mgr.charWidth(ch, 0);
+                    }
+                    width += cw;
+                    i += adv;
+                }
+                pads = std::move(out);
+            };
+            for (int k = 0; k < nDelete && cur1 + k < effN1; ++k)
+                applyInlinePadsToWrap(mgr1, cur1 + k, lines1[cur1 + k], info1[cur1 + k].inlinePads);
+            for (int k = 0; k < nAdd && cur2 + k < effN2; ++k)
+                applyInlinePadsToWrap(mgr2, cur2 + k, lines2[cur2 + k], info2[cur2 + k].inlinePads);
+
             int totalVc1 = 0, totalVc2 = 0;
             for (int k = 0; k < nDelete && cur1 < effN1; ++k, ++cur1)
                 totalVc1 += emitPhysicalLine(mgr1, cur1, DIFF_MODIFIED, rows1, info1);
