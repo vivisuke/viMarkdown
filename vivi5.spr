@@ -34,7 +34,7 @@ year=2027
 0029 ◎ C 01/01 01/01 50001│ToDo│diff 機能
 0030 ◎ C 01/01 01/01 50001│ToDo│File > Save &As...
 0031 ◎ C 01/01 01/01 50001│ToDo│Save / Save As ダイアログ：文字エンコーディング・改行種別をドロップダウンで選択可能に
-0032 ● C 01/01            │ToDo│Windows QtCreator ビルド可能に（CMakeLists.txt）
+0032 ◎ C 01/01 01/02 50001│ToDo│Windows QtCreator ビルド可能に（CMakeLists.txt）
 0033 ◎ C 01/01 01/01 50001│問題│ツールバー：選択状態強調色が濃すぎる
 0034 ◎ C 01/01 01/02 50001│ToDo│diff表示：ダミー文字を入れて、カラムを揃える
 0035 ◎ C 01/02 01/02 50001│問題│viMarkdown/vivi/ に main.cpp 等が残っている
