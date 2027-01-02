@@ -112,6 +112,18 @@
         <translation>見出し設定リセット</translation>
     </message>
     <message>
+        <source>Remove from Favorites</source>
+        <translation>お気に入りから削除</translation>
+    </message>
+    <message>
+        <source>Select files to remove from favorites:</source>
+        <translation>お気に入りから削除するファイルを選択してください:</translation>
+    </message>
+    <message>
+        <source>Removed %1 file(s) from favorites.</source>
+        <translation>%1 件のファイルをお気に入りから削除しました。</translation>
+    </message>
+    <message>
         <source>&amp;Search</source>
         <translation type="vanished">検索(&amp;S)</translation>
     </message>
@@ -1608,6 +1620,10 @@ Do you want to save your changes?</source>
         <location filename="x64/Release/qt/uic/ui_MainWindow.h" line="650"/>
         <source>&amp;Add This File to Favorites</source>
         <translation>このファイルをお気に入りに追加(&amp;A)</translation>
+    </message>
+    <message>
+        <source>&amp;Remove from Favorites...</source>
+        <translation>お気に入りから削除(&amp;R)...</translation>
     </message>
     <message>
         <location filename="MainWindow.ui" line="436"/>

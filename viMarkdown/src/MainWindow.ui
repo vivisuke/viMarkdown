@@ -37,6 +37,7 @@
       <string>&amp;Favorite File</string>
      </property>
      <addaction name="action_AddThisFavorite"/>
+     <addaction name="action_RemoveFavorites"/>
      <addaction name="separator"/>
     </widget>
     <widget class="QMenu" name="menu_Export">
@@ -449,6 +450,11 @@
   <action name="action_AddThisFavorite">
    <property name="text">
     <string>&amp;Add This File to Favorites</string>
+   </property>
+  </action>
+  <action name="action_RemoveFavorites">
+   <property name="text">
+    <string>&amp;Remove from Favorites...</string>
    </property>
   </action>
   <action name="action_Undo">

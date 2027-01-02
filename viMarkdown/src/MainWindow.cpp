@@ -1847,6 +1847,7 @@ MainWindow::MainWindow(QWidget *parent)
     }
     connect(ui->menu_FavoriteFiles, &QMenu::aboutToShow, this, &MainWindow::onAboutToShow_FavoriteFiles);
     connect(ui->action_AddThisFavorite, &QAction::triggered, this, &MainWindow::onAction_AddThisFavorite);
+    connect(ui->action_RemoveFavorites, &QAction::triggered, this, &MainWindow::onAction_RemoveFavorites);
     connect(ui->action_gap_buffer, &QAction::triggered, this, [this]() {
         do_test_gapBuffer(this);
     });
@@ -5604,7 +5605,7 @@ void MainWindow::onAboutToShow_RecentFiles()
 void MainWindow::onAboutToShow_FavoriteFiles()
 {
     QList<QAction *> actions = ui->menu_FavoriteFiles->actions();
-    for (int i = 2; i < actions.size(); ++i) {
+    for (int i = 3; i < actions.size(); ++i) {
         QAction *act = actions.at(i);
         ui->menu_FavoriteFiles->removeAction(act);
         delete act;
@@ -5615,6 +5616,7 @@ void MainWindow::onAboutToShow_FavoriteFiles()
 
     QSettings settings;
     QStringList favoriteFilePaths = settings.value(KEY_FAVORITE_FILES).toStringList();
+    ui->action_RemoveFavorites->setEnabled(!favoriteFilePaths.isEmpty());
     int k = 0;
     QString key;
     for (const QString &fullPathRaw : favoriteFilePaths) {
@@ -5653,6 +5655,53 @@ void MainWindow::onAction_AddThisFavorite()
         favoriteFilePaths.pop_back();
     settings.setValue(KEY_FAVORITE_FILES, favoriteFilePaths);
     statusBar()->showMessage(tr("Added to favorites: %1").arg(fullPath), 3000);
+}
+
+void MainWindow::onAction_RemoveFavorites()
+{
+    QSettings settings;
+    const QStringList favoriteFilePaths = settings.value(KEY_FAVORITE_FILES).toStringList();
+    if (favoriteFilePaths.isEmpty())
+        return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Remove from Favorites"));
+    dlg.resize(560, 360);
+
+    auto *vbox = new QVBoxLayout(&dlg);
+    vbox->addWidget(new QLabel(tr("Select files to remove from favorites:"), &dlg));
+
+    auto *listWidget = new QListWidget(&dlg);
+    for (const QString &rawPath : favoriteFilePaths) {
+        auto *item = new QListWidgetItem(QDir::cleanPath(rawPath), listWidget);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Unchecked);
+        item->setData(Qt::UserRole, rawPath);
+    }
+    vbox->addWidget(listWidget, 1);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    vbox->addWidget(buttons);
+
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    QStringList remaining;
+    int removedCount = 0;
+    for (int i = 0; i < listWidget->count(); ++i) {
+        QListWidgetItem *item = listWidget->item(i);
+        if (item->checkState() == Qt::Checked) {
+            ++removedCount;
+        } else {
+            remaining.append(item->data(Qt::UserRole).toString());
+        }
+    }
+    if (removedCount > 0) {
+        settings.setValue(KEY_FAVORITE_FILES, remaining);
+        statusBar()->showMessage(tr("Removed %1 file(s) from favorites.").arg(removedCount), 3000);
+    }
 }
 
 void MainWindow::configureDefaultPrinter(QPrinter &printer) const

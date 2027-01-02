@@ -191,6 +191,7 @@ private:
     void onAboutToShow_RecentFiles();
     void onAboutToShow_FavoriteFiles();
     void onAction_AddThisFavorite();
+    void onAction_RemoveFavorites();
     QTreeWidgetItem *findOutlineTopItem(QWidget *tabWidget) const;
     void updateOutlineForTab(QWidget *tabWidget);
     void removeOutlineForTab(QWidget *tabWidget);
